@@ -297,9 +297,9 @@ const formatVersion = (version: Semver): string =>
 
 /**
  * Report whether an exact native npm pin names a newer version than the
- * validated, profile-contained installed metadata (installed is native and
- * strictly older). Any other state (missing/invalid metadata, pre-v5 pin or
- * install, equal or newer install, non-exact source) returns undefined.
+ * validated, profile-contained installed metadata (installed is strictly older,
+ * including a pre-v5 install). Any other state (missing/invalid metadata, pre-v5
+ * pin, equal or newer install, non-exact source) returns undefined.
  */
 export function mcpAdapterNativePinStaleness(
   source: string,
@@ -310,9 +310,8 @@ export function mcpAdapterNativePinStaleness(
   if (!declared || !isNative(declared)) return undefined;
   const metadata = readInstalledMetadata(source, options);
   if (metadata.kind !== "found" || !metadata.version) return undefined;
-  if (!isNative(metadata.version) || compareVersions(metadata.version, declared) >= 0) {
-    return undefined;
-  }
+  // A pre-v5 install under a native exact pin is stale too (never a downgrade).
+  if (compareVersions(metadata.version, declared) >= 0) return undefined;
   return { declared: formatVersion(declared), installed: formatVersion(metadata.version) };
 }
 
@@ -687,7 +686,7 @@ class SettingsVerificationError extends Error {
   }
 }
 
-function readStartupJson(path: string, label: string): JsonObject {
+export function readStartupJson(path: string, label: string): JsonObject {
   let status;
   try {
     status = lstatSync(path);
@@ -730,7 +729,7 @@ function startupGuardArguments(args: readonly string[]): {
   return { agentDir, defaultsPath, cwd };
 }
 
-function effectiveStartupDecisions(
+export function effectiveStartupDecisions(
   profileSettings: JsonObject,
   projectSettings: JsonObject,
   extension: DefaultExtensionEntry,

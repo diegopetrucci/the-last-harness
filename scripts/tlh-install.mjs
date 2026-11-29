@@ -15,7 +15,7 @@ import { LEGACY_MANAGED_PROFILE_ARTIFACTS, cleanupLegacyManagedProfileArtifacts 
 import { mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, } from "./lib/tlh-install-npm.mjs";
 import { MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, nodeVersionMeetsMinimum, outputLines, readConfiguredNpmCommand, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
 import { TLH_SUBAGENT_PROMPTS, captureManagedRetiredSubagentPackages, captureRetiredSubagentNpmCommand, cleanupManagedRetiredSubagentPackages, copyTlhSubagentPrompts, defaultExtensionsRequireCriticalInstall as defaultExtensionsFileRequiresCriticalInstall, findTlhSubagentsDir as findTlhSubagentsDirFromSources, formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, missingTlhSubagentPrompts, } from "./lib/tlh-install-subagents.mjs";
-import { repairMcpAdapterExactPin } from "./lib/mcp-adapter-repair.mjs";
+import { applyMcpAdapterAutoCutover, captureMcpAdapterAutoCutover, repairMcpAdapterExactPin, } from "./lib/mcp-adapter-repair.mjs";
 import { configureHerdrPrograms } from "./lib/tlh-install-herdr-app.mjs";
 import * as gitInstall from "./lib/tlh-install-git.mjs";
 import { findLocalRepoDir, ensureSupportFilesPrepared, installableSupportFilesArePrepared, preflightRuntimeSupportFiles, } from "./lib/tlh-install-support-files.mjs";
@@ -1193,6 +1193,13 @@ function installDefaultExtensions(config, batched = false) {
     if (failures === 0)
         verboseLog(config, "Bundled default extensions installed.");
 }
+function autoCutoverMcpAdapter(config, pre) {
+    applyMcpAdapterAutoCutover(config, pre, {
+        log: (message) => log(config, message),
+        warn,
+        installExact: (source) => runIsolatedPi(config, [absolutePiCmd(config), "install", source]),
+    });
+}
 function repairStaleMcpAdapter(config) {
     repairMcpAdapterExactPin(config, {
         log: (message) => log(config, message),
@@ -1425,6 +1432,9 @@ async function runInstallFlow(config) {
     if (!config.noSettings) {
         cleanupManagedRetiredSubagentPackages({ ...config, npmCommand: retiredSubagentNpmCommand }, retiredSubagentPackages);
     }
+    // Eligibility is captured before merge-settings (whose legacy floor may rewrite a
+    // below-floor pin) and revalidated after it. Only this flow may auto-cutover.
+    const mcpAutoCutoverCapture = captureMcpAdapterAutoCutover(config);
     await mergeSettings(config);
     cleanupLegacyManagedProfileArtifacts(config);
     if (!config.noSettings)
@@ -1432,6 +1442,7 @@ async function runInstallFlow(config) {
     if (!config.noSettings)
         cleanupOldSettingsBackups(config);
     await writeInstallState(config);
+    autoCutoverMcpAdapter(config, mcpAutoCutoverCapture);
     repairStaleMcpAdapter(config);
     // Batch first: `pi install` creates the npm root, which makes the batched pre-install skip.
     installDefaultExtensions(config, preInstallNpmDefaultExtensions(config));

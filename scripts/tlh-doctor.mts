@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
@@ -23,7 +23,11 @@ import {
   restoreNeededTlhSubagentPrompts,
 } from "./lib/tlh-install-subagents.mjs";
 import { pathWithinOrEqual, realpathForCompare } from "./lib/tlh-install-paths.mjs";
-import { evaluateMcpAdapterCutover } from "./lib/mcp-adapter-cutover.mjs";
+import {
+  effectiveStartupDecisions,
+  evaluateMcpAdapterCutover,
+  readStartupJson,
+} from "./lib/mcp-adapter-cutover.mjs";
 import {
   mcpAdapterOffline,
   mcpAdapterProjectLayerHeld,
@@ -722,6 +726,97 @@ function summarizeMcpConfigs(agentDir: string): McpConfigSummary {
   return summary;
 }
 
+const PI_NATIVE_SERVER_KEYS = new Set([
+  "type",
+  "command",
+  "args",
+  "env",
+  "cwd",
+  "url",
+  "headers",
+  "oauth",
+  "exposure",
+  "toolExposure",
+  "enabled",
+  "timeout",
+  "auth",
+  "description",
+]);
+const PI_NATIVE_POLICY_KEYS = ["exposure", "toolExposure", "enabled", "timeout"] as const;
+const LEGACY_TOP_LEVEL_KEYS = ["settings", "imports", "claudePlugins", "mcp-servers"] as const;
+
+// Read-only diagnosis of a legacy adapter-format project .pi/mcp.json. Reports
+// fixed field names and counts only; never server names, URLs, or contents.
+function diagnoseLegacyProjectMcpConfig(
+  settings: JsonObject,
+  extension: DefaultExtensionEntry | undefined,
+  agentDir: string,
+): { level: CheckLevel; detail: string } | undefined {
+  try {
+    const projectRoot = resolve(process.cwd());
+    const nativePath = join(projectRoot, ".pi", "mcp.json");
+    if (!extension || !existsSync(nativePath)) return undefined;
+    const decisions = effectiveStartupDecisions(
+      settings,
+      readStartupJson(join(projectRoot, ".pi", "settings.json"), "project settings"),
+      extension,
+      agentDir,
+      projectRoot,
+      homedir(),
+    ).filter((decision) => decision.selected.length > 0);
+    if (decisions.length === 0 || decisions.some((decision) => decision.action !== "native")) {
+      return undefined;
+    }
+    const parsed = readJsonFile<unknown>(nativePath);
+    if (!isPlainObject(parsed)) return undefined;
+
+    const fields = LEGACY_TOP_LEVEL_KEYS.filter((key) => key in parsed);
+    let legacyServers = 0;
+    let nativeServers = 0;
+    let sameServerMix = false;
+    let badAuth = "auth" in parsed && !isPlainObject(parsed.auth) ? 1 : 0;
+    const servers = isPlainObject(parsed.mcpServers) ? Object.values(parsed.mcpServers) : [];
+    for (const server of servers) {
+      if (!isPlainObject(server)) continue;
+      const keys = Object.keys(server);
+      const foreign = keys.filter((key) => !PI_NATIVE_SERVER_KEYS.has(key)).length;
+      const serverBadAuth = "auth" in server && !isPlainObject(server.auth);
+      if (serverBadAuth) badAuth += 1;
+      if (foreign > 0 || serverBadAuth) {
+        legacyServers += 1;
+        if (PI_NATIVE_POLICY_KEYS.some((key) => keys.includes(key))) sameServerMix = true;
+      } else {
+        nativeServers += 1;
+      }
+    }
+    if (fields.length === 0 && legacyServers === 0 && badAuth === 0) return undefined;
+
+    const evidence: string[] = [];
+    if (fields.length > 0) evidence.push(`top-level fields: ${fields.join(", ")}`);
+    if (legacyServers > 0) evidence.push(`${legacyServers} server(s) with adapter-only fields`);
+    if (badAuth > 0) evidence.push(`${badAuth} non-object auth value(s)`);
+    const mixed = nativeServers > 0 || sameServerMix;
+    // Fail closed: any entry (dangling symlink, access error) counts as existing; only ENOENT is absent.
+    let targetExists = true;
+    try {
+      lstatSync(join(projectRoot, ".pi", "mcp-adapter.json"));
+    } catch (error) {
+      targetExists = (error as { code?: unknown }).code !== "ENOENT";
+    }
+    const guidance = mixed
+      ? "file mixes Pi-native and adapter-only fields; review it and split adapter-only parts into .pi/mcp-adapter.json (merge manually if that file exists)"
+      : targetExists
+        ? ".pi/mcp-adapter.json already exists; merge manually and do not overwrite it"
+        : "if this is adapter config, consider `mv -n .pi/mcp.json .pi/mcp-adapter.json` after reviewing it";
+    return {
+      level: "WARN",
+      detail: `project .pi/mcp.json may be legacy adapter format on adapter v5+ (diagnosis, not proof; ${evidence.join("; ")}); ${guidance}`,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 function formatMcpVersion(value: unknown): string | undefined {
   if (!isPlainObject(value)) return undefined;
   const major = value.major;
@@ -836,6 +931,12 @@ function addMcpAndWebSearchCheck(
   const levels: CheckLevel[] = [];
   const adapterState = summarizeMcpAdapterState(settings, mcporter, agentDir, mcpEnabled);
   recordCheck(results, adapterState.level, "MCP adapter cutover", adapterState.detail);
+  if (mcpEnabled) {
+    const legacyProject = diagnoseLegacyProjectMcpConfig(settings, mcporter, agentDir);
+    if (legacyProject) {
+      recordCheck(results, legacyProject.level, "project MCP config format", legacyProject.detail);
+    }
+  }
 
   if (mcpEnabled) {
     if (mcpPresent) {

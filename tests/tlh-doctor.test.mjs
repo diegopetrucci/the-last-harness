@@ -9,6 +9,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -490,6 +491,130 @@ test("tlh doctor does not label a newer native adapter as held", (t) => {
   assert.doesNotMatch(output, /^.*MCP adapter cutover:.*held.*$/m);
 });
 
+function legacyProjectLine(
+  t,
+  { mcpJson, target = false, danglingTarget = false, projectSettings, pinProfile },
+) {
+  const fixture = configureHealthyFixture(t);
+  if (pinProfile) {
+    const settingsPath = join(fixture.agentDir, "settings.json");
+    const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+    const index = settings.packages.findIndex((entry) =>
+      String(typeof entry === "string" ? entry : entry.source).includes("pi-mcp-adapter"),
+    );
+    settings.packages[index] = pinProfile;
+    writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+  }
+  mkdirSync(join(fixture.root, ".pi"), { recursive: true });
+  writeFileSync(join(fixture.root, ".pi", "mcp.json"), JSON.stringify(mcpJson, null, 2));
+  if (target) writeFileSync(join(fixture.root, ".pi", "mcp-adapter.json"), "{}");
+  if (danglingTarget) {
+    symlinkSync(join(fixture.root, "nowhere"), join(fixture.root, ".pi", "mcp-adapter.json"));
+  }
+  if (projectSettings) {
+    writeFileSync(join(fixture.root, ".pi", "settings.json"), JSON.stringify(projectSettings));
+  }
+  const before = readFileSync(join(fixture.root, ".pi", "mcp.json"), "utf8");
+  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
+    cwd: fixture.root,
+    env: {
+      HOME: fixture.home,
+      PATH: `${fixture.fakebin}:${process.env.PATH}`,
+      EXA_API_KEY: "hidden",
+    },
+  });
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(readFileSync(join(fixture.root, ".pi", "mcp.json"), "utf8"), before);
+  assert.doesNotMatch(output, /secret-token|secret-server|example\.invalid|secret-cmd/);
+  return output.match(/project MCP config format:.*$/m)?.[0];
+}
+
+const legacyAdapterFile = {
+  settings: { authToken: "secret-token" },
+  mcpServers: {
+    "secret-server": { url: "https://example.invalid/mcp", lifecycle: "lazy", auth: "bearer" },
+  },
+};
+
+test("tlh doctor suggests mv for legacy project mcp.json when the target is absent", (t) => {
+  const line = legacyProjectLine(t, { mcpJson: legacyAdapterFile });
+  assert.match(line, /diagnosis, not proof/);
+  assert.match(line, /top-level fields: settings/);
+  assert.match(line, /1 server\(s\) with adapter-only fields; 1 non-object auth value\(s\)/);
+  assert.match(line, /consider `mv -n \.pi\/mcp\.json \.pi\/mcp-adapter\.json` after reviewing/);
+});
+
+test("tlh doctor asks for manual merge when the adapter target already exists", (t) => {
+  const line = legacyProjectLine(t, { mcpJson: legacyAdapterFile, target: true });
+  assert.match(line, /already exists; merge manually and do not overwrite/);
+  assert.doesNotMatch(line, /`mv /);
+});
+
+test("tlh doctor treats a dangling-symlink adapter target as existing", (t) => {
+  const line = legacyProjectLine(t, { mcpJson: legacyAdapterFile, danglingTarget: true });
+  assert.match(line, /already exists; merge manually and do not overwrite/);
+  assert.doesNotMatch(line, /`mv /);
+});
+
+test("tlh doctor asks to review and split when one server mixes native policy and adapter-only keys", (t) => {
+  const line = legacyProjectLine(t, {
+    mcpJson: {
+      mcpServers: { only: { command: "secret-cmd", enabled: false, excludeTools: ["x"] } },
+    },
+  });
+  assert.match(line, /mixes Pi-native and adapter-only fields; review it and split/);
+  assert.doesNotMatch(line, /`mv /);
+});
+
+test("tlh doctor asks to review and split a mixed project mcp.json", (t) => {
+  const line = legacyProjectLine(t, {
+    mcpJson: {
+      imports: ["x"],
+      mcpServers: {
+        "secret-server": { command: "secret-cmd", args: [] },
+        other: { command: "x", lifecycle: "lazy" },
+      },
+    },
+  });
+  assert.match(line, /mixes Pi-native and adapter-only fields; review it and split/);
+  assert.doesNotMatch(line, /`mv /);
+});
+
+test("tlh doctor stays quiet for a pure Pi-native project mcp.json", (t) => {
+  const line = legacyProjectLine(t, {
+    mcpJson: {
+      mcpServers: { a: { command: "secret-cmd", args: [], auth: { type: "x" }, enabled: true } },
+    },
+  });
+  assert.equal(line, undefined);
+});
+
+test("tlh doctor stays quiet about legacy project mcp.json while the profile is on 2.36.0", (t) => {
+  const line = legacyProjectLine(t, {
+    mcpJson: legacyAdapterFile,
+    pinProfile: "npm:@diegopetrucci/pi-mcp-adapter@2.36.0",
+  });
+  assert.equal(line, undefined);
+});
+
+test("tlh doctor still diagnoses when the project only sets autoload:false for the adapter", (t) => {
+  const line = legacyProjectLine(t, {
+    mcpJson: legacyAdapterFile,
+    projectSettings: {
+      packages: [{ source: "npm:@diegopetrucci/pi-mcp-adapter", autoload: false }],
+    },
+  });
+  assert.match(line ?? "", /may be legacy adapter format/);
+});
+
+test("tlh doctor honors a project pin that overrides the adapter to pre-v5", (t) => {
+  const line = legacyProjectLine(t, {
+    mcpJson: legacyAdapterFile,
+    projectSettings: { packages: ["npm:@diegopetrucci/pi-mcp-adapter@2.36.0"] },
+  });
+  assert.equal(line, undefined);
+});
+
 function writeInstalledAdapter(fixture, version) {
   const dir = join(fixture.agentDir, "npm", "node_modules", "@diegopetrucci", "pi-mcp-adapter");
   mkdirSync(dir, { recursive: true });
@@ -501,6 +626,7 @@ function writeInstalledAdapter(fixture, version) {
 
 for (const [name, installed, hint] of [
   ["a stale managed native install", "5.1.0", true],
+  ["a managed native pin over a pre-v5 install", "2.36.0", true],
   ["an up-to-date managed native install", "5.2.0", false],
 ]) {
   test(`tlh doctor reports installed adapter version and repair hint for ${name}`, (t) => {

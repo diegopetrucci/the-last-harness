@@ -378,12 +378,13 @@ function startupNoticeFor(agentDir, homeDir = agentDir) {
   );
 }
 
-for (const [label, pin] of [
-  ["fresh upgrade (managed 5.0.2 pin advances to 5.2.0)", stalePin],
-  ["already-stuck profile (pin 5.2.0, installed 5.0.2)", nativeSource],
+for (const [label, pin, installed] of [
+  ["fresh upgrade (managed 5.0.2 pin advances to 5.2.0)", stalePin, "5.0.2"],
+  ["already-stuck profile (pin 5.2.0, installed 5.0.2)", nativeSource, "5.0.2"],
+  ["already-migrated profile (pin 5.2.0, installed pre-v5 2.36.0)", nativeSource, "2.36.0"],
 ]) {
   test(`installer flow repairs stale native adapter: ${label}`, (t) => {
-    const flow = setupFlow(t, { pin, installed: "5.0.2" });
+    const flow = setupFlow(t, { pin, installed });
     const first = flow.run();
     assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
 
