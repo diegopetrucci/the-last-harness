@@ -437,12 +437,16 @@ read_pi_installed_by_tlh() {
     printf 'absent\n'
     return 0
   fi
-  # Strip CRLF before grepping; pattern tolerates any whitespace around the colon.
-  if tr -d '\r' < "${state_file}" | grep -qE '"piInstalledByTlh"[[:space:]]*:[[:space:]]*true'; then
+  # Grep the file directly: never use `producer | grep -q` under pipefail, because
+  # grep -q exits on first match and a producer that is still writing (e.g. uutils
+  # tr) gets SIGPIPE, which pipefail turns into a false negative. Patterns stop at
+  # true/false, so a trailing CR on CRLF lines is irrelevant; whitespace around
+  # the colon is tolerated.
+  if grep -qE '"piInstalledByTlh"[[:space:]]*:[[:space:]]*true' "${state_file}"; then
     printf 'true\n'
     return 0
   fi
-  if tr -d '\r' < "${state_file}" | grep -qE '"piInstalledByTlh"[[:space:]]*:[[:space:]]*false'; then
+  if grep -qE '"piInstalledByTlh"[[:space:]]*:[[:space:]]*false' "${state_file}"; then
     printf 'false\n'
     return 0
   fi

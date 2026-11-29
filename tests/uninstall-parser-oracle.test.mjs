@@ -71,13 +71,14 @@ function oracleRuntimePlanClass(markerContent, realRuntimeDir, hasPiLayout) {
  * JSON.parse-based oracle for the install-state piInstalledByTlh field.
  *
  * Returns "true" | "false" | "absent".
- * CRLF is stripped (mirrors uninstall.sh's `tr -d '\\r'`).
+ * CRLF line endings are tolerated: uninstall.sh greps the file directly and its
+ * patterns stop at true/false, so a trailing CR on a line does not affect the match.
  *
  * @param {string|null} stateContent  Raw file content, or null if file absent.
  */
 function oracleInstallState(stateContent) {
   if (stateContent === null) return "absent";
-  // Strip CRLF exactly as the bash parser does.
+  // Valid CRLF JSON: drop the CRs (line-ending bytes) so JSON.parse sees the same logical content.
   const stripped = stateContent.replace(/\r/g, "");
   let obj;
   try {
@@ -575,7 +576,8 @@ test("uninstall-oracle: malformed install-state JSON → oracle=absent, skip", (
 });
 
 test("uninstall-oracle: install-state with CRLF line endings, piInstalledByTlh=false → oracle=false, skip", (t) => {
-  // bash parser uses `tr -d '\\r'` before grep; oracle also strips CRLF.
+  // bash parser greps directly and tolerates CRLF line endings (patterns stop at false, so the
+  // trailing CR is irrelevant); oracle strips the CRs before JSON.parse.
   const installStateContent = '{\r\n  "piInstalledByTlh": false\r\n}\r\n';
   const { root, agentDir, binDir, homeDir } = buildFixture({
     installStateContent,
@@ -607,7 +609,7 @@ test("uninstall-oracle: install-state with CRLF line endings, piInstalledByTlh=t
   assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
 
   const oracleValue = oracleInstallState(installStateContent);
-  assert.equal(oracleValue, "true", "oracle sanity check: CRLF stripped");
+  assert.equal(oracleValue, "true", "oracle sanity check: CRLF line endings tolerated");
   // No runtime and no legacy ~/.local/bin/pi → skip
   assertPlanClass(result.stdout, "skip", "CRLF install-state true no runtime");
 });

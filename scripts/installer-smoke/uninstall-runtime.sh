@@ -1599,7 +1599,8 @@ run_uninstall_install_state_parser_smoke() {
   local home_dir="${case_dir}/home"
   mkdir -p "${case_dir}" "${home_dir}"
 
-  # The read_pi_installed_by_tlh function explicitly handles CRLF (tr -d '\r'),
+  # The read_pi_installed_by_tlh function greps the file directly and tolerates
+  # CRLF line endings (patterns stop at true/false, so a trailing CR is irrelevant),
   # trailing commas (grep pattern matches 'false'/'true' regardless of suffix),
   # and extra whitespace ([[:space:]]* around ':').  These cases prove each
   # variant is correctly parsed despite the malformation.
