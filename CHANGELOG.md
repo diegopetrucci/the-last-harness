@@ -8,6 +8,10 @@ All notable changes to The Last Harness will be documented in this file.
 
 - Documented Rex program-resume setup and the blank restored pane workaround for prompt frameworks such as Powerlevel10k ([docs](docs/integrations.md#set-up-resume-in-rex), [#934](https://github.com/diegopetrucci/the-last-harness/issues/934), [#942](https://github.com/diegopetrucci/the-last-harness/pull/942)).
 
+### Fixed
+
+- `tlh update` now repairs a stale TLH-managed native MCP adapter install whose exact pin advanced (for example 5.0.2 → 5.2.0) by running an isolated `pi install` of the pinned source, so the startup guard no longer refuses launch ([#943](https://github.com/diegopetrucci/the-last-harness/issues/943), [#944](https://github.com/diegopetrucci/the-last-harness/pull/944)).
+
 ## [0.50.0] - 2026-11-28
 
 ### Added

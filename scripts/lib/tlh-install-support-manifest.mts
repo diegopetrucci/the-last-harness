@@ -157,6 +157,13 @@ const BASE_SUPPORT_FILES = Object.freeze<readonly SupportFileDescriptor[]>([
     installName: "",
   },
   {
+    variable: "MCP_ADAPTER_REPAIR_LIB",
+    requirement: REQUIRED,
+    relativePath: "scripts/lib/mcp-adapter-repair.mjs",
+    tempPath: "lib/mcp-adapter-repair.mjs",
+    installName: "",
+  },
+  {
     variable: "TLH_GNOSIS_SCRIPT",
     requirement: REQUIRED,
     relativePath: "scripts/tlh-gnosis.mjs",

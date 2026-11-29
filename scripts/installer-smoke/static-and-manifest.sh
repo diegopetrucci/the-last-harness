@@ -40,6 +40,7 @@ run_static_checks() {
   node --check scripts/lib/tlh-install-git.mjs
   node --check scripts/lib/tlh-install-herdr-app.mjs
   node --check scripts/lib/tlh-install-npm.mjs
+  node --check scripts/lib/mcp-adapter-repair.mjs
   node --check scripts/lib/tlh-install-profile-cleanup.mjs
   node --check scripts/lib/tlh-install-subagents.mjs
   node --check scripts/lib/tlh-install-support-files.mjs

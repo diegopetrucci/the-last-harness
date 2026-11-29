@@ -659,6 +659,7 @@ required|scripts/tlh-defaults.mjs
 required|scripts/lib/default-extensions.mjs
 required|scripts/lib/mcp-adapter-cutover.mjs
 required|scripts/lib/mcp-adapter-migration.mjs
+required|scripts/lib/mcp-adapter-repair.mjs
 required|scripts/tlh-gnosis.mjs
 required|scripts/tlh-tickets.mjs
 required|scripts/tlh-recover-update.mjs

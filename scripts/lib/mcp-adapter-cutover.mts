@@ -287,6 +287,46 @@ function readInstalledMetadata(
   }
 }
 
+export interface McpAdapterNativePinStaleness {
+  declared: string;
+  installed: string;
+}
+
+const formatVersion = (version: Semver): string =>
+  `${version.major}.${version.minor}.${version.patch}`;
+
+/**
+ * Report whether an exact native npm pin names a newer version than the
+ * validated, profile-contained installed metadata (installed is native and
+ * strictly older). Any other state (missing/invalid metadata, pre-v5 pin or
+ * install, equal or newer install, non-exact source) returns undefined.
+ */
+export function mcpAdapterNativePinStaleness(
+  source: string,
+  options: Required<Pick<McpAdapterCutoverOptions, "agentDir" | "homeDir">>,
+): McpAdapterNativePinStaleness | undefined {
+  if (!source.trim().startsWith("npm:")) return undefined;
+  const declared = exactSourceVersion(source);
+  if (!declared || !isNative(declared)) return undefined;
+  const metadata = readInstalledMetadata(source, options);
+  if (metadata.kind !== "found" || !metadata.version) return undefined;
+  if (!isNative(metadata.version) || compareVersions(metadata.version, declared) >= 0) {
+    return undefined;
+  }
+  return { declared: formatVersion(declared), installed: formatVersion(metadata.version) };
+}
+
+/** Validated, profile-contained installed version of an npm source, if readable. */
+export function mcpAdapterInstalledExactVersion(
+  source: string,
+  options: Required<Pick<McpAdapterCutoverOptions, "agentDir" | "homeDir">>,
+): string | undefined {
+  const metadata = readInstalledMetadata(source, options);
+  return metadata.kind === "found" && metadata.version
+    ? formatVersion(metadata.version)
+    : undefined;
+}
+
 function versionsEqual(left: Semver, right: Semver): boolean {
   return compareVersions(left, right) === 0;
 }

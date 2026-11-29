@@ -121,6 +121,7 @@ run_stage1_staged_cwd_isolation_smoke() {
   cp scripts/lib/default-extensions.mjs "${stage_scripts_dir}/lib/default-extensions.mjs"
   cp scripts/lib/mcp-adapter-cutover.mjs "${stage_scripts_dir}/lib/mcp-adapter-cutover.mjs"
   cp scripts/lib/mcp-adapter-migration.mjs "${stage_scripts_dir}/lib/mcp-adapter-migration.mjs"
+  cp scripts/lib/mcp-adapter-repair.mjs "${stage_scripts_dir}/lib/mcp-adapter-repair.mjs"
 
   cat >"${fakebin}/sh" <<'EOF_FAKE_STAGED_SH'
 #!/bin/sh

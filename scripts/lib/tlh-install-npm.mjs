@@ -13,7 +13,7 @@ const NPM_PREINSTALL_STAGE_PREFIX = ".tlh-npm-defaults-";
 //   { kind: "held" }     — any other error, symlink, non-file, parse failure,
 //                          non-object, or non-array packages; means held
 //   { kind: "settings"; value: JsonRecord } — successfully read
-function readSettingsLayerForInstall(settingsPath) {
+export function readSettingsLayerForInstall(settingsPath) {
     let status;
     try {
         status = lstatSync(settingsPath);

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
@@ -8,8 +16,21 @@ import {
   installDefaultExtensions,
   preInstallNpmDefaultExtensions,
 } from "../scripts/tlh-install.mjs";
+import {
+  evaluateMcpAdapterCutover,
+  mcpAdapterStartupGuardNotice,
+} from "../scripts/lib/mcp-adapter-cutover.mjs";
 import { packageSourcePiSource } from "../scripts/lib/tlh-install-package-source.mjs";
 import { runMcpAdapterMigration } from "../scripts/lib/mcp-adapter-migration.mjs";
+import {
+  TLH_PINNED_PI_VERSION,
+  runInstaller,
+  scrubInstallerEnv,
+  writeFakeNpmCiInstaller,
+  writeFakePi,
+  writeFakeTk,
+} from "./install-stage1-core-test-helpers.mjs";
+import { makeTempDir, readPiLogRecords } from "./install-stage1-test-helpers.mjs";
 import {
   assertPiCommands,
   makeDefaultExtensionInstallConfig,
@@ -272,4 +293,132 @@ test("acknowledged migration selects v5, while rollback re-holds the old source 
   assert.equal(readFileSync(legacyConfig).equals(legacyBytes), true);
   assert.equal(readFileSync(migratedNative).equals(legacyBytes), true);
   assert.equal(settingsBeforeMigration.includes(Buffer.from(legacySource)), true);
+});
+
+const stalePin = "npm:@diegopetrucci/pi-mcp-adapter@5.0.2";
+
+function seedInstalledAdapter(agentDir, version) {
+  const dir = join(agentDir, "npm", "node_modules", "@diegopetrucci", "pi-mcp-adapter");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "package.json"),
+    JSON.stringify({ name: "@diegopetrucci/pi-mcp-adapter", version }),
+  );
+}
+
+// Fake pi: `update` is a no-op for pinned npm packages (as upstream Pi); only an
+// exact adapter `install` materializes a version. `mode` controls what that does.
+function flowPiBody(mode) {
+  return [
+    'printf \'%s|%s|%s\\n\' "${PI_CODING_AGENT_DIR:-}" "$PWD" "$*" >>"${PI_LOG}"',
+    'if [[ "${1:-}" == "--version" ]]; then printf \'%s\\n\' "$PI_FAKE_VERSION"; exit 0; fi',
+    'if [[ "${1:-}" == "install" && "${2:-}" == npm:@diegopetrucci/pi-mcp-adapter@* ]]; then',
+    '  grep -q "pi-mcp-adapter@5.2.0" "${PI_CODING_AGENT_DIR}/settings.json" && printf merged >>"${PI_LOG}.merged"',
+    '  v="${2##*@}"; d="${PI_CODING_AGENT_DIR}/npm/node_modules/@diegopetrucci/pi-mcp-adapter"',
+    mode === "stale"
+      ? "  :"
+      : '  mkdir -p "$d"; printf \'{"name":"@diegopetrucci/pi-mcp-adapter","version":"%s"}\' "$v" >"$d/package.json"',
+    "fi",
+    "exit 0",
+  ].join("\n");
+}
+
+function setupFlow(t, { pin, installed, mode = "materialize" }) {
+  const root = makeTempDir("tlh-mcp-repair-flow-");
+  const homeDir = join(root, "home");
+  const agentDir = join(root, "agent");
+  const binDir = join(root, "bin");
+  const fakebin = join(root, "fakebin");
+  const packageDir = join(root, "package-source");
+  const templateDir = join(root, "pi-template");
+  const piLog = join(root, "pi.log");
+  for (const dir of [homeDir, packageDir, templateDir, agentDir])
+    mkdirSync(dir, { recursive: true });
+  writeFakeTk(fakebin);
+  for (const dir of [fakebin, templateDir]) writeFakePi(dir, flowPiBody(mode));
+  writeFakeNpmCiInstaller(fakebin, {
+    npmLog: join(root, "npm.log"),
+    templatePiPath: join(templateDir, "pi"),
+  });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(
+    join(agentDir, "settings.json"),
+    JSON.stringify({
+      packages: [pin],
+      tlh: { defaultExtensionProvenance: { managedPackageIdentities: [canonicalIdentity] } },
+    }),
+  );
+  seedInstalledAdapter(agentDir, installed);
+  const env = scrubInstallerEnv({
+    HOME: homeDir,
+    PATH: `${fakebin}:${process.env.PATH || ""}`,
+    TLH_PACKAGE_SOURCE: packageDir,
+    TLH_SKIP_GNOSIS_INSTALL: "1",
+    PI_LOG: piLog,
+    PI_FAKE_VERSION: TLH_PINNED_PI_VERSION,
+  });
+  const run = () => {
+    for (const name of readdirSync(agentDir)) {
+      if (name.startsWith("settings.json.backup-")) rmSync(join(agentDir, name), { force: true });
+    }
+    return runInstaller(["--agent-dir", agentDir, "--bin-dir", binDir, "--no-wrapper"], env);
+  };
+  const commands = () => readPiLogRecords(piLog).map((record) => record.command);
+  const adapterInstalls = () => commands().filter((c) => c === `install ${nativeSource}`).length;
+  return { run, agentDir, commands, adapterInstalls, piLog };
+}
+
+function startupNoticeFor(agentDir, homeDir = agentDir) {
+  const settings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
+  const extension = JSON.parse(readFileSync(defaultExtensionsPath, "utf8")).find(
+    (entry) => entry.id === "mcporter",
+  );
+  return mcpAdapterStartupGuardNotice(
+    evaluateMcpAdapterCutover(settings, extension, { agentDir, homeDir }),
+  );
+}
+
+for (const [label, pin] of [
+  ["fresh upgrade (managed 5.0.2 pin advances to 5.2.0)", stalePin],
+  ["already-stuck profile (pin 5.2.0, installed 5.0.2)", nativeSource],
+]) {
+  test(`installer flow repairs stale native adapter: ${label}`, (t) => {
+    const flow = setupFlow(t, { pin, installed: "5.0.2" });
+    const first = flow.run();
+    assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
+
+    const commands = flow.commands();
+    const installIndex = commands.indexOf(`install ${nativeSource}`);
+    assert.notEqual(installIndex, -1, commands.join("\n"));
+    const refreshIndex = commands.findIndex((c) => c.startsWith("update --extensions"));
+    assert.notEqual(refreshIndex, -1, commands.join("\n"));
+    assert.ok(installIndex < refreshIndex, "repair install must precede the extension refresh");
+    // Pin was already merged to 5.2.0 when the repair install ran.
+    assert.equal(readFileSync(`${flow.piLog}.merged`, "utf8"), "merged");
+    const settings = JSON.parse(readFileSync(join(flow.agentDir, "settings.json"), "utf8"));
+    assert.equal(settings.packages.includes(nativeSource), true);
+    assert.equal(
+      settings.tlh.defaultExtensionProvenance.managedPackageIdentities.includes(canonicalIdentity),
+      true,
+    );
+    assert.equal(startupNoticeFor(flow.agentDir, join(flow.agentDir, "..", "home")), undefined);
+    assert.equal(flow.adapterInstalls(), 1);
+
+    const second = flow.run();
+    assert.equal(second.status, 0, `${second.stdout}\n${second.stderr}`);
+    assert.equal(flow.adapterInstalls(), 1);
+  });
+}
+
+test("installer flow warns and keeps startup held when pi install leaves metadata stale", (t) => {
+  const flow = setupFlow(t, { pin: stalePin, installed: "5.0.2", mode: "stale" });
+  const result = flow.run();
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.equal(flow.adapterInstalls(), 1);
+  assert.match(result.stderr, /MCP adapter repair.*npm install/u);
+  assert.doesNotMatch(`${result.stdout}${result.stderr}`, /install repaired/u);
+  assert.match(
+    startupNoticeFor(flow.agentDir, join(flow.agentDir, "..", "home")) ?? "",
+    /launch held/u,
+  );
 });
