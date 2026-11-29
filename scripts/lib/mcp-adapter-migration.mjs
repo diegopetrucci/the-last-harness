@@ -929,6 +929,29 @@ function uniqueSettingsChanges(pairs, extension, blockers) {
     }
     return changes;
 }
+function isAbsentPath(path) {
+    try {
+        return lstatSync(path, { throwIfNoEntry: false }) === undefined;
+    }
+    catch {
+        return false;
+    }
+}
+// With no config file pairs, the eligible managed legacy profile pin still transitions.
+function profilePinChange(profileSettings, extension, homeDir, blockers) {
+    const selection = selectionForSettings(profileSettings.value, profileSettings.path, extension, homeDir);
+    if (selection.kind !== "legacy")
+        return [];
+    const afterValue = updateSettingsValue(profileSettings.value, selection, extension);
+    if (!afterValue) {
+        addBlocker(blockers, "settings-invalid");
+        return [];
+    }
+    const afterBytes = bytesForSettings(afterValue);
+    if (bytesEqual(afterBytes, profileSettings.snapshot.bytes))
+        return [];
+    return [{ path: profileSettings.path, before: profileSettings, afterBytes, afterValue }];
+}
 function reasonForOutput(reason) {
     return reason || "manual-review";
 }
@@ -949,6 +972,7 @@ export function planMcpAdapterMigration(options = {}) {
             settingsChanges: [],
             blockers: [...blockers],
             missingAcknowledgement: options.apply === true && options.acknowledgeUnverifiedMcpConfigs !== true,
+            absentPaths: [],
         };
     }
     const profileSettingsResult = readSettingsResult(settingsPath);
@@ -964,6 +988,16 @@ export function planMcpAdapterMigration(options = {}) {
     const realSourcePaths = new Set();
     const unmatchedNativePairs = [];
     const settingsCache = new Map();
+    // Absence is recorded when the planner first observes each path, not in a later pass.
+    const observedAbsent = new Set();
+    const observeAbsent = (...paths) => {
+        for (const path of paths) {
+            const resolved = resolve(path);
+            if (isAbsentPath(resolved))
+                observedAbsent.add(resolved);
+        }
+    };
+    observeAbsent(join(agentDir, MCP_CONFIG_NAME), join(agentDir, MCP_ADAPTER_CONFIG_NAME));
     const globalPair = inspectPair("global", join(agentDir, MCP_CONFIG_NAME), join(agentDir, MCP_ADAPTER_CONFIG_NAME), profileSettings, extension, homeDir, blockers);
     if (globalPair) {
         pairs.push(globalPair);
@@ -1001,6 +1035,7 @@ export function planMcpAdapterMigration(options = {}) {
         const piDir = join(project, ".pi");
         const projectLegacyPath = join(piDir, MCP_CONFIG_NAME);
         const projectNativePath = join(piDir, MCP_ADAPTER_CONFIG_NAME);
+        observeAbsent(projectLegacyPath, projectNativePath);
         const piResult = readRegularSnapshot(projectLegacyPath, true);
         if (piResult.kind === "missing") {
             const piStatus = lstatSync(piDir, { throwIfNoEntry: false });
@@ -1038,6 +1073,11 @@ export function planMcpAdapterMigration(options = {}) {
         addBlocker(blockers, unmatchedNative.reason);
     }
     const settingsChanges = uniqueSettingsChanges(pairs, extension, blockers);
+    if (pairs.length === 0 && profileSettings) {
+        settingsChanges.push(...profilePinChange(profileSettings, extension, homeDir, blockers));
+    }
+    const pairPaths = new Set(pairs.flatMap((pair) => [pair.sourcePath, pair.targetPath]));
+    const absentPaths = [...observedAbsent].filter((path) => !pairPaths.has(path));
     const missingAcknowledgement = options.apply === true && options.acknowledgeUnverifiedMcpConfigs !== true;
     return {
         settingsPath,
@@ -1046,6 +1086,7 @@ export function planMcpAdapterMigration(options = {}) {
         settingsChanges,
         blockers: [...blockers],
         missingAcknowledgement,
+        absentPaths,
     };
 }
 function writeAll(fd, bytes) {
@@ -1236,6 +1277,10 @@ function revalidateCommittedSettings(change) {
 function revalidateTransactionInputs(plan, created, committedSettings, requireCreatedTargets = false) {
     const createdByPath = new Map(created.map((target) => [target.path, target]));
     const committedByPath = new Map(committedSettings.map((change) => [change.path, change]));
+    for (const path of plan.absentPaths) {
+        if (!isAbsentPath(path))
+            throw new Error("race-detected");
+    }
     for (const pair of plan.pairs) {
         if (pair.action === "manual")
             continue;

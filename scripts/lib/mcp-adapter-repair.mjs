@@ -1,10 +1,12 @@
 // Generated from scripts/lib/mcp-adapter-repair.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { defaultExtensionPackageFilterDisables, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, packageEntryDisablesExtensions, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, } from "./default-extensions.mjs";
-import { evaluateMcpAdapterCutover, mcpAdapterNativePinStaleness, mcpAdapterInstalledExactVersion, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./mcp-adapter-cutover.mjs";
+import { evaluateMcpAdapterCutover, mcpAdapterNativePinStaleness, mcpAdapterInstalledExactVersion, MCP_ADAPTER_CUTOVER_EXTENSION_ID, MCP_ADAPTER_NATIVE_MAJOR, mcpAdapterLegacyFloorSource, } from "./mcp-adapter-cutover.mjs";
 import { pathIsProtectedPiConfig, pathWithinOrEqual } from "./tlh-install-paths.mjs";
 import { readSettingsLayerForInstall } from "./tlh-install-npm.mjs";
+import { writeProfileFileWithBackup, writeSafeProfileFile } from "./tlh-safe-profile-write.mjs";
+import { backupPathWithTimestamp } from "./tlh-install-utils.mjs";
 const ADAPTER_PACKAGE_SUBPATH = ["node_modules", "@diegopetrucci", "pi-mcp-adapter"];
 /**
  * True when <agentDir>/npm (or the installed adapter dir) is a symlink or
@@ -173,4 +175,391 @@ export function repairMcpAdapterExactPin(config, io) {
         const message = error instanceof Error ? error.message : String(error);
         io.warn(`MCP adapter repair skipped: ${message}`);
     }
+}
+const GLOBAL_MCP_CONFIG_FILES = ["mcp.json", "mcp-adapter.json"];
+const formatSemver = (v) => `${v.major}.${v.minor}.${v.patch}`;
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const ineligible = (reason) => ({
+    kind: "ineligible",
+    reason,
+});
+/** Fail closed: anything but a verified ENOENT (empty file, dangling link, EACCES...) counts as present. */
+function globalMcpConfigPresent(agentDir) {
+    for (const name of GLOBAL_MCP_CONFIG_FILES) {
+        try {
+            lstatSync(join(agentDir, name));
+            return true;
+        }
+        catch (error) {
+            if (error.code !== "ENOENT")
+                return true;
+        }
+    }
+    return false;
+}
+function stayOnLegacyRequested(settings) {
+    const tlh = settings.tlh;
+    if (!isRecord(tlh) || !Object.hasOwn(tlh, "mcpAdapter"))
+        return false;
+    const adapter = tlh.mcpAdapter;
+    if (!isRecord(adapter))
+        return true;
+    const value = adapter.stayOnLegacy;
+    return value !== undefined && value !== false;
+}
+/**
+ * Pure-ish eligibility check (reads the filesystem, writes nothing).
+ * `expectedFloor` is the pre-merge prediction of merge-settings' legacy-floor
+ * rewrite; it is the only tolerated installed-metadata conflict (same index, the
+ * entry equals the predicted `to`, installed version equals the pre-merge pin).
+ */
+export function assessMcpAdapterAutoCutover(config, extension, settings, expectedFloor) {
+    if (config.noSettings)
+        return ineligible("no-settings");
+    if (mcpAdapterOffline(config.env))
+        return ineligible("offline");
+    if (extension?.id !== MCP_ADAPTER_CUTOVER_EXTENSION_ID)
+        return ineligible("not-applicable");
+    if (!isRecord(settings) || !Array.isArray(settings.packages))
+        return ineligible("settings-invalid");
+    if (stayOnLegacyRequested(settings))
+        return ineligible("stay-on-legacy");
+    if (disabledDefaultExtensionIds(settings, [extension]).has(extension.id) ||
+        defaultExtensionPackageFilterDisables(settings, extension)) {
+        return ineligible("opted-out");
+    }
+    if (mcpAdapterProjectLayerHeld(config.agentDir, config.homeDir, extension)) {
+        return ineligible("project-layer-held");
+    }
+    const canonicalIdentity = packageIdentity(extension.source);
+    if (!canonicalIdentity?.startsWith("npm:"))
+        return ineligible("manifest-not-npm");
+    const decision = evaluateMcpAdapterCutover(settings, extension, {
+        agentDir: config.agentDir,
+        homeDir: config.homeDir,
+        optedOut: false,
+        preserveOptOut: false,
+    });
+    const target = decision.targetVersion;
+    if (!target || target.major < MCP_ADAPTER_NATIVE_MAJOR)
+        return ineligible("target-not-v5");
+    if (decision.action !== "hold")
+        return ineligible("not-held");
+    if (decision.selected.length !== 1)
+        return ineligible("not-single-selection");
+    const [selection] = decision.selected;
+    if (decision.reason === "installed-metadata-conflict") {
+        const installed = selection?.metadata.kind === "found" && selection.metadata.version
+            ? formatSemver(selection.metadata.version)
+            : undefined;
+        const floorRewrite = expectedFloor !== undefined &&
+            selection !== undefined &&
+            selection.index === expectedFloor.index &&
+            selection.source === expectedFloor.to &&
+            settings.packages[expectedFloor.index] === expectedFloor.to &&
+            installed === expectedFloor.fromVersion;
+        if (!floorRewrite)
+            return ineligible("metadata-conflict");
+    }
+    else if (decision.reason !== "selected-pre-v5") {
+        return ineligible("not-pre-v5-hold");
+    }
+    if (!selection || selection.identity !== canonicalIdentity) {
+        return ineligible("not-canonical-identity");
+    }
+    if (selection.versionSource !== "declared" || !selection.version) {
+        return ineligible("not-exact-pin");
+    }
+    if (selection.version.major >= 3)
+        return ineligible("not-old-layout");
+    if (selection.metadata.kind === "invalid")
+        return ineligible("invalid-installed-metadata");
+    const entry = settings.packages[selection.index];
+    if (typeof entry !== "string" || entry !== selection.source)
+        return ineligible("non-plain-pin");
+    if (!readDefaultExtensionProvenance(settings).managedPackageIdentities.has(canonicalIdentity)) {
+        return ineligible("unmanaged");
+    }
+    if (npmRootUnsafe(config.agentDir, config.homeDir))
+        return ineligible("unsafe-npm-root");
+    // Last gate so a held profile that is ONLY blocked by global config gets the preview notice.
+    if (globalMcpConfigPresent(config.agentDir))
+        return ineligible("global-config");
+    return {
+        kind: "eligible",
+        index: selection.index,
+        from: entry,
+        to: extension.source,
+        fromVersion: formatSemver(selection.version),
+        toVersion: formatSemver(target),
+    };
+}
+function readCutoverInputs(config) {
+    const defaultsFile = config.supportFilePaths.DEFAULT_EXTENSIONS_FILE;
+    if (!defaultsFile)
+        return undefined;
+    const extension = readDefaultExtensions(defaultsFile).find((entry) => entry.id === MCP_ADAPTER_CUTOVER_EXTENSION_ID);
+    if (!extension)
+        return undefined;
+    // readSettingsLayerForInstall rejects symlinks/non-files/invalid JSON.
+    if (readSettingsLayerForInstall(config.settingsPath).kind !== "settings")
+        return undefined;
+    const raw = readFileSync(config.settingsPath, "utf8");
+    return { extension, raw, settings: JSON.parse(raw) };
+}
+/** Pre-merge capture. Never throws; failures are ineligible. */
+export function captureMcpAdapterAutoCutover(config) {
+    try {
+        if (config.noSettings)
+            return ineligible("no-settings");
+        const inputs = readCutoverInputs(config);
+        if (!inputs)
+            return ineligible("settings-unavailable");
+        const assessment = assessMcpAdapterAutoCutover(config, inputs.extension, inputs.settings);
+        if (assessment.kind !== "eligible")
+            return assessment;
+        const decision = evaluateMcpAdapterCutover(inputs.settings, inputs.extension, {
+            agentDir: config.agentDir,
+            homeDir: config.homeDir,
+            optedOut: false,
+            preserveOptOut: false,
+        });
+        const floor = mcpAdapterLegacyFloorSource(inputs.extension, decision, inputs.settings);
+        return floor
+            ? {
+                ...assessment,
+                floor: {
+                    index: floor.index,
+                    from: floor.from,
+                    to: floor.to,
+                    fromVersion: assessment.fromVersion,
+                },
+            }
+            : assessment;
+    }
+    catch {
+        return ineligible("error");
+    }
+}
+export function mcpAdapterGlobalConfigNotice(agentDir) {
+    return `MCP adapter v5 cutover was not applied automatically: ${join(agentDir, "mcp.json")} or ${join(agentDir, "mcp-adapter.json")} exists. Run \`tlh defaults migrate-mcp\` to preview the migration (a preview only; nothing is changed until you apply it).`;
+}
+/** Privacy: only recognized adapter versions and fixed classifications are ever reported. */
+function observedPins(settingsPath, extension) {
+    try {
+        const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+        const identities = new Set(defaultExtensionPackageIdentities(extension));
+        const packages = isRecord(settings) && Array.isArray(settings.packages) ? settings.packages : [];
+        const pins = packages
+            .filter((entry) => {
+            const identity = packageIdentity(entry);
+            return identity !== undefined && identities.has(identity);
+        })
+            .map((entry) => {
+            if (typeof entry !== "string")
+                return "object entry";
+            const version = entry.slice(entry.lastIndexOf("@") + 1);
+            return /^\d+\.\d+\.\d+$/.test(version) ? version : "custom selector";
+        });
+        return pins.length > 0 ? pins.join(", ") : "none";
+    }
+    catch {
+        return "unreadable";
+    }
+}
+/** True only when exactly one adapter entry is on disk and it is the plain-string `to` pin. */
+function onDiskSelectionEquals(settingsPath, extension, to) {
+    try {
+        const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+        if (!isRecord(settings) || !Array.isArray(settings.packages))
+            return false;
+        const identities = new Set(defaultExtensionPackageIdentities(extension));
+        const matches = settings.packages.filter((entry) => {
+            const identity = packageIdentity(entry);
+            return identity !== undefined && identities.has(identity);
+        });
+        return matches.length === 1 && matches[0] === to;
+    }
+    catch {
+        return false;
+    }
+}
+export const MCP_ADAPTER_V5_SUCCESS_NOTICE = [
+    "Review after the MCP adapter v5 move:",
+    "  - Restart any running tlh sessions.",
+    "  - Review project and parent-folder .pi/mcp.json files that use adapter-only fields (see docs/mcp.md).",
+    "  - Project MCP servers need one-time approval in a trusted interactive session before subagents can use them.",
+    "  - mcpScript is off by default (settings.scriptMode).",
+].join("\n");
+/**
+ * Move an eligible held profile to the manifest v5 pin. `pre` is the pre-merge
+ * capture; both it and the post-merge assessment must be eligible. Throws (so
+ * the installer exits nonzero before the bulk refresh) when the post-write
+ * state cannot be verified.
+ */
+export function applyMcpAdapterAutoCutover(config, pre, io) {
+    if (config.noSettings || mcpAdapterOffline(config.env))
+        return;
+    const noticeGlobal = () => io.warn(mcpAdapterGlobalConfigNotice(config.agentDir));
+    if (pre.kind === "ineligible") {
+        if (pre.reason === "global-config")
+            noticeGlobal();
+        return;
+    }
+    let extension;
+    let final;
+    let original;
+    try {
+        if (config.dryRun) {
+            io.log(`Would move MCP adapter to v5 (${pre.fromVersion} -> ${pre.toVersion}): back up settings, set ${pre.to}, then pi install ${pre.to}.`);
+            return;
+        }
+        const first = readCutoverInputs(config);
+        if (!first)
+            return;
+        const firstAssessment = assessMcpAdapterAutoCutover(config, first.extension, first.settings, pre.floor);
+        if (firstAssessment.kind === "ineligible") {
+            if (firstAssessment.reason === "global-config")
+                noticeGlobal();
+            return;
+        }
+        io.beforeCommit?.();
+        // Re-check immediately before the write: files/settings may have changed.
+        const second = readCutoverInputs(config);
+        if (!second)
+            return;
+        final = assessMcpAdapterAutoCutover(config, second.extension, second.settings, pre.floor);
+        if (final.kind === "ineligible") {
+            io.warn(`MCP adapter v5 cutover aborted (${final.reason}); no changes were made.`);
+            if (final.reason === "global-config")
+                noticeGlobal();
+            return;
+        }
+        io.beforeWrite?.();
+        extension = second.extension;
+        original = { raw: second.raw, settings: second.settings };
+    }
+    catch {
+        // Never echo error text: it can embed raw settings content (e.g. JSON parse errors).
+        io.warn("MCP adapter v5 cutover skipped: settings.json could not be read or parsed.");
+        return;
+    }
+    const { from, to, index } = final;
+    const next = JSON.parse(JSON.stringify(original.settings));
+    next.packages[index] = to;
+    const wrote = `${JSON.stringify(next, null, 2)}\n`;
+    const backupPath = backupPathWithTimestamp(config.settingsPath);
+    const homeOptions = { agentDir: config.agentDir, homeDir: config.homeDir };
+    const quotedPrefix = shellQuote(join(config.agentDir, "npm"));
+    const npmFor = (source) => `npm install --prefix ${quotedPrefix} ${shellQuote(source.slice("npm:".length))}`;
+    const observedState = () => `Observed: adapter pin ${observedPins(config.settingsPath, extension)}; installed adapter ${mcpAdapterInstalledExactVersion(to, homeOptions) ?? "missing or unreadable"}.`;
+    const unrestoredRecovery = () => [
+        "Recovery:",
+        `  1. Compare ${config.settingsPath} with the backup and decide which adapter pin to keep.`,
+        `  2. To finish the move to v5: set the adapter entry to "${to}" and run \`${npmFor(to)}\`, then \`tlh update\`.`,
+        `  3. To stay on the legacy adapter: set the entry to "${from}" and run \`${npmFor(from)}\`.`,
+    ];
+    /** Restore `restore` only when settings.json is byte-identical to `expected`. */
+    const rollbackIf = (expected, restore) => {
+        try {
+            if (!readFileSync(config.settingsPath).equals(Buffer.from(expected)))
+                return false;
+            writeSafeProfileFile({ agentDir: config.agentDir }, "settings.json", restore, "Pi settings");
+            return readFileSync(config.settingsPath).equals(Buffer.from(restore));
+        }
+        catch {
+            return false;
+        }
+    };
+    io.log(`Moving MCP adapter to v5 (${final.fromVersion} -> ${final.toVersion})...`);
+    writeProfileFileWithBackup(config.settingsPath, wrote, {
+        targetLabel: "Pi settings",
+        sourceLabel: "Pi settings",
+        backupLabel: "Pi settings backup",
+        backupPath,
+    });
+    // The backup holds whatever was on disk at write time; if it is not what TLH
+    // assessed, settings changed after the final re-read. Do not run pi install.
+    let backupBytes;
+    try {
+        backupBytes = readFileSync(backupPath);
+    }
+    catch {
+        backupBytes = undefined;
+    }
+    if (!backupBytes || !backupBytes.equals(Buffer.from(original.raw))) {
+        const restoredConcurrent = backupBytes ? rollbackIf(wrote, backupBytes) : false;
+        throw new Error([
+            "MCP adapter v5 cutover aborted: settings.json changed while TLH was preparing the write; pi install was not run.",
+            restoredConcurrent
+                ? `Restored the concurrently edited settings.json from the backup; the legacy pin ${from} is unchanged.`
+                : `${config.settingsPath} was left as is (the concurrent version could not be restored from the backup).`,
+            `Settings backup kept at ${backupPath}.`,
+            observedState(),
+            ...(restoredConcurrent ? [] : unrestoredRecovery()),
+            "Re-run `tlh update` once settings are stable; compare settings.json with the backup first if unsure.",
+        ].join("\n"));
+    }
+    io.afterWrite?.();
+    // A global MCP config may have appeared after the last eligibility check.
+    if (globalMcpConfigPresent(config.agentDir)) {
+        const restoredGlobal = rollbackIf(wrote, original.raw);
+        io.warn(mcpAdapterGlobalConfigNotice(config.agentDir));
+        throw new Error([
+            "MCP adapter v5 cutover aborted: a global mcp.json or mcp-adapter.json appeared before pi install; pi install was not run.",
+            restoredGlobal
+                ? `Restored the previous adapter pin (${from}) in ${config.settingsPath}.`
+                : `${config.settingsPath} was NOT restored automatically (it changed since TLH wrote it, or could not be verified).`,
+            `Settings backup kept at ${backupPath}.`,
+            observedState(),
+            ...(restoredGlobal ? [] : unrestoredRecovery()),
+        ].join("\n"));
+    }
+    let installError;
+    try {
+        io.installExact(to);
+    }
+    catch (error) {
+        installError = error instanceof Error ? error.message : String(error);
+    }
+    const installed = mcpAdapterInstalledExactVersion(to, homeOptions);
+    const pinOk = onDiskSelectionEquals(config.settingsPath, extension, to);
+    const cacheOk = installed === final.toVersion;
+    // Fail closed: a global MCP config may have appeared while pi install ran.
+    const globalAppeared = globalMcpConfigPresent(config.agentDir);
+    if (installError === undefined && pinOk && cacheOk && !globalAppeared) {
+        io.log(`MCP adapter moved to v5 (${final.toVersion}). Settings backup: ${backupPath}`);
+        io.log(MCP_ADAPTER_V5_SUCCESS_NOTICE);
+        return;
+    }
+    if (globalAppeared)
+        io.warn(mcpAdapterGlobalConfigNotice(config.agentDir));
+    const problem = installError !== undefined
+        ? `pi install failed (${installError})`
+        : globalAppeared
+            ? "a global mcp.json or mcp-adapter.json appeared during pi install"
+            : !pinOk
+                ? "pi install exited 0 but settings.json does not hold the v5 pin"
+                : `pi install exited 0 but the installed adapter is ${installed ?? "missing or unreadable"} (expected ${final.toVersion})`;
+    // Restore the legacy pin only if settings are byte-identical to what TLH wrote.
+    const restored = rollbackIf(wrote, original.raw);
+    const afterCache = mcpAdapterInstalledExactVersion(to, homeOptions) ?? "missing or unreadable";
+    const observed = observedState();
+    if (restored) {
+        throw new Error([
+            `MCP adapter v5 cutover failed: ${problem}.`,
+            `Restored the previous adapter pin (${from}) in ${config.settingsPath}; settings backup kept at ${backupPath}.`,
+            observed,
+            afterCache === final.fromVersion && !globalAppeared
+                ? "Run `tlh update` to retry."
+                : `The installed adapter (${afterCache}) does not match the restored pin (${final.fromVersion}). Run \`${npmFor(from)}\` FIRST to realign the cache, then \`tlh update\`.`,
+            `To stay on the legacy adapter, set "tlh": { "mcpAdapter": { "stayOnLegacy": true } } in ${config.settingsPath}.`,
+        ].join("\n"));
+    }
+    throw new Error([
+        `MCP adapter v5 cutover failed: ${problem}.`,
+        `${config.settingsPath} was NOT restored automatically (it changed since TLH wrote it, or could not be verified); settings backup kept at ${backupPath}.`,
+        observed,
+        ...unrestoredRecovery(),
+    ].join("\n"));
 }

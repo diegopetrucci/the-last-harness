@@ -216,9 +216,9 @@ function readInstalledMetadata(source, options) {
 const formatVersion = (version) => `${version.major}.${version.minor}.${version.patch}`;
 /**
  * Report whether an exact native npm pin names a newer version than the
- * validated, profile-contained installed metadata (installed is native and
- * strictly older). Any other state (missing/invalid metadata, pre-v5 pin or
- * install, equal or newer install, non-exact source) returns undefined.
+ * validated, profile-contained installed metadata (installed is strictly older,
+ * including a pre-v5 install). Any other state (missing/invalid metadata, pre-v5
+ * pin, equal or newer install, non-exact source) returns undefined.
  */
 export function mcpAdapterNativePinStaleness(source, options) {
     if (!source.trim().startsWith("npm:"))
@@ -229,9 +229,9 @@ export function mcpAdapterNativePinStaleness(source, options) {
     const metadata = readInstalledMetadata(source, options);
     if (metadata.kind !== "found" || !metadata.version)
         return undefined;
-    if (!isNative(metadata.version) || compareVersions(metadata.version, declared) >= 0) {
+    // A pre-v5 install under a native exact pin is stale too (never a downgrade).
+    if (compareVersions(metadata.version, declared) >= 0)
         return undefined;
-    }
     return { declared: formatVersion(declared), installed: formatVersion(metadata.version) };
 }
 /** Validated, profile-contained installed version of an npm source, if readable. */
@@ -547,7 +547,7 @@ class SettingsVerificationError extends Error {
         super(`MCP adapter launch held: could not verify ${label} at ${filePath} (unreadable, broken link, not a regular file, or invalid settings JSON); repair that file before retrying.`);
     }
 }
-function readStartupJson(path, label) {
+export function readStartupJson(path, label) {
     let status;
     try {
         status = lstatSync(path);
@@ -593,7 +593,7 @@ function startupGuardArguments(args) {
         throw new Error("missing startup guard arguments");
     return { agentDir, defaultsPath, cwd };
 }
-function effectiveStartupDecisions(profileSettings, projectSettings, extension, agentDir, projectRoot, homeDir) {
+export function effectiveStartupDecisions(profileSettings, projectSettings, extension, agentDir, projectRoot, homeDir) {
     const identities = new Set(defaultExtensionPackageIdentities(extension));
     const profilePackages = selectedPackages(profileSettings) || [];
     const projectPackages = selectedPackages(projectSettings) || [];

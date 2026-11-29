@@ -130,6 +130,8 @@ export interface McpMigrationPlan {
   settingsChanges: readonly SettingsChange[];
   blockers: readonly MigrationReason[];
   missingAcknowledgement: boolean;
+  /** Config paths that were absent at plan time and must still be absent at commit. */
+  absentPaths: readonly string[];
 }
 
 export interface McpMigrationResult {
@@ -1122,6 +1124,38 @@ function uniqueSettingsChanges(
   return changes;
 }
 
+function isAbsentPath(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) === undefined;
+  } catch {
+    return false;
+  }
+}
+
+// With no config file pairs, the eligible managed legacy profile pin still transitions.
+function profilePinChange(
+  profileSettings: SettingsSnapshot,
+  extension: DefaultExtensionEntry,
+  homeDir: string,
+  blockers: Set<MigrationReason>,
+): SettingsChange[] {
+  const selection = selectionForSettings(
+    profileSettings.value,
+    profileSettings.path,
+    extension,
+    homeDir,
+  );
+  if (selection.kind !== "legacy") return [];
+  const afterValue = updateSettingsValue(profileSettings.value, selection, extension);
+  if (!afterValue) {
+    addBlocker(blockers, "settings-invalid");
+    return [];
+  }
+  const afterBytes = bytesForSettings(afterValue);
+  if (bytesEqual(afterBytes, profileSettings.snapshot.bytes)) return [];
+  return [{ path: profileSettings.path, before: profileSettings, afterBytes, afterValue }];
+}
+
 function reasonForOutput(reason: MigrationReason | undefined): string {
   return reason || "manual-review";
 }
@@ -1152,6 +1186,7 @@ export function planMcpAdapterMigration(options: McpMigrationOptions = {}): McpM
       blockers: [...blockers],
       missingAcknowledgement:
         options.apply === true && options.acknowledgeUnverifiedMcpConfigs !== true,
+      absentPaths: [],
     };
   }
 
@@ -1168,6 +1203,15 @@ export function planMcpAdapterMigration(options: McpMigrationOptions = {}): McpM
   const realSourcePaths = new Set<string>();
   const unmatchedNativePairs: MigrationPair[] = [];
   const settingsCache = new Map<string, SettingsSnapshot | undefined>();
+  // Absence is recorded when the planner first observes each path, not in a later pass.
+  const observedAbsent = new Set<string>();
+  const observeAbsent = (...paths: string[]): void => {
+    for (const path of paths) {
+      const resolved = resolve(path);
+      if (isAbsentPath(resolved)) observedAbsent.add(resolved);
+    }
+  };
+  observeAbsent(join(agentDir, MCP_CONFIG_NAME), join(agentDir, MCP_ADAPTER_CONFIG_NAME));
   const globalPair = inspectPair(
     "global",
     join(agentDir, MCP_CONFIG_NAME),
@@ -1217,6 +1261,7 @@ export function planMcpAdapterMigration(options: McpMigrationOptions = {}): McpM
     const piDir = join(project, ".pi");
     const projectLegacyPath = join(piDir, MCP_CONFIG_NAME);
     const projectNativePath = join(piDir, MCP_ADAPTER_CONFIG_NAME);
+    observeAbsent(projectLegacyPath, projectNativePath);
     const piResult = readRegularSnapshot(projectLegacyPath, true);
     if (piResult.kind === "missing") {
       const piStatus = lstatSync(piDir, { throwIfNoEntry: false });
@@ -1278,6 +1323,11 @@ export function planMcpAdapterMigration(options: McpMigrationOptions = {}): McpM
     addBlocker(blockers, unmatchedNative.reason);
   }
   const settingsChanges = uniqueSettingsChanges(pairs, extension, blockers);
+  if (pairs.length === 0 && profileSettings) {
+    settingsChanges.push(...profilePinChange(profileSettings, extension, homeDir, blockers));
+  }
+  const pairPaths = new Set(pairs.flatMap((pair) => [pair.sourcePath, pair.targetPath]));
+  const absentPaths = [...observedAbsent].filter((path) => !pairPaths.has(path));
   const missingAcknowledgement =
     options.apply === true && options.acknowledgeUnverifiedMcpConfigs !== true;
   return {
@@ -1287,6 +1337,7 @@ export function planMcpAdapterMigration(options: McpMigrationOptions = {}): McpM
     settingsChanges,
     blockers: [...blockers],
     missingAcknowledgement,
+    absentPaths,
   };
 }
 
@@ -1491,6 +1542,9 @@ function revalidateTransactionInputs(
 ): void {
   const createdByPath = new Map(created.map((target) => [target.path, target]));
   const committedByPath = new Map(committedSettings.map((change) => [change.path, change]));
+  for (const path of plan.absentPaths) {
+    if (!isAbsentPath(path)) throw new Error("race-detected");
+  }
   for (const pair of plan.pairs) {
     if (pair.action === "manual") continue;
     if (!revalidateSnapshot(pair.source)) throw new Error("race-detected");

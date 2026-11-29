@@ -489,6 +489,39 @@ test("planning rereads fail closed when legacy inputs change", () => {
   assert.doesNotMatch(readFileSync(project.settings, "utf8"), /5\.0\.0/);
 });
 
+test("global config created during a later project inspection is refused with no writes", () => {
+  const value = fixture();
+  removePlaceholder(join(value.agent, ".keep"));
+  removePlaceholder(join(value.projectPi, ".keep"));
+  writeLegacySettings(value.settings);
+  const settingsBefore = readFileSync(value.settings);
+  const created = '{"mcpServers":{"late-global":{"command":"node"}}}\n';
+  let callbackRan = false;
+  const result = runMcpAdapterMigration({
+    settingsPath: value.settings,
+    defaultExtensionsPath: defaultExtensions,
+    projectDirs: [value.project],
+    apply: true,
+    acknowledgeUnverifiedMcpConfigs: true,
+    homeDir: value.home,
+    hooks: {
+      beforeUnmatchedNativeReread: (scope) => {
+        if (scope === "project") {
+          callbackRan = true;
+          writeFileSync(value.globalLegacy, created);
+        }
+      },
+    },
+  });
+  assert.equal(callbackRan, true);
+  assert.equal(result.exitCode, 1, result.output);
+  assert.match(result.output, /aborted safely|could not be safely/);
+  assert.equal(readFileSync(value.globalLegacy, "utf8"), created);
+  assert.equal(existsSync(value.globalNative), false);
+  assert.equal(existsSync(value.projectNative), false);
+  assert.deepEqual(readFileSync(value.settings), settingsBefore);
+});
+
 test("foreign UID ownership is refused without changing the fixture", () => {
   const value = fixture();
   removePlaceholder(join(value.agent, ".keep"));
@@ -1293,4 +1326,36 @@ test("two-settings rollback, linked-temp cleanup, and source-change races are co
   assert.equal(result.exitCode, 1);
   assert.equal(existsSync(sourceRace.globalNative), false);
   assert.match(readFileSync(sourceRace.settings, "utf8"), /2\.36\.0/);
+});
+
+test("zero-file managed legacy profile plans the pin transition and rechecks absent configs", () => {
+  const value = fixture();
+  removePlaceholder(join(value.agent, ".keep"));
+  writeLegacySettings(value.settings);
+  const base = {
+    settingsPath: value.settings,
+    defaultExtensionsPath: defaultExtensions,
+    homeDir: value.home,
+  };
+  const before = readFileSync(value.settings);
+
+  let result = runMcpAdapterMigration(base);
+  assert.match(result.output, /Settings updates: 1/);
+  result = runMcpAdapterMigration({ ...base, apply: true });
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(readFileSync(value.settings), before);
+
+  result = runMcpAdapterMigration({
+    ...base,
+    apply: true,
+    acknowledgeUnverifiedMcpConfigs: true,
+    hooks: { beforeSettings: () => writeFileSync(value.globalLegacy, "{}\n") },
+  });
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(readFileSync(value.settings), before);
+
+  rmSync(value.globalLegacy);
+  result = runMcpAdapterMigration({ ...base, apply: true, acknowledgeUnverifiedMcpConfigs: true });
+  assert.equal(result.exitCode, 0);
+  assert.doesNotMatch(readFileSync(value.settings, "utf8"), /2\.36\.0/);
 });
