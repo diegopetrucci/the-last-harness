@@ -160,6 +160,8 @@ const PACKAGED_SCRIPT_FILES = [
   "scripts/lib/tlh-install-utils.mts",
   "scripts/lib/tlh-safe-profile-write.mjs",
   "scripts/lib/tlh-safe-profile-write.mts",
+  "scripts/lib/tlh-settings-cas.mjs",
+  "scripts/lib/tlh-settings-cas.mts",
   "scripts/merge-keybindings.mjs",
   "scripts/merge-keybindings.mts",
   "scripts/merge-settings.mjs",

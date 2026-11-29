@@ -204,6 +204,8 @@ export function writeSafeProfileFile(config, relativePath, content, label = "TLH
         }
         assertTempArtifactIdentity(tempDir, expectedTempDirIdentity, tempDirIdentity(tempDir, "commit"), "temp directory");
         assertTempArtifactIdentity(tempTarget, expectedTempTargetIdentity, tempFileIdentity(tempTarget), "temp file");
+        if (typeof options.beforeRename === "function")
+            options.beforeRename();
         renameSync(tempTarget, target);
         committed = true;
     }

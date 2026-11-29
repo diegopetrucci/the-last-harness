@@ -32,6 +32,7 @@ scripts/lib/tlh-install-utils.mjs linguist-generated=true
 scripts/lib/program-resume-frame.mjs linguist-generated=true
 scripts/tlh-program-resume-preload.mjs linguist-generated=true
 scripts/lib/tlh-safe-profile-write.mjs linguist-generated=true
+scripts/lib/tlh-settings-cas.mjs linguist-generated=true
 scripts/merge-keybindings.mjs linguist-generated=true
 scripts/merge-settings.mjs linguist-generated=true
 scripts/generate-pi-runtime-lock.mjs linguist-generated=true

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { defaultExtensionPackageFilterDisables, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, packageIdentity, packageSourceOf, readDefaultExtensions, readDefaultExtensionProvenance, } from "./default-extensions.mjs";
 import { evaluateMcpAdapterCutover } from "./mcp-adapter-cutover.mjs";
 import { backupPathWithTimestamp, defaultTlhSettingsPath } from "./tlh-install-utils.mjs";
-import { writeProfileFileWithBackup, writeSafeProfileFile } from "./tlh-safe-profile-write.mjs";
+import { commitSettings, SettingsCommitUncertainError, SettingsWriteError, snapshotSettings, } from "./tlh-settings-cas.mjs";
 const ACK_FLAG = "--acknowledge-unverified-mcp-configs";
 const MCP_CONFIG_NAME = "mcp.json";
 const MCP_ADAPTER_CONFIG_NAME = "mcp-adapter.json";
@@ -987,6 +987,7 @@ export function planMcpAdapterMigration(options = {}) {
         return {
             settingsPath,
             agentDir,
+            homeDir,
             pairs: [],
             settingsChanges: [],
             blockers: [...blockers],
@@ -1109,6 +1110,7 @@ export function planMcpAdapterMigration(options = {}) {
     return {
         settingsPath,
         agentDir,
+        homeDir,
         pairs,
         settingsChanges,
         blockers: [...blockers],
@@ -1265,28 +1267,38 @@ function removeOwnTarget(target) {
     fsyncDirectory(dirname(target.path));
     return true;
 }
-function restoreOwnSettings(change) {
-    const current = readRegularSnapshot(change.path, false);
-    if (current.kind !== "present" ||
-        !change.committedIdentity ||
-        !sameIdentity(current.snapshot.identity, change.committedIdentity) ||
-        !bytesEqual(current.snapshot.bytes, change.afterBytes)) {
+/** CAS token for the bytes the plan observed (the commit re-reads under the settings lock and compares bytes). */
+function casSnapshotOf(snapshot) {
+    return {
+        path: resolve(snapshot.path),
+        state: "present",
+        bytes: snapshot.bytes,
+        mode: snapshot.mode,
+        identity: snapshot.identity,
+    };
+}
+function restoreOwnSettings(change, homeDir) {
+    if (!change.committedIdentity)
         return false;
-    }
     try {
-        writeSafeProfileFile({ agentDir: dirname(change.path) }, basename(change.path), change.before.snapshot.bytes, "MCP migration settings rollback", { mode: change.before.snapshot.mode });
+        const current = snapshotSettings(change.path, { homeDir });
+        if (current.state !== "present" ||
+            !sameIdentity(current.identity, change.committedIdentity) ||
+            !bytesEqual(current.bytes, change.afterBytes)) {
+            return false;
+        }
+        commitSettings(change.path, current, change.before.snapshot.bytes, {
+            homeDir,
+            // A same-bytes atomic replacement after this snapshot is not ours to roll back.
+            expectedIdentity: change.committedIdentity,
+            label: "MCP migration settings rollback",
+        });
     }
     catch {
         return false;
     }
     const restored = readRegularSnapshot(change.path, false);
     return (restored.kind === "present" && bytesEqual(restored.snapshot.bytes, change.before.snapshot.bytes));
-}
-function committedFileIdentity(path) {
-    const status = lstatSync(path);
-    if (status.isSymbolicLink() || !status.isFile())
-        throw new Error("race-detected");
-    return { dev: status.dev, ino: status.ino };
 }
 function revalidateCreatedTarget(target) {
     const current = readRegularSnapshot(target.path, false);
@@ -1389,27 +1401,33 @@ function executePlan(plan, hooks) {
         for (const change of plan.settingsChanges) {
             hooks?.beforeSettings?.(change.path);
             revalidateTransactionInputs(plan, created, committedSettings, true);
-            const backupPath = backupPathWithTimestamp(change.path, { marker: "tlh-defaults" });
-            change.backupPath = backupPath;
+            hooks?.beforeSettingsCommit?.(change.path);
             try {
-                writeProfileFileWithBackup(change.path, change.afterBytes, {
-                    targetLabel: "MCP migration settings",
-                    sourceLabel: "MCP migration settings",
-                    backupLabel: "MCP migration settings backup",
-                    backupPath,
+                const result = commitSettings(change.path, casSnapshotOf(change.before.snapshot), change.afterBytes, {
+                    backup: backupPathWithTimestamp(change.path, { marker: "tlh-defaults" }),
+                    homeDir: plan.homeDir,
+                    label: "MCP migration settings",
                 });
+                if (result.backupPath !== undefined)
+                    change.backupPath = result.backupPath;
+                change.committedIdentity = result.identity;
+                committedSettings.push(change);
             }
-            catch {
+            catch (error) {
+                if (error instanceof SettingsWriteError && error.outcome === "not-written") {
+                    // Definitely not written (conflict, lock timeout, pre-rename failure): never infer a commit.
+                    if (error.backupPath !== undefined)
+                        change.backupPath = error.backupPath;
+                    throw new Error("race-detected");
+                }
+                // Uncertain (or, impossibly, untyped): only the primitive's committed identity may be adopted.
                 uncertainSettings.add(change.path);
-                const observed = readRegularSnapshot(change.path, false);
-                if (observed.kind === "present" && bytesEqual(observed.snapshot.bytes, change.afterBytes)) {
-                    change.committedIdentity = observed.snapshot.identity;
+                if (error instanceof SettingsCommitUncertainError) {
+                    change.committedIdentity = error.result.identity;
                     committedSettings.push(change);
                 }
                 throw new Error("race-detected");
             }
-            committedSettings.push(change);
-            change.committedIdentity = committedFileIdentity(change.path);
             hooks?.afterSettings?.(change.path);
             const current = readRegularSnapshot(change.path, false);
             if (current.kind !== "present" ||
@@ -1428,7 +1446,7 @@ function executePlan(plan, hooks) {
         let rollbackVerified = uncertainSettings.size === 0;
         for (let index = committedSettings.length - 1; index >= 0; index -= 1) {
             const change = committedSettings[index];
-            if (change && !restoreOwnSettings(change))
+            if (change && !restoreOwnSettings(change, plan.homeDir))
                 rollbackVerified = false;
         }
         const retainedCopies = [];

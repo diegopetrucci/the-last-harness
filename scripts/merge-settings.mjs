@@ -8,8 +8,8 @@ import process from "node:process";
 import { ANTHROPIC_AUTH_EXTENSION_ID, criticalDefaultExtensionOptOutIds, defaultExtensionPackageFilterDisables, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES, managedDefaultExtensionPackageIdentities, MCPORTER_EXTENSION_ID, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
 import { cloneMcpAdapterEntries, evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterLegacyFloorSource, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterPackageIdentities, sameMcpAdapterEntries, } from "./lib/mcp-adapter-cutover.mjs";
 import { isLocalPackageSource, packageSourceInstallDir, packageSourcePiSource, } from "./lib/tlh-install-package-source.mjs";
-import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, defaultTlhSettingsPath, expandHomePath, readJsonFile, } from "./lib/tlh-install-utils.mjs";
-import { writeProfileFileWithBackup } from "./lib/tlh-safe-profile-write.mjs";
+import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, readJsonFile, } from "./lib/tlh-install-utils.mjs";
+import { commitSettings, SettingsConflictError, settingsSnapshotText, SettingsWriteError, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const DEFAULT_PACKAGE_SOURCE = "git:github.com/diegopetrucci/the-last-harness";
@@ -836,18 +836,6 @@ function backupPathFor(settingsPath) {
 function assertNotNormalPiSettings(settingsPath) {
     assertNotInNormalPiConfig(settingsPath, `Refusing to modify normal Pi config from The Last Harness installer: ${settingsPath}`);
 }
-function writeSettings(settingsPath, value, { dryRun, existed }) {
-    const formatted = `${JSON.stringify(value, null, 2)}\n`;
-    if (dryRun)
-        return undefined;
-    const backupPath = existed ? backupPathFor(settingsPath) : undefined;
-    return writeProfileFileWithBackup(settingsPath, formatted, {
-        targetLabel: "Pi settings",
-        sourceLabel: "Pi settings",
-        backupLabel: "Pi settings backup",
-        backupPath,
-    });
-}
 /**
  * Advance a held, TLH-owned exact pre-v5 adapter pin to the legacy floor. The
  * decision is always the one computed from the original settings.
@@ -876,8 +864,79 @@ function main() {
         defaultDefaultExtensionsPath());
     const settingsPath = resolve(expandHomePath(args.settingsPath || defaultTlhSettingsPath()) || defaultTlhSettingsPath());
     assertNotNormalPiSettings(settingsPath);
-    const existed = existsSync(settingsPath);
-    const existing = readJsonFile(settingsPath, { missingValue: {} });
+    if (args.dryRun) {
+        // Advisory unlocked read: dry runs never create a lock, backup, or parent.
+        const existed = existsSync(settingsPath);
+        const existing = readJsonFile(settingsPath, { missingValue: {} });
+        const plan = planMerge(args, settingsPath, defaultsPath, defaultExtensionsPath, existing);
+        reportPlan(args, settingsPath, plan, existed);
+        return;
+    }
+    for (let attempt = 0;; attempt++) {
+        const snapshot = snapshotSettings(settingsPath);
+        const existing = parseSnapshot(settingsPath, snapshot);
+        const plan = planMerge(args, settingsPath, defaultsPath, defaultExtensionsPath, existing);
+        const existed = snapshot.state === "present";
+        if (plan.changes.length === 0) {
+            reportPlan(args, settingsPath, plan, existed);
+            return;
+        }
+        let result;
+        try {
+            result = commitSettings(settingsPath, snapshot, `${JSON.stringify(plan.next, null, 2)}\n`, {
+                backup: existed ? backupPathFor(settingsPath) : false,
+                label: "Pi settings",
+            });
+        }
+        catch (error) {
+            if (error instanceof SettingsConflictError) {
+                if (attempt < MAX_CONFLICT_RETRIES)
+                    continue;
+                throw new Error(`settings changed concurrently while updating ${settingsPath} (gave up after ${MAX_CONFLICT_RETRIES + 1} attempts); nothing was written. Close running tlh sessions or retry.`, { cause: error });
+            }
+            if (error instanceof SettingsWriteError && error.backupPath) {
+                console.error(`Backup of previous settings: ${error.backupPath}`);
+            }
+            throw error;
+        }
+        reportPlan(args, settingsPath, plan, existed, { backupPath: result.backupPath });
+        return;
+    }
+}
+const MAX_CONFLICT_RETRIES = 2;
+function parseSnapshot(settingsPath, snapshot) {
+    const text = settingsSnapshotText(snapshot);
+    if (text === undefined || !text.trim())
+        return {};
+    try {
+        return JSON.parse(text);
+    }
+    catch (error) {
+        throw new Error(invalidJsonMessage(settingsPath, text, error));
+    }
+}
+function reportPlan(args, settingsPath, plan, existed, outcome = {}) {
+    if (plan.notice)
+        console.error(plan.notice);
+    log(args, `Pi settings: ${settingsPath}`);
+    if (plan.changes.length === 0) {
+        log(args, "No settings changes needed.");
+        return;
+    }
+    for (const change of plan.changes) {
+        log(args, `${args.dryRun ? "Would" : "Will"} ${change}`);
+    }
+    if (args.dryRun) {
+        if (existed)
+            log(args, "Would back up existing settings before writing.");
+        log(args, "Dry run only; no settings were changed.");
+        return;
+    }
+    if (outcome.backupPath)
+        log(args, `Backed up previous settings to: ${outcome.backupPath}`);
+    log(args, "Settings updated.");
+}
+function planMerge(args, settingsPath, defaultsPath, defaultExtensionsPath, existing) {
     const rawDefaults = readJsonFile(defaultsPath);
     const defaultExtensions = readDefaultExtensions(defaultExtensionsPath, { allowMissing: true });
     const disabledIds = disabledDefaultExtensionIds(existing, defaultExtensions);
@@ -890,9 +949,7 @@ function main() {
         optedOut: mcpExplicitlyDisabled || mcpPackageFilterDisabled,
         preserveOptOut: mcpPackageFilterDisabled,
     });
-    const mcpNotice = mcpAdapterCutoverNotice(mcpCutover);
-    if (mcpNotice)
-        console.error(mcpNotice);
+    const notice = mcpAdapterCutoverNotice(mcpCutover);
     const floorOptions = {
         force: args.force,
         managedPackageIdentities: readDefaultExtensionProvenance(existing).managedPackageIdentities,
@@ -956,24 +1013,7 @@ function main() {
             throw new Error("MCP adapter cutover invariant violated: selected package changed");
         }
     }
-    log(args, `Pi settings: ${settingsPath}`);
-    if (changes.length === 0) {
-        log(args, "No settings changes needed.");
-        return;
-    }
-    for (const change of changes) {
-        log(args, `${args.dryRun ? "Would" : "Will"} ${change}`);
-    }
-    if (args.dryRun) {
-        if (existed)
-            log(args, "Would back up existing settings before writing.");
-        log(args, "Dry run only; no settings were changed.");
-        return;
-    }
-    const backupPath = writeSettings(settingsPath, next, { dryRun: args.dryRun, existed });
-    if (backupPath)
-        log(args, `Backed up previous settings to: ${backupPath}`);
-    log(args, "Settings updated.");
+    return { next, changes, notice };
 }
 function errorMessage(error) {
     return error instanceof Error ? error.message : String(error);

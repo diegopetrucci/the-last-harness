@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
@@ -24,9 +24,9 @@ import {
   assertNotInNormalPiConfig,
   assignOptionValue,
   backupPathWithTimestamp,
+  invalidJsonMessage,
   defaultTlhSettingsPath,
   expandHomePath,
-  readJsonFile,
 } from "./lib/tlh-install-utils.mjs";
 import {
   evaluateMcpAdapterCutover,
@@ -38,7 +38,13 @@ import {
   type McpAdapterCutoverDecision,
 } from "./lib/mcp-adapter-cutover.mjs";
 import { parseMcpMigrationArgs, runMcpAdapterMigration } from "./lib/mcp-adapter-migration.mjs";
-import { writeProfileFileWithBackup } from "./lib/tlh-safe-profile-write.mjs";
+import {
+  commitSettings,
+  SettingsConflictError,
+  SettingsWriteError,
+  settingsSnapshotText,
+  snapshotSettings,
+} from "./lib/tlh-settings-cas.mjs";
 
 interface CliArgs extends Record<string, unknown> {
   settingsPath?: string;
@@ -418,23 +424,6 @@ function scrubRetiredTlhSettings(settings: Settings): boolean {
   return changed;
 }
 
-function writeSettings(
-  settingsPath: string,
-  value: Settings,
-  previousRaw: string,
-): string | undefined {
-  const formatted = `${JSON.stringify(value, null, 2)}\n`;
-  if (formatted === previousRaw) return undefined;
-
-  const backupPath = existsSync(settingsPath) ? backupPathFor(settingsPath) : undefined;
-  return writeProfileFileWithBackup(settingsPath, formatted, {
-    targetLabel: "TLH defaults settings",
-    sourceLabel: "TLH defaults settings",
-    backupLabel: "TLH defaults settings backup",
-    backupPath,
-  });
-}
-
 function isErrno(error: unknown, code: string): boolean {
   return (
     typeof error === "object" &&
@@ -444,12 +433,12 @@ function isErrno(error: unknown, code: string): boolean {
   );
 }
 
-function loadSettings(settingsPath: string): { settings: unknown; previousRaw: string } {
+function assertRegularSettingsOrAbsent(settingsPath: string): boolean {
   let status;
   try {
     status = lstatSync(settingsPath);
   } catch (error) {
-    if (isErrno(error, "ENOENT")) return { settings: {}, previousRaw: "" };
+    if (isErrno(error, "ENOENT")) return false;
     throw new Error(`Could not read settings file ${settingsPath}`);
   }
   if (status.isSymbolicLink()) {
@@ -458,9 +447,152 @@ function loadSettings(settingsPath: string): { settings: unknown; previousRaw: s
   if (!status.isFile()) {
     throw new Error(`Could not read settings file ${settingsPath}`);
   }
-  const previousRaw = readFileSync(settingsPath, "utf8").replace(/^\uFEFF/, "");
-  const settings = readJsonFile(settingsPath);
-  return { settings, previousRaw };
+  return true;
+}
+
+function parseSettingsText(settingsPath: string, text: string | undefined): Settings {
+  let value: unknown = {};
+  if (text !== undefined && text.trim()) {
+    try {
+      value = JSON.parse(text);
+    } catch (error) {
+      throw new Error(invalidJsonMessage(settingsPath, text, error));
+    }
+  }
+  validateSettings(value);
+  return value;
+}
+
+/** Advisory unlocked read for non-mutating commands: no lock dir, one read. */
+function loadSettingsAdvisory(settingsPath: string): Settings {
+  if (!assertRegularSettingsOrAbsent(settingsPath))
+    return parseSettingsText(settingsPath, undefined);
+  return parseSettingsText(settingsPath, readFileSync(settingsPath, "utf8").replace(/^\uFEFF/, ""));
+}
+
+const MAX_CONFLICT_RETRIES = 2;
+
+interface MutationPlan {
+  /** Whether the settings content changed. */
+  changed: boolean;
+  /** Lines for stderr, emitted only for the plan that wins. */
+  errLines: string[];
+  /** Builds stdout lines once the outcome (backup path) is known. */
+  stdoutLines: (backupPath: string | undefined) => string[];
+}
+
+function planMutation(
+  args: CliArgs,
+  settings: Settings,
+  settingsPath: string,
+  defaultExtensions: readonly DefaultExtensionEntry[],
+): MutationPlan {
+  ensureMutableSettings(settings);
+  const before = JSON.stringify(settings);
+  scrubRetiredTlhSettings(settings);
+  const id = args.commandArgs[0];
+  const errLines: string[] = [];
+
+  if (args.command === "disable") {
+    if (!id || args.commandArgs.length !== 1) throw new Error("Usage: tlh defaults disable <id>");
+    const warningChanged = commandDisable(settings, defaultExtensions, id);
+    syncDefaultExtensionProvenance(settings, defaultExtensions);
+    const changed = before !== JSON.stringify(settings);
+    return {
+      changed,
+      errLines,
+      stdoutLines: (backupPath) => [
+        `${id} is disabled for the tlh profile.`,
+        ...(warningChanged
+          ? ["Restored upstream warnings.anthropicExtraUsage default (warning will reappear)."]
+          : []),
+        ...(backupPath ? [`Backed up previous settings to: ${backupPath}`] : []),
+        ...(!changed ? ["No settings changes were needed."] : []),
+      ],
+    };
+  }
+
+  if (!id || args.commandArgs.length !== 1) throw new Error("Usage: tlh defaults enable <id>");
+  const enabledExtension = findDefaultExtension(defaultExtensions, id);
+  const mcpDecision =
+    enabledExtension?.id === MCP_ADAPTER_CUTOVER_EXTENSION_ID
+      ? mcpCutoverDecision(settings, settingsPath, defaultExtensions, {
+          includeDisabledMarker: false,
+        })
+      : undefined;
+  const notice = mcpDecision ? mcpAdapterCutoverNotice(mcpDecision) : undefined;
+  if (notice) errLines.push(notice);
+  if (mcpDecision?.action === "opted-out" && mcpDecision?.freeze === true) {
+    errLines.push(
+      "Warning: mcporter remains disabled by a package filter on its package entry in the" +
+        " isolated settings; the user-owned entry was left unchanged." +
+        " To load the adapter, edit or remove the package filter on the mcporter package entry.",
+    );
+  }
+  const warningChanged = commandEnable(settings, defaultExtensions, id, mcpDecision);
+  syncDefaultExtensionProvenance(settings, defaultExtensions, mcpDecision);
+  const changed = before !== JSON.stringify(settings);
+  return {
+    changed,
+    errLines,
+    stdoutLines: (backupPath) => [
+      `${id} is enabled for the tlh profile.`,
+      ...(warningChanged ? ["Suppressed warnings.anthropicExtraUsage (tlh default)."] : []),
+      ...(backupPath ? [`Backed up previous settings to: ${backupPath}`] : []),
+      ...(!changed ? ["No settings changes were needed."] : []),
+    ],
+  };
+}
+
+function emitPlan(plan: MutationPlan, backupPath: string | undefined): void {
+  for (const line of plan.errLines) console.error(line);
+  for (const line of plan.stdoutLines(backupPath)) console.log(line);
+}
+
+function runMutation(
+  args: CliArgs,
+  settingsPath: string,
+  defaultExtensions: readonly DefaultExtensionEntry[],
+): void {
+  for (let attempt = 0; ; attempt++) {
+    assertRegularSettingsOrAbsent(settingsPath);
+    const snapshot = snapshotSettings(settingsPath);
+    const text = settingsSnapshotText(snapshot);
+    const settings = parseSettingsText(settingsPath, text);
+    const plan = planMutation(args, settings, settingsPath, defaultExtensions);
+    if (!plan.changed) {
+      emitPlan(plan, undefined);
+      return;
+    }
+    const formatted = `${JSON.stringify(settings, null, 2)}\n`;
+    if (formatted === (text ?? "") && snapshot.state === "present") {
+      emitPlan(plan, undefined);
+      return;
+    }
+    let backupPath: string | undefined;
+    try {
+      backupPath = commitSettings(settingsPath, snapshot, formatted, {
+        backup: snapshot.state === "present" ? backupPathFor(settingsPath) : false,
+        label: "TLH defaults settings",
+      }).backupPath;
+    } catch (error) {
+      if (error instanceof SettingsConflictError) {
+        if (attempt < MAX_CONFLICT_RETRIES) continue;
+        throw new Error(
+          `settings changed concurrently while updating ${settingsPath} (gave up after ${
+            MAX_CONFLICT_RETRIES + 1
+          } attempts); nothing was written. Close running tlh sessions or retry.`,
+          { cause: error },
+        );
+      }
+      if (error instanceof SettingsWriteError && error.backupPath) {
+        console.error(`Backup of previous settings: ${error.backupPath}`);
+      }
+      throw error;
+    }
+    emitPlan(plan, backupPath);
+    return;
+  }
 }
 
 function commandList(
@@ -721,8 +853,11 @@ function main(): void {
     if (result.exitCode !== 0) process.exitCode = result.exitCode;
     return;
   }
-  const { settings, previousRaw } = loadSettings(settingsPath);
-  validateSettings(settings);
+  if (mutatesSettings) {
+    runMutation(args, settingsPath, defaultExtensions);
+    return;
+  }
+  const settings = loadSettingsAdvisory(settingsPath);
 
   if (args.command === "list") {
     commandList(settings, defaultExtensions);
@@ -738,59 +873,6 @@ function main(): void {
       criticalOnly: args.command === "critical-sources",
       mcpDecision,
     });
-    return;
-  }
-
-  ensureMutableSettings(settings);
-  const beforeScrub = JSON.stringify(settings);
-  scrubRetiredTlhSettings(settings);
-
-  if (args.command === "disable") {
-    const id = args.commandArgs[0];
-    if (!id || args.commandArgs.length !== 1) throw new Error("Usage: tlh defaults disable <id>");
-    const before = beforeScrub;
-    const warningChanged = commandDisable(settings, defaultExtensions, id);
-    syncDefaultExtensionProvenance(settings, defaultExtensions);
-    const changed = before !== JSON.stringify(settings);
-    const backupPath = changed ? writeSettings(settingsPath, settings, previousRaw) : undefined;
-    console.log(`${id} is disabled for the tlh profile.`);
-    if (warningChanged)
-      console.log(
-        "Restored upstream warnings.anthropicExtraUsage default (warning will reappear).",
-      );
-    if (backupPath) console.log(`Backed up previous settings to: ${backupPath}`);
-    if (!changed) console.log("No settings changes were needed.");
-    return;
-  }
-
-  if (args.command === "enable") {
-    const id = args.commandArgs[0];
-    if (!id || args.commandArgs.length !== 1) throw new Error("Usage: tlh defaults enable <id>");
-    const before = beforeScrub;
-    const enabledExtension = findDefaultExtension(defaultExtensions, id);
-    const mcpDecision =
-      enabledExtension?.id === MCP_ADAPTER_CUTOVER_EXTENSION_ID
-        ? mcpCutoverDecision(settings, settingsPath, defaultExtensions, {
-            includeDisabledMarker: false,
-          })
-        : undefined;
-    const notice = mcpDecision ? mcpAdapterCutoverNotice(mcpDecision) : undefined;
-    if (notice) console.error(notice);
-    if (mcpDecision?.action === "opted-out" && mcpDecision?.freeze === true) {
-      console.error(
-        "Warning: mcporter remains disabled by a package filter on its package entry in the" +
-          " isolated settings; the user-owned entry was left unchanged." +
-          " To load the adapter, edit or remove the package filter on the mcporter package entry.",
-      );
-    }
-    const warningChanged = commandEnable(settings, defaultExtensions, id, mcpDecision);
-    syncDefaultExtensionProvenance(settings, defaultExtensions, mcpDecision);
-    const changed = before !== JSON.stringify(settings);
-    const backupPath = changed ? writeSettings(settingsPath, settings, previousRaw) : undefined;
-    console.log(`${id} is enabled for the tlh profile.`);
-    if (warningChanged) console.log("Suppressed warnings.anthropicExtraUsage (tlh default).");
-    if (backupPath) console.log(`Backed up previous settings to: ${backupPath}`);
-    if (!changed) console.log("No settings changes were needed.");
     return;
   }
 

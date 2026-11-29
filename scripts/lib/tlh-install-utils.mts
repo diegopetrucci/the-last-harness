@@ -171,9 +171,33 @@ export function readJsonFile<T = unknown>(
   try {
     return JSON.parse(raw) as T;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Invalid JSON in ${path}: ${message}`, { cause: error });
+    throw new Error(invalidJsonMessage(path, raw, error));
   }
+}
+
+/**
+ * Fixed diagnostic for unparsable JSON. V8 parser messages can quote the input
+ * (settings may hold secrets), so only the path and, when derivable, the
+ * line/column are reported. The original error is deliberately not attached.
+ */
+export function invalidJsonMessage(path: string, text: string, error: unknown): string {
+  const message = error instanceof Error ? error.message : "";
+  let line: number | undefined;
+  let column: number | undefined;
+  // Only V8's genuine trailing location suffix; the message may quote input earlier.
+  const lineColumn = /\(line (\d+) column (\d+)\)$/.exec(message);
+  const position = /in JSON at position (\d+)(?: \(line \d+ column \d+\))?$/.exec(message);
+  if (lineColumn) {
+    line = Number(lineColumn[1]);
+    column = Number(lineColumn[2]);
+  } else if (position) {
+    const before = text.slice(0, Number(position[1]));
+    line = before.split("\n").length;
+    column = before.length - before.lastIndexOf("\n");
+  }
+  const where =
+    line !== undefined && column !== undefined ? ` (line ${line}, column ${column})` : "";
+  return `Invalid JSON in ${path}: file is not valid JSON${where}`;
 }
 
 /**

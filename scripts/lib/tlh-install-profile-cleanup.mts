@@ -1,5 +1,19 @@
-import { copyFileSync, existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fchmodSync,
+  fsyncSync,
+  linkSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 import {
   FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES,
@@ -19,6 +33,7 @@ import {
   isTlhOwnedBackupFilename,
   selectExpiredBackups,
 } from "./tlh-install-utils.mjs";
+import { snapshotSettings } from "./tlh-settings-cas.mjs";
 
 interface CleanupMetadata {
   isSymbolicLink(): boolean;
@@ -372,6 +387,48 @@ export function cleanupOldSettingsBackups(
   }
 }
 
+/** Stage the full backup in a hidden temp file, then publish it with a no-clobber hard link. */
+function publishSettingsBackup(backupPath: string, content: Buffer, mode: number): void {
+  const staged = join(
+    dirname(backupPath),
+    `.${basename(backupPath)}.stage-${process.pid}-${Math.random().toString(36).slice(2)}`,
+  );
+  const fd = openSync(
+    staged,
+    constants.O_WRONLY |
+      constants.O_CREAT |
+      constants.O_EXCL |
+      (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0),
+    mode,
+  );
+  try {
+    try {
+      fchmodSync(fd, mode);
+      let offset = 0;
+      while (offset < content.length) offset += writeSync(fd, content, offset);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    try {
+      linkSync(staged, backupPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+        throw new Error(`refusing to overwrite existing settings backup: ${backupPath}`, {
+          cause: error,
+        });
+      }
+      throw error;
+    }
+  } finally {
+    try {
+      unlinkSync(staged);
+    } catch {
+      // Hidden staging file; never matches a backup name.
+    }
+  }
+}
+
 export function backupExistingSettingsBeforePiInstall(
   config: ProfileCleanupConfig & { settingsPath: string },
   io: ProfileCleanupIo,
@@ -389,7 +446,10 @@ export function backupExistingSettingsBeforePiInstall(
   if (existsSync(backupPath) || isSymlink(backupPath)) {
     throw new Error(`refusing to overwrite existing settings backup: ${backupPath}`);
   }
-  copyFileSync(config.settingsPath, backupPath);
+  // Copy from a locked snapshot so a concurrent Pi save cannot be captured torn.
+  const snapshot = snapshotSettings(config.settingsPath);
+  if (snapshot.state === "absent") return;
+  publishSettingsBackup(backupPath, snapshot.bytes, snapshot.mode);
   io.detailLog(`Backed up existing isolated settings to: ${backupPath}`);
 }
 

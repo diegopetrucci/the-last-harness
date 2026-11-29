@@ -240,6 +240,25 @@ function commandFailureSummary(result: CommandResult): string {
   return `exit ${result.status ?? "unknown"}`;
 }
 
+/**
+ * Failure summary plus a fixed classification of known merge failures. Raw child
+ * stderr is never echoed: parse errors can quote settings content.
+ */
+function commandFailureDetail(result: CommandResult): string {
+  const summary = commandFailureSummary(result);
+  const stderr = `${result.stderr || ""}`;
+  if (stderr.includes("settings changed concurrently")) {
+    return `${summary}: settings changed concurrently; close running tlh sessions or retry`;
+  }
+  if (/timed out after \d+ms waiting for settings lock/.test(stderr)) {
+    const lockPath = /waiting for settings lock (\S+\.lock)/.exec(stderr)?.[1];
+    return `${summary}: settings lock is held by another process${
+      lockPath ? ` (${lockPath})` : ""
+    }; close running tlh sessions and retry`;
+  }
+  return summary;
+}
+
 function loadSettings(settingsPath: string): SettingsState {
   const raw = readJsonFile<JsonObject>(settingsPath);
   if (!isPlainObject(raw)) {
@@ -1097,7 +1116,7 @@ function repairSettings(
     return repairAction(
       "FAIL",
       "settings drift",
-      `could not repair packaged settings drift (${commandFailureSummary(result)})${physicalCleanupDetail}`,
+      `could not repair packaged settings drift (${commandFailureDetail(result)})${physicalCleanupDetail}`,
     );
   }
 

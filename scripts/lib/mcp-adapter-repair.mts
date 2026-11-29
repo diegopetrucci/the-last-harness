@@ -22,8 +22,16 @@ import {
 } from "./mcp-adapter-cutover.mjs";
 import { pathIsProtectedPiConfig, pathWithinOrEqual } from "./tlh-install-paths.mjs";
 import { readSettingsLayerForInstall } from "./tlh-install-npm.mjs";
-import { writeProfileFileWithBackup, writeSafeProfileFile } from "./tlh-safe-profile-write.mjs";
 import { backupPathWithTimestamp } from "./tlh-install-utils.mjs";
+import {
+  commitSettings,
+  SettingsConflictError,
+  SettingsLockTimeoutError,
+  SettingsWriteError,
+  settingsSnapshotText,
+  snapshotSettings,
+  type SettingsSnapshot,
+} from "./tlh-settings-cas.mjs";
 
 export type McpAdapterRepairDecision =
   | { action: "repair"; source: string; installed: string; declared: string }
@@ -266,7 +274,7 @@ export interface McpAdapterAutoCutoverIo extends McpAdapterRepairIo {
   beforeCommit?(): void;
   /** Test seam: after the final re-read, before settings are written. */
   beforeWrite?(): void;
-  /** Test seam: after the write and backup verification, before the global-file re-check. */
+  /** Test seam: after the write, before the global-file re-check. */
   afterWrite?(): void;
 }
 
@@ -402,6 +410,22 @@ function readCutoverInputs(
   return { extension, raw, settings: JSON.parse(raw) as unknown };
 }
 
+/** Like readCutoverInputs, but the settings come from one locked snapshot (the CAS token for the write). */
+function readCutoverInputsSnapshot(
+  config: McpAdapterRepairConfig,
+): { extension: DefaultExtensionEntry; snapshot: SettingsSnapshot; settings: unknown } | undefined {
+  const defaultsFile = config.supportFilePaths.DEFAULT_EXTENSIONS_FILE;
+  if (!defaultsFile) return undefined;
+  const extension = readDefaultExtensions(defaultsFile).find(
+    (entry) => entry.id === MCP_ADAPTER_CUTOVER_EXTENSION_ID,
+  );
+  if (!extension) return undefined;
+  const snapshot = snapshotSettings(config.settingsPath, { homeDir: config.homeDir });
+  const text = settingsSnapshotText(snapshot);
+  if (text === undefined) return undefined;
+  return { extension, snapshot, settings: JSON.parse(text) as unknown };
+}
+
 /** Pre-merge capture. Never throws; failures are ineligible. */
 export function captureMcpAdapterAutoCutover(
   config: McpAdapterRepairConfig,
@@ -509,7 +533,7 @@ export function applyMcpAdapterAutoCutover(
 
   let extension: DefaultExtensionEntry;
   let final: McpAdapterAutoCutoverAssessment;
-  let original: { raw: string; settings: unknown };
+  let original: { snapshot: Extract<SettingsSnapshot, { state: "present" }>; settings: unknown };
   try {
     if (config.dryRun) {
       io.log(
@@ -531,8 +555,8 @@ export function applyMcpAdapterAutoCutover(
     }
     io.beforeCommit?.();
     // Re-check immediately before the write: files/settings may have changed.
-    const second = readCutoverInputs(config);
-    if (!second) return;
+    const second = readCutoverInputsSnapshot(config);
+    if (!second || second.snapshot.state !== "present") return;
     final = assessMcpAdapterAutoCutover(config, second.extension, second.settings, pre.floor);
     if (final.kind === "ineligible") {
       io.warn(`MCP adapter v5 cutover aborted (${final.reason}); no changes were made.`);
@@ -541,8 +565,14 @@ export function applyMcpAdapterAutoCutover(
     }
     io.beforeWrite?.();
     extension = second.extension;
-    original = { raw: second.raw, settings: second.settings };
-  } catch {
+    original = { snapshot: second.snapshot, settings: second.settings };
+  } catch (error) {
+    if (error instanceof SettingsLockTimeoutError) {
+      io.warn(
+        "MCP adapter v5 cutover skipped: settings.json is locked by another process. The profile stays on its current adapter pin; no changes were made. Re-run `tlh update` once it is idle.",
+      );
+      return;
+    }
     // Never echo error text: it can embed raw settings content (e.g. JSON parse errors).
     io.warn("MCP adapter v5 cutover skipped: settings.json could not be read or parsed.");
     return;
@@ -552,7 +582,8 @@ export function applyMcpAdapterAutoCutover(
   const next = JSON.parse(JSON.stringify(original.settings)) as { packages: unknown[] };
   next.packages[index] = to;
   const wrote = `${JSON.stringify(next, null, 2)}\n`;
-  const backupPath = backupPathWithTimestamp(config.settingsPath);
+  const requestedBackup = backupPathWithTimestamp(config.settingsPath);
+  let backupPath = requestedBackup;
   const homeOptions = { agentDir: config.agentDir, homeDir: config.homeDir };
   const quotedPrefix = shellQuote(join(config.agentDir, "npm"));
   const npmFor = (source: string): string =>
@@ -565,45 +596,55 @@ export function applyMcpAdapterAutoCutover(
     `  2. To finish the move to v5: set the adapter entry to "${to}" and run \`${npmFor(to)}\`, then \`tlh update\`.`,
     `  3. To stay on the legacy adapter: set the entry to "${from}" and run \`${npmFor(from)}\`, and set "tlh": { "mcpAdapter": { "stayOnLegacy": true } } in ${config.settingsPath} so the next full \`tlh update\` does not move the profile again.`,
   ];
-  /** Restore `restore` only when settings.json is byte-identical to `expected`. */
+  let committedIdentity: { dev: number; ino: number } | undefined;
+  /** Restore `restore` only when settings.json is byte-identical to `expected` and still the file TLH wrote (CAS commit). */
   const rollbackIf = (expected: string | Buffer, restore: string | Buffer): boolean => {
     try {
-      if (!readFileSync(config.settingsPath).equals(Buffer.from(expected))) return false;
-      writeSafeProfileFile({ agentDir: config.agentDir }, "settings.json", restore, "Pi settings");
-      return readFileSync(config.settingsPath).equals(Buffer.from(restore));
+      const current = snapshotSettings(config.settingsPath, { homeDir: config.homeDir });
+      if (current.state !== "present" || !current.bytes.equals(Buffer.from(expected))) return false;
+      commitSettings(config.settingsPath, current, restore, {
+        homeDir: config.homeDir,
+        // A same-bytes atomic replacement by another writer is not ours to roll back.
+        ...(committedIdentity ? { expectedIdentity: committedIdentity } : {}),
+      });
+      return true;
     } catch {
       return false;
     }
   };
 
-  io.log(`Moving MCP adapter to v5 (${final.fromVersion} -> ${final.toVersion})...`);
-  writeProfileFileWithBackup(config.settingsPath, wrote, {
-    targetLabel: "Pi settings",
-    sourceLabel: "Pi settings",
-    backupLabel: "Pi settings backup",
-    backupPath,
-  });
-
-  // The backup holds whatever was on disk at write time; if it is not what TLH
-  // assessed, settings changed after the final re-read. Do not run pi install.
-  let backupBytes: Buffer | undefined;
   try {
-    backupBytes = readFileSync(backupPath);
-  } catch {
-    backupBytes = undefined;
-  }
-  if (!backupBytes || !backupBytes.equals(Buffer.from(original.raw))) {
-    const restoredConcurrent = backupBytes ? rollbackIf(wrote, backupBytes) : false;
+    const committed = commitSettings(config.settingsPath, original.snapshot, wrote, {
+      backup: requestedBackup,
+      homeDir: config.homeDir,
+    });
+    if (committed.backupPath !== undefined) backupPath = committed.backupPath;
+    committedIdentity = committed.identity;
+    io.log(`Moving MCP adapter to v5 (${final.fromVersion} -> ${final.toVersion})...`);
+  } catch (error) {
+    if (error instanceof SettingsWriteError && error.outcome === "not-written") {
+      if (error instanceof SettingsConflictError || error instanceof SettingsLockTimeoutError) {
+        // Optional cutover: settings changed or are locked; nothing was written and pi install is not run.
+        io.warn(
+          `MCP adapter v5 cutover skipped: settings.json ${error instanceof SettingsConflictError ? "changed while TLH was preparing the write" : "is locked by another process"}. The profile stays on its current adapter pin (${from}); no changes were made. Re-run \`tlh update\` once settings are stable.`,
+        );
+        return;
+      }
+      throw new Error(
+        error.backupPath !== undefined
+          ? `MCP adapter v5 cutover aborted: settings.json could not be written (${error.name}); settings.json was left unchanged, a backup was created at ${error.backupPath}, and pi install was not run.`
+          : `MCP adapter v5 cutover aborted: settings.json could not be written (${error.name}); nothing was changed and pi install was not run.`,
+      );
+    }
+    // Uncertain (or unclassified): settings may have been replaced. Never run pi install blindly.
+    const kept = error instanceof SettingsWriteError ? error.backupPath : undefined;
     throw new Error(
       [
-        "MCP adapter v5 cutover aborted: settings.json changed while TLH was preparing the write; pi install was not run.",
-        restoredConcurrent
-          ? `Restored the concurrently edited settings.json from the backup; the legacy pin ${from} is unchanged.`
-          : `${config.settingsPath} was left as is (the concurrent version could not be restored from the backup).`,
-        `Settings backup kept at ${backupPath}.`,
+        "MCP adapter v5 cutover aborted: the settings.json write could not be confirmed; pi install was not run.",
+        `${config.settingsPath} was left as is.`,
+        kept ? `Settings backup kept at ${kept}.` : "No settings backup is confirmed.",
         observedState(),
-        ...(restoredConcurrent ? [] : unrestoredRecovery()),
-        "Re-run `tlh update` once settings are stable; compare settings.json with the backup first if unsure.",
+        ...unrestoredRecovery(),
       ].join("\n"),
     );
   }
@@ -611,7 +652,7 @@ export function applyMcpAdapterAutoCutover(
 
   // A global MCP config may have appeared after the last eligibility check.
   if (globalMcpConfigPresent(config.agentDir)) {
-    const restoredGlobal = rollbackIf(wrote, original.raw);
+    const restoredGlobal = rollbackIf(wrote, original.snapshot.bytes);
     io.warn(mcpAdapterGlobalConfigNotice(config.agentDir));
     throw new Error(
       [
@@ -654,7 +695,7 @@ export function applyMcpAdapterAutoCutover(
           : `pi install exited 0 but the installed adapter is ${installed ?? "missing or unreadable"} (expected ${final.toVersion})`;
 
   // Restore the legacy pin only if settings are byte-identical to what TLH wrote.
-  const restored = rollbackIf(wrote, original.raw);
+  const restored = rollbackIf(wrote, original.snapshot.bytes);
   const afterCache = mcpAdapterInstalledExactVersion(to, homeOptions) ?? "missing or unreadable";
   const observed = observedState();
   if (restored) {

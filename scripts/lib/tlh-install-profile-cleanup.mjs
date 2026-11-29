@@ -1,10 +1,11 @@
 // Generated from scripts/lib/tlh-install-profile-cleanup.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { copyFileSync, existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, constants, existsSync, fchmodSync, fsyncSync, linkSync, lstatSync, openSync, readdirSync, readFileSync, rmSync, unlinkSync, writeSync, } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES, LEGACY_INFERRED_RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, packageIdentity, } from "./default-extensions.mjs";
 import { parseGitSource } from "./tlh-install-package-source.mjs";
 import { assertProfilePathWithinAgent, assertSafeSettingsTarget, isSymlink, validateProfileRelativePath, } from "./tlh-install-paths.mjs";
 import { backupPathWithTimestamp, isTlhOwnedBackupFilename, selectExpiredBackups, } from "./tlh-install-utils.mjs";
+import { snapshotSettings } from "./tlh-settings-cas.mjs";
 const RUNTIME_COMPILE_CACHE_DIRNAME = "node-compile-cache";
 const RUNTIME_COMPILE_CACHE_KEY_PATTERN = /^v\d+\.\d+\.\d+-[A-Za-z0-9_]+-[0-9a-f]+-\d+$/;
 /** Run after the caller has successfully validated the exact TLH runtime prefix. */
@@ -251,6 +252,45 @@ export function cleanupOldSettingsBackups(config, io) {
         }
     }
 }
+/** Stage the full backup in a hidden temp file, then publish it with a no-clobber hard link. */
+function publishSettingsBackup(backupPath, content, mode) {
+    const staged = join(dirname(backupPath), `.${basename(backupPath)}.stage-${process.pid}-${Math.random().toString(36).slice(2)}`);
+    const fd = openSync(staged, constants.O_WRONLY |
+        constants.O_CREAT |
+        constants.O_EXCL |
+        (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0), mode);
+    try {
+        try {
+            fchmodSync(fd, mode);
+            let offset = 0;
+            while (offset < content.length)
+                offset += writeSync(fd, content, offset);
+            fsyncSync(fd);
+        }
+        finally {
+            closeSync(fd);
+        }
+        try {
+            linkSync(staged, backupPath);
+        }
+        catch (error) {
+            if (error.code === "EEXIST") {
+                throw new Error(`refusing to overwrite existing settings backup: ${backupPath}`, {
+                    cause: error,
+                });
+            }
+            throw error;
+        }
+    }
+    finally {
+        try {
+            unlinkSync(staged);
+        }
+        catch {
+            // Hidden staging file; never matches a backup name.
+        }
+    }
+}
 export function backupExistingSettingsBeforePiInstall(config, io) {
     assertSafeSettingsTarget(config);
     if (!existsSync(config.settingsPath))
@@ -266,7 +306,11 @@ export function backupExistingSettingsBeforePiInstall(config, io) {
     if (existsSync(backupPath) || isSymlink(backupPath)) {
         throw new Error(`refusing to overwrite existing settings backup: ${backupPath}`);
     }
-    copyFileSync(config.settingsPath, backupPath);
+    // Copy from a locked snapshot so a concurrent Pi save cannot be captured torn.
+    const snapshot = snapshotSettings(config.settingsPath);
+    if (snapshot.state === "absent")
+        return;
+    publishSettingsBackup(backupPath, snapshot.bytes, snapshot.mode);
     io.detailLog(`Backed up existing isolated settings to: ${backupPath}`);
 }
 function retiredSourceIsOnDisk(source, agentDir, io) {

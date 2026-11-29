@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import {
+import fs, {
   appendFileSync,
   chmodSync,
   existsSync,
@@ -11,10 +11,12 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import process from "node:process";
 import { join, resolve } from "node:path";
@@ -1213,6 +1215,51 @@ test("post-write failures roll back, while concurrent settings or copy edits ret
   assert.match(result.output, /retained|could not be fully verified/);
 });
 
+test("rollback does not undo a same-bytes atomic replacement made after the rollback snapshot", (t) => {
+  const value = fixture();
+  removePlaceholder(join(value.agent, ".keep"));
+  writeLegacySettings(value.settings);
+  writeLegacy(value.globalLegacy);
+  let armed = false;
+  let replaced = false;
+  const realOpenSync = fs.openSync;
+  fs.openSync = (file, ...rest) => {
+    const fd = realOpenSync(file, ...rest);
+    if (armed && String(file) === value.settings) {
+      // First open after arming is the rollback snapshot; swap in a new inode with identical bytes
+      // before the rollback commit re-reads under its lock.
+      armed = false;
+      replaced = true;
+      const bytes = readFileSync(value.settings);
+      writeFileSync(`${value.settings}.same`, bytes);
+      renameSync(`${value.settings}.same`, value.settings);
+    }
+    return fd;
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    fs.openSync = realOpenSync;
+    syncBuiltinESMExports();
+  });
+  const result = runMcpAdapterMigration({
+    settingsPath: value.settings,
+    defaultExtensionsPath: defaultExtensions,
+    apply: true,
+    acknowledgeUnverifiedMcpConfigs: true,
+    homeDir: value.home,
+    hooks: {
+      afterSettings: () => {
+        armed = true;
+        throw new Error("post-write failure");
+      },
+    },
+  });
+  assert.equal(replaced, true);
+  assert.equal(result.exitCode, 1);
+  assert.match(readFileSync(value.settings, "utf8"), /5\.2\.0/);
+  assert.match(result.output, /retained|could not be fully verified/);
+});
+
 test("successful multi-settings commit reaches and verifies both AFTER writes", () => {
   const value = fixture();
   removePlaceholder(join(value.agent, ".keep"));
@@ -1406,4 +1453,94 @@ test("zero-file profile refuses when an empty config is populated before commit"
   result = runMcpAdapterMigration(base(unchanged));
   assert.equal(result.exitCode, 0);
   assert.doesNotMatch(readFileSync(unchanged.settings, "utf8"), /2\.36\.0/);
+});
+
+function twoSettingsFixture() {
+  const value = fixture();
+  removePlaceholder(join(value.agent, ".keep"));
+  writeLegacySettings(value.settings);
+  const projectSettings = join(value.projectPi, "settings.json");
+  writeLegacySettings(projectSettings);
+  writeLegacy(value.globalLegacy);
+  writeLegacy(value.projectLegacy);
+  return { ...value, projectSettings };
+}
+
+function applyTwoSettings(value, hooks) {
+  return runMcpAdapterMigration({
+    settingsPath: value.settings,
+    defaultExtensionsPath: defaultExtensions,
+    projectDirs: [value.project],
+    apply: true,
+    acknowledgeUnverifiedMcpConfigs: true,
+    homeDir: value.home,
+    hooks,
+  });
+}
+
+test("CAS conflict on the agent settings commit aborts, removes copies and keeps the concurrent edit", () => {
+  const value = twoSettingsFixture();
+  const concurrent = Buffer.from(JSON.stringify({ packages: ["npm:helper"], concurrent: true }));
+  const projectBefore = readFileSync(value.projectSettings);
+  const result = applyTwoSettings(value, {
+    beforeSettingsCommit: (path) => {
+      if (path === value.settings) writeFileSync(path, concurrent);
+    },
+  });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /aborted safely/);
+  assert.deepEqual(readFileSync(value.settings), concurrent);
+  assert.deepEqual(readFileSync(value.projectSettings), projectBefore);
+  assert.equal(existsSync(value.globalNative), false);
+  assert.equal(existsSync(value.projectNative), false);
+});
+
+test("CAS conflict on a later project commit rolls back the earlier commit and keeps concurrent edits", () => {
+  const value = twoSettingsFixture();
+  const agentBefore = readFileSync(value.settings);
+  const concurrent = Buffer.from(JSON.stringify({ packages: [], concurrent: true }));
+  const result = applyTwoSettings(value, {
+    beforeSettingsCommit: (path) => {
+      if (path === value.projectSettings) writeFileSync(path, concurrent);
+    },
+  });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /rolled back/);
+  assert.deepEqual(readFileSync(value.settings), agentBefore);
+  assert.deepEqual(readFileSync(value.projectSettings), concurrent);
+  assert.equal(existsSync(value.globalNative), false);
+  assert.equal(existsSync(value.projectNative), false);
+});
+
+test("another writer producing exactly the planned bytes is a conflict and is never rolled back", () => {
+  const reference = twoSettingsFixture();
+  assert.equal(applyTwoSettings(reference).exitCode, 0);
+  const plannedProject = readFileSync(reference.projectSettings);
+
+  const value = twoSettingsFixture();
+  const agentBefore = readFileSync(value.settings);
+  const result = applyTwoSettings(value, {
+    beforeSettingsCommit: (path) => {
+      if (path === value.projectSettings) writeFileSync(path, plannedProject);
+    },
+  });
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(readFileSync(value.settings), agentBefore);
+  assert.deepEqual(readFileSync(value.projectSettings), plannedProject);
+  assert.equal(existsSync(value.globalNative), false);
+});
+
+test("a held settings lock is a definite not-written failure with no raw settings in output", () => {
+  const value = twoSettingsFixture();
+  const agentBefore = readFileSync(value.settings);
+  const result = applyTwoSettings(value, {
+    beforeSettingsCommit: (path) => {
+      if (path === value.projectSettings) mkdirSync(`${path}.lock`);
+    },
+  });
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(readFileSync(value.settings), agentBefore);
+  assert.match(readFileSync(value.projectSettings, "utf8"), /2\.36\.0/);
+  assert.equal(existsSync(value.projectNative), false);
+  assert.doesNotMatch(result.output, /owner|preserve/);
 });

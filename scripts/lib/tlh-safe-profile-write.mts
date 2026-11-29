@@ -46,6 +46,8 @@ interface SafeProfileWriteOptions extends InstallerPathOptions {
   mode?: number;
   encoding?: BufferEncoding;
   beforeCommit?: (context: BeforeCommitContext) => void;
+  /** Runs after every final validation, immediately before the rename. Throw to abort. */
+  beforeRename?: () => void;
 }
 
 function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
@@ -298,6 +300,7 @@ export function writeSafeProfileFile(
       tempFileIdentity(tempTarget),
       "temp file",
     );
+    if (typeof options.beforeRename === "function") options.beforeRename();
     renameSync(tempTarget, target);
     committed = true;
   } finally {

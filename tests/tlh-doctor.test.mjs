@@ -20,6 +20,7 @@ import test from "node:test";
 
 import { TLH_PINNED_PI_VERSION } from "./install-stage1-core-test-helpers.mjs";
 import { renderWrapper } from "../scripts/tlh-wrapper.mjs";
+import { makeInjectedScripts } from "./support/settings-cas-inject.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const doctorScript = join(repoRoot, "scripts", "tlh-doctor.mjs");
@@ -917,6 +918,90 @@ test("tlh doctor --repair reports malformed settings and continues its summary",
   assert.match(output, /managed gn install/);
   assert.match(output, /Summary:/);
   assert.doesNotMatch(output, /uncaught|exit 2/i);
+});
+
+test("tlh doctor --repair does not claim repair when the settings merge fails on persistent conflict", (t) => {
+  const fixture = configureHealthyFixture(t);
+  const packageRoot = createFakeDoctorPackageRoot(fixture.root);
+  const settingsPath = join(fixture.agentDir, "settings.json");
+  writeFileSync(settingsPath, JSON.stringify({ userValue: "keep" }, null, 2));
+  const injected = makeInjectedScripts(fixture.root);
+  writeExecutable(
+    join(packageRoot, "scripts", "merge-settings.mjs"),
+    `#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+const result = spawnSync(process.execPath, [${JSON.stringify(injected.mergeScript)}, ...process.argv.slice(2)], { encoding: "utf8", env: process.env });
+process.stdout.write(result.stdout ?? "");
+process.stderr.write(result.stderr ?? "");
+process.exit(result.status ?? 1);
+`,
+  );
+  const backupsBefore = readdirSync(fixture.agentDir).filter((entry) =>
+    entry.startsWith("settings.json.backup-"),
+  ).length;
+
+  const result = runDoctor(
+    ["--repair", "--agent-dir", fixture.agentDir, "--package-root", packageRoot],
+    {
+      env: {
+        HOME: fixture.home,
+        PATH: `${fixture.fakebin}:${process.env.PATH}`,
+        EXA_API_KEY: "hidden",
+        CAS_INJECT_MODE: "always",
+        CAS_INJECT_STATE: join(fixture.root, "inject-count"),
+      },
+    },
+  );
+  const output = `${result.stdout}\n${result.stderr}`;
+
+  assert.equal(result.status, 1, output);
+  assert.match(output, /FAIL\s+settings drift: could not repair/);
+  assert.match(output, /settings changed concurrently/);
+  assert.match(output, /close running tlh sessions or retry/);
+  assert.equal(readFileSync(join(fixture.root, "inject-count"), "utf8"), "3");
+  assert.doesNotMatch(output, /OK\s+settings drift/);
+  assert.equal(
+    readdirSync(fixture.agentDir).filter((entry) => entry.startsWith("settings.json.backup-"))
+      .length,
+    backupsBefore,
+  );
+  assert.equal(JSON.parse(readFileSync(settingsPath, "utf8")).packages, undefined);
+});
+
+test("tlh doctor --repair never echoes settings content from a malformed-settings merge failure", (t) => {
+  const fixture = configureHealthyFixture(t);
+  const packageRoot = createFakeDoctorPackageRoot(fixture.root);
+  const settingsPath = join(fixture.agentDir, "settings.json");
+  writeFileSync(settingsPath, "sk-SECRET123-sentinel\n", "utf8");
+  const result = runDoctor(
+    ["--repair", "--agent-dir", fixture.agentDir, "--package-root", packageRoot],
+    {
+      env: {
+        HOME: fixture.home,
+        PATH: `${fixture.fakebin}:${process.env.PATH}`,
+        EXA_API_KEY: "hidden",
+      },
+    },
+  );
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.match(output, /FAIL\s+settings drift:/);
+  assert.equal(output.includes("SECRET123"), false, output);
+});
+
+test("plain tlh doctor never echoes malformed settings content", (t) => {
+  const fixture = configureHealthyFixture(t);
+  const packageRoot = createFakeDoctorPackageRoot(fixture.root);
+  writeFileSync(join(fixture.agentDir, "settings.json"), "sk-SECRET123-sentinel\n", "utf8");
+  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", packageRoot], {
+    env: {
+      HOME: fixture.home,
+      PATH: `${fixture.fakebin}:${process.env.PATH}`,
+      EXA_API_KEY: "hidden",
+    },
+  });
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.match(output, /not valid JSON/);
+  assert.equal(output.includes("SECRET123"), false, output);
 });
 
 test("tlh doctor drift checks preserve selected TLH package sources", (t) => {

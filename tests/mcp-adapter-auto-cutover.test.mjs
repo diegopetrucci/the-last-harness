@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
@@ -494,18 +504,47 @@ function unitRun(flow, io = {}) {
   return { warnings, installs, error };
 }
 
-test("edit between final re-read and write: pi install not run, concurrent version restored, backup kept", (t) => {
+test("edit between final re-read and write: CAS conflict, no write, no pi install, cutover skipped", (t) => {
   const flow = setup(t);
   const edited = `${JSON.stringify({ ...flow.settingsNow(), userEdit: "keep" })}\n`;
-  const { installs, error } = unitRun(flow, {
+  const { installs, warnings, error } = unitRun(flow, {
     beforeWrite: () => writeFileSync(flow.settingsPath, edited),
   });
+  assert.equal(error, undefined);
   assert.deepEqual(installs, []);
-  assert.match(error?.message ?? "", /changed while TLH was preparing the write/);
-  assert.match(error.message, /Restored the concurrently edited settings\.json/);
+  assert.match(warnings.join("\n"), /cutover skipped: settings\.json changed/);
   assert.equal(readFileSync(flow.settingsPath, "utf8"), edited);
-  assert.equal(flow.backups().length, 1);
-  assert.equal(readFileSync(join(flow.agentDir, flow.backups()[0]), "utf8"), edited);
+  assert.deepEqual(adapterPins(flow.settingsNow()), [legacySource]);
+  assert.equal(flow.backups().length, 0);
+});
+
+test("foreign settings lock at write time: cutover skipped like a conflict, no pi install", (t) => {
+  const flow = setup(t);
+  const before = readFileSync(flow.settingsPath, "utf8");
+  const lock = `${flow.settingsPath}.lock`;
+  const { installs, warnings, error } = unitRun(flow, {
+    beforeWrite: () => mkdirSync(lock),
+  });
+  assert.equal(error, undefined);
+  assert.deepEqual(installs, []);
+  assert.match(warnings.join("\n"), /cutover skipped: settings\.json is locked/);
+  assert.equal(readFileSync(flow.settingsPath, "utf8"), before);
+  assert.equal(flow.backups().length, 0);
+  rmSync(lock, { recursive: true });
+});
+
+test("no settings lock is held while pi install runs", (t) => {
+  const flow = setup(t);
+  let lockSeen;
+  const { error } = unitRun(flow, {
+    installExact: () => {
+      lockSeen = existsSync(`${flow.settingsPath}.lock`);
+      throw new Error("boom");
+    },
+  });
+  assert.equal(lockSeen, false);
+  assert.match(error?.message ?? "", /pi install failed/);
+  assert.equal(existsSync(`${flow.settingsPath}.lock`), false);
 });
 
 test("global file appearing after the write and before pi install: rolled back by bytes, preview notice, throws", (t) => {
@@ -522,19 +561,58 @@ test("global file appearing after the write and before pi install: rolled back b
   assert.equal(flow.backups().length, 1);
 });
 
-test("global file after the write with a concurrent whitespace-only edit: no restore", (t) => {
+test("rollback CAS: an edit landing AFTER the rollback snapshot is refused, survives, and recovery steps print", (t) => {
   const flow = setup(t);
   let edited;
+  let armed = false;
+  const realOpenSync = fs.openSync;
+  fs.openSync = (file, ...rest) => {
+    const fd = realOpenSync(file, ...rest);
+    if (armed && String(file).endsWith("settings.json")) {
+      // First settings.json open after arming is the rollback snapshot read; replace the file
+      // atomically (so the snapshot keeps the old bytes) before the commit re-reads it.
+      armed = false;
+      edited = `${readFileSync(flow.settingsPath, "utf8")}\n`;
+      writeFileSync(`${flow.settingsPath}.edit`, edited);
+      renameSync(`${flow.settingsPath}.edit`, flow.settingsPath);
+    }
+    return fd;
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    fs.openSync = realOpenSync;
+    syncBuiltinESMExports();
+  });
   const { installs, error } = unitRun(flow, {
     afterWrite: () => {
-      edited = `${readFileSync(flow.settingsPath, "utf8")}\n`;
-      writeFileSync(flow.settingsPath, edited);
       writeFileSync(join(flow.agentDir, "mcp-adapter.json"), "");
+      armed = true;
     },
   });
   assert.deepEqual(installs, []);
   assert.match(error?.message ?? "", /NOT restored automatically/);
+  assert.match(error.message, /stayOnLegacy/);
+  assert.ok(edited, "edit was injected after the rollback snapshot");
   assert.equal(readFileSync(flow.settingsPath, "utf8"), edited);
+});
+
+test("a skipped cutover prints only the skip notice, never the 'Moving' line", (t) => {
+  const flow = setup(t);
+  const logs = [];
+  const { warnings, error } = unitRun(flow, {
+    log: (m) => logs.push(m),
+    beforeWrite: () =>
+      writeFileSync(
+        flow.settingsPath,
+        `${JSON.stringify({ ...flow.settingsNow(), userEdit: "keep" })}\n`,
+      ),
+  });
+  assert.equal(error, undefined);
+  assert.equal(
+    logs.some((line) => /Moving MCP adapter/.test(line)),
+    false,
+  );
+  assert.match(warnings.join("\n"), /cutover skipped/);
 });
 
 test("rollback compares exact bytes: a semantically equal reformat after pi install is not overwritten", (t) => {

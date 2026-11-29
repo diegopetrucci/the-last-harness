@@ -644,6 +644,7 @@ required|scripts/lib/tlh-install-support-manifest.mjs
 required|scripts/lib/tlh-install-package-source.mjs
 required|scripts/lib/tlh-install-paths.mjs
 required|scripts/lib/tlh-safe-profile-write.mjs
+required|scripts/lib/tlh-settings-cas.mjs
 required|scripts/lib/tlh-install-utils.mjs
 required|scripts/lib/tlh-install-git.mjs
 required|scripts/lib/tlh-install-herdr-app.mjs

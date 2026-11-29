@@ -52,6 +52,13 @@ const BASE_SUPPORT_FILES = Object.freeze<readonly SupportFileDescriptor[]>([
     installName: "",
   },
   {
+    variable: "TLH_SETTINGS_CAS_LIB",
+    requirement: REQUIRED,
+    relativePath: "scripts/lib/tlh-settings-cas.mjs",
+    tempPath: "lib/tlh-settings-cas.mjs",
+    installName: "",
+  },
+  {
     variable: "TLH_INSTALL_UTILS_LIB",
     requirement: REQUIRED,
     relativePath: "scripts/lib/tlh-install-utils.mjs",
