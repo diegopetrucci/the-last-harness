@@ -4,6 +4,10 @@ All notable changes to The Last Harness will be documented in this file.
 
 ## Unreleased
 
+### Internal
+
+- Documented running the release startup-performance check from an empty temporary directory in the primary session ([docs](docs/releasing.md#prepare-a-release)).
+
 ## [0.50.1] - 2026-11-29
 
 ### Changed
