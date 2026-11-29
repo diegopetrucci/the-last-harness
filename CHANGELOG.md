@@ -6,7 +6,7 @@ All notable changes to The Last Harness will be documented in this file.
 
 ### Fixed
 
-- On systems whose `tr` is uutils (e.g. Ubuntu 26.04), uninstall could misread install-state and omit the `--force-include-pi` hint for a legacy `~/.local/bin/pi`.
+- On systems whose `tr` is uutils (e.g. Ubuntu 26.04), uninstall could misread install-state and omit the `--force-include-pi` hint for a legacy `~/.local/bin/pi` ([#947](https://github.com/diegopetrucci/the-last-harness/pull/947)).
 
 ### Internal
 
