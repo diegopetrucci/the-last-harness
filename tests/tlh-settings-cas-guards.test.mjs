@@ -131,9 +131,18 @@ catch (error) { console.log(error.message); }`,
   assert.equal(existsSync(`${target}.lock`), false);
 });
 
+let replacedCount = 0;
+// Replace a directory with one of distinct identity. The original is renamed aside
+// (kept alive until the temp root is removed) so filesystems like ext4 cannot reuse its inode.
 function replaceDir(path) {
-  rmSync(path, { recursive: true });
+  const before = lstatSync(path);
+  renameSync(path, `${path}.replaced-aside.${replacedCount++}`);
   mkdirSync(path);
+  const after = lstatSync(path);
+  assert.ok(
+    before.dev !== after.dev || before.ino !== after.ino,
+    "replacement must have a distinct dev/ino",
+  );
 }
 
 test("lock replaced while held: nothing published, release failure is typed and not a conflict", (t) => {
