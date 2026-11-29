@@ -256,7 +256,6 @@ export type McpAdapterAutoCutoverAssessment =
 
 /** The exact pin transition merge-settings' legacy floor is expected to make. */
 export interface McpAdapterExpectedFloor {
-  index: number;
   from: string;
   to: string;
   fromVersion: string;
@@ -355,9 +354,8 @@ export function assessMcpAdapterAutoCutover(
     const floorRewrite =
       expectedFloor !== undefined &&
       selection !== undefined &&
-      selection.index === expectedFloor.index &&
       selection.source === expectedFloor.to &&
-      settings.packages[expectedFloor.index] === expectedFloor.to &&
+      settings.packages[selection.index] === expectedFloor.to &&
       installed === expectedFloor.fromVersion;
     if (!floorRewrite) return ineligible("metadata-conflict");
   } else if (decision.reason !== "selected-pre-v5") {
@@ -425,7 +423,6 @@ export function captureMcpAdapterAutoCutover(
       ? {
           ...assessment,
           floor: {
-            index: floor.index,
             from: floor.from,
             to: floor.to,
             fromVersion: assessment.fromVersion,
@@ -566,7 +563,7 @@ export function applyMcpAdapterAutoCutover(
     "Recovery:",
     `  1. Compare ${config.settingsPath} with the backup and decide which adapter pin to keep.`,
     `  2. To finish the move to v5: set the adapter entry to "${to}" and run \`${npmFor(to)}\`, then \`tlh update\`.`,
-    `  3. To stay on the legacy adapter: set the entry to "${from}" and run \`${npmFor(from)}\`.`,
+    `  3. To stay on the legacy adapter: set the entry to "${from}" and run \`${npmFor(from)}\`, and set "tlh": { "mcpAdapter": { "stayOnLegacy": true } } in ${config.settingsPath} so the next full \`tlh update\` does not move the profile again.`,
   ];
   /** Restore `restore` only when settings.json is byte-identical to `expected`. */
   const rollbackIf = (expected: string | Buffer, restore: string | Buffer): boolean => {

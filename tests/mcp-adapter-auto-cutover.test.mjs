@@ -185,6 +185,25 @@ test("warm below-floor pin: floor rewrite plus cutover lands on v5 with matching
   assert.equal(installedVersion(flow.agentDir), "5.2.0");
 });
 
+test("warm below-floor pin preceded by an entry merge-settings removes still cuts over", (t) => {
+  const removed = "npm:@diegopetrucci/pi-fast@0.1.14";
+  const flow = setup(t, {
+    pin: [removed, "npm:@diegopetrucci/pi-mcp-adapter@2.30.0"],
+    installed: "2.30.0",
+    settings: {
+      tlh: {
+        defaultExtensionProvenance: { managedPackageIdentities: [identity] },
+        disabledDefaultExtensions: ["fast"],
+      },
+    },
+  });
+  const result = flow.run();
+  assert.equal(result.status, 0, out(result));
+  assert.deepEqual(adapterPins(flow.settingsNow()), [nativeSource]);
+  assert.ok(!flow.settingsNow().packages.includes(removed));
+  assert.equal(installedVersion(flow.agentDir), "5.2.0");
+});
+
 test("failed pi install restores the legacy pin, stays launchable, exits nonzero", (t) => {
   const flow = setup(t);
   const result = flow.run([], { PI_MODE: "fail" });
@@ -293,6 +312,7 @@ test("concurrent settings change after TLH write: no blind restore, backup kept,
   assert.deepEqual(adapterPins(settings), [nativeSource]);
   assert.match(out(result), /NOT restored automatically/);
   assert.match(out(result), /Recovery:/);
+  assert.match(out(result), /"stayOnLegacy": true/);
   assert.ok(flow.backups().length >= 1);
   assert.ok(!flow.commands().some((c) => c.startsWith("update --extensions")));
 });
@@ -552,7 +572,6 @@ test("floor exception applies only to the predicted pin transition", (t) => {
   const pre = captureMcpAdapterAutoCutover(config);
   assert.equal(pre.kind, "eligible");
   assert.deepEqual(pre.floor, {
-    index: pre.index,
     from: "npm:@diegopetrucci/pi-mcp-adapter@2.30.0",
     to: legacySource,
     fromVersion: "2.30.0",
