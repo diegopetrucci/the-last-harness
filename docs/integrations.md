@@ -115,7 +115,7 @@ Manual recovery still works: Pi's exit hint prints a bare `pi --agent-dir ... --
 #### Set up resume in Rex
 
 1. Export `TLH_PROGRAM_RESUME=1` from your interactive shell config (for zsh, `~/.zshrc` or a file it sources), because Rex runs the resumed command through an interactive login shell.
-2. Add this to Rex's `init.lua` (`~/.config/rex/init.lua` on macOS and Linux, or the path in `REX_CONFIG`); the rule name must match your wrapper name if you use a custom one: `rex.set("resume.trust.tlh", { command = { "tlh", "--session", rex.match.uuid } })`. Then run `rex config check` and `rex config reload`.
+2. Add this to Rex's `init.lua` (`REX_CONFIG` if set, otherwise `$XDG_CONFIG_HOME/rex/init.lua` or `~/.config/rex/init.lua` on macOS and Linux; `rex config check` prints the path it reads); the rule name must match your wrapper name if you use a custom one: `rex.set("resume.trust.tlh", { command = { "tlh", "--session", rex.match.uuid } })`. Then run `rex config check` and `rex config reload`.
 3. Start `tlh` in a new Rex pane, since existing panes keep their old environment. `rex block call program_resume_records` in that pane should show a trusted `tlh` record.
 
 #### Restored pane is blank
