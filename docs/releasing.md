@@ -45,7 +45,7 @@ Before validation, update release-sensitive docs that include concrete versioned
 - `docs/install.md`: pinned-tag install examples and the non-stable footer-label examples should use `v$version`.
 - `docs/releasing.md`: keep this checklist aligned when release validation adds or removes required documentation checks.
 
-For architect-managed work, keep implementation-ticket checks narrow and ticket-scoped, then put the exact validation steps in a separate final-validation `tk` ticket and dispatch it to `test-runner`. The ticket must contain ordered shell commands (with arguments) and/or exact adapter-shaped generic MCP inputs containing only the fields required by the selected status, discovery, search, connect, or call operation; `server`, `tool`, and `args` are optional overall, and `args` is a JSON string for tool calls. Derive the steps from `VALIDATING.md` or repository discovery; assigned MCP calls may invoke tools that change server-side state. `test-runner` executes that list and reports the outcomes without planning, editing, installing dependencies, or fixing failures. Keep dependency installation and release-preparation commands outside the execution-only runner.
+For architect-managed work, keep implementation-ticket checks narrow and ticket-scoped, then put the exact validation steps in a separate final-validation `tk` ticket and dispatch it to `test-runner`. The ticket must contain ordered shell commands (with arguments) and/or exact adapter-shaped generic MCP inputs containing only the fields required by the selected status, discovery, search, connect, or call operation; `server`, `tool`, and `args` are optional overall, and `args` is a JSON string for tool calls. Derive the steps from `VALIDATING.md` or repository discovery; assigned MCP calls may invoke tools that change server-side state. `test-runner` executes that list and reports the outcomes without planning, editing, installing dependencies, or fixing failures. Keep dependency installation and release-preparation commands outside the execution-only runner. The release startup-performance check below is release-preparation work: run it in the primary session, not on the test-runner final-validation ticket.
 
 Then run the aggregate validation script and release-notes check (the latter fails if `release-notes/v$version.md` is missing):
 
@@ -58,8 +58,10 @@ node scripts/release-notes.mjs --tag "v$version" --output /tmp/tlh-release-notes
 Then run the startup performance checker as release-tier manual validation:
 
 ```sh
-npm run check:startup-performance
+repo="$PWD"; (cd "$(mktemp -d)" && node "$repo/scripts/check-startup-performance.mjs")
 ```
+
+Run it from an empty temporary directory: from the repo root, `.pi/` project resources make Pi stop at the interactive "Trust project folder?" prompt when the checkout (for example a worktree) is untrusted, so the checker times out waiting for the header/footer. Architect-managed releases run it in the primary session because a delegated `test-runner` has no usable TTY (`setRawMode ENOENT` or a footer timeout).
 
 Keep this separate from `npm run validate`. The checker's behavior, the release objective, and the informational every-PR budget are described in [VALIDATING.md](../VALIDATING.md#release-tier-manual-validation).
 
