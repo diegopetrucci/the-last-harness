@@ -1359,3 +1359,51 @@ test("zero-file managed legacy profile plans the pin transition and rechecks abs
   assert.equal(result.exitCode, 0);
   assert.doesNotMatch(readFileSync(value.settings, "utf8"), /2\.36\.0/);
 });
+
+test("zero-file profile refuses when an empty config is populated before commit", () => {
+  const base = (value) => ({
+    settingsPath: value.settings,
+    defaultExtensionsPath: defaultExtensions,
+    homeDir: value.home,
+    apply: true,
+    acknowledgeUnverifiedMcpConfigs: true,
+  });
+  const legacy = '{"mcpServers":{"a":{"command":"x","disabled":true,"excludeTools":["t"]}}}\n';
+
+  const global = fixture();
+  removePlaceholder(join(global.agent, ".keep"));
+  writeLegacySettings(global.settings);
+  writeFileSync(global.globalLegacy, "");
+  const globalBefore = readFileSync(global.settings);
+  let result = runMcpAdapterMigration({
+    ...base(global),
+    hooks: { beforeSettings: () => writeFileSync(global.globalLegacy, legacy) },
+  });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /aborted safely|could not be safely/);
+  assert.deepEqual(readFileSync(global.settings), globalBefore);
+  assert.equal(existsSync(global.globalNative), false);
+
+  const project = fixture();
+  removePlaceholder(join(project.agent, ".keep"));
+  removePlaceholder(join(project.projectPi, ".keep"));
+  writeLegacySettings(project.settings);
+  writeFileSync(project.projectLegacy, "");
+  const projectBefore = readFileSync(project.settings);
+  result = runMcpAdapterMigration({
+    ...base(project),
+    projectDirs: [project.project],
+    hooks: { beforeSettings: () => writeFileSync(project.projectLegacy, legacy) },
+  });
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(readFileSync(project.settings), projectBefore);
+  assert.equal(existsSync(project.projectNative), false);
+
+  const unchanged = fixture();
+  removePlaceholder(join(unchanged.agent, ".keep"));
+  writeLegacySettings(unchanged.settings);
+  writeFileSync(unchanged.globalLegacy, "");
+  result = runMcpAdapterMigration(base(unchanged));
+  assert.equal(result.exitCode, 0);
+  assert.doesNotMatch(readFileSync(unchanged.settings, "utf8"), /2\.36\.0/);
+});

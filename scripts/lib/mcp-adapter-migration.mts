@@ -132,6 +132,14 @@ export interface McpMigrationPlan {
   missingAcknowledgement: boolean;
   /** Config paths that were absent at plan time and must still be absent at commit. */
   absentPaths: readonly string[];
+  /** Config paths that were empty regular files at plan time and must be unchanged (or gone) at commit. */
+  emptyPaths: readonly EmptyPathObservation[];
+}
+
+interface EmptyPathObservation {
+  path: string;
+  identity: FileIdentity;
+  mtimeMs: number;
 }
 
 export interface McpMigrationResult {
@@ -1124,6 +1132,27 @@ function uniqueSettingsChanges(
   return changes;
 }
 
+function emptyRegularObservation(path: string): EmptyPathObservation | undefined {
+  try {
+    const status = lstatSync(path, { throwIfNoEntry: false });
+    if (!status || status.isSymbolicLink() || !status.isFile() || status.size !== 0)
+      return undefined;
+    return { path, identity: { dev: status.dev, ino: status.ino }, mtimeMs: status.mtimeMs };
+  } catch {
+    return undefined;
+  }
+}
+
+function emptyPathUnchanged(observed: EmptyPathObservation): boolean {
+  if (isAbsentPath(observed.path)) return true;
+  const current = emptyRegularObservation(observed.path);
+  return (
+    current !== undefined &&
+    sameIdentity(current.identity, observed.identity) &&
+    current.mtimeMs === observed.mtimeMs
+  );
+}
+
 function isAbsentPath(path: string): boolean {
   try {
     return lstatSync(path, { throwIfNoEntry: false }) === undefined;
@@ -1187,6 +1216,7 @@ export function planMcpAdapterMigration(options: McpMigrationOptions = {}): McpM
       missingAcknowledgement:
         options.apply === true && options.acknowledgeUnverifiedMcpConfigs !== true,
       absentPaths: [],
+      emptyPaths: [],
     };
   }
 
@@ -1205,10 +1235,15 @@ export function planMcpAdapterMigration(options: McpMigrationOptions = {}): McpM
   const settingsCache = new Map<string, SettingsSnapshot | undefined>();
   // Absence is recorded when the planner first observes each path, not in a later pass.
   const observedAbsent = new Set<string>();
+  const observedEmpty = new Map<string, EmptyPathObservation>();
   const observeAbsent = (...paths: string[]): void => {
     for (const path of paths) {
       const resolved = resolve(path);
       if (isAbsentPath(resolved)) observedAbsent.add(resolved);
+      else {
+        const empty = emptyRegularObservation(resolved);
+        if (empty) observedEmpty.set(resolved, empty);
+      }
     }
   };
   observeAbsent(join(agentDir, MCP_CONFIG_NAME), join(agentDir, MCP_ADAPTER_CONFIG_NAME));
@@ -1328,6 +1363,7 @@ export function planMcpAdapterMigration(options: McpMigrationOptions = {}): McpM
   }
   const pairPaths = new Set(pairs.flatMap((pair) => [pair.sourcePath, pair.targetPath]));
   const absentPaths = [...observedAbsent].filter((path) => !pairPaths.has(path));
+  const emptyPaths = [...observedEmpty.values()].filter(({ path }) => !pairPaths.has(path));
   const missingAcknowledgement =
     options.apply === true && options.acknowledgeUnverifiedMcpConfigs !== true;
   return {
@@ -1338,6 +1374,7 @@ export function planMcpAdapterMigration(options: McpMigrationOptions = {}): McpM
     blockers: [...blockers],
     missingAcknowledgement,
     absentPaths,
+    emptyPaths,
   };
 }
 
@@ -1544,6 +1581,9 @@ function revalidateTransactionInputs(
   const committedByPath = new Map(committedSettings.map((change) => [change.path, change]));
   for (const path of plan.absentPaths) {
     if (!isAbsentPath(path)) throw new Error("race-detected");
+  }
+  for (const observed of plan.emptyPaths) {
+    if (!emptyPathUnchanged(observed)) throw new Error("race-detected");
   }
   for (const pair of plan.pairs) {
     if (pair.action === "manual") continue;
