@@ -25,6 +25,11 @@ import {
 import { pathWithinOrEqual, realpathForCompare } from "./lib/tlh-install-paths.mjs";
 import { evaluateMcpAdapterCutover } from "./lib/mcp-adapter-cutover.mjs";
 import {
+  mcpAdapterOffline,
+  mcpAdapterProjectLayerHeld,
+  planMcpAdapterExactPinRepair,
+} from "./lib/mcp-adapter-repair.mjs";
+import {
   assignOptionValue,
   defaultTlhSettingsPath,
   expandHomePath,
@@ -748,9 +753,10 @@ function summarizeMcpAdapterState(
     return { level: "WARN", detail: "state=opted-out; cutover is not evaluated" };
   }
   try {
+    const homeDir = homedir();
     const decision = evaluateMcpAdapterCutover(settings, extension, {
       agentDir,
-      homeDir: homedir(),
+      homeDir,
     });
     const selectedVersions = decision.selected.map(
       (selection) => formatMcpVersion(selection.version) || "unresolved",
@@ -758,9 +764,32 @@ function summarizeMcpAdapterState(
     const details = [`state=${decision.action}`];
     if (decision.reason) details.push(`reason=${decision.reason}`);
     details.push(`selected=${selectedVersions.length > 0 ? selectedVersions.join(",") : "none"}`);
+    const installedVersions = decision.selected.map((selection) =>
+      selection.metadata.kind === "found"
+        ? formatMcpVersion(selection.metadata.version) || "invalid"
+        : selection.metadata.kind,
+    );
+    details.push(
+      `installed=${installedVersions.length > 0 ? installedVersions.join(",") : "none"}`,
+    );
     const targetVersion = formatMcpVersion(decision.targetVersion);
     if (targetVersion) details.push(`target=${targetVersion}`);
     if (decision.action === "hold") details.push("held");
+    // Read-only: reuse the installer's eligibility planner; doctor never repairs.
+    if (
+      extension &&
+      planMcpAdapterExactPinRepair({
+        agentDir,
+        homeDir,
+        settings,
+        extension,
+        projectLayerHeld: mcpAdapterProjectLayerHeld(agentDir, homeDir, extension),
+      }).action === "repair"
+    ) {
+      if (!mcpAdapterOffline(process.env)) {
+        details.push("stale managed install; run `tlh update` to repair");
+      }
+    }
     return {
       level: decision.action === "hold" || decision.action === "opted-out" ? "WARN" : "OK",
       detail: details.join("; "),

@@ -58,6 +58,7 @@
         "scripts/lib/default-extensions.mjs",
         "scripts/lib/mcp-adapter-cutover.mjs",
         "scripts/lib/mcp-adapter-migration.mjs",
+        "scripts/lib/mcp-adapter-repair.mjs",
         "scripts/lib/session-analysis.mjs",
         "scripts/lib/tlh-install-git.mjs",
         "scripts/lib/tlh-install-herdr-app.mjs",

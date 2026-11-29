@@ -75,6 +75,7 @@ import {
   migrateSubagentExtensionConfig,
   missingTlhSubagentPrompts,
 } from "./lib/tlh-install-subagents.mjs";
+import { repairMcpAdapterExactPin } from "./lib/mcp-adapter-repair.mjs";
 import { configureHerdrPrograms } from "./lib/tlh-install-herdr-app.mjs";
 import * as gitInstall from "./lib/tlh-install-git.mjs";
 type GitInstallConfig = gitInstall.GitInstallConfig;
@@ -1629,6 +1630,14 @@ function installDefaultExtensions(config: InstallConfig, batched = false): void 
   if (failures === 0) verboseLog(config, "Bundled default extensions installed.");
 }
 
+function repairStaleMcpAdapter(config: InstallConfig): void {
+  repairMcpAdapterExactPin(config, {
+    log: (message) => log(config, message),
+    warn,
+    installExact: (source) => runIsolatedPi(config, [absolutePiCmd(config), "install", source]),
+  });
+}
+
 function npmPreinstallIo(config: InstallConfig): NpmPreinstallIo {
   return {
     log: (message) => log(config, message),
@@ -1877,6 +1886,7 @@ async function runInstallFlow(config: InstallConfig): Promise<void> {
   if (!config.noSettings) reclaimRetiredExtensionResidues(config);
   if (!config.noSettings) cleanupOldSettingsBackups(config);
   await writeInstallState(config);
+  repairStaleMcpAdapter(config);
   // Batch first: `pi install` creates the npm root, which makes the batched pre-install skip.
   installDefaultExtensions(config, preInstallNpmDefaultExtensions(config));
   configureGnosis(config);
@@ -1957,6 +1967,7 @@ export {
   installDefaultExtensions,
   nodeVersionMeetsMinimum,
   preInstallNpmDefaultExtensions,
+  repairStaleMcpAdapter,
   parseArgs,
   run,
   usage,

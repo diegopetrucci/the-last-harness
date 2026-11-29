@@ -64,7 +64,7 @@ export interface McpAdapterInstallConfig {
 //   { kind: "held" }     — any other error, symlink, non-file, parse failure,
 //                          non-object, or non-array packages; means held
 //   { kind: "settings"; value: JsonRecord } — successfully read
-function readSettingsLayerForInstall(
+export function readSettingsLayerForInstall(
   settingsPath: string,
 ): { kind: "absent" } | { kind: "held" } | { kind: "settings"; value: JsonRecord } {
   let status;
