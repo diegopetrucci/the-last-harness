@@ -37,6 +37,7 @@ run_static_checks() {
   node --check scripts/lib/tlh-install-package-source.mjs
   node --check scripts/lib/tlh-install-paths.mjs
   node --check scripts/lib/tlh-install-utils.mjs
+  node --check scripts/lib/tlh-settings-cas.mjs
   node --check scripts/lib/tlh-install-git.mjs
   node --check scripts/lib/tlh-install-herdr-app.mjs
   node --check scripts/lib/tlh-install-npm.mjs

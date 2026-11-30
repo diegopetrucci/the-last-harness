@@ -45,7 +45,11 @@ interface BeforeCommitContext {
 interface SafeProfileWriteOptions extends InstallerPathOptions {
   mode?: number;
   encoding?: BufferEncoding;
+  /** Runs before the temp directory is created. Throw to abort. */
+  beforeStage?: () => void;
   beforeCommit?: (context: BeforeCommitContext) => void;
+  /** Runs after every final validation, immediately before the rename. Throw to abort. */
+  beforeRename?: () => void;
 }
 
 function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
@@ -269,6 +273,7 @@ export function writeSafeProfileFile(
     parentRelative,
   );
   const base = basename(target);
+  if (typeof options.beforeStage === "function") options.beforeStage();
   const tempDir = mkdtempSync(join(parent, `.${base}.tmp.`));
   const expectedTempDirIdentity = tempDirIdentity(tempDir);
   const tempTarget = join(tempDir, base);
@@ -298,6 +303,7 @@ export function writeSafeProfileFile(
       tempFileIdentity(tempTarget),
       "temp file",
     );
+    if (typeof options.beforeRename === "function") options.beforeRename();
     renameSync(tempTarget, target);
     committed = true;
   } finally {

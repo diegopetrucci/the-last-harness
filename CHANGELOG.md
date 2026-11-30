@@ -10,6 +10,7 @@ All notable changes to The Last Harness will be documented in this file.
 
 ### Fixed
 
+- Installer, `tlh update`, `tlh doctor --repair` and `tlh defaults` no longer overwrite `settings.json` changes made by a running tlh session; they now cooperate with Pi's settings lock and fail or retry without writing ([docs](docs/install.md#concurrent-settings-writes), [#949](https://github.com/diegopetrucci/the-last-harness/pull/949)).
 - `tlh defaults migrate-mcp` now moves an eligible profile's adapter pin when there are no config files to copy, `tlh update` also repairs a stale pre-v5 adapter cache under a managed exact native pin, and `tlh doctor` warns about legacy-format project `.pi/mcp.json` files on v5 ([docs](docs/mcp.md#doctor-coverage), [#948](https://github.com/diegopetrucci/the-last-harness/pull/948)).
 - On systems whose `tr` is uutils (e.g. Ubuntu 26.04), uninstall could misread install-state and omit the `--force-include-pi` hint for a legacy `~/.local/bin/pi` ([#947](https://github.com/diegopetrucci/the-last-harness/pull/947)).
 

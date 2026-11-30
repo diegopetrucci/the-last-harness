@@ -115,6 +115,7 @@ run_stage1_staged_cwd_isolation_smoke() {
   cp scripts/lib/tlh-install-npm.mjs "${stage_scripts_dir}/lib/tlh-install-npm.mjs"
   cp scripts/lib/tlh-install-profile-cleanup.mjs "${stage_scripts_dir}/lib/tlh-install-profile-cleanup.mjs"
   cp scripts/lib/tlh-safe-profile-write.mjs "${stage_scripts_dir}/lib/tlh-safe-profile-write.mjs"
+  cp scripts/lib/tlh-settings-cas.mjs "${stage_scripts_dir}/lib/tlh-settings-cas.mjs"
   cp scripts/lib/tlh-install-support-files.mjs "${stage_scripts_dir}/lib/tlh-install-support-files.mjs"
   cp scripts/lib/tlh-install-support-manifest.mjs "${stage_scripts_dir}/lib/tlh-install-support-manifest.mjs"
   cp scripts/lib/tlh-install-runtime.mjs "${stage_scripts_dir}/lib/tlh-install-runtime.mjs"

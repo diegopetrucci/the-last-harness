@@ -30,7 +30,12 @@ import {
   readJsonFile,
   resolveTlhAgentDir,
 } from "./lib/tlh-install-utils.mjs";
-import { writeProfileFileWithBackup } from "./lib/tlh-safe-profile-write.mjs";
+import {
+  commitSettings,
+  SettingsConflictError,
+  settingsSnapshotText,
+  snapshotSettings,
+} from "./lib/tlh-settings-cas.mjs";
 
 const VALIDATION_TIMEOUT_MS = 5_000;
 const DOWNLOAD_TIMEOUT_MS = 30_000;
@@ -668,7 +673,15 @@ function recordedGnosisVersion(settings: JsonObject): string | undefined {
   return typeof version === "string" && version.trim() ? version.trim() : undefined;
 }
 
-function recordGnosisVersion(settingsPath: string, settings: JsonObject, version: string): void {
+const MAX_RECEIPT_CONFLICT_RETRIES = 2;
+
+class GnosisReceiptConflictError extends Error {}
+
+function applyGnosisVersionRecord(
+  settingsPath: string,
+  settings: JsonObject,
+  version: string,
+): void {
   if (settings.tlh !== undefined && !isJsonObject(settings.tlh)) {
     throw new Error(`Refusing to update settings because "tlh" is not an object: ${settingsPath}`);
   }
@@ -682,17 +695,55 @@ function recordGnosisVersion(settingsPath: string, settings: JsonObject, version
   gnosis.installedVersion = version;
   tlh.gnosis = gnosis;
   settings.tlh = tlh;
+}
 
-  const exists = lstatIfExists(settingsPath) !== undefined;
-  mkdirSync(dirname(settingsPath), { recursive: true });
-  writeProfileFileWithBackup(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, {
-    targetLabel: "settings",
-    sourceLabel: "settings",
-    backupLabel: "settings backup",
-    backupPath: exists
-      ? backupPathWithTimestamp(settingsPath, { marker: "tlh-gnosis" })
-      : undefined,
-  });
+/**
+ * Record the installed version on FRESH settings: snapshot, apply only the
+ * receipt, commit with compare-and-swap. Only a settings conflict is retried;
+ * the (already completed) binary install is never repeated.
+ */
+function recordGnosisVersion(settingsPath: string, version: string): void {
+  for (let attempt = 0; ; attempt++) {
+    const snapshot = snapshotSettings(settingsPath);
+    const text = settingsSnapshotText(snapshot);
+    let settings: unknown = {};
+    if (text !== undefined && text.trim()) {
+      try {
+        settings = JSON.parse(text);
+      } catch {
+        throw new Error(
+          `Refusing to update settings because it is not valid JSON: ${settingsPath}`,
+        );
+      }
+    }
+    if (!isJsonObject(settings)) {
+      throw new Error(
+        `Refusing to update settings because it is not a JSON object: ${settingsPath}`,
+      );
+    }
+    applyGnosisVersionRecord(settingsPath, settings, version);
+    try {
+      commitSettings(settingsPath, snapshot, `${JSON.stringify(settings, null, 2)}\n`, {
+        backup:
+          snapshot.state === "present"
+            ? backupPathWithTimestamp(settingsPath, { marker: "tlh-gnosis" })
+            : false,
+        label: "settings",
+      });
+      return;
+    } catch (error) {
+      if (error instanceof SettingsConflictError) {
+        if (attempt < MAX_RECEIPT_CONFLICT_RETRIES) continue;
+        throw new GnosisReceiptConflictError(
+          `settings kept changing while recording the Gnosis version (gave up after ${
+            MAX_RECEIPT_CONFLICT_RETRIES + 1
+          } attempts)`,
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+  }
 }
 
 async function commandConfigureInstall(args: CliArgs, agentDir: string): Promise<void> {
@@ -764,8 +815,16 @@ async function commandConfigureInstall(args: CliArgs, agentDir: string): Promise
     : undefined;
   if (managedPath) {
     try {
-      recordGnosisVersion(settingsPath, settings, version);
+      recordGnosisVersion(settingsPath, version);
     } catch (error) {
+      if (error instanceof GnosisReceiptConflictError) {
+        warnStderr(
+          `managed Gnosis ${version} is installed at ${managedPath}, but the version was not recorded in ${settingsPath}: ${error.message}. ` +
+            "Close running tlh sessions and rerun the installer/update: there is no receipt matching this version (an older receipt may exist), so the rerun may download and re-verify this Gnosis release again before recording it.",
+        );
+        process.exitCode = 1;
+        return;
+      }
       const message = error instanceof Error ? error.message : String(error);
       warnStderr(`could not record managed Gnosis version in settings (${message})`);
       process.exitCode = 1;

@@ -18,6 +18,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
 
+import { makeInjectedScripts } from "./support/settings-cas-inject.mjs";
+
 const _tmpDirs = [];
 after(() => {
   for (const d of _tmpDirs) rmSync(d, { recursive: true, force: true });
@@ -858,3 +860,81 @@ test(
     assert.equal(existsSync(target), false);
   },
 );
+
+function configureInjected(ctx, mode) {
+  const { gnosisScript: script } = makeInjectedScripts(ctx.fixture.dir);
+  const preload = join(ctx.fixture.dir, "fake-release-fetch.mjs");
+  return spawnSync(
+    process.execPath,
+    [
+      "--import",
+      preload,
+      script,
+      "--agent-dir",
+      ctx.fixture.agent,
+      "--settings",
+      ctx.settingsPath,
+      "--gnosis-version",
+      "1.2.3",
+      "configure-install",
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        ...ctx.baseEnv,
+        CAS_INJECT_MODE: mode,
+        CAS_INJECT_STATE: join(ctx.fixture.dir, "inject-count"),
+      },
+    },
+  );
+}
+
+test(
+  "configure-install records the version on fresh settings after a concurrent save, without reinstalling",
+  managedPinTest,
+  () => {
+    const ctx = configureFixture(["1.2.3"]);
+    writeFileSync(ctx.settingsPath, JSON.stringify({ theme: "dark", tlh: { other: 1 } }));
+
+    const result = configureInjected(ctx, "once");
+
+    assert.equal(result.status, 0, result.stderr);
+    const settings = JSON.parse(readFileSync(ctx.settingsPath, "utf8"));
+    assert.equal(settings.theme, "pi-theme");
+    assert.equal(settings.tlh.other, 1);
+    assert.equal(settings.tlh.gnosis.installedVersion, "1.2.3");
+    assert.equal(ctx.downloads().length, 1);
+    assert.equal(existsSync(`${ctx.settingsPath}.lock`), false);
+  },
+);
+
+test(
+  "configure-install reports an installed-but-unrecorded binary when settings keep changing",
+  managedPinTest,
+  () => {
+    const ctx = configureFixture(["1.2.3"]);
+    writeFileSync(ctx.settingsPath, JSON.stringify({ theme: "dark" }));
+
+    const result = configureInjected(ctx, "always");
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /is installed at .*but the version was not recorded/);
+    assert.match(result.stderr, /rerun the installer\/update/);
+    assert.equal(ctx.recordedVersion(), undefined);
+    assert.equal(existsSync(ctx.managedGn), true);
+    assert.equal(ctx.downloads().length, 1);
+    assert.equal(existsSync(`${ctx.settingsPath}.lock`), false);
+  },
+);
+
+test("configure-install never echoes malformed settings content", managedPinTest, () => {
+  const { fixture, configure, settingsPath } = configureFixture(["1.2.3"]);
+  writeFileSync(settingsPath, "sk-SECRET123-sentinel\n");
+  const result = configure("1.2.3");
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(output.includes("SECRET123"), false, output);
+  assert.notEqual(result.status, 0);
+  assert.match(output, /not valid JSON/);
+  assert.ok(fixture);
+});

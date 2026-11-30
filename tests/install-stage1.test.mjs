@@ -620,6 +620,7 @@ test("stage-1 copies only the profile recovery launcher into the isolated profil
     "lib/tlh-install-paths.mjs",
     "lib/tlh-install-utils.mjs",
     "lib/tlh-safe-profile-write.mjs",
+    "lib/tlh-settings-cas.mjs",
     "tlh-gnosis.mjs",
     "tlh-wrapper.mjs",
     "tlh-install-state.mjs",

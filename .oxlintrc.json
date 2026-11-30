@@ -71,6 +71,7 @@
         "scripts/lib/tlh-install-support-manifest.mjs",
         "scripts/lib/tlh-install-utils.mjs",
         "scripts/lib/tlh-safe-profile-write.mjs",
+        "scripts/lib/tlh-settings-cas.mjs",
         "scripts/lib/check-installer-performance-process.mjs",
         "scripts/lib/check-installer-performance-workspace.mjs",
         "scripts/lib/tlh-startup-readiness.mjs",
