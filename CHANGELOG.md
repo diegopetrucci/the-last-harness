@@ -16,6 +16,7 @@ All notable changes to The Last Harness will be documented in this file.
 
 ### Internal
 
+- Corrected the manual settings-lock recovery step to stop Pi processes as well as tlh sessions ([docs](docs/install.md#concurrent-settings-writes), [#951](https://github.com/diegopetrucci/the-last-harness/pull/951)).
 - Documented running the release startup-performance check from an empty temporary directory in the primary session ([docs](docs/releasing.md#prepare-a-release), [#946](https://github.com/diegopetrucci/the-last-harness/pull/946)).
 
 ## [0.50.1] - 2026-11-29
