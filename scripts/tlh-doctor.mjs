@@ -153,7 +153,7 @@ function commandFailureDetail(result) {
         return `${summary}: settings changed concurrently; close running tlh sessions or retry`;
     }
     if (/timed out after \d+ms waiting for settings lock/.test(stderr)) {
-        const lockPath = /waiting for settings lock (\S+\.lock)/.exec(stderr)?.[1];
+        const lockPath = /waiting for settings lock (.+?\.lock); another process/.exec(stderr)?.[1];
         return `${summary}: settings lock is held by another process${lockPath ? ` (${lockPath})` : ""}; close running tlh sessions and retry`;
     }
     return summary;

@@ -50,8 +50,8 @@ export class SettingsLockTimeoutError extends SettingsWriteError {
     lockPath;
     constructor(lockPath, timeoutMs) {
         super(`timed out after ${timeoutMs}ms waiting for settings lock ${lockPath}; ` +
-            "another process holds it. Retry. If it persists, stop all tlh sessions " +
-            "and only then remove the lock directory manually.", "not-written");
+            "another process holds it. Retry. If it persists, stop all tlh and Pi processes " +
+            "using this profile's settings and only then remove the lock directory manually.", "not-written");
         this.lockPath = lockPath;
     }
 }
@@ -59,6 +59,16 @@ export class SettingsLockUnexpectedTypeError extends SettingsWriteError {
     lockPath;
     constructor(lockPath, kind) {
         super(`refusing to use settings lock path that is a ${kind}, not a directory: ${lockPath}`, "not-written");
+        this.lockPath = lockPath;
+    }
+}
+/** mkdir created the lock but its ownership could not be confirmed; the lock is never removed. */
+export class SettingsLockOwnershipUnconfirmedError extends SettingsWriteError {
+    lockPath;
+    constructor(lockPath, cause) {
+        super(`settings lock was created at ${lockPath} but its ownership could not be confirmed: ${errMessage(cause)}. ` +
+            "Nothing was written and the lock was not removed. If it persists, stop all tlh and Pi " +
+            "processes using this profile's settings and only then remove the lock directory manually.", "not-written", { cause });
         this.lockPath = lockPath;
     }
 }
@@ -84,7 +94,8 @@ export class SettingsLockReleaseError extends SettingsWriteError {
             (operationError === undefined
                 ? ""
                 : `; earlier failure: ${operationError instanceof Error ? operationError.message : String(operationError)}`) +
-            ". The lock was left in place; stop all tlh sessions before removing it manually.", outcome, {
+            ". The lock state could not be confirmed; if a lock directory remains at that path, " +
+            "stop all tlh and Pi processes using this profile's settings before removing it manually.", outcome, {
             cause: releaseError,
             ...(operationError instanceof SettingsWriteError && operationError.backupPath
                 ? { backupPath: operationError.backupPath }
@@ -177,10 +188,18 @@ function assertParentBound(bound) {
     }
 }
 const DEFAULT_LEASE_FENCE_MS = 5000;
+function validDuration(name, value, fallback) {
+    if (value === undefined)
+        return fallback;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+        throw new SettingsWriteError(`${name} must be a finite number >= 0, got: ${String(value)}`, "not-written");
+    }
+    return value;
+}
 function lockTiming(options) {
     return {
-        timeoutMs: options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS,
-        leaseFenceMs: options.leaseFenceMs ?? DEFAULT_LEASE_FENCE_MS,
+        timeoutMs: validDuration("lockTimeoutMs", options.lockTimeoutMs, DEFAULT_LOCK_TIMEOUT_MS),
+        leaseFenceMs: validDuration("leaseFenceMs", options.leaseFenceMs, DEFAULT_LEASE_FENCE_MS),
         now: options.nowMs ?? monotonicMs,
     };
 }
@@ -202,10 +221,19 @@ function acquireLock(lockPath, bound, timing) {
             mkdirFailedWithExists = true;
         }
         if (!mkdirFailedWithExists) {
-            const stats = lstatSync(lockPath);
+            let stats;
+            let overLease;
+            try {
+                stats = lstatSync(lockPath);
+                overLease = timing.now() - acquiredAtMs > timing.leaseFenceMs;
+            }
+            catch (error) {
+                // The directory exists but is of unknown ownership: never remove it.
+                throw new SettingsLockOwnershipUnconfirmedError(display, error);
+            }
             // A stall between mkdir and this lstat could let Pi reap our lock and
             // have this path name Pi's replacement; fail closed and adopt nothing.
-            if (timing.now() - acquiredAtMs > timing.leaseFenceMs) {
+            if (overLease) {
                 throw new SettingsWriteError(`settings lock identity could not be established within its lease: ${display}`, "not-written");
             }
             if (!stats.isDirectory() || stats.isSymbolicLink()) {
@@ -407,6 +435,7 @@ function backupCandidate(basePath, attempt) {
  * no-clobber hard link. No fsync: the lock must not be held across a slow flush.
  */
 function publishBackup(basePath, content, mode, assertLive) {
+    assertLive();
     const staged = join(dirname(basePath), `.${basename(basePath)}.stage-${process.pid}-${Math.random().toString(36).slice(2)}`);
     let created = false;
     try {
@@ -460,6 +489,7 @@ function commitSettingsUnchecked(target, snapshot, content, options) {
     if (snapshot.path !== path) {
         throw new SettingsWriteError(`settings snapshot is for ${snapshot.path}, not ${path}`, "not-written");
     }
+    const timing = lockTiming(options);
     // Validate (and bind) before ANY mutation, including creating the parent.
     let bound = bindParent(path, homeDir);
     if (bound === undefined) {
@@ -481,7 +511,7 @@ function commitSettingsUnchecked(target, snapshot, content, options) {
     let backupPath;
     let result;
     try {
-        withLock(`${opPath}.lock`, bound, lockTiming(options), (lock) => {
+        withLock(`${opPath}.lock`, bound, timing, (lock) => {
             try {
                 const current = readTarget(opPath, label);
                 if (!sameState(current, snapshot))
@@ -504,6 +534,8 @@ function commitSettingsUnchecked(target, snapshot, content, options) {
                 writeSafeProfileFile({ agentDir: parent }, basename(path), content, label, {
                     ...(current.state === "present" ? { mode: current.mode } : {}),
                     homeDir,
+                    // Before any staging file or directory is created.
+                    beforeStage: () => assertLockLive(lock),
                     beforeCommit: ({ tempTarget }) => {
                         const staged = lstatSync(tempTarget);
                         stagedIdentity = { dev: staged.dev, ino: staged.ino };

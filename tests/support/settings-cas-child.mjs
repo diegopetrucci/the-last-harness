@@ -13,6 +13,12 @@ function waitForFileSync(path) {
   while (!existsSync(path)) Atomics.wait(cell, 0, 0, 2);
 }
 
+function waitForPathGoneSync(path, timeoutMs = 20_000) {
+  const cell = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + timeoutMs;
+  while (existsSync(path) && Date.now() < deadline) Atomics.wait(cell, 0, 0, 2);
+}
+
 const [role, agentDir, barrierDir] = process.argv.slice(2);
 const settingsPath = join(agentDir, "settings.json");
 const realSettingsPath = join(realpathSync(agentDir), "settings.json");
@@ -23,18 +29,28 @@ if (role === "pi-save") {
   // Signal (synchronously, via a file) from Pi's first actual contended lock attempt: proper-lockfile
   // calls graceful-fs mkdirSync on "<settings>.lock" and gets EEXIST while TLH holds the lock.
   const piRequire = createRequire(
-    createRequire(
-      import.meta.resolve("@earendil-works/pi-coding-agent").replace("file://", ""),
-    ).resolve("proper-lockfile"),
+    createRequire(import.meta.resolve("@earendil-works/pi-coding-agent")).resolve(
+      "proper-lockfile",
+    ),
   );
   const gracefulFs = piRequire("graceful-fs");
   const realMkdirSync = gracefulFs.mkdirSync;
+  let sawContention = false;
   gracefulFs.mkdirSync = (path, ...rest) => {
     try {
       return realMkdirSync(path, ...rest);
     } catch (error) {
-      if (error?.code === "EEXIST" && String(path).endsWith("settings.json.lock")) {
+      if (
+        error?.code === "EEXIST" &&
+        String(path).endsWith("settings.json.lock") &&
+        !sawContention
+      ) {
+        sawContention = true;
         writeFileSync(join(barrierDir, "pi-contended"), "");
+        // Block (bounded) until TLH has released, so the outcome does not depend on how long the
+        // parent takes to be scheduled versus Pi's ~180ms retry budget. Rethrow so Pi's own retry
+        // loop re-attempts the lock and succeeds.
+        waitForPathGoneSync(String(path));
       }
       throw error;
     }

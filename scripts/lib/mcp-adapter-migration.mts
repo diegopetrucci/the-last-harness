@@ -1690,6 +1690,10 @@ function executePlan(
         }
         // Uncertain (or, impossibly, untyped): only the primitive's committed identity may be adopted.
         uncertainSettings.add(change.path);
+        // The primitive sets backupPath only after a confirmed no-clobber publish.
+        if (error instanceof SettingsWriteError && error.backupPath !== undefined) {
+          change.backupPath = error.backupPath;
+        }
         if (error instanceof SettingsCommitUncertainError) {
           change.committedIdentity = error.result.identity;
           committedSettings.push(change);

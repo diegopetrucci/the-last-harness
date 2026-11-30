@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import process from "node:process";
+import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 
@@ -1847,4 +1848,35 @@ test("tlh doctor preserves an installer-normalized git URL source", (t) => {
     [normalizedSource, rawSource, harnessPackage].includes(source),
   );
   assert.deepEqual(tlhSources, [normalizedSource], JSON.stringify(repairedSources));
+});
+
+test("tlh doctor --repair names a settings lock path containing spaces without echoing raw stderr", (t) => {
+  const fixture = configureHealthyFixture(t);
+  const packageRoot = createFakeDoctorPackageRoot(fixture.root);
+  const lockPath = join(fixture.root, "agent dir with spaces", "settings.json.lock");
+  writeExecutable(
+    join(packageRoot, "scripts", "merge-settings.mjs"),
+    `#!/usr/bin/env node
+import { SettingsLockTimeoutError } from ${JSON.stringify(
+      pathToFileURL(join(repoRoot, "scripts", "lib", "tlh-settings-cas.mjs")).href,
+    )};
+console.error(new SettingsLockTimeoutError(${JSON.stringify(lockPath)}, 500).message);
+console.error("sk-SECRET123-sentinel");
+process.exit(1);
+`,
+  );
+  const result = runDoctor(
+    ["--repair", "--agent-dir", fixture.agentDir, "--package-root", packageRoot],
+    {
+      env: {
+        HOME: fixture.home,
+        PATH: `${fixture.fakebin}:${process.env.PATH}`,
+        EXA_API_KEY: "hidden",
+      },
+    },
+  );
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.match(output, /settings lock is held by another process/);
+  assert.ok(output.includes(`(${lockPath})`), output);
+  assert.doesNotMatch(output, /sk-SECRET123-sentinel/);
 });

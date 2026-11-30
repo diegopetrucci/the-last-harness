@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -32,6 +33,7 @@ test("pre-install backup copies the locked snapshot bytes and releases the lock"
   const fx = fixture(t);
   const bytes = Buffer.from('\uFEFF{ "theme" :  "dark" }\r\n');
   writeFileSync(fx.settingsPath, bytes, { mode: 0o640 });
+  chmodSync(fx.settingsPath, 0o640); // independent of the inherited umask
 
   backupExistingSettingsBeforePiInstall(fx.config, io);
 

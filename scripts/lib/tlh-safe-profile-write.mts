@@ -45,6 +45,8 @@ interface BeforeCommitContext {
 interface SafeProfileWriteOptions extends InstallerPathOptions {
   mode?: number;
   encoding?: BufferEncoding;
+  /** Runs before the temp directory is created. Throw to abort. */
+  beforeStage?: () => void;
   beforeCommit?: (context: BeforeCommitContext) => void;
   /** Runs after every final validation, immediately before the rename. Throw to abort. */
   beforeRename?: () => void;
@@ -271,6 +273,7 @@ export function writeSafeProfileFile(
     parentRelative,
   );
   const base = basename(target);
+  if (typeof options.beforeStage === "function") options.beforeStage();
   const tempDir = mkdtempSync(join(parent, `.${base}.tmp.`));
   const expectedTempDirIdentity = tempDirIdentity(tempDir);
   const tempTarget = join(tempDir, base);

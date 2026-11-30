@@ -26,6 +26,7 @@ import {
 import {
   SettingsCommitUncertainError,
   SettingsConflictError,
+  SettingsLockOwnershipUnconfirmedError,
   SettingsLockReleaseError,
   SettingsWriteError,
   commitSettings,
@@ -481,3 +482,114 @@ test("a lock replaced during the safe writer's final validation aborts as not-wr
   );
   assert.equal(readFileSync(path, "utf8"), '{"a":1}');
 });
+
+test("an uncertain commit carries the confirmed backupPath", (t) => {
+  const dir = root(t);
+  const path = join(dir, "settings.json");
+  writeFileSync(path, '{"a":1}');
+  const snapshot = snapshotSettings(path, { homeDir: dir });
+  failLockRmdir(t, { after: () => true });
+  let caught;
+  try {
+    commitSettings(path, snapshot, '{"a":2}', { homeDir: dir, backup: true });
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(caught instanceof SettingsCommitUncertainError, String(caught));
+  assert.ok(caught.backupPath);
+  assert.equal(caught.backupPath, caught.result.backupPath);
+  assert.equal(readFileSync(caught.backupPath, "utf8"), '{"a":1}');
+  rmSync(`${path}.lock`, { recursive: true, force: true });
+});
+
+test("lock timing options must be finite numbers >= 0; 0 is a single attempt", (t) => {
+  const dir = root(t);
+  const path = join(dir, "settings.json");
+  writeFileSync(path, "{}");
+  for (const option of ["lockTimeoutMs", "leaseFenceMs"]) {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, "5"]) {
+      assert.throws(
+        () => snapshotSettings(path, { homeDir: dir, [option]: bad }),
+        (error) =>
+          error instanceof SettingsWriteError &&
+          error.outcome === "not-written" &&
+          error.message.includes(option),
+        `${option}=${String(bad)}`,
+      );
+      const snapshot = snapshotSettings(path, { homeDir: dir });
+      assert.throws(
+        () => commitSettings(path, snapshot, "{}", { homeDir: dir, [option]: bad }),
+        (error) => error instanceof SettingsWriteError && error.outcome === "not-written",
+      );
+    }
+  }
+  assert.equal(snapshotSettings(path, { homeDir: dir, lockTimeoutMs: 0 }).state, "present");
+  mkdirSync(`${path}.lock`);
+  assert.throws(
+    () => snapshotSettings(path, { homeDir: dir, lockTimeoutMs: 0 }),
+    (error) => error instanceof SettingsWriteError && /timed out/.test(error.message),
+  );
+  assert.deepEqual(files(dir), ["settings.json", "settings.json.lock"]);
+});
+
+test("a failure after mkdir but before ownership is confirmed is typed and leaves the lock", (t) => {
+  const dir = root(t);
+  const path = join(dir, "settings.json");
+  writeFileSync(path, "{}");
+  let calls = 0;
+  assert.throws(
+    () =>
+      snapshotSettings(path, {
+        homeDir: dir,
+        nowMs: () => {
+          if (++calls === 2) throw new Error("simulated clock failure");
+          return 0;
+        },
+      }),
+    (error) =>
+      error instanceof SettingsLockOwnershipUnconfirmedError &&
+      error.outcome === "not-written" &&
+      error.lockPath.endsWith("settings.json.lock") &&
+      /ownership could not be confirmed/.test(error.message) &&
+      /stop all tlh and Pi processes/.test(error.message),
+  );
+  assert.ok(lstatSync(`${path}.lock`).isDirectory());
+});
+
+for (const backup of [true, false]) {
+  test(`parent replaced before staging creates nothing in the replacement (backup=${backup})`, (t) => {
+    const dir = root(t);
+    const parent = join(dir, "profile");
+    mkdirSync(parent);
+    const path = join(parent, "settings.json");
+    writeFileSync(path, '{"a":1}');
+    const snapshot = snapshotSettings(path, { homeDir: dir });
+    // nowMs call 1 = pre-mkdir, call 2 = after the identity lstat; swap the directory (with
+    // identical bytes, so the CAS read still passes) right after the lock is taken.
+    let calls = 0;
+    const nowMs = () => {
+      if (++calls === 2) {
+        renameSync(parent, join(dir, "moved"));
+        mkdirSync(parent);
+        writeFileSync(path, '{"a":1}');
+        // Unwritable: any staging attempt would fail with EACCES instead of the identity error.
+        chmodSync(parent, 0o500);
+      }
+      return 0;
+    };
+    t.after(() => {
+      if (existsSync(parent)) chmodSync(parent, 0o700);
+    });
+    assert.throws(
+      () => commitSettings(path, snapshot, '{"a":2}', { homeDir: dir, backup, nowMs }),
+      (error) =>
+        error instanceof SettingsWriteError &&
+        error.outcome === "not-written" &&
+        /settings lock was lost or replaced/.test(error.message) &&
+        !/EACCES|settings were not written/.test(error.message),
+    );
+    chmodSync(parent, 0o700);
+    assert.deepEqual(files(parent), ["settings.json"]);
+    assert.equal(readFileSync(path, "utf8"), '{"a":1}');
+  });
+}

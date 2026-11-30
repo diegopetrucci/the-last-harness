@@ -185,6 +185,8 @@ export function writeSafeProfileFile(config, relativePath, content, label = "TLH
     const parentRelative = dirname(relativePath);
     const cleanupAncestry = captureCleanupAncestry(realpathForCompare(config.agentDir), parentRelative);
     const base = basename(target);
+    if (typeof options.beforeStage === "function")
+        options.beforeStage();
     const tempDir = mkdtempSync(join(parent, `.${base}.tmp.`));
     const expectedTempDirIdentity = tempDirIdentity(tempDir);
     const tempTarget = join(tempDir, base);

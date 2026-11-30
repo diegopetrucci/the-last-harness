@@ -71,8 +71,12 @@ function spawnChild(t, role, { agentDir, barrierDir }) {
         };
         const check = () => {
           const index = messages.findIndex((message) => message.type === type);
+          const childError = type === "error" ? -1 : messages.findIndex((m) => m.type === "error");
           if (index !== -1) finish(undefined, messages.splice(index, 1)[0]);
-          else if (hasExited) finish(new Error(`child exited before sending ${type}`));
+          else if (childError !== -1) {
+            const { name, message } = messages[childError];
+            finish(new Error(`child failed while waiting for ${type}: ${name}: ${message}`));
+          } else if (hasExited) finish(new Error(`child exited before sending ${type}`));
         };
         waiters.push(check);
         check();

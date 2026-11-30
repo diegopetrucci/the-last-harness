@@ -121,8 +121,8 @@ export class SettingsLockTimeoutError extends SettingsWriteError {
   constructor(lockPath: string, timeoutMs: number) {
     super(
       `timed out after ${timeoutMs}ms waiting for settings lock ${lockPath}; ` +
-        "another process holds it. Retry. If it persists, stop all tlh sessions " +
-        "and only then remove the lock directory manually.",
+        "another process holds it. Retry. If it persists, stop all tlh and Pi processes " +
+        "using this profile's settings and only then remove the lock directory manually.",
       "not-written",
     );
     this.lockPath = lockPath;
@@ -135,6 +135,21 @@ export class SettingsLockUnexpectedTypeError extends SettingsWriteError {
     super(
       `refusing to use settings lock path that is a ${kind}, not a directory: ${lockPath}`,
       "not-written",
+    );
+    this.lockPath = lockPath;
+  }
+}
+
+/** mkdir created the lock but its ownership could not be confirmed; the lock is never removed. */
+export class SettingsLockOwnershipUnconfirmedError extends SettingsWriteError {
+  readonly lockPath: string;
+  constructor(lockPath: string, cause: unknown) {
+    super(
+      `settings lock was created at ${lockPath} but its ownership could not be confirmed: ${errMessage(cause)}. ` +
+        "Nothing was written and the lock was not removed. If it persists, stop all tlh and Pi " +
+        "processes using this profile's settings and only then remove the lock directory manually.",
+      "not-written",
+      { cause },
     );
     this.lockPath = lockPath;
   }
@@ -175,7 +190,8 @@ export class SettingsLockReleaseError extends SettingsWriteError {
           : `; earlier failure: ${
               operationError instanceof Error ? operationError.message : String(operationError)
             }`) +
-        ". The lock was left in place; stop all tlh sessions before removing it manually.",
+        ". The lock state could not be confirmed; if a lock directory remains at that path, " +
+        "stop all tlh and Pi processes using this profile's settings before removing it manually.",
       outcome,
       {
         cause: releaseError,
@@ -327,10 +343,21 @@ interface LockTiming {
 
 const DEFAULT_LEASE_FENCE_MS = 5000;
 
+function validDuration(name: string, value: number | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new SettingsWriteError(
+      `${name} must be a finite number >= 0, got: ${String(value)}`,
+      "not-written",
+    );
+  }
+  return value;
+}
+
 function lockTiming(options: SettingsLockOptions): LockTiming {
   return {
-    timeoutMs: options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS,
-    leaseFenceMs: options.leaseFenceMs ?? DEFAULT_LEASE_FENCE_MS,
+    timeoutMs: validDuration("lockTimeoutMs", options.lockTimeoutMs, DEFAULT_LOCK_TIMEOUT_MS),
+    leaseFenceMs: validDuration("leaseFenceMs", options.leaseFenceMs, DEFAULT_LEASE_FENCE_MS),
     now: options.nowMs ?? monotonicMs,
   };
 }
@@ -351,10 +378,18 @@ function acquireLock(lockPath: string, bound: BoundParent, timing: LockTiming): 
       mkdirFailedWithExists = true;
     }
     if (!mkdirFailedWithExists) {
-      const stats = lstatSync(lockPath);
+      let stats: Stats;
+      let overLease: boolean;
+      try {
+        stats = lstatSync(lockPath);
+        overLease = timing.now() - acquiredAtMs > timing.leaseFenceMs;
+      } catch (error) {
+        // The directory exists but is of unknown ownership: never remove it.
+        throw new SettingsLockOwnershipUnconfirmedError(display, error);
+      }
       // A stall between mkdir and this lstat could let Pi reap our lock and
       // have this path name Pi's replacement; fail closed and adopt nothing.
-      if (timing.now() - acquiredAtMs > timing.leaseFenceMs) {
+      if (overLease) {
         throw new SettingsWriteError(
           `settings lock identity could not be established within its lease: ${display}`,
           "not-written",
@@ -595,6 +630,7 @@ function publishBackup(
   mode: number,
   assertLive: () => void,
 ): string {
+  assertLive();
   const staged = join(
     dirname(basePath),
     `.${basename(basePath)}.stage-${process.pid}-${Math.random().toString(36).slice(2)}`,
@@ -666,6 +702,7 @@ function commitSettingsUnchecked(
       "not-written",
     );
   }
+  const timing = lockTiming(options);
   // Validate (and bind) before ANY mutation, including creating the parent.
   let bound = bindParent(path, homeDir);
   if (bound === undefined) {
@@ -696,7 +733,7 @@ function commitSettingsUnchecked(
     withLock(
       `${opPath}.lock`,
       bound,
-      lockTiming(options),
+      timing,
       (lock) => {
         try {
           const current = readTarget(opPath, label);
@@ -731,6 +768,8 @@ function commitSettingsUnchecked(
           writeSafeProfileFile({ agentDir: parent }, basename(path), content, label, {
             ...(current.state === "present" ? { mode: current.mode } : {}),
             homeDir,
+            // Before any staging file or directory is created.
+            beforeStage: () => assertLockLive(lock),
             beforeCommit: ({ tempTarget }) => {
               const staged = lstatSync(tempTarget);
               stagedIdentity = { dev: staged.dev, ino: staged.ino };
