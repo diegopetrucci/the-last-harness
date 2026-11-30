@@ -519,6 +519,8 @@ function renderWrapper(args) {
         "",
         "tlh_mcp_adapter_guard_required=1",
         'case "${1:-}" in',
+        // Keep `tlh --version` reaching Pi: tlh-gui parses its output as the Pi runtime
+        // version, so it must print only the Pi version (use `tlh version` for TLH's).
         "  --version|-v|install|remove|uninstall|list|mcp) tlh_mcp_adapter_guard_required=0 ;;",
         "esac",
         'if [[ "${tlh_mcp_adapter_guard_required}" == "1" ]]; then',

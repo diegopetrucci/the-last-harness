@@ -281,6 +281,27 @@ export function isChildProtocolEvent(value: unknown): value is ChildProtocolEven
   }
 }
 
+/**
+ * Envelope types that prove only that the child is still streaming output.
+ * They are liveness signals, not protocol events: their payload is never
+ * validated, promoted to a ChildProtocolEvent, or used to drive orchestration
+ * state. Keep this list narrow and explicit.
+ */
+const CHILD_LIVENESS_ENVELOPE_TYPES: ReadonlySet<string> = new Set(["message_update"]);
+
+/**
+ * Classify a parsed child envelope as liveness-only. Callers may refresh an
+ * activity clock for a match, and must not read any other field from it.
+ * Malformed known events and unknown envelope types do not match.
+ */
+export function isChildLivenessEnvelope(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.type === "string" &&
+    CHILD_LIVENESS_ENVELOPE_TYPES.has(value.type)
+  );
+}
+
 /** Classification of one line at the child stdout boundary. */
 type ChildProtocolLine =
   | { kind: "event"; event: ChildProtocolEvent }

@@ -863,6 +863,7 @@ export async function runSingleStep(step, ctx, appendDiagnosticJsonl) {
                 configuredModel: candidate,
                 contextWindow: contextWindowForModel(candidate, step.contextWindows),
                 contextWindows: step.contextWindows,
+                ...(stepCtx.onLiveness ? { onLiveness: stepCtx.onLiveness } : {}),
                 ...(sessionLease
                     ? {
                         onChildSpawned: (groupId) => sessionLease.recordProcessGroup(groupId),

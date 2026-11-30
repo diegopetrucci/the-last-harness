@@ -7,6 +7,7 @@ import { contextWindowForModel, runtimeModelReference } from "./pi-streaming.js"
 import { buildControlEvent, deriveActivityState, formatControlNoticeMessage, normalizeIdleEpisodeId, shouldNotifyControlEvent, } from "../shared/subagent-control.js";
 import { childUsageNumber } from "../shared/child-protocol.js";
 import { appendRecentProgressItem } from "../../shared/recent-progress.js";
+import { createInFlightTools } from "../shared/in-flight-tools.js";
 import { resolveCurrentPath } from "../shared/long-running-guard.js";
 import { extractTextFromContent, extractToolArgsPreview, readStatus } from "../../shared/utils.js";
 import { canonicalSubagentModelIdentity } from "../shared/model-fallback.js";
@@ -99,6 +100,8 @@ export function createBackgroundRunControlOwner(input) {
     const activeChildTimeouts = new Map();
     const pendingStepSteers = [];
     const observedIdleSince = statusPayload.steps.map((step) => latestTimestamp(step.lastActivityAt, step.startedAt, overallStartTime));
+    const livenessObservedAt = statusPayload.steps.map(() => undefined);
+    const inFlightToolsByStep = statusPayload.steps.map(() => createInFlightTools());
     const runtimeModelContexts = statusPayload.steps.map(() => undefined);
     const activeConfiguredModels = statusPayload.steps.map(() => undefined);
     let activityTimer;
@@ -237,10 +240,26 @@ export function createBackgroundRunControlOwner(input) {
         }
         pendingStepSteers.push(...remaining);
     }
+    function showInFlightStepTool(index) {
+        const step = statusPayload.steps[index];
+        if (!step)
+            return;
+        const tool = inFlightToolsByStep[index]?.latest();
+        step.currentTool = tool?.tool;
+        step.currentToolArgs = tool?.args;
+        step.currentToolStartedAt = tool?.startedAt;
+        step.currentPath = tool?.path;
+    }
+    function clearStepInFlightTools(index) {
+        inFlightToolsByStep[index]?.clear();
+        showInFlightStepTool(index);
+    }
     function updateStepModel(index, attempt, now = Date.now()) {
         const step = markActivity(index, now);
         if (!step)
             return;
+        clearStepInFlightTools(index);
+        syncTopLevelCurrentTool();
         step.compaction = undefined;
         runtimeModelContexts[index] = undefined;
         activeConfiguredModels[index] = attempt.model;
@@ -256,6 +275,11 @@ export function createBackgroundRunControlOwner(input) {
             step.modelAttempts = attempt.modelAttempts;
         statusPayload.lastUpdate = now;
         status.writeStatusPayload();
+    }
+    function markStepLiveness(index) {
+        if (!statusPayload.steps[index])
+            return;
+        livenessObservedAt[index] = Math.max(livenessObservedAt[index] ?? 0, Date.now());
     }
     function updateStepFromChildEvent(index, event) {
         let step = markActivity(index, Date.now());
@@ -285,29 +309,36 @@ export function createBackgroundRunControlOwner(input) {
                     return;
             }
             step.toolCount = (step.toolCount ?? 0) + 1;
-            step.currentTool = event.toolName;
-            step.currentToolArgs = extractToolArgsPreview(event.args ?? {});
-            step.currentToolStartedAt = now;
-            step.currentPath = resolveCurrentPath(event.toolName, event.args);
+            const startedTool = {
+                ...(typeof event.toolCallId === "string" ? { toolCallId: event.toolCallId } : {}),
+                tool: event.toolName,
+                args: extractToolArgsPreview(event.args ?? {}),
+                path: resolveCurrentPath(event.toolName, event.args),
+                startedAt: now,
+            };
+            inFlightToolsByStep[index]?.start(startedTool);
+            showInFlightStepTool(index);
             statusPayload.toolCount = (statusPayload.toolCount ?? 0) + 1;
         }
         else if (event.type === "tool_execution_end") {
-            if (step.currentTool) {
+            const endedTool = inFlightToolsByStep[index]?.end({
+                ...(typeof event.toolCallId === "string" ? { toolCallId: event.toolCallId } : {}),
+                ...(event.toolName !== undefined ? { toolName: event.toolName } : {}),
+            });
+            if (endedTool) {
                 step.recentTools ??= [];
                 appendRecentProgressItem(step.recentTools, {
-                    tool: step.currentTool,
-                    args: step.currentToolArgs || "",
+                    tool: endedTool.tool,
+                    args: endedTool.args || "",
                     endMs: now,
                 });
             }
-            step.currentTool = undefined;
-            step.currentToolArgs = undefined;
-            step.currentToolStartedAt = undefined;
-            step.currentPath = undefined;
+            showInFlightStepTool(index);
         }
         else if (event.type === "tool_result_end" && event.message)
             appendRecentStepOutput(step, extractTextFromContent(event.message.content).split("\n").slice(-10));
         else if (event.type === "message_end" && event.message?.role === "assistant") {
+            clearStepInFlightTools(index);
             appendRecentStepOutput(step, extractTextFromContent(event.message.content).split("\n").slice(-10));
             step.turnCount = (step.turnCount ?? 0) + 1;
             const configuredModel = activeConfiguredModels[index];
@@ -431,13 +462,25 @@ export function createBackgroundRunControlOwner(input) {
                 else if (step.currentTool && diskStep)
                     step.currentTool = undefined;
             }
+            const livenessAt = livenessObservedAt[index];
+            if (livenessAt !== undefined &&
+                livenessAt >
+                    (latestTimestamp(observedIdleSince[index], step.lastActivityAt, step.startedAt, overallStartTime) ?? 0)) {
+                observedIdleSince[index] = livenessAt;
+                step.lastActivityAt = livenessAt;
+                if (step.activityState || step.idleEpisodeId) {
+                    step.activityState = undefined;
+                    step.idleEpisodeId = undefined;
+                    changed = true;
+                }
+            }
             const activityAt = latestTimestamp(observedIdleSince[index], idleSince) ?? idleSince;
             runLastActivityAt = Math.max(runLastActivityAt, activityAt);
             if (deriveActivityState({
                 config: controlConfig,
                 startedAt: step.startedAt ?? overallStartTime,
                 lastActivityAt: activityAt,
-                toolCallInFlight: Boolean(step.currentTool),
+                toolCallInFlight: (inFlightToolsByStep[index]?.size ?? 0) > 0 || Boolean(step.currentTool),
                 compactionInFlight: Boolean(step.compaction),
                 now,
             }) !== "needs_attention" ||
@@ -515,6 +558,7 @@ export function createBackgroundRunControlOwner(input) {
         appendControlEvent,
         updateStepModel,
         updateStepFromChildEvent,
+        markStepLiveness,
         flushPendingStepSteers,
         clearActivityState,
         startActivityTimer,
