@@ -4,6 +4,8 @@ All notable changes to The Last Harness will be documented in this file.
 
 ## Unreleased
 
+## [0.51.0] - 2026-11-30
+
 ### Changed
 
 - The installer and full `tlh update` now move eligible held TLH-managed MCP adapter profiles (single exact pin below 3.0.0, no global `mcp.json`/`mcp-adapter.json`) to the native v5 adapter; set `tlh.mcpAdapter.stayOnLegacy: true` to opt out, and rename project `.pi/mcp.json` files that hold adapter-only fields to `.pi/mcp-adapter.json` ([docs](docs/mcp.md#automatic-installer-cutover), [#948](https://github.com/diegopetrucci/the-last-harness/pull/948)).
