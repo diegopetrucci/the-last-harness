@@ -12,7 +12,7 @@ import {
 
 const name = "@diegopetrucci/pi-mcp-adapter";
 const identity = `npm:${name}`;
-const target = `${identity}@5.2.0`;
+const target = `${identity}@5.3.0`;
 const extension = { id: "mcporter", source: target, replaces: [], aliases: [] };
 
 function profile(t, installed) {
@@ -31,16 +31,16 @@ const withPackages = (packages, extra = managed) => ({ packages, ...extra });
 
 const cases = [
   ["stale managed pin", "5.0.2", withPackages([target]), {}, "repair"],
-  ["installed newer (no downgrade)", "5.3.0", withPackages([target]), {}, "skip"],
-  ["installed equal", "5.2.0", withPackages([target]), {}, "skip"],
+  ["installed newer (no downgrade)", "5.4.0", withPackages([target]), {}, "skip"],
+  ["installed equal", "5.3.0", withPackages([target]), {}, "skip"],
   ["unmanaged pin", "5.0.2", withPackages([target], {}), {}, "skip"],
-  ["pin newer than manifest", "5.0.2", withPackages([`${identity}@5.3.0`]), {}, "skip"],
+  ["pin newer than manifest", "5.0.2", withPackages([`${identity}@5.4.0`]), {}, "skip"],
   ["pin older than manifest", "5.0.2", withPackages([`${identity}@5.0.2`]), {}, "skip"],
   ["pre-v5 installed", "4.9.0", withPackages([target]), {}, "repair"],
   ["pre-v5 installed 2.36.0", "2.36.0", withPackages([target]), {}, "repair"],
   ["pre-v5 installed, unmanaged", "2.36.0", withPackages([target], {}), {}, "skip"],
   ["pre-v5 pin", "2.36.0", withPackages([`${identity}@2.36.0`]), {}, "skip"],
-  ["range selector", "5.0.2", withPackages([`${identity}@^5.2.0`]), {}, "skip"],
+  ["range selector", "5.0.2", withPackages([`${identity}@^5.3.0`]), {}, "skip"],
   ["duplicate selections", "5.0.2", withPackages([target, `${identity}@5.0.2`]), {}, "skip"],
   ["package-filtered", "5.0.2", withPackages([{ source: target, extensions: [] }]), {}, "skip"],
   [
@@ -148,7 +148,7 @@ test("repairMcpAdapterExactPin warns instead of claiming success when metadata s
   const calls = runRepair(repairConfig(agentDir));
   assert.deepEqual(calls.install, [target]);
   assert.equal(calls.warn.length, 1);
-  assert.match(calls.warn[0], /is 5\.0\.2 \(pinned 5\.2\.0\).*npm install/u);
+  assert.match(calls.warn[0], /is 5\.0\.2 \(pinned 5\.3\.0\).*npm install/u);
   assert.equal(
     calls.log.some((m) => /repaired/u.test(m)),
     false,
@@ -168,8 +168,8 @@ for (const [label, afterInstall, expected] of [
   ["invalid", (dir) => writeFileSync(join(dir, "package.json"), "{nope"), /missing or unreadable/u],
   [
     "wrong version",
-    (dir) => writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version: "5.3.0" })),
-    /is 5\.3\.0 \(pinned 5\.2\.0\)/u,
+    (dir) => writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version: "5.4.0" })),
+    /is 5\.4\.0 \(pinned 5\.3\.0\)/u,
   ],
 ]) {
   test(`repairMcpAdapterExactPin warns when post-install metadata is ${label}`, (t) => {
@@ -193,11 +193,11 @@ test("repairMcpAdapterExactPin logs success only when installed version equals t
   const agentDir = profile(t, "5.0.2");
   const dir = join(agentDir, "npm", "node_modules", name);
   const calls = runRepair(repairConfig(agentDir), () =>
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version: "5.2.0" })),
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version: "5.3.0" })),
   );
   assert.deepEqual(calls.warn, []);
   assert.equal(
-    calls.log.some((m) => /repaired to 5\.2\.0/u.test(m)),
+    calls.log.some((m) => /repaired to 5\.3\.0/u.test(m)),
     true,
   );
 });

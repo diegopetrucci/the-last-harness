@@ -4,6 +4,10 @@ All notable changes to The Last Harness will be documented in this file.
 
 ## Unreleased
 
+### Fixed
+
+- Bumped bundled `pi-mcp-adapter` 5.2.0 → 5.3.0: macOS Keychain prompts no longer freeze the session, and lazy servers with saved OAuth or bearer credentials connect on first use.
+
 ## [0.51.0] - 2026-11-30
 
 ### Changed
