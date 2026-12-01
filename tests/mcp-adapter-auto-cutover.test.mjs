@@ -31,7 +31,7 @@ import { makeTempDir, readPiLogRecords } from "./install-stage1-test-helpers.mjs
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const defaultsFile = join(repoRoot, "config", "default-extensions.json");
-const nativeSource = "npm:@diegopetrucci/pi-mcp-adapter@5.2.0";
+const nativeSource = "npm:@diegopetrucci/pi-mcp-adapter@5.3.0";
 const legacySource = "npm:@diegopetrucci/pi-mcp-adapter@2.36.0";
 const identity = "npm:@diegopetrucci/pi-mcp-adapter";
 const adapterDir = (agentDir) =>
@@ -64,7 +64,7 @@ function fakePiBody() {
     `    secret) printf '{"packages":[{"source":"npm:@diegopetrucci/pi-mcp-adapter@SENTINEL-SECRET","token":"SENTINEL-SECRET"}],"other":"SENTINEL-SECRET"}' >"$s"; exit 1 ;;`,
     `    secretbad) printf '{"other":"SENTINEL-SECRET" oops' >"$s"; exit 1 ;;`,
     '    concurrent) sed \'s/"packages": \\[/"concurrentEdit": true,\\n  "packages": [/\' "$s" >"$s.tmp" && mv "$s.tmp" "$s"; exit 1 ;;',
-    '    clobber) sed "s#pi-mcp-adapter@5.2.0#pi-mcp-adapter@2.36.0#" "$s" >"$s.tmp" && mv "$s.tmp" "$s" ;;',
+    '    clobber) sed "s#pi-mcp-adapter@5.3.0#pi-mcp-adapter@2.36.0#" "$s" >"$s.tmp" && mv "$s.tmp" "$s" ;;',
     "  esac",
     '  mkdir -p "$d"; printf \'{"name":"@diegopetrucci/pi-mcp-adapter","version":"%s"}\' "$v" >"$d/package.json"',
     "fi",
@@ -164,11 +164,11 @@ test("eligible managed 2.36.0 profile moves to v5 on full install; second run is
   const first = flow.run();
   assert.equal(first.status, 0, out(first));
   assert.deepEqual(adapterPins(flow.settingsNow()), [nativeSource]);
-  assert.equal(installedVersion(flow.agentDir), "5.2.0");
+  assert.equal(installedVersion(flow.agentDir), "5.3.0");
   assert.ok(flow.backups().length >= 1);
   const backed = flow.backups().map((n) => readFileSync(join(flow.agentDir, n), "utf8"));
   assert.ok(backed.some((b) => b.includes(legacySource)));
-  assert.match(out(first), /MCP adapter moved to v5 \(5\.2\.0\)/);
+  assert.match(out(first), /MCP adapter moved to v5 \(5\.3\.0\)/);
   assert.match(out(first), /Restart any running tlh sessions/);
   assert.match(out(first), /docs\/mcp\.md/);
   assert.match(out(first), /one-time approval/);
@@ -192,7 +192,7 @@ test("warm below-floor pin: floor rewrite plus cutover lands on v5 with matching
   const result = flow.run();
   assert.equal(result.status, 0, out(result));
   assert.deepEqual(adapterPins(flow.settingsNow()), [nativeSource]);
-  assert.equal(installedVersion(flow.agentDir), "5.2.0");
+  assert.equal(installedVersion(flow.agentDir), "5.3.0");
 });
 
 test("warm below-floor pin preceded by an entry merge-settings removes still cuts over", (t) => {
@@ -211,7 +211,7 @@ test("warm below-floor pin preceded by an entry merge-settings removes still cut
   assert.equal(result.status, 0, out(result));
   assert.deepEqual(adapterPins(flow.settingsNow()), [nativeSource]);
   assert.ok(!flow.settingsNow().packages.includes(removed));
-  assert.equal(installedVersion(flow.agentDir), "5.2.0");
+  assert.equal(installedVersion(flow.agentDir), "5.3.0");
 });
 
 test("failed pi install restores the legacy pin, stays launchable, exits nonzero", (t) => {
@@ -236,8 +236,8 @@ test("pi install exit 0 but reverts the v5 pin: no success claim, no blind resto
   // Pi rewrote settings, so TLH must not restore over them (bytes differ from what TLH wrote).
   assert.match(out(result), /NOT restored automatically/);
   assert.deepEqual(adapterPins(flow.settingsNow()), [legacySource]);
-  assert.equal(installedVersion(flow.agentDir), "5.2.0");
-  assert.match(out(result), /Observed: adapter pin "?.*2\.36\.0.*installed adapter 5\.2\.0\./);
+  assert.equal(installedVersion(flow.agentDir), "5.3.0");
+  assert.match(out(result), /Observed: adapter pin "?.*2\.36\.0.*installed adapter 5\.3\.0\./);
   assert.ok(flow.backups().length >= 1);
   assert.ok(!flow.commands().some((c) => c.startsWith("update --extensions")));
 });
@@ -247,7 +247,7 @@ test("child leaves invalid adapter metadata: nonzero, exact observed state, npm 
   const result = flow.run([], { PI_MODE: "invalidmeta" });
   assert.notEqual(result.status, 0);
   const output = out(result);
-  assert.match(output, /installed adapter is missing or unreadable \(expected 5\.2\.0\)/);
+  assert.match(output, /installed adapter is missing or unreadable \(expected 5\.3\.0\)/);
   assert.ok(
     output.includes("Observed: adapter pin 2.36.0; installed adapter missing or unreadable."),
     output,
@@ -275,7 +275,7 @@ test("global config created by pi install: rolled back, preview notice, realign 
     /Run `npm install --prefix '[^']+\/agent\/npm' '@diegopetrucci\/pi-mcp-adapter@2\.36\.0'` FIRST to realign the cache, then `tlh update`/,
   );
   assert.deepEqual(adapterPins(flow.settingsNow()), [legacySource]);
-  assert.equal(installedVersion(flow.agentDir), "5.2.0");
+  assert.equal(installedVersion(flow.agentDir), "5.3.0");
 });
 
 for (const mode of ["secret", "secretbad"]) {
@@ -298,7 +298,7 @@ test("interrupted cutover (v5 pin written, install never ran, cache 2.36.0) is r
   const result = flow.run();
   assert.equal(result.status, 0, out(result));
   assert.deepEqual(adapterPins(flow.settingsNow()), [nativeSource]);
-  assert.equal(installedVersion(flow.agentDir), "5.2.0");
+  assert.equal(installedVersion(flow.agentDir), "5.3.0");
   assert.equal(guardStatus(flow.agentDir), 0);
 });
 
@@ -306,7 +306,7 @@ test("pi install exit 0 but installed version mismatch: no success claim, legacy
   const flow = setup(t);
   const result = flow.run([], { PI_MODE: "wrongversion" });
   assert.notEqual(result.status, 0);
-  assert.match(out(result), /installed adapter is 5\.0\.2 \(expected 5\.2\.0\)/);
+  assert.match(out(result), /installed adapter is 5\.0\.2 \(expected 5\.3\.0\)/);
   assert.doesNotMatch(out(result), /MCP adapter moved to v5/);
   assert.deepEqual(adapterPins(flow.settingsNow()), [legacySource]);
   assert.equal(installedVersion(flow.agentDir), "5.0.2");
@@ -436,7 +436,7 @@ test("--dry-run reports the planned cutover without writing", (t) => {
   const before = readFileSync(flow.settingsPath, "utf8");
   const result = flow.run(["--dry-run"]);
   assert.equal(result.status, 0, out(result));
-  assert.match(out(result), /Would move MCP adapter to v5 \(2\.36\.0 -> 5\.2\.0\)/);
+  assert.match(out(result), /Would move MCP adapter to v5 \(2\.36\.0 -> 5\.3\.0\)/);
   assert.equal(readFileSync(flow.settingsPath, "utf8"), before);
   assert.equal(flow.backups().length, 0);
   assert.equal(installedVersion(flow.agentDir), "2.36.0");
