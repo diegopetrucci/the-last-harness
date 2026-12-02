@@ -4,6 +4,10 @@ All notable changes to The Last Harness will be documented in this file.
 
 ## Unreleased
 
+### Changed
+
+- The primary/non-child context cap is raised from 350k to 400k, so auto-compaction triggers at about 384k under Pi's default `compaction.reserveTokens`; the developer child ceiling is unchanged ([#957](https://github.com/diegopetrucci/the-last-harness/pull/957)).
+
 ## [0.51.1] - 2026-12-01
 
 ### Fixed
