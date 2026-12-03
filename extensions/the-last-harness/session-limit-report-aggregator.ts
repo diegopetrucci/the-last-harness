@@ -1,4 +1,4 @@
-import { basename, relative } from "node:path";
+import { basename, dirname, isAbsolute, relative } from "node:path";
 
 import type { TlhUsageCoverage, TlhUsageTotals } from "./tokens-analyzer.js";
 import { addUsage, createUsageTotals, normalizeUsage } from "./tokens-analyzer.js";
@@ -280,8 +280,14 @@ function aggregateFile(
   };
 }
 
+function isOutsideRoot(rel: string): boolean {
+  return rel === ".." || rel.startsWith("../") || isAbsolute(rel);
+}
+
 function classifyFileKind(filePath: string, sessionsRoot: string): "primary" | "subagent-child" {
   const rel = relative(sessionsRoot, filePath);
+  // Files outside the sessions root (e.g. `--session <path>`) are standalone primary sessions.
+  if (isOutsideRoot(rel)) return "primary";
   // Supported sessions roots are POSIX paths; splitting on `/` is intentional.
   const parts = rel.split("/").filter((p) => p.length > 0);
   return parts.length <= 2 ? "primary" : "subagent-child";
@@ -289,6 +295,7 @@ function classifyFileKind(filePath: string, sessionsRoot: string): "primary" | "
 
 function deriveProjectLabel(filePath: string, sessionsRoot: string): string {
   const rel = relative(sessionsRoot, filePath);
+  if (isOutsideRoot(rel)) return basename(dirname(filePath));
   const parts = rel.split("/").filter((p) => p.length > 0);
   const projDir = parts[0] ?? "";
   return decodeProjectDirName(projDir);

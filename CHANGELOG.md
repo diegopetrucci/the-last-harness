@@ -4,6 +4,14 @@ All notable changes to The Last Harness will be documented in this file.
 
 ## Unreleased
 
+### Changed
+
+- Bumped the pinned Pi runtime 1.7.0 → 1.8.0 ([#964](https://github.com/diegopetrucci/the-last-harness/pull/964)).
+
+### Fixed
+
+- The session-limit report now includes the current session when it was opened from a file outside the default session directory (`tlh --session <path>`), and no longer fails when the default sessions root is missing ([#964](https://github.com/diegopetrucci/the-last-harness/pull/964)).
+
 ## [0.51.2] - 2026-12-03
 
 ### Changed

@@ -1,6 +1,6 @@
 // Generated from extensions/the-last-harness/session-limit-report.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { existsSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { formatHomePath } from "./common.js";
 import { aggregateSessionUsage, } from "./session-limit-report-aggregator.js";
 import { discoverSessionFiles, parseSessionJsonl, resolveSessionLimitWindow, } from "./session-limit-report-scan.js";
@@ -33,6 +33,14 @@ async function mapWithConcurrency(items, limit, fn) {
     await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
     return results;
 }
+function canonicalPath(path) {
+    try {
+        return realpathSync(path);
+    }
+    catch {
+        return resolve(path);
+    }
+}
 export function createSessionLimitReportCommandHandler(_pi, dependencies = {}) {
     const openReport = dependencies.openReport ?? openLocalReport;
     const now = dependencies.now ?? (() => new Date());
@@ -45,19 +53,30 @@ export function createSessionLimitReportCommandHandler(_pi, dependencies = {}) {
         }
         try {
             const sessionDir = ctx.sessionManager.getSessionDir();
-            if (!sessionDir) {
+            const currentFile = ctx.sessionManager.getSessionFile();
+            const hasCurrentFile = typeof currentFile === "string" && existsSync(currentFile);
+            if (!sessionDir && !hasCurrentFile) {
                 ctx.ui.notify("Could not determine session directory for session-limit report.", "error");
                 return;
             }
-            const sessionsRoot = dirname(sessionDir);
-            if (!existsSync(sessionsRoot)) {
+            const sessionsRoot = sessionDir ? dirname(sessionDir) : dirname(currentFile);
+            const rootExists = sessionDir ? existsSync(sessionsRoot) : false;
+            if (!rootExists && !hasCurrentFile) {
                 ctx.ui.notify(`Sessions directory not found at ${formatHomePath(sessionsRoot)}. Cannot generate session-limit report.`, "error");
                 return;
             }
             const nowMs = now().getTime();
             const snapshot = getSnapshot(ctx);
             const window = resolveSessionLimitWindow(snapshot, nowMs);
-            const { files, caveats: scanCaveats } = discoverSessionFiles(sessionsRoot, window.startMs);
+            const { files, caveats: scanCaveats } = rootExists
+                ? discoverSessionFiles(sessionsRoot, window.startMs)
+                : { files: [], caveats: [] };
+            if (hasCurrentFile) {
+                const currentCanonical = canonicalPath(currentFile);
+                if (!files.some((file) => canonicalPath(file) === currentCanonical)) {
+                    files.push(currentFile);
+                }
+            }
             const parsedFiles = [];
             const parseFailureCaveats = [];
             const outcomes = await mapWithConcurrency(files, SESSION_PARSE_CONCURRENCY, async (filePath) => {

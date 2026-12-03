@@ -170,6 +170,20 @@ test("aggregateSessionUsage: single file with one in-window assistant message", 
   assert.equal(result.perProviderTotals[0].provider, "anthropic");
 });
 
+test("aggregateSessionUsage: in-root '..foo' project dir is not treated as outside the root", () => {
+  const entries = [sessionHeader(), assistantMsg(TS_INSIDE, { input: 1, output: 1 })];
+  const [inRoot, outside] = [
+    aggregateSessionUsage(WINDOW, SESSIONS_ROOT, [
+      { filePath: `${SESSIONS_ROOT}/..foo/a/child.jsonl`, entries, malformedLineCount: 0 },
+    ]).rows[0],
+    aggregateSessionUsage(WINDOW, SESSIONS_ROOT, [
+      { filePath: "/elsewhere/ext.jsonl", entries, malformedLineCount: 0 },
+    ]).rows[0],
+  ];
+  assert.equal(inRoot.fileKind, "subagent-child");
+  assert.equal(outside.fileKind, "primary");
+});
+
 // ---------------------------------------------------------------------------
 // In-window boundary filtering
 // ---------------------------------------------------------------------------

@@ -54,6 +54,8 @@ Ancestor discovery is opt-in through `settings.ancestorConfigRoots` in a user-gl
 
 `mcporter` reads the native `${PI_CODING_AGENT_DIR}/mcp.json` and `.pi/mcp.json` server entries and translates supported Pi fields. In native `mcp.json`, `enabled: false` is translated to the adapter's `disabled: true`; native `exposure` and `toolExposure` are also translated to the corresponding adapter controls. By contrast, `disabled: true` is the adapter-owned setting for shared `mcp.json` and `mcp-adapter.json` configuration.
 
+Pi 1.8.0's per-server `"protocol": "2026-07-28"` key in a native `mcp.json` is not translated by the default adapter (the adapter version pinned in [`config/default-extensions.json`](../config/default-extensions.json) lists it as ignored), so it does not force the stateless revision through the TLH gateway; the adapter negotiates through its own `protocolVersion`.
+
 Existing adapter-specific fields in a native `mcp.json` are ignored rather than migrated. Explicitly relocate or merge those fields into the corresponding `${PI_CODING_AGENT_DIR}/mcp-adapter.json` or `.pi/mcp-adapter.json`; `mcporter` does not rewrite native Pi files, automatically migrate their fields, or write user files on their behalf. Top-level adapter `settings`, `imports`, and plugin configuration likewise belong in `mcp-adapter.json`.
 
 The adapter expects a top-level `mcpServers` object. Minimal examples:
