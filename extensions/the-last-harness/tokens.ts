@@ -12,6 +12,7 @@ import {
   type TlhAgentProviderUsage,
   type TlhCacheMissEvent,
   type TlhModelUsage,
+  type TlhNestedUsageGroup,
   type TlhSanitizedReference,
   type TlhSessionUsageAnalysis,
   type TlhToolLatency,
@@ -121,6 +122,7 @@ export function buildTokensReportHtml(
       : "Primary assistant";
   const coverage = analysis.primaryAssistant.usageCoverage;
   const primaryUsage = getPrimaryUsageBreakdown(analysis);
+  const nested = getNestedUsage(analysis);
   const combinedCacheTotal =
     analysis.totals.combined.cacheReadTokens + analysis.totals.combined.cacheWriteTokens;
   const cacheTurns = analysis.primaryAssistant.timeline.filter(
@@ -156,7 +158,7 @@ export function buildTokensReportHtml(
     renderSection(
       "Overview",
       [
-        '<div class="grid cards three">',
+        '<div class="grid cards four">',
         renderMetricCard(
           "Combined total",
           formatInteger(analysis.totals.combined.totalTokens),
@@ -167,7 +169,11 @@ export function buildTokensReportHtml(
           formatInteger(analysis.totals.primary.totalTokens),
           `${formatCurrency(analysis.totals.primary.costUsd)} • ${formatCoverage(coverage)}${formatCacheWarmCardDetail(primaryUsage)}`,
         ),
-
+        renderMetricCard(
+          "Nested (Pi-recorded)",
+          formatInteger(nested.totals.totalTokens),
+          `${formatCurrency(nested.totals.costUsd)} • ${formatInteger(sumGroupCounts(nested.usageEntries))} usage entries • ${formatInteger(sumGroupCounts(nested.toolResults))} tool results`,
+        ),
         renderMetricCard(
           "Subagents",
           formatInteger(analysis.totals.subagents.totalTokens),
@@ -239,8 +245,9 @@ export function buildTokensReportHtml(
     renderSection(
       "Agents/subagents",
       [
-        `<p class="section-note">${escapeHtml("Primary totals are exact where the provider reported usage and include Pi-native cache_warm spend; cache_warm requests have no assistant turn or message. Subagent totals are discoverable-only and may undercount hidden work.")}</p>`,
+        `<p class="section-note">${escapeHtml("Primary totals are exact where the provider reported usage and include Pi-native cache_warm spend; cache_warm requests have no assistant turn or message. Nested usage (Pi usage entries and tool-result usage) is exact Pi-recorded usage. Subagent totals are discoverable-only and may undercount hidden work.")}</p>`,
         renderModelUsageTable(`${primaryLabel} models`, analysis.primaryAssistant.models),
+        renderModelUsageTable("Nested models (Pi usage entries)", nested.models),
         renderModelUsageTable("Discovered subagent models", analysis.subagents.models),
         renderSubagentRunsTable(analysis),
       ].join(""),
@@ -248,7 +255,7 @@ export function buildTokensReportHtml(
     renderSection(
       "Cache",
       [
-        `<p class="section-note">${escapeHtml("Cache totals include provider-reported cache read/write usage from primary assistant turns, Pi-native cache_warm requests, and any discovered subagent usage. The timeline below lists assistant turns only.")}</p>`,
+        `<p class="section-note">${escapeHtml("Cache totals include provider-reported cache read/write usage from primary assistant turns, Pi-native cache_warm requests, nested Pi-recorded usage (usage entries and tool-result usage), and any discovered subagent usage. The timeline below lists assistant turns only.")}</p>`,
         renderCacheTotalsTable(analysis, primaryLabel),
         renderCacheTimelineTable(cacheTurns),
       ].join(""),
@@ -312,6 +319,16 @@ function renderUsageTotalsTable(
     formatInteger(usage.turns),
     formatInteger(usage.assistantMessages),
   ];
+  const nested = getNestedUsage(analysis);
+  const nestedRows: string[][] = [
+    ...nested.usageEntries.map((group) =>
+      usageRow(`Nested usage entry: ${group.label}`, em, group.usage),
+    ),
+    ...nested.toolResults.map((group) =>
+      usageRow(`Nested tool result: ${group.label}`, em, group.usage),
+    ),
+    usageRow("Nested (all)", em, nested.totals),
+  ];
   const subAgentRows: string[][] = analysis.subagents.byAgent.map((entry: TlhAgentProviderUsage) =>
     usageRow(entry.agent ?? "unknown", entry.provider ?? em, entry.usage),
   );
@@ -321,12 +338,13 @@ function renderUsageTotalsTable(
   const rows: string[][] = [
     usageRow(primaryLabel, em, analysis.totals.primary),
     ...primaryBreakdownRows,
+    ...nestedRows,
     ...subAgentRows,
     usageRow("Subagents (all)", em, analysis.totals.subagents),
     usageRow("Combined", em, analysis.totals.combined),
   ];
   return [
-    `<p class="section-note">${escapeHtml("The primary row is a total: it includes assistant-message usage plus Pi-native cache_warm and compaction/branch summary spend. The cache_warm and summary components are provider cost/tokens, not assistant turns or messages; their zero counts keep the primary total reconcilable.")}</p>`,
+    `<p class="section-note">${escapeHtml("The primary row is a total: it includes assistant-message usage plus Pi-native cache_warm and compaction/branch summary spend. The cache_warm and summary components are provider cost/tokens, not assistant turns or messages; their zero counts keep the primary total reconcilable. Nested rows are Pi-recorded usage entries and tool-result usage outside assistant turns. Primary + nested + subagents = combined.")}</p>`,
     renderTable(
       [
         "Bucket",
@@ -387,7 +405,9 @@ function renderSubagentRunsTable(analysis: TlhSessionUsageAnalysis): string {
     run.agent ?? run.agents?.join(", ") ?? "—",
     run.mode ?? "—",
     run.model ?? run.attemptedModels?.join(", ") ?? "—",
-    run.usage ? formatInteger(run.usage.totalTokens) : "—",
+    run.usage
+      ? `${formatInteger(run.usage.totalTokens)}${run.usageCountedIn ? " (counted in tool-result usage)" : ""}`
+      : "—",
     run.usage ? formatCurrency(run.usage.costUsd) : "—",
     run.session?.label ?? "—",
     run.artifacts.length > 0 ? run.artifacts.map((artifact) => artifact.label).join(", ") : "—",
@@ -407,6 +427,25 @@ function renderSubagentRunsTable(analysis: TlhSessionUsageAnalysis): string {
     ),
     references,
   ].join("");
+}
+
+function getNestedUsage(analysis: TlhSessionUsageAnalysis): {
+  totals: TlhUsageTotals;
+  usageEntries: TlhNestedUsageGroup[];
+  toolResults: TlhNestedUsageGroup[];
+  models: TlhModelUsage[];
+} {
+  const legacy = analysis as Partial<TlhSessionUsageAnalysis>;
+  return {
+    totals: legacy.totals?.nested ?? createUsageTotals(),
+    usageEntries: legacy.nested?.usageEntries ?? [],
+    toolResults: legacy.nested?.toolResults ?? [],
+    models: legacy.nested?.models ?? [],
+  };
+}
+
+function sumGroupCounts(groups: TlhNestedUsageGroup[]): number {
+  return groups.reduce((sum, group) => sum + group.count, 0);
 }
 
 function renderToolSourceTable(sources: TlhToolSourceUsage[]): string {
@@ -467,7 +506,11 @@ function renderCacheTotalsTable(
   if (hasNonTurnUsage(primaryUsage)) {
     rows.push(...primaryBreakdownEntries(primaryUsage));
   }
-  rows.push(["Subagents", analysis.totals.subagents], ["Combined", analysis.totals.combined]);
+  rows.push(
+    ["Nested", getNestedUsage(analysis).totals],
+    ["Subagents", analysis.totals.subagents],
+    ["Combined", analysis.totals.combined],
+  );
   return renderTable(
     ["Bucket", "Cache read", "Cache write", "Cache total", "Share of bucket total"],
     rows.map(([label, usage]) => {

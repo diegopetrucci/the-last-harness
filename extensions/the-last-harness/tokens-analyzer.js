@@ -60,6 +60,7 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
     let primaryCacheWarmRequestCount = 0;
     const primaryCoverage = { assistantMessages: 0, withUsage: 0, withoutUsage: 0 };
     const subagentTotals = createUsageTotals();
+    const nested = createNestedState();
     const modelUsage = new Map();
     const toolUsage = new Map();
     const toolSourceUsage = new Map();
@@ -120,6 +121,10 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
                 });
             }
             cacheMissAnalyzer.recordCacheWarm({ usage: entry.usage, provider: entry.provider, model: entry.model }, entry.timestamp);
+            continue;
+        }
+        if (entry.type === "usage") {
+            recordNestedUsageEntry(nested, modelUsage, entry);
             continue;
         }
         if (entry.type !== "message") {
@@ -256,10 +261,16 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
                 resultSourceBucket.approxTokens += resultApproxTokens;
             }
         }
+        const toolResultUsageCounted = recordNestedToolResultUsage(nested, message);
         const discoveries = collectStructuredDiscoveries(message, {
             sourceEntryId: entry.id,
             sourceTurnIndex: currentTurn?.turnIndex,
         });
+        if (toolResultUsageCounted) {
+            for (const run of discoveries.subagentRuns) {
+                run.usageCountedIn = "tool-result";
+            }
+        }
         const discoveryCounts = registerDiscoveries(discoveries, {
             subagentRuns,
             sessionRefs,
@@ -284,6 +295,7 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
         },
     }));
     const combinedTotals = cloneUsageTotals(primaryTotals);
+    addUsage(combinedTotals, nested.totals);
     addUsage(combinedTotals, subagentTotals);
     const pairing = pairToolCalls(entries);
     const latencyMsByTool = new Map();
@@ -321,7 +333,14 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
         totals: {
             primary: primaryTotals,
             subagents: subagentTotals,
+            nested: nested.totals,
             combined: combinedTotals,
+        },
+        nested: {
+            usage: nested.totals,
+            usageEntries: sortNestedGroups(nested.usageEntries),
+            toolResults: sortNestedGroups(nested.toolResults),
+            models: sortModelUsage([...modelUsage.values()].filter((model) => model.source === "nested")),
         },
         primaryAssistant: {
             usage: primaryTotals,
@@ -374,6 +393,8 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
         },
         caveats: [
             "Primary assistant token and cost totals use provider-reported assistant usage plus Pi-native cache_warm spend; cache_warm requests are not assistant messages or turns.",
+            "Nested Pi-recorded usage (non-cache_warm usage entries and tool-result usage) is reported separately and is not an assistant turn. Primary + nested corresponds to Pi's session total; combined additionally includes discoverable-only subagent usage.",
+            "An extension that records the same run both via appendUsage and via discoverable tool details cannot be linked and may be double-counted.",
             "Tool, MCP, and source attribution are estimates derived from tool names and the current tool catalog.",
             "Tool I/O token counts are estimated from payload size (~4 chars/token), are not provider-reported, and reflect model-visible tool arguments and result content rather than turn-level token attribution.",
             "Subagent usage appears only when structured session data exposed it; missing discoveries do not prove zero subagent spend.",
@@ -384,6 +405,9 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
 function aggregateSubagentUsage(subagentRuns, subagentTotals, modelUsage) {
     const agentProviderUsage = new Map();
     for (const run of subagentRuns.values()) {
+        if (run.usageCountedIn) {
+            continue;
+        }
         if (run.usage) {
             addUsage(subagentTotals, run.usage);
         }
@@ -413,6 +437,55 @@ function aggregateSubagentUsage(subagentRuns, subagentTotals, modelUsage) {
         }
     }
     return agentProviderUsage;
+}
+const MAX_NESTED_LABEL_CHARS = 80;
+function createNestedState() {
+    return { totals: createUsageTotals(), usageEntries: new Map(), toolResults: new Map() };
+}
+function sanitizeNestedLabel(value) {
+    const text = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+    return text.length > MAX_NESTED_LABEL_CHARS
+        ? `${text.slice(0, MAX_NESTED_LABEL_CHARS - 1)}…`
+        : text;
+}
+function addNestedGroup(groups, label, usage) {
+    const group = groups.get(label) ?? { label, count: 0, usage: createUsageTotals() };
+    group.count += 1;
+    addUsage(group.usage, usage, { turns: 0, assistantMessages: 0 });
+    groups.set(label, group);
+}
+function sortNestedGroups(groups) {
+    return [...groups.values()].sort((left, right) => right.usage.totalTokens - left.usage.totalTokens || left.label.localeCompare(right.label));
+}
+function recordNestedUsageEntry(nested, modelUsage, entry) {
+    const usage = normalizeUsage(entry.usage);
+    if (!usage) {
+        return;
+    }
+    const kind = sanitizeNestedLabel(entry.kind) || "unknown";
+    const note = sanitizeNestedLabel(entry.note);
+    const label = sanitizeNestedLabel(note ? `${kind}: ${note}` : kind);
+    addUsage(nested.totals, usage, { turns: 0, assistantMessages: 0 });
+    addNestedGroup(nested.usageEntries, label, usage);
+    if (typeof entry.model === "string" && entry.model.length > 0) {
+        addModelUsage(modelUsage, {
+            provider: typeof entry.provider === "string" && entry.provider ? entry.provider : undefined,
+            modelId: entry.model,
+            source: "nested",
+            usage,
+            countAsTurn: 0,
+            countAsAssistantMessage: 0,
+        });
+    }
+}
+function recordNestedToolResultUsage(nested, message) {
+    const usage = normalizeUsage(message.usage);
+    if (!usage) {
+        return false;
+    }
+    addUsage(nested.totals, usage, { turns: 0, assistantMessages: 0 });
+    addNestedGroup(nested.toolResults, sanitizeNestedLabel(message.toolName) || "unknown tool", usage);
+    return true;
 }
 function createCacheMissAnalyzer(priceSource) {
     const state = {

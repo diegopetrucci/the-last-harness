@@ -66,7 +66,16 @@ export type TlhModelUsage = {
   key: string;
   provider?: string;
   modelId: string;
-  source: "primary" | "subagent";
+  source: "primary" | "subagent" | "nested";
+  usage: TlhUsageTotals;
+};
+
+/** Pi-recorded nested usage grouped by usage-entry kind/note or by tool name. */
+export type TlhNestedUsageGroup = {
+  /** Single-line label (max 80 chars): "kind", "kind: note", or a tool name. */
+  label: string;
+  /** Number of usage entries or tool results with usable usage in this group. */
+  count: number;
   usage: TlhUsageTotals;
 };
 
@@ -156,6 +165,11 @@ type TlhDiscoveredSubagentRun = {
   usage?: TlhUsageTotals;
   success?: boolean;
   exitCode?: number;
+  /**
+   * Set when the same usage is already counted via the enclosing tool result's top-level
+   * `usage` (nested bucket). Such runs stay listed but are excluded from subagent totals.
+   */
+  usageCountedIn?: "tool-result";
 };
 
 export type TlhUsageTimelineTurn = {
@@ -288,7 +302,19 @@ export type TlhSessionUsageAnalysis = {
   totals: {
     primary: TlhUsageTotals;
     subagents: TlhUsageTotals;
+    /** Pi-recorded nested usage: non-cache_warm usage entries plus tool-result usage. */
+    nested: TlhUsageTotals;
+    /** primary + nested + subagents. */
     combined: TlhUsageTotals;
+  };
+  nested: {
+    usage: TlhUsageTotals;
+    /** type:"usage" entries whose kind is not cache_warm, grouped by kind/note. */
+    usageEntries: TlhNestedUsageGroup[];
+    /** Tool results carrying top-level Pi usage, grouped by tool name. */
+    toolResults: TlhNestedUsageGroup[];
+    /** Attributed by usage-entry provider/model; tool results have no model attribution. */
+    models: TlhModelUsage[];
   };
   primaryAssistant: {
     /** All provider-reported primary usage, including Pi-native cache_warm spend. */
@@ -398,6 +424,7 @@ export function analyzeSessionEntries(
   let primaryCacheWarmRequestCount = 0;
   const primaryCoverage: TlhUsageCoverage = { assistantMessages: 0, withUsage: 0, withoutUsage: 0 };
   const subagentTotals = createUsageTotals();
+  const nested = createNestedState();
   const modelUsage = new Map<string, TlhModelUsage>();
   const toolUsage = new Map<string, TlhToolUsage>();
   const toolSourceUsage = new Map<
@@ -482,6 +509,11 @@ export function analyzeSessionEntries(
         { usage: entry.usage, provider: entry.provider, model: entry.model },
         entry.timestamp,
       );
+      continue;
+    }
+
+    if (entry.type === "usage") {
+      recordNestedUsageEntry(nested, modelUsage, entry);
       continue;
     }
 
@@ -630,10 +662,16 @@ export function analyzeSessionEntries(
       }
     }
 
+    const toolResultUsageCounted = recordNestedToolResultUsage(nested, message);
     const discoveries = collectStructuredDiscoveries(message, {
       sourceEntryId: entry.id,
       sourceTurnIndex: currentTurn?.turnIndex,
     });
+    if (toolResultUsageCounted) {
+      for (const run of discoveries.subagentRuns) {
+        run.usageCountedIn = "tool-result";
+      }
+    }
     const discoveryCounts = registerDiscoveries(discoveries, {
       subagentRuns,
       sessionRefs,
@@ -661,6 +699,7 @@ export function analyzeSessionEntries(
   }));
 
   const combinedTotals = cloneUsageTotals(primaryTotals);
+  addUsage(combinedTotals, nested.totals);
   addUsage(combinedTotals, subagentTotals);
 
   // Compute per-tool observed wall-clock latency from paired call/result events.
@@ -702,7 +741,14 @@ export function analyzeSessionEntries(
     totals: {
       primary: primaryTotals,
       subagents: subagentTotals,
+      nested: nested.totals,
       combined: combinedTotals,
+    },
+    nested: {
+      usage: nested.totals,
+      usageEntries: sortNestedGroups(nested.usageEntries),
+      toolResults: sortNestedGroups(nested.toolResults),
+      models: sortModelUsage([...modelUsage.values()].filter((model) => model.source === "nested")),
     },
     primaryAssistant: {
       usage: primaryTotals,
@@ -781,6 +827,8 @@ export function analyzeSessionEntries(
     },
     caveats: [
       "Primary assistant token and cost totals use provider-reported assistant usage plus Pi-native cache_warm spend; cache_warm requests are not assistant messages or turns.",
+      "Nested Pi-recorded usage (non-cache_warm usage entries and tool-result usage) is reported separately and is not an assistant turn. Primary + nested corresponds to Pi's session total; combined additionally includes discoverable-only subagent usage.",
+      "An extension that records the same run both via appendUsage and via discoverable tool details cannot be linked and may be double-counted.",
       "Tool, MCP, and source attribution are estimates derived from tool names and the current tool catalog.",
       "Tool I/O token counts are estimated from payload size (~4 chars/token), are not provider-reported, and reflect model-visible tool arguments and result content rather than turn-level token attribution.",
       "Subagent usage appears only when structured session data exposed it; missing discoveries do not prove zero subagent spend.",
@@ -797,6 +845,10 @@ function aggregateSubagentUsage(
   const agentProviderUsage = new Map<string, TlhAgentProviderUsage>();
 
   for (const run of subagentRuns.values()) {
+    if (run.usageCountedIn) {
+      // Already counted via the tool result's top-level usage (nested bucket).
+      continue;
+    }
     if (run.usage) {
       addUsage(subagentTotals, run.usage);
     }
@@ -827,6 +879,89 @@ function aggregateSubagentUsage(
   }
 
   return agentProviderUsage;
+}
+
+const MAX_NESTED_LABEL_CHARS = 80;
+
+type NestedState = {
+  totals: TlhUsageTotals;
+  usageEntries: Map<string, TlhNestedUsageGroup>;
+  toolResults: Map<string, TlhNestedUsageGroup>;
+};
+
+function createNestedState(): NestedState {
+  return { totals: createUsageTotals(), usageEntries: new Map(), toolResults: new Map() };
+}
+
+/** Collapse to a single line and cap length so raw payloads never leak into reports. */
+function sanitizeNestedLabel(value: unknown): string {
+  const text = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+  return text.length > MAX_NESTED_LABEL_CHARS
+    ? `${text.slice(0, MAX_NESTED_LABEL_CHARS - 1)}…`
+    : text;
+}
+
+function addNestedGroup(
+  groups: Map<string, TlhNestedUsageGroup>,
+  label: string,
+  usage: TlhUsageTotals,
+): void {
+  const group = groups.get(label) ?? { label, count: 0, usage: createUsageTotals() };
+  group.count += 1;
+  addUsage(group.usage, usage, { turns: 0, assistantMessages: 0 });
+  groups.set(label, group);
+}
+
+function sortNestedGroups(groups: Map<string, TlhNestedUsageGroup>): TlhNestedUsageGroup[] {
+  return [...groups.values()].sort(
+    (left, right) =>
+      right.usage.totalTokens - left.usage.totalTokens || left.label.localeCompare(right.label),
+  );
+}
+
+/** Non-cache_warm Pi usage entries are normal usage; they never feed cache-miss analysis. */
+function recordNestedUsageEntry(
+  nested: NestedState,
+  modelUsage: Map<string, TlhModelUsage>,
+  entry: { kind?: unknown; note?: unknown; provider?: unknown; model?: unknown; usage?: unknown },
+): void {
+  const usage = normalizeUsage(entry.usage);
+  if (!usage) {
+    return;
+  }
+  const kind = sanitizeNestedLabel(entry.kind) || "unknown";
+  const note = sanitizeNestedLabel(entry.note);
+  const label = sanitizeNestedLabel(note ? `${kind}: ${note}` : kind);
+  addUsage(nested.totals, usage, { turns: 0, assistantMessages: 0 });
+  addNestedGroup(nested.usageEntries, label, usage);
+  if (typeof entry.model === "string" && entry.model.length > 0) {
+    addModelUsage(modelUsage, {
+      provider: typeof entry.provider === "string" && entry.provider ? entry.provider : undefined,
+      modelId: entry.model,
+      source: "nested",
+      usage,
+      countAsTurn: 0,
+      countAsAssistantMessage: 0,
+    });
+  }
+}
+
+/** Returns true when the tool result carried usable top-level Pi usage (counted as nested). */
+function recordNestedToolResultUsage(
+  nested: NestedState,
+  message: { toolName?: unknown; usage?: unknown },
+): boolean {
+  const usage = normalizeUsage(message.usage);
+  if (!usage) {
+    return false;
+  }
+  addUsage(nested.totals, usage, { turns: 0, assistantMessages: 0 });
+  addNestedGroup(
+    nested.toolResults,
+    sanitizeNestedLabel(message.toolName) || "unknown tool",
+    usage,
+  );
+  return true;
 }
 
 function createCacheMissAnalyzer(priceSource?: ModelPriceSource): CacheMissAnalyzer {
@@ -1207,7 +1342,7 @@ function addModelUsage(
   input: {
     provider?: string;
     modelId: string;
-    source: "primary" | "subagent";
+    source: "primary" | "subagent" | "nested";
     usage: TlhUsageTotals;
     countAsTurn: number;
     countAsAssistantMessage: number;

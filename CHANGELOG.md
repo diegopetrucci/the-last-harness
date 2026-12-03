@@ -11,6 +11,7 @@ All notable changes to The Last Harness will be documented in this file.
 ### Fixed
 
 - The session-limit report now includes the current session when it was opened from a file outside the default session directory (`tlh --session <path>`), and no longer fails when the default sessions root is missing ([#964](https://github.com/diegopetrucci/the-last-harness/pull/964)).
+- `/tokens` now counts Pi-recorded nested usage (non-`cache_warm` usage entries and tool-result usage) and reports it in its own section ([#965](https://github.com/diegopetrucci/the-last-harness/issues/965)).
 
 ## [0.51.2] - 2026-12-03
 
