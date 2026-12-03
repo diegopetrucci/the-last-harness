@@ -10,7 +10,7 @@ All notable changes to The Last Harness will be documented in this file.
 
 ### Internal
 
-- Moved the brand marks from `docs/brand/` to `assets/brand/` and added a single-colour tlh glyph for tinted icon catalogs ([docs](assets/brand/README.md)).
+- Moved the brand marks from `docs/brand/` to `assets/brand/` and added a single-colour tlh glyph for tinted icon catalogs ([#959](https://github.com/diegopetrucci/the-last-harness/pull/959)).
 
 ## [0.51.1] - 2026-12-01
 
