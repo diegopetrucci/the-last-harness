@@ -21,7 +21,7 @@ const { resolveEffectiveContextWindow } =
 const { contextWindowForModel } =
   await import("../extensions/subagents/src/runs/background/pi-streaming.js");
 
-const CAP = 350_000;
+const CAP = 400_000;
 const NON_CHILD_ENV = {
   PI_SUBAGENT_CHILD: undefined,
   PI_SUBAGENT_CHILD_AGENT: undefined,
@@ -155,6 +155,11 @@ test("/toggle-context-cap rejects non-empty args with error notify and does not 
       registerContextCap(pi);
       const command = pi.commands.get("toggle-context-cap");
       assert.ok(command, "command must be registered");
+      assert.match(
+        command.description,
+        new RegExp(`${Math.round(CAP / 1000)}k`),
+        "command description must derive the cap value from DEFAULT_CONTEXT_CAP_TOKENS",
+      );
 
       const ctx = createCtx({ cwd: fixture.dir });
       await command.handler("something", ctx);
@@ -171,7 +176,7 @@ test("/toggle-context-cap rejects non-empty args with error notify and does not 
 
 // ─── session_start caps large model ──────────────────────────────────────────
 
-test("session_start caps a 1M-contextWindow model to 350_000 by default", async (t) => {
+test("session_start caps a 1M-contextWindow model to 400_000 by default", async (t) => {
   const fixture = createIsolatedProfileFixture("tlh-cap-test-", { test: t });
   writeFileSync(
     join(fixture.agent, "settings.json"),
@@ -189,12 +194,12 @@ test("session_start caps a 1M-contextWindow model to 350_000 by default", async 
 
       await pi.handlers.get("session_start")?.[0]?.({ reason: "startup" }, ctx);
 
-      assert.equal(model.contextWindow, CAP, "contextWindow must be capped to 350_000");
+      assert.equal(model.contextWindow, CAP, "contextWindow must be capped to 400_000");
     },
   );
 });
 
-test("session_start does not cap a model whose contextWindow is already <= 350_000", async (t) => {
+test("session_start does not cap a model whose contextWindow is already <= 400_000", async (t) => {
   const fixture = createIsolatedProfileFixture("tlh-cap-test-", { test: t });
   writeFileSync(
     join(fixture.agent, "settings.json"),
@@ -221,7 +226,7 @@ test("session_start does not cap a model whose contextWindow is already <= 350_0
   );
 });
 
-test("session_start keeps non-child Codex GPT-5.6 at the 350_000 cap", async (t) => {
+test("session_start keeps non-child Codex GPT-5.6 at the 400_000 cap", async (t) => {
   const fixture = createIsolatedProfileFixture("tlh-cap-test-", { test: t });
   writeFileSync(join(fixture.agent, "settings.json"), "{}\n");
 
@@ -231,7 +236,7 @@ test("session_start keeps non-child Codex GPT-5.6 at the 350_000 cap", async (t)
       const pi = createPiHarness();
       registerContextCap(pi);
 
-      const model = createModel(372_000, "openai-codex", "gpt-5.6");
+      const model = createModel(500_000, "openai-codex", "gpt-5.6");
       const ctx = createCtx({ model, cwd: fixture.dir });
 
       await pi.handlers.get("session_start")?.[0]?.({ reason: "startup" }, ctx);
@@ -411,7 +416,7 @@ test("native subagent loader keeps async-runner role policies aligned", async (t
       const pi = createPiHarness();
       registerContextCap(pi);
 
-      const codex = createModel(372_000, "openai-codex", "gpt-5.6-luna");
+      const codex = createModel(500_000, "openai-codex", "gpt-5.6-luna");
       const native = createModel(450_000, "anthropic", "claude-sonnet-4.6");
       const ctx = createCtx({
         model: codex,
@@ -421,11 +426,11 @@ test("native subagent loader keeps async-runner role policies aligned", async (t
 
       await pi.handlers.get("session_start")?.[0]?.({ reason: "startup" }, ctx);
 
-      assert.equal(codex.contextWindow, CAP, "the non-child parent must cap Codex to 350k");
+      assert.equal(codex.contextWindow, CAP, "the non-child parent must cap Codex to 400k");
       assert.equal(
         native.contextWindow,
         CAP,
-        "the non-child parent must cap native models to 350k",
+        "the non-child parent must cap native models to 400k",
       );
 
       const availableModels = ctx.modelRegistry.getAll().map(toModelInfo);
@@ -435,7 +440,7 @@ test("native subagent loader keeps async-runner role policies aligned", async (t
       });
       assert.equal(
         resolveEffectiveContextWindow("openai-codex/gpt-5.6-luna:high", availableModels),
-        372_000,
+        500_000,
         "non-developer async-runner diagnostics must recover native context across loaders",
       );
       assert.equal(
@@ -463,7 +468,7 @@ test("native subagent loader keeps async-runner role policies aligned", async (t
         resolveRuntimeModelContext("openai-codex", "gpt-5.6-luna:high", nativeContextWindows),
         {
           identity: { provider: "openai-codex", model: "gpt-5.6-luna", thinking: "high" },
-          contextWindow: 372_000,
+          contextWindow: 500_000,
         },
       );
       assert.deepEqual(
@@ -791,10 +796,10 @@ test("provider/id native policy keys remain collision-safe for embedded NULs", a
   );
 });
 
-test("refresh settlement overrides stale pending-read metadata for 272k and 350k replacements", async (t) => {
+test("refresh settlement overrides stale pending-read metadata for 272k and 400k replacements", async (t) => {
   const cases = [
     { name: "canonical developer", nativeContextWindow: 272_000, env: CANONICAL_DEVELOPER_ENV },
-    { name: "primary", nativeContextWindow: 350_000, env: NON_CHILD_ENV },
+    { name: "primary", nativeContextWindow: 400_000, env: NON_CHILD_ENV },
   ];
 
   for (const testCase of cases) {
@@ -836,7 +841,7 @@ test("refresh settlement overrides stale pending-read metadata for 272k and 350k
         await pi.handlers.get("session_start")?.[0]?.({ reason: "startup" }, ctx);
         assert.equal(
           oldModel.contextWindow,
-          testCase.nativeContextWindow === 272_000 ? 272_000 : 350_000,
+          testCase.nativeContextWindow === 272_000 ? 272_000 : CAP,
           `${testCase.name}: old model must receive its role cap`,
         );
 
@@ -1398,7 +1403,7 @@ test("session_start leaves contextWindow untouched when tlh.contextCap.disabled=
 
 // ─── model_select caps newly selected model ───────────────────────────────────
 
-test("model_select caps a large model to 350_000", async (t) => {
+test("model_select caps a large model to 400_000", async (t) => {
   const fixture = createIsolatedProfileFixture("tlh-cap-test-", { test: t });
   writeFileSync(
     join(fixture.agent, "settings.json"),

@@ -1,8 +1,8 @@
 // Generated from extensions/the-last-harness/context-cap.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { formatHomePath, isPlainObject } from "./common.js";
+import { formatCompactTokenCount, formatHomePath, isPlainObject } from "./common.js";
 import { assertTlhSettingsObject, getTlhGlobalSettings, parseTlhSettingsContent, } from "./primary-agent-runtime-settings.js";
 import { withLockedTlhSettingsWrite } from "./profile-state.js";
-const DEFAULT_CONTEXT_CAP_TOKENS = 350_000;
+const DEFAULT_CONTEXT_CAP_TOKENS = 400_000;
 const CANONICAL_DEVELOPER_CONTEXT_CAP_TOKENS = 272_000;
 const SUBAGENT_CHILD_ENV = "PI_SUBAGENT_CHILD";
 const SUBAGENT_CHILD_AGENT_ENV = "PI_SUBAGENT_CHILD_AGENT";
@@ -672,7 +672,7 @@ export function registerContextCap(pi) {
         deactivateContextWindowPolicy(ctx);
     });
     pi.registerCommand("toggle-context-cap", {
-        description: "Toggle the 350k effective context-window cap for auto-compaction",
+        description: `Toggle the ${formatCompactTokenCount(DEFAULT_CONTEXT_CAP_TOKENS)} effective context-window cap for auto-compaction`,
         handler: async (args, ctx) => {
             if (args.trim()) {
                 ctx.ui.notify(TOGGLE_CONTEXT_CAP_COMMAND_HELP, "error");
