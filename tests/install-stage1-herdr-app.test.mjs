@@ -338,12 +338,12 @@ test("herdr: a non-directory TLH icon path is skipped with a warning", (t) => {
 });
 
 test("herdr: the packaged icon copy matches the brand source mark", () => {
-  // docs/brand is excluded from the npm package, so config/herdr/ carries the
+  // assets/brand is excluded from the npm package, so config/herdr/ carries the
   // shipped copy. Keep the two byte-identical so a brand update cannot ship a
   // stale icon.
   assert.equal(
     readFileSync(ICON_SOURCE, "utf8"),
-    readFileSync(join(repoRoot, "docs", "brand", "tlh-mark-dark.svg"), "utf8"),
+    readFileSync(join(repoRoot, "assets", "brand", "tlh-mark-dark.svg"), "utf8"),
   );
 });
 

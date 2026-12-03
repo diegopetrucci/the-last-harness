@@ -69,7 +69,6 @@
     "README.md",
     "CHANGELOG.md",
     "docs",
-    "!docs/brand",
     "!docs/local-development.md",
     "!docs/installer-performance.md",
     "!docs/no-unsafe-dictionary-investigation-2026-08-18.md",
