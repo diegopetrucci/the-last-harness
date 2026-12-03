@@ -110,7 +110,7 @@ Only the exact shape `<wrapper name> --session <uuid>` resumes. A session starte
 
 The bridge guarantees that unmodified, supported Pi only emits wrapper or clear reports and that its children get no token. It is not a boundary against hostile startup code, extensions or debuggers.
 
-Manual recovery still works: Pi's exit hint prints a bare `pi --agent-dir ... --session <id>` that bypasses the wrapper, so resume that exact session with `tlh --session <id>`. `tlh -c` resumes the most recent session, and `/resume` picks one inside TLH.
+Manual recovery still works: Pi's exit hint prints a bare `pi --agent-dir ... --session <id>` that bypasses the wrapper, so resume that exact session with `tlh --session <id>`. For a session opened from outside the session dir, Pi prints a path-based hint instead; resume it with `tlh --session '<path>'`. Add `--session-dir` only if you deliberately use custom session storage, and never pass Pi's `--agent-dir`. `tlh -c` resumes the most recent session, and `/resume` picks one inside TLH.
 
 #### Set up resume in Rex
 

@@ -1,5 +1,5 @@
 // Generated from extensions/the-last-harness/session-limit-report-aggregator.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { basename, relative } from "node:path";
+import { basename, dirname, isAbsolute, relative } from "node:path";
 import { addUsage, createUsageTotals, normalizeUsage } from "./tokens-analyzer.js";
 export function aggregateSessionUsage(window, sessionsRoot, parsedFiles, scanCaveats = []) {
     const caveats = [...scanCaveats];
@@ -172,13 +172,20 @@ function aggregateFile(window, sessionsRoot, file, caveats) {
         malformedLineCount,
     };
 }
+function isOutsideRoot(rel) {
+    return rel === ".." || rel.startsWith("../") || isAbsolute(rel);
+}
 function classifyFileKind(filePath, sessionsRoot) {
     const rel = relative(sessionsRoot, filePath);
+    if (isOutsideRoot(rel))
+        return "primary";
     const parts = rel.split("/").filter((p) => p.length > 0);
     return parts.length <= 2 ? "primary" : "subagent-child";
 }
 function deriveProjectLabel(filePath, sessionsRoot) {
     const rel = relative(sessionsRoot, filePath);
+    if (isOutsideRoot(rel))
+        return basename(dirname(filePath));
     const parts = rel.split("/").filter((p) => p.length > 0);
     const projDir = parts[0] ?? "";
     return decodeProjectDirName(projDir);

@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import { formatHomePath } from "./common.js";
@@ -75,6 +75,15 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+/** Canonical file identity; falls back to a lexical resolve when the path cannot be resolved. */
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
 export function createSessionLimitReportCommandHandler(
   _pi: ExtensionAPI,
   dependencies: SessionLimitReportDependencies = {},
@@ -92,13 +101,18 @@ export function createSessionLimitReportCommandHandler(
 
     try {
       const sessionDir = ctx.sessionManager.getSessionDir();
-      if (!sessionDir) {
+      // Pi 1.8 keeps getSessionDir() on default storage for sessions opened from external files.
+      const currentFile = ctx.sessionManager.getSessionFile();
+      const hasCurrentFile = typeof currentFile === "string" && existsSync(currentFile);
+      if (!sessionDir && !hasCurrentFile) {
         ctx.ui.notify("Could not determine session directory for session-limit report.", "error");
         return;
       }
 
-      const sessionsRoot = dirname(sessionDir);
-      if (!existsSync(sessionsRoot)) {
+      // Without a known sessions root, report on the current file only (no directory scan).
+      const sessionsRoot = sessionDir ? dirname(sessionDir) : dirname(currentFile as string);
+      const rootExists = sessionDir ? existsSync(sessionsRoot) : false;
+      if (!rootExists && !hasCurrentFile) {
         ctx.ui.notify(
           `Sessions directory not found at ${formatHomePath(sessionsRoot)}. Cannot generate session-limit report.`,
           "error",
@@ -110,7 +124,15 @@ export function createSessionLimitReportCommandHandler(
       const snapshot = getSnapshot(ctx);
       const window = resolveSessionLimitWindow(snapshot, nowMs);
 
-      const { files, caveats: scanCaveats } = discoverSessionFiles(sessionsRoot, window.startMs);
+      const { files, caveats: scanCaveats } = rootExists
+        ? discoverSessionFiles(sessionsRoot, window.startMs)
+        : { files: [], caveats: [] };
+      if (hasCurrentFile) {
+        const currentCanonical = canonicalPath(currentFile as string);
+        if (!files.some((file) => canonicalPath(file) === currentCanonical)) {
+          files.push(currentFile as string);
+        }
+      }
 
       const parsedFiles: Array<{
         filePath: string;

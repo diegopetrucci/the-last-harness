@@ -216,9 +216,19 @@ At the time of this candidate-only run, published-ref update convergence was **n
 
 The post-publication check used a ticket-owned isolated `v0.42.1` latest-release install. Updating it converged to ref `v0.43.0` with `track=latest-release` and private Pi `0.87.1`. The isolated profile, runtime, wrapper, and temporary artifacts were cleaned up after verification; no secrets or ephemeral credential material were recorded.
 
+## Historical Pi 1.7.0 comparison status (reviewed 2026-11-27)
+
+The 1.6.0→1.7.0 package comparison is recorded in [the upstream-sync inventory](upstream-sync-inventory.md#historical-pi-170-review-evidence). It was source/package inspection plus the packaged-install smoke: no provider, credential, or live-session checks were run. These checks were pending when recorded; the still-open ones are carried forward in the [current VALIDATING.md status](../VALIDATING.md#pi-180-comparison-status-reviewed-2026-12-03):
+
+- **Claude Pro/Max OAuth session:** with bundled `pi-anthropic-auth` 3.6.0, run multi-turn, tool-using sessions on `claude-opus-5-5` and `claude-fable-5-2` and verify they succeed after tool calls with no `claude_code_version_too_old` or extra-usage rejections or charges ([#891](https://github.com/diegopetrucci/the-last-harness/issues/891)).
+- **Real resume and `/tree` restoration:** resume a saved session with `tlh --session <id>` and navigate with `/tree`, verifying the restored tool loadout.
+- **Gemini streaming and tool calls:** with a real Google provider, verify streaming and tool calls after `pi-ai` moved `@google/genai` from 2.x to 3.x.
+- **Exit hint text:** quit an interactive session and confirm the printed hint was `pi --agent-dir <dir> --session <id>`.
+- **Carried forward from 1.6.0:** the items in the [1.6.0 status](#historical-pi-160-comparison-status-reviewed-2026-11-21).
+
 ## Historical Pi 1.6.0 comparison status (reviewed 2026-11-21)
 
-The dated 1.5.2→1.6.0 package comparison is complete and recorded in [the upstream-sync inventory](upstream-sync-inventory.md#historical-pi-160-review-evidence). It was source/package inspection only: no provider, credential, installed-profile, or release-tier checks were run. The items below were pending when recorded and are carried forward in the [current VALIDATING.md status](../VALIDATING.md#pi-170-comparison-status-reviewed-2026-11-27):
+The dated 1.5.2→1.6.0 package comparison is complete and recorded in [the upstream-sync inventory](upstream-sync-inventory.md#historical-pi-160-review-evidence). It was source/package inspection only: no provider, credential, installed-profile, or release-tier checks were run. The items below were pending when recorded and are carried forward in the [current VALIDATING.md status](../VALIDATING.md#pi-180-comparison-status-reviewed-2026-12-03):
 
 - **Claude Pro/Max OAuth session:** with bundled `pi-anthropic-auth` 3.6.0 (threads on for OAuth), run multi-turn, tool-using sessions on `claude-opus-5-5` and `claude-fable-5-2` and verify they succeed after tool calls with no `claude_code_version_too_old` or extra-usage rejections or charges ([#891](https://github.com/diegopetrucci/the-last-harness/issues/891)).
 - **Real resume and `/tree` tool restoration:** resume a saved session and navigate with `/tree`, verifying the restored tool loadout.
