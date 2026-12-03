@@ -720,3 +720,70 @@ test("aggregateSessionUsage: falls back to 'unknown' when neither per-message no
   assert.equal(row.providerTotals.length, 1);
   assert.equal(row.providerTotals[0].provider, "unknown");
 });
+
+// ---------------------------------------------------------------------------
+// Non-turn spend: non-cache_warm usage entries and toolResult usage (#965)
+// ---------------------------------------------------------------------------
+
+test("aggregateSessionUsage: non-cache_warm usage entry counts as non-turn spend with its provider", () => {
+  const entries = [
+    modelChange("anthropic", "claude-3-5-sonnet"),
+    assistantMsg(TS_INSIDE, { input: 100, output: 50 }),
+    {
+      type: "usage",
+      kind: "subagent",
+      provider: "openai",
+      model: "gpt-x",
+      timestamp: TS_INSIDE,
+      usage: {
+        input: 30,
+        output: 10,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 40,
+        cost: { total: 0 },
+      },
+    },
+  ];
+  const result = aggregateSessionUsage(WINDOW, SESSIONS_ROOT, [
+    { filePath: PRIMARY_FILE, entries, malformedLineCount: 0 },
+  ]);
+  const row = result.rows[0];
+  assert.equal(row.windowTotals.totalTokens, 190);
+  assert.equal(row.windowTotals.turns, 1);
+  assert.equal(row.windowTotals.assistantMessages, 1);
+  const openai = row.providerTotals.find((p) => p.provider === "openai");
+  assert.equal(openai?.usage.totalTokens, 40);
+  assert.equal(openai?.usage.turns, 0);
+});
+
+test("aggregateSessionUsage: toolResult usage counts as non-turn spend", () => {
+  const entries = [
+    modelChange("anthropic", "claude-3-5-sonnet"),
+    assistantMsg(TS_INSIDE, { input: 100, output: 50 }),
+    {
+      type: "message",
+      timestamp: TS_INSIDE,
+      message: {
+        role: "toolResult",
+        toolName: "oracle",
+        content: [],
+        usage: {
+          input: 200,
+          output: 50,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 250,
+          cost: { total: 0 },
+        },
+      },
+    },
+  ];
+  const result = aggregateSessionUsage(WINDOW, SESSIONS_ROOT, [
+    { filePath: PRIMARY_FILE, entries, malformedLineCount: 0 },
+  ]);
+  const row = result.rows[0];
+  assert.equal(row.windowTotals.totalTokens, 400);
+  assert.equal(row.windowTotals.turns, 1);
+  assert.equal(row.windowTotals.assistantMessages, 1);
+});
