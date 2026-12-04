@@ -42,7 +42,7 @@ Docs-only changes may use narrower validation, but inspect the rendered/content 
 
 ## Packaged vs contributor-only files
 
-The `files` allowlist in `package.json` defines what ships in the published npm package. `tools/` is excluded by omission because it is contributor-only tooling that never ships. The negated `docs/*` entries (for example `!docs/brand`, `!docs/local-development.md`) keep contributor-only documentation out of the tarball while still publishing the core end-user docs.
+The `files` allowlist in `package.json` defines what ships in the published npm package. `tools/` is excluded by omission because it is contributor-only tooling that never ships. The negated `docs/*` entries (for example `!docs/releasing.md`, `!docs/local-development.md`) keep contributor-only documentation out of the tarball while still publishing the core end-user docs.
 
 ## Repo-only eval workflows
 

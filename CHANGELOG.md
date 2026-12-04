@@ -6,6 +6,33 @@ All notable changes to The Last Harness will be documented in this file.
 
 ### Changed
 
+- Bumped the pinned Pi runtime 1.7.0 → 1.8.0 ([#964](https://github.com/diegopetrucci/the-last-harness/pull/964)).
+
+### Fixed
+
+- The session-limit report now includes the current session when it was opened from a file outside the default session directory (`tlh --session <path>`), and no longer fails when the default sessions root is missing ([#964](https://github.com/diegopetrucci/the-last-harness/pull/964)).
+- `/tokens` now counts Pi-recorded nested usage (non-`cache_warm` usage entries and tool-result usage) and reports it in its own section ([#966](https://github.com/diegopetrucci/the-last-harness/pull/966)).
+
+## [0.51.2] - 2026-12-03
+
+### Changed
+
+- The primary/non-child context cap is raised from 350k to 400k, so auto-compaction triggers at about 384k under Pi's default `compaction.reserveTokens`; the developer child ceiling is unchanged ([#957](https://github.com/diegopetrucci/the-last-harness/pull/957)).
+
+### Internal
+
+- Moved the brand marks from `docs/brand/` to `assets/brand/` and added a single-colour tlh glyph for tinted icon catalogs ([#959](https://github.com/diegopetrucci/the-last-harness/pull/959)).
+
+## [0.51.1] - 2026-12-01
+
+### Fixed
+
+- Bumped bundled `pi-mcp-adapter` 5.2.0 → 5.3.0: macOS Keychain prompts no longer freeze the session, and lazy servers with saved OAuth or bearer credentials connect on first use ([#955](https://github.com/diegopetrucci/the-last-harness/pull/955)).
+
+## [0.51.0] - 2026-11-30
+
+### Changed
+
 - The installer and full `tlh update` now move eligible held TLH-managed MCP adapter profiles (single exact pin below 3.0.0, no global `mcp.json`/`mcp-adapter.json`) to the native v5 adapter; set `tlh.mcpAdapter.stayOnLegacy: true` to opt out, and rename project `.pi/mcp.json` files that hold adapter-only fields to `.pi/mcp-adapter.json` ([docs](docs/mcp.md#automatic-installer-cutover), [#948](https://github.com/diegopetrucci/the-last-harness/pull/948)).
 
 ### Fixed
@@ -18,6 +45,7 @@ All notable changes to The Last Harness will be documented in this file.
 
 ### Internal
 
+- Corrected the manual settings-lock recovery step to stop Pi processes as well as tlh sessions ([docs](docs/install.md#concurrent-settings-writes), [#951](https://github.com/diegopetrucci/the-last-harness/pull/951)).
 - Documented running the release startup-performance check from an empty temporary directory in the primary session ([docs](docs/releasing.md#prepare-a-release), [#946](https://github.com/diegopetrucci/the-last-harness/pull/946)).
 
 ## [0.50.1] - 2026-11-29

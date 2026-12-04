@@ -1,6 +1,6 @@
 {
   "name": "the-last-harness",
-  "version": "0.50.1",
+  "version": "0.51.2",
   "description": "The Last Harness Pi package",
   "license": "MIT",
   "type": "module",
@@ -69,7 +69,6 @@
     "README.md",
     "CHANGELOG.md",
     "docs",
-    "!docs/brand",
     "!docs/local-development.md",
     "!docs/installer-performance.md",
     "!docs/no-unsafe-dictionary-investigation-2026-08-18.md",
@@ -100,8 +99,8 @@
     ]
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "1.7.0",
-    "@earendil-works/pi-tui": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-tui": "1.8.0",
     "typebox": "*"
   },
   "allowScripts": {
@@ -115,10 +114,10 @@
     "monaco-editor": "0.57.0"
   },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": "1.7.0",
-    "@earendil-works/pi-ai": "1.7.0",
-    "@earendil-works/pi-coding-agent": "1.7.0",
-    "@earendil-works/pi-tui": "1.7.0",
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-tui": "1.8.0",
     "@oxlint/plugins": "1.90.0",
     "@types/node": "26.6.6",
     "jiti": "2.7.0",
@@ -129,12 +128,12 @@
     "typescript": "6.0.3"
   },
   "overrides": {
-    "@earendil-works/pi-agent-core": "1.7.0",
-    "@earendil-works/pi-ai": "1.7.0",
-    "@earendil-works/pi-codemode": "1.7.0",
-    "@earendil-works/pi-mcp": "1.7.0",
-    "@earendil-works/pi-schema": "1.7.0",
-    "@earendil-works/pi-telemetry": "1.7.0",
-    "@earendil-works/pi-tui": "1.7.0"
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-codemode": "1.8.0",
+    "@earendil-works/pi-mcp": "1.8.0",
+    "@earendil-works/pi-schema": "1.8.0",
+    "@earendil-works/pi-telemetry": "1.8.0",
+    "@earendil-works/pi-tui": "1.8.0"
   }
 }

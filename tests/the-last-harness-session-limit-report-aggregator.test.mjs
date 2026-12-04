@@ -170,6 +170,20 @@ test("aggregateSessionUsage: single file with one in-window assistant message", 
   assert.equal(result.perProviderTotals[0].provider, "anthropic");
 });
 
+test("aggregateSessionUsage: in-root '..foo' project dir is not treated as outside the root", () => {
+  const entries = [sessionHeader(), assistantMsg(TS_INSIDE, { input: 1, output: 1 })];
+  const [inRoot, outside] = [
+    aggregateSessionUsage(WINDOW, SESSIONS_ROOT, [
+      { filePath: `${SESSIONS_ROOT}/..foo/a/child.jsonl`, entries, malformedLineCount: 0 },
+    ]).rows[0],
+    aggregateSessionUsage(WINDOW, SESSIONS_ROOT, [
+      { filePath: "/elsewhere/ext.jsonl", entries, malformedLineCount: 0 },
+    ]).rows[0],
+  ];
+  assert.equal(inRoot.fileKind, "subagent-child");
+  assert.equal(outside.fileKind, "primary");
+});
+
 // ---------------------------------------------------------------------------
 // In-window boundary filtering
 // ---------------------------------------------------------------------------
@@ -705,4 +719,71 @@ test("aggregateSessionUsage: falls back to 'unknown' when neither per-message no
   const row = result.rows[0];
   assert.equal(row.providerTotals.length, 1);
   assert.equal(row.providerTotals[0].provider, "unknown");
+});
+
+// ---------------------------------------------------------------------------
+// Non-turn spend: non-cache_warm usage entries and toolResult usage (#965)
+// ---------------------------------------------------------------------------
+
+test("aggregateSessionUsage: non-cache_warm usage entry counts as non-turn spend with its provider", () => {
+  const entries = [
+    modelChange("anthropic", "claude-3-5-sonnet"),
+    assistantMsg(TS_INSIDE, { input: 100, output: 50 }),
+    {
+      type: "usage",
+      kind: "subagent",
+      provider: "openai",
+      model: "gpt-x",
+      timestamp: TS_INSIDE,
+      usage: {
+        input: 30,
+        output: 10,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 40,
+        cost: { total: 0 },
+      },
+    },
+  ];
+  const result = aggregateSessionUsage(WINDOW, SESSIONS_ROOT, [
+    { filePath: PRIMARY_FILE, entries, malformedLineCount: 0 },
+  ]);
+  const row = result.rows[0];
+  assert.equal(row.windowTotals.totalTokens, 190);
+  assert.equal(row.windowTotals.turns, 1);
+  assert.equal(row.windowTotals.assistantMessages, 1);
+  const openai = row.providerTotals.find((p) => p.provider === "openai");
+  assert.equal(openai?.usage.totalTokens, 40);
+  assert.equal(openai?.usage.turns, 0);
+});
+
+test("aggregateSessionUsage: toolResult usage counts as non-turn spend", () => {
+  const entries = [
+    modelChange("anthropic", "claude-3-5-sonnet"),
+    assistantMsg(TS_INSIDE, { input: 100, output: 50 }),
+    {
+      type: "message",
+      timestamp: TS_INSIDE,
+      message: {
+        role: "toolResult",
+        toolName: "oracle",
+        content: [],
+        usage: {
+          input: 200,
+          output: 50,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 250,
+          cost: { total: 0 },
+        },
+      },
+    },
+  ];
+  const result = aggregateSessionUsage(WINDOW, SESSIONS_ROOT, [
+    { filePath: PRIMARY_FILE, entries, malformedLineCount: 0 },
+  ]);
+  const row = result.rows[0];
+  assert.equal(row.windowTotals.totalTokens, 400);
+  assert.equal(row.windowTotals.turns, 1);
+  assert.equal(row.windowTotals.assistantMessages, 1);
 });

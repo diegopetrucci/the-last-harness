@@ -1346,3 +1346,82 @@ test("buildTokensReportHtml renders Med. obs. wall-clock latency column and sect
   assert.match(html, /\$0\.30/, "combined cost untouched in report");
   assert.match(html, /<td>165<\/td>/, "combined total tokens untouched in report");
 });
+
+test("/tokens renders nested Pi-recorded usage card, rows, models, and marked runs", () => {
+  const pu = (input, output, cost) => ({
+    input,
+    output,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: input + output,
+    cost: { input: cost / 2, output: cost / 2, cacheRead: 0, cacheWrite: 0, total: cost },
+  });
+  const rawNote = `SECRET-NOTE ${"x".repeat(200)}`;
+  const entries = [
+    assistantEntry("a1", null, "2026-07-12T10:00:00.000Z", {
+      provider: "anthropic",
+      model: "claude-3-5-sonnet",
+      usage: usage({ input: 1000, output: 100, cost: 0.01 }),
+    }),
+    {
+      type: "usage",
+      id: "u1",
+      parentId: "a1",
+      timestamp: "2026-07-12T10:00:02.000Z",
+      kind: "subagent",
+      note: rawNote,
+      provider: "prov",
+      model: "nested-model",
+      usage: pu(40, 10, 0.2),
+    },
+    {
+      type: "message",
+      id: "t1",
+      parentId: "a1",
+      timestamp: "2026-07-12T10:00:05.000Z",
+      message: {
+        role: "toolResult",
+        toolCallId: "t1-call",
+        toolName: "oracle",
+        isError: false,
+        content: [{ type: "text", text: "ok" }],
+        usage: pu(200, 50, 1),
+      },
+    },
+  ];
+  const html = buildTokensReportHtml(analyzeSessionEntries(entries, {}), {
+    generatedAt: "2026-07-12T12:00:00.000Z",
+  });
+  assert.match(html, /Nested \(Pi-recorded\)/);
+  assert.match(html, /1 usage entries • 1 tool results/);
+  assert.match(html, /<td>Nested usage entry: subagent: SECRET-NOTE/);
+  assert.match(html, /<td>Nested tool result: oracle<\/td>/);
+  assert.match(html, /<td>Nested \(all\)<\/td>/);
+  assert.match(html, /<td>Nested<\/td>/);
+  assert.match(html, /Nested models \(Pi usage entries\)/);
+  assert.match(html, /nested-model/);
+  assert.doesNotMatch(html, /x{81}/);
+});
+
+test("/tokens reports without nested usage and legacy shapes render cleanly", () => {
+  const analysis = analyzeSessionEntries([], {});
+  const html = buildTokensReportHtml(analysis);
+  assert.match(html, /Nested \(Pi-recorded\)/);
+  assert.match(html, /<td>Nested \(all\)<\/td>/);
+  const legacy = structuredClone(analysis);
+  delete legacy.nested;
+  delete legacy.totals.nested;
+  assert.match(buildTokensReportHtml(legacy), /Nested \(all\)/);
+});
+
+test("/tokens marks discovered runs whose usage is counted in tool-result usage", () => {
+  const analysis = analyzeSessionEntries([], {});
+  analysis.subagents.runs.push({
+    agent: "scout",
+    usage: { ...analysis.totals.primary, totalTokens: 15 },
+    usageCountedIn: "tool-result",
+    artifacts: [],
+  });
+  const html = buildTokensReportHtml(analysis);
+  assert.match(html, /15 \(counted in tool-result usage\)/);
+});

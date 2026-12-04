@@ -150,6 +150,7 @@ const defaultExtensionAPI = {
   sendMessage(_message: unknown, _options?: unknown): void {},
   sendUserMessage(_content: unknown, _options?: unknown): void {},
   appendEntry(_customType: string, _data?: unknown): void {},
+  appendUsage(_record: unknown): void {},
   setSessionName(_name: string): void {},
   getSessionName(): string | undefined {
     return undefined;

@@ -387,7 +387,7 @@ test("tlh doctor returns success for a healthy isolated profile", (t) => {
   assert.match(output, /OK\s+MCP\/web-search prerequisites:/);
   assert.match(
     output,
-    /OK\s+MCP adapter cutover: state=native; selected=5\.2\.0; installed=missing; target=5\.2\.0/,
+    /OK\s+MCP adapter cutover: state=native; selected=5\.3\.0; installed=missing; target=5\.3\.0/,
   );
   assert.match(output, /Summary: .*0 FAIL/);
 });
@@ -418,7 +418,7 @@ test("tlh doctor recognizes global and selected project adapter configs without 
   assert.match(output, /MCP config present \(3; 2 adapter-owned\)/);
   assert.match(
     output,
-    /OK\s+MCP adapter cutover: state=native; selected=5\.2\.0; installed=missing; target=5\.2\.0/,
+    /OK\s+MCP adapter cutover: state=native; selected=5\.3\.0; installed=missing; target=5\.3\.0/,
   );
   assert.doesNotMatch(output, /secret-value|shared\.json/);
 });
@@ -454,7 +454,7 @@ test("tlh doctor reports a held pre-v5 adapter with sanitized versions and no wr
   assert.equal(result.status, 0, output);
   assert.match(
     output,
-    /WARN\s+MCP adapter cutover: state=hold; reason=selected-pre-v5; selected=2\.36\.0; installed=missing; target=5\.2\.0; held/,
+    /WARN\s+MCP adapter cutover: state=hold; reason=selected-pre-v5; selected=2\.36\.0; installed=missing; target=5\.3\.0; held/,
   );
   assert.doesNotMatch(output, /secret-value|@diegopetrucci|https?:\/\//i);
   assert.equal(readFileSync(settingsPath, "utf8"), settingsBeforeDoctor);
@@ -473,7 +473,7 @@ test("tlh doctor does not label a newer native adapter as held", (t) => {
     String(typeof entry === "string" ? entry : entry.source).includes("pi-mcp-adapter"),
   );
   assert.notEqual(adapterIndex, -1);
-  settings.packages[adapterIndex] = "npm:@diegopetrucci/pi-mcp-adapter@5.3.0";
+  settings.packages[adapterIndex] = "npm:@diegopetrucci/pi-mcp-adapter@5.4.0";
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
 
   const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
@@ -488,7 +488,7 @@ test("tlh doctor does not label a newer native adapter as held", (t) => {
   assert.equal(result.status, 0, output);
   assert.match(
     output,
-    /^OK[ \t]+MCP adapter cutover: state=native; selected=5\.3\.0; installed=missing; target=5\.2\.0$/m,
+    /^OK[ \t]+MCP adapter cutover: state=native; selected=5\.4\.0; installed=missing; target=5\.3\.0$/m,
   );
   assert.doesNotMatch(output, /^.*MCP adapter cutover:.*held.*$/m);
 });
@@ -629,7 +629,7 @@ function writeInstalledAdapter(fixture, version) {
 for (const [name, installed, hint] of [
   ["a stale managed native install", "5.1.0", true],
   ["a managed native pin over a pre-v5 install", "2.36.0", true],
-  ["an up-to-date managed native install", "5.2.0", false],
+  ["an up-to-date managed native install", "5.3.0", false],
 ]) {
   test(`tlh doctor reports installed adapter version and repair hint for ${name}`, (t) => {
     const fixture = configureHealthyFixture(t);
@@ -644,7 +644,7 @@ for (const [name, installed, hint] of [
     const output = `${result.stdout}\n${result.stderr}`;
     assert.equal(result.status, 0, output);
     const line = output.match(/MCP adapter cutover:.*$/m)?.[0] ?? "";
-    assert.ok(line.includes(`selected=5.2.0; installed=${installed}; target=5.2.0`), line);
+    assert.ok(line.includes(`selected=5.3.0; installed=${installed}; target=5.3.0`), line);
     assert.equal(line.includes("run `tlh update` to repair"), hint, line);
   });
 }
@@ -672,7 +672,7 @@ test("tlh doctor suppresses the repair hint when PI_OFFLINE is set", (t) => {
 
 test("tlh doctor reports a git-tag selection's own installed version", (t) => {
   const fixture = configureHealthyFixture(t);
-  writeInstalledAdapter(fixture, "5.2.0");
+  writeInstalledAdapter(fixture, "5.3.0");
   const settingsPath = join(fixture.agentDir, "settings.json");
   const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
   const index = settings.packages.findIndex((entry) =>
@@ -688,7 +688,7 @@ test("tlh doctor reports a git-tag selection's own installed version", (t) => {
   );
   const line = doctorLine(fixture);
   assert.ok(line.includes("installed=2.10.0"), line);
-  assert.ok(!line.includes("installed=5.2.0"), line);
+  assert.ok(!line.includes("installed=5.3.0"), line);
 });
 
 test("tlh doctor gives no repair hint when the project layer holds a legacy adapter", (t) => {
@@ -731,7 +731,7 @@ test("tlh doctor holds an unresolved adapter selector without exposing its sourc
   assert.equal(result.status, 0, output);
   assert.match(
     output,
-    /WARN\s+MCP adapter cutover: state=hold; reason=selected-version-unresolved; selected=unresolved; installed=missing; target=5\.2\.0; held/,
+    /WARN\s+MCP adapter cutover: state=hold; reason=selected-version-unresolved; selected=unresolved; installed=missing; target=5\.3\.0; held/,
   );
   assert.doesNotMatch(output, /@diegopetrucci|\^5/);
 });

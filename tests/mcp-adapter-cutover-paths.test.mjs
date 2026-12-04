@@ -73,7 +73,7 @@ test("startup guard admits only verified warm git checkouts and bounded npm rang
     assert.equal(mcpAdapterStartupGuardNotice(gitDecision), undefined);
 
     const rangeSource = "npm:@diegopetrucci/pi-mcp-adapter@^5.0.0";
-    writeMetadata(agentDir, "5.2.0");
+    writeMetadata(agentDir, "5.3.0");
     const rangeDecision = evaluateMcpAdapterCutover({ packages: [rangeSource] }, mcporter, {
       agentDir,
       homeDir: join(root, "home"),

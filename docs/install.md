@@ -31,7 +31,7 @@ Only the generated GitHub Release `install.sh` asset is pinned and integrity-ver
 - Pinned to a release tag for future updates:
 
 ```sh
-curl -fsSL https://github.com/diegopetrucci/the-last-harness/releases/download/v0.50.1/install.sh | bash -s -- --track pinned-tag
+curl -fsSL https://github.com/diegopetrucci/the-last-harness/releases/download/v0.51.2/install.sh | bash -s -- --track pinned-tag
 ```
 
 - Any remote branch, eg `main`:
@@ -55,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/diegopetrucci/the-last-harness/main
   TLH_WRAPPER_NAME=tlh TLH_AGENT_DIR=~/.the-last-harness/agent bash -s -- --ref main --track ref
 ```
 
-These alternatives keep TLH isolated, but they are not the official latest stable install path. On interactive startup, TLH identifies those installs with a footer track label such as `TLH v0.50.1`, `TLH main`, `TLH local`, or `TLH unknown`. Official latest-release installs omit that footer label, though interactive starts may still show a quiet startup tip. A `main` ref install also appends its persisted installed checkout commit subject as a dim suffix, for example `TLH main • Add the main footer subject`; after the background GitHub comparison succeeds, it may append `1 commit behind origin/main` or `N commits behind origin/main`. Older main-track state without that metadata continues to show `TLH main`, and current, divergent, failed, or unavailable comparisons show no behind suffix.
+These alternatives keep TLH isolated, but they are not the official latest stable install path. On interactive startup, TLH identifies those installs with a footer track label such as `TLH v0.51.2`, `TLH main`, `TLH local`, or `TLH unknown`. Official latest-release installs omit that footer label, though interactive starts may still show a quiet startup tip. A `main` ref install also appends its persisted installed checkout commit subject as a dim suffix, for example `TLH main • Add the main footer subject`; after the background GitHub comparison succeeds, it may append `1 commit behind origin/main` or `N commits behind origin/main`. Older main-track state without that metadata continues to show `TLH main`, and current, divergent, failed, or unavailable comparisons show no behind suffix.
 
 ## Installer options
 
@@ -80,7 +80,7 @@ These alternatives keep TLH isolated, but they are not the official latest stabl
 Example pinned-tag install:
 
 ```sh
-curl -fsSL https://github.com/diegopetrucci/the-last-harness/releases/download/v0.50.1/install.sh | bash -s -- --track pinned-tag
+curl -fsSL https://github.com/diegopetrucci/the-last-harness/releases/download/v0.51.2/install.sh | bash -s -- --track pinned-tag
 ```
 
 The `tlh` wrapper passes other arguments through to Pi unchanged, but refuses Pi's own `--agent-dir` flag (and `--agent-dir=...`) with a non-zero exit because the isolated profile is fixed at install time; re-run the installer with `--agent-dir` to change it.
@@ -115,7 +115,7 @@ TLH now records installer-owned bundled-extension provenance in the isolated set
 
 ### Concurrent settings writes
 
-Install, update, `tlh doctor --repair`, and `tlh defaults` coordinate `settings.json` writes with running tlh sessions through Pi's `settings.json.lock` and an exact-bytes check. If settings change while install, update, `tlh doctor --repair`, or `tlh defaults enable`/`disable` is preparing a write, TLH re-plans from the fresh settings a couple of times and then fails with `settings changed concurrently`; nothing is written, so close running tlh sessions or retry. `tlh defaults migrate-mcp --apply` does not re-plan: on a conflict it aborts, undoes only the writes it can verify as its own (never a file replaced by someone else), and reports what remains. If the lock stays held you get a lock-timeout error naming `<agent-dir>/settings.json.lock`: retry, and only remove that directory manually after closing every tlh session. TLH never breaks another process's lock. Concurrent first creation of `settings.json` is not protected (a Pi limitation). `keybindings.json` and the subagent `config.json` are not coordinated. For the MCP adapter cutover, see [Automatic installer cutover](mcp.md#automatic-installer-cutover).
+Install, update, `tlh doctor --repair`, and `tlh defaults` coordinate `settings.json` writes with running tlh sessions through Pi's `settings.json.lock` and an exact-bytes check. If settings change while install, update, `tlh doctor --repair`, or `tlh defaults enable`/`disable` is preparing a write, TLH re-plans from the fresh settings a couple of times and then fails with `settings changed concurrently`; nothing is written, so close running tlh sessions or retry. `tlh defaults migrate-mcp --apply` does not re-plan: on a conflict it aborts, undoes only the writes it can verify as its own (never a file replaced by someone else), and reports what remains. If the lock stays held you get a lock-timeout error naming `<agent-dir>/settings.json.lock`: retry, and only remove that directory manually after stopping every tlh and Pi process that uses this profile. TLH never breaks another process's lock. Concurrent first creation of `settings.json` is not protected (a Pi limitation). `keybindings.json` and the subagent `config.json` are not coordinated. For the MCP adapter cutover, see [Automatic installer cutover](mcp.md#automatic-installer-cutover).
 
 ### Switching from a local package source
 

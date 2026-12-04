@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
@@ -978,4 +978,126 @@ test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} parses session files with bounded co
     [...positions].sort((a, b) => a - b),
     "caveats keep file order",
   );
+});
+
+test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} includes an externally located session (real Pi SessionManager) when the default root is missing`, async (t) => {
+  const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+  const baseDir = makeTempDir("tlh-slr-external-", t);
+  const agentDir = join(baseDir, "agent");
+  const externalDir = join(baseDir, "elsewhere");
+  mkdirSync(externalDir, { recursive: true });
+  const externalFile = join(externalDir, "external.jsonl");
+  const usage = { input: 1234, output: 5, totalTokens: 1239, cost: { total: 0.01 } };
+  writeFileSync(
+    externalFile,
+    [
+      {
+        type: "session",
+        version: 3,
+        id: "ext-1",
+        timestamp: "2026-05-01T11:00:00.000Z",
+        cwd: baseDir,
+      },
+      {
+        type: "message",
+        id: "m1",
+        parentId: null,
+        timestamp: "2026-05-01T12:00:00.000Z",
+        message: { role: "assistant", content: [{ type: "text", text: "" }], usage },
+      },
+    ]
+      .map((e) => JSON.stringify(e))
+      .join("\n") + "\n",
+  );
+
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  t.after(() => {
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+  });
+
+  const sessionManager = SessionManager.open(externalFile);
+  // Guards the missing-root case: the default sessions root must not exist.
+  assert.equal(existsSync(dirname(sessionManager.getSessionDir())), false);
+  assert.equal(sessionManager.getSessionFile(), externalFile);
+
+  let openedPath;
+  const notifications = [];
+  const handler = createSessionLimitReportCommandHandler(createPiHarness(), {
+    openReport: async (p) => {
+      openedPath = p;
+    },
+    now: () => new Date("2026-05-01T13:00:00.000Z"),
+    getSnapshot: () => undefined,
+  });
+  await handler("", {
+    ui: { notify: (message, type) => notifications.push({ message, type }) },
+    sessionManager,
+  });
+
+  assert.ok(openedPath, `report opened; notifications: ${JSON.stringify(notifications)}`);
+  const html = readFileSync(openedPath, "utf8");
+  assert.match(html, /1,239/, "external session usage is included");
+});
+
+function makeParseRecorder() {
+  const parsed = [];
+  return {
+    parsed,
+    parseSession: async (filePath) => {
+      parsed.push(filePath);
+      return { entries: [], malformedLineCount: 0 };
+    },
+  };
+}
+
+test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} counts a symlinked current session file only once`, async (t) => {
+  const baseDir = makeTempDir("tlh-slr-symlink-", t);
+  const { sessionsRoot, sessionFile } = createSessionsFixture(baseDir);
+  const link = join(baseDir, "link.jsonl");
+  try {
+    symlinkSync(sessionFile, link);
+  } catch (error) {
+    t.skip(`symlinks unavailable: ${error.message}`);
+    return;
+  }
+  const { parsed, parseSession } = makeParseRecorder();
+  const handler = createSessionLimitReportCommandHandler(createPiHarness(), {
+    openReport: async () => {},
+    now: () => new Date("2026-05-01T13:00:00.000Z"),
+    getSnapshot: () => undefined,
+    parseSession,
+  });
+  const { ctx } = createCommandContext({ sessionDir: baseDir, sessionsRoot });
+  ctx.sessionManager.getSessionFile = () => link;
+
+  await handler("", ctx);
+
+  assert.deepEqual(parsed, [sessionFile]);
+});
+
+test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} reports only the current file when no sessions root is known`, async (t) => {
+  const baseDir = makeTempDir("tlh-slr-noroot-", t);
+  const { sessionFile: unrelated } = createSessionsFixture(baseDir);
+  // Current file two levels below baseDir, so the old dirname(dirname()) fallback would scan it.
+  const currentDir = join(baseDir, "sessions", "nested");
+  mkdirSync(currentDir, { recursive: true });
+  const current = join(currentDir, "current.jsonl");
+  writeFileSync(current, JSON.stringify({ type: "session", id: "cur" }) + "\n");
+  const { parsed, parseSession } = makeParseRecorder();
+  const handler = createSessionLimitReportCommandHandler(createPiHarness(), {
+    openReport: async () => {},
+    now: () => new Date("2026-05-01T13:00:00.000Z"),
+    getSnapshot: () => undefined,
+    parseSession,
+  });
+  const { ctx } = createCommandContext({ sessionDir: baseDir, sessionsRoot: baseDir });
+  ctx.sessionManager.getSessionFile = () => current;
+  ctx.sessionManager.getSessionDir = () => "";
+
+  await handler("", ctx);
+
+  assert.deepEqual(parsed, [current]);
+  assert.ok(!parsed.includes(unrelated));
 });

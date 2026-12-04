@@ -36,7 +36,7 @@ import {
   makeDefaultExtensionInstallConfig,
 } from "./install-stage1-default-extensions-test-helpers.mjs";
 
-const nativeSource = "npm:@diegopetrucci/pi-mcp-adapter@5.2.0";
+const nativeSource = "npm:@diegopetrucci/pi-mcp-adapter@5.3.0";
 const legacySource = "npm:@diegopetrucci/pi-mcp-adapter@2.36.0";
 const helperSource = "npm:fixture-helper@1.0.0";
 const canonicalIdentity = "npm:@diegopetrucci/pi-mcp-adapter";
@@ -126,7 +126,7 @@ function loggingNpmBody() {
 
 function assertNoMcpSource(text) {
   assert.doesNotMatch(text, /pi-mcp-adapter/u);
-  assert.doesNotMatch(text, /5\.2\.0/u);
+  assert.doesNotMatch(text, /5\.3\.0/u);
 }
 
 function assertOriginalBytes(before) {
@@ -220,7 +220,7 @@ test("fresh selection announces v5, cold pre-install is fake, and warm profiles 
   preInstallNpmDefaultExtensions(config);
   const npmLogPath = join(agentDir, "npm.log");
   const coldNpmLog = readFileSync(npmLogPath, "utf8");
-  assert.match(coldNpmLog, /pi-mcp-adapter@5\.2\.0/u);
+  assert.match(coldNpmLog, /pi-mcp-adapter@5\.3\.0/u);
   const npmRoot = join(agentDir, "npm");
   assert.equal(existsSync(npmRoot), true);
   writeFileSync(join(npmRoot, "warm-sentinel"), "preserve-warm\n");
@@ -266,12 +266,12 @@ test("acknowledged migration selects v5, while rollback re-holds the old source 
 
   let sources = defaultsCommand(config);
   assert.equal(sources.status, 0, `${sources.stdout}\n${sources.stderr}`);
-  assert.match(sources.stdout, /pi-mcp-adapter@5\.2\.0/u);
+  assert.match(sources.stdout, /pi-mcp-adapter@5\.3\.0/u);
   assert.doesNotMatch(sources.stderr, /cutover held/u);
 
   installDefaultExtensions(config);
   preInstallNpmDefaultExtensions(config);
-  assert.match(readFileSync(join(agentDir, "npm.log"), "utf8"), /pi-mcp-adapter@5\.2\.0/u);
+  assert.match(readFileSync(join(agentDir, "npm.log"), "utf8"), /pi-mcp-adapter@5\.3\.0/u);
   assertNoMcpSource(readFileSync(piLog, "utf8"));
 
   const rollbackSettings = JSON.parse(readFileSync(config.settingsPath, "utf8"));
@@ -313,7 +313,7 @@ function flowPiBody(mode) {
     'printf \'%s|%s|%s\\n\' "${PI_CODING_AGENT_DIR:-}" "$PWD" "$*" >>"${PI_LOG}"',
     'if [[ "${1:-}" == "--version" ]]; then printf \'%s\\n\' "$PI_FAKE_VERSION"; exit 0; fi',
     'if [[ "${1:-}" == "install" && "${2:-}" == npm:@diegopetrucci/pi-mcp-adapter@* ]]; then',
-    '  grep -q "pi-mcp-adapter@5.2.0" "${PI_CODING_AGENT_DIR}/settings.json" && printf merged >>"${PI_LOG}.merged"',
+    '  grep -q "pi-mcp-adapter@5.3.0" "${PI_CODING_AGENT_DIR}/settings.json" && printf merged >>"${PI_LOG}.merged"',
     '  v="${2##*@}"; d="${PI_CODING_AGENT_DIR}/npm/node_modules/@diegopetrucci/pi-mcp-adapter"',
     mode === "stale"
       ? "  :"
@@ -379,9 +379,9 @@ function startupNoticeFor(agentDir, homeDir = agentDir) {
 }
 
 for (const [label, pin, installed] of [
-  ["fresh upgrade (managed 5.0.2 pin advances to 5.2.0)", stalePin, "5.0.2"],
-  ["already-stuck profile (pin 5.2.0, installed 5.0.2)", nativeSource, "5.0.2"],
-  ["already-migrated profile (pin 5.2.0, installed pre-v5 2.36.0)", nativeSource, "2.36.0"],
+  ["fresh upgrade (managed 5.0.2 pin advances to 5.3.0)", stalePin, "5.0.2"],
+  ["already-stuck profile (pin 5.3.0, installed 5.0.2)", nativeSource, "5.0.2"],
+  ["already-migrated profile (pin 5.3.0, installed pre-v5 2.36.0)", nativeSource, "2.36.0"],
 ]) {
   test(`installer flow repairs stale native adapter: ${label}`, (t) => {
     const flow = setupFlow(t, { pin, installed });
@@ -394,7 +394,7 @@ for (const [label, pin, installed] of [
     const refreshIndex = commands.findIndex((c) => c.startsWith("update --extensions"));
     assert.notEqual(refreshIndex, -1, commands.join("\n"));
     assert.ok(installIndex < refreshIndex, "repair install must precede the extension refresh");
-    // Pin was already merged to 5.2.0 when the repair install ran.
+    // Pin was already merged to 5.3.0 when the repair install ran.
     assert.equal(readFileSync(`${flow.piLog}.merged`, "utf8"), "merged");
     const settings = JSON.parse(readFileSync(join(flow.agentDir, "settings.json"), "utf8"));
     assert.equal(settings.packages.includes(nativeSource), true);
