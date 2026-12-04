@@ -8,6 +8,7 @@ import { createBackgroundRunControlOwner } from "../../src/runs/background/run-c
 import { createBackgroundRunStatusOwner } from "../../src/runs/background/run-status-owner.ts";
 import type { ChildEvent } from "../../src/runs/background/pi-streaming.ts";
 import type { ResolvedControlConfig } from "../../src/shared/types.ts";
+import { readStatus } from "../../src/shared/utils.ts";
 
 type StatusOwner = Parameters<typeof createBackgroundRunControlOwner>[0]["status"];
 type StatusPayload = StatusOwner["statusPayload"];
@@ -156,11 +157,13 @@ function makeOwner(options: { enabled: boolean } = { enabled: true }): {
   return { owner, payload, events, asyncDir, flatStep: flatSteps[0]! };
 }
 
-function makeProductionOwner(): {
+function makeProductionOwner(options: { needsAttentionAfterMs?: number } = {}): {
   owner: ReturnType<typeof createBackgroundRunControlOwner>;
   status: ReturnType<typeof createBackgroundRunStatusOwner>;
   asyncDir: string;
+  events: Array<Record<string, unknown>>;
 } {
+  const events: Array<Record<string, unknown>> = [];
   const asyncDir = fs.mkdtempSync(path.join(os.tmpdir(), "tlh-run-control-production-"));
   const startedAt = Date.now();
   const status = createBackgroundRunStatusOwner({
@@ -194,13 +197,15 @@ function makeProductionOwner(): {
     overallStartTime: startedAt,
     controlConfig: {
       enabled: true,
-      needsAttentionAfterMs: 180_000,
+      needsAttentionAfterMs: options.needsAttentionAfterMs ?? 180_000,
       notifyOn: ["needs_attention"],
       notifyChannels: ["event"],
     },
-    appendEvent() {},
+    appendEvent(line) {
+      events.push(JSON.parse(line) as Record<string, unknown>);
+    },
   });
-  return { owner, status, asyncDir };
+  return { owner, status, asyncDir, events };
 }
 
 function cleanup(asyncDir: string): void {
@@ -301,6 +306,215 @@ describe("background run-control child-event projection", () => {
           { reason: "context_pressure", threshold: "critical", tokens: 120 },
         ],
       );
+    } finally {
+      cleanup(test.asyncDir);
+    }
+  });
+
+  it("suppresses idle attention while any parallel tool call is in flight and resumes after", async () => {
+    const test = makeOwner();
+    try {
+      const start = (name: string, id: string): ChildEvent => ({
+        type: "tool_execution_start",
+        toolName: name,
+        args: {},
+        toolCallId: id,
+      });
+      test.owner.updateStepFromChildEvent(0, start("bash", "long"));
+      test.owner.updateStepFromChildEvent(0, start("read", "short"));
+      test.owner.updateStepFromChildEvent(0, {
+        type: "tool_execution_end",
+        toolName: "read",
+        toolCallId: "short",
+      });
+      // The long sibling is still running and is what progress shows.
+      assert.equal(test.payload.steps[0]?.currentTool, "bash");
+
+      let tick: (() => void) | undefined;
+      const originalSetInterval = globalThis.setInterval;
+      globalThis.setInterval = ((callback: () => void) => {
+        tick = callback;
+        return { unref() {} };
+      }) as typeof setInterval;
+      try {
+        test.owner.startActivityTimer();
+      } finally {
+        globalThis.setInterval = originalSetInterval;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      tick?.();
+      assert.equal(test.payload.steps[0]?.activityState, undefined);
+      assert.equal(test.events.length, 0);
+
+      test.owner.updateStepFromChildEvent(0, {
+        type: "tool_execution_end",
+        toolName: "bash",
+        toolCallId: "long",
+      });
+      assert.equal(test.payload.steps[0]?.currentTool, undefined);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      tick?.();
+      assert.equal(test.payload.steps[0]?.activityState, "needs_attention");
+      test.owner.disposeActivityTimer();
+    } finally {
+      cleanup(test.asyncDir);
+    }
+  });
+
+  function captureTick(owner: ReturnType<typeof createBackgroundRunControlOwner>): () => void {
+    let tick: (() => void) | undefined;
+    const originalSetInterval = globalThis.setInterval;
+    const fakeTimer = { unref() {} } as ReturnType<typeof setInterval>;
+    globalThis.setInterval = ((callback: () => void) => {
+      tick = callback;
+      return fakeTimer;
+    }) as typeof setInterval;
+    try {
+      owner.startActivityTimer();
+    } finally {
+      globalThis.setInterval = originalSetInterval;
+    }
+    return () => tick?.();
+  }
+
+  it("records a liveness burst at the wall clock without drifting into the future", () => {
+    const test = makeOwner();
+    const realNow = Date.now;
+    try {
+      const base = test.payload.startedAt + 10_000;
+      Date.now = () => base;
+      const tick = captureTick(test.owner);
+      for (let i = 0; i < 50; i++) test.owner.markStepLiveness(0);
+      tick();
+      assert.equal(test.payload.steps[0]?.lastActivityAt, base);
+      assert.equal(test.payload.lastActivityAt, base);
+      assert.equal(test.payload.steps[0]?.activityState, undefined);
+
+      Date.now = () => base + 5;
+      tick();
+      assert.equal(test.payload.steps[0]?.activityState, "needs_attention");
+      assert.equal(test.events.length, 1);
+      const idleEvent = test.events[0]?.event as Record<string, unknown> | undefined;
+      assert.equal(idleEvent?.reason, "idle");
+      assert.equal(test.payload.steps[0]?.lastActivityAt, base);
+      test.owner.disposeActivityTimer();
+    } finally {
+      Date.now = realNow;
+      cleanup(test.asyncDir);
+    }
+  });
+
+  it("persists recovery from needs_attention while streaming and opens a new episode on a later stall", () => {
+    const test = makeProductionOwner({ needsAttentionAfterMs: 1_000 });
+    const realNow = Date.now;
+    try {
+      const base = test.status.statusPayload.steps[0]!.startedAt!;
+      let now = base + 2_000;
+      Date.now = () => now;
+      const tick = captureTick(test.owner);
+      const persisted = () => readStatus(test.asyncDir, { cache: false });
+
+      tick();
+      const first = persisted()?.steps?.[0]?.idleEpisodeId;
+      assert.equal(persisted()?.steps?.[0]?.activityState, "needs_attention");
+      assert.equal(persisted()?.activityState, "needs_attention");
+      assert.ok(first);
+      const eventsAfterIdle = test.events.length;
+      assert.equal(eventsAfterIdle, 1);
+
+      now += 100;
+      test.owner.markStepLiveness(0);
+      tick();
+      assert.equal(persisted()?.steps?.[0]?.activityState, undefined);
+      assert.equal(persisted()?.steps?.[0]?.idleEpisodeId, undefined);
+      assert.equal(persisted()?.activityState, undefined);
+      assert.equal(persisted()?.steps?.[0]?.lastActivityAt, now);
+      assert.equal(test.events.length, eventsAfterIdle);
+
+      now += 2_000;
+      tick();
+      const second = persisted()?.steps?.[0]?.idleEpisodeId;
+      assert.equal(persisted()?.steps?.[0]?.activityState, "needs_attention");
+      assert.ok(second);
+      assert.notEqual(second, first);
+      assert.equal(test.events.length, eventsAfterIdle + 1);
+      test.owner.disposeActivityTimer();
+    } finally {
+      Date.now = realNow;
+      cleanup(test.asyncDir);
+    }
+  });
+
+  it("adopts newer persisted status before folding a later liveness observation", () => {
+    const test = makeProductionOwner();
+    const realNow = Date.now;
+    try {
+      const step = test.status.statusPayload.steps[0]!;
+      const base = step.startedAt!;
+      Date.now = () => base + 20;
+      const tick = captureTick(test.owner);
+      // Local memory holds a stale tool; disk (written by a tool start/end) is newer than
+      // local but older than the liveness delta: local base / disk +10 / delta +20.
+      step.currentTool = "stale";
+      const statusFile = path.join(test.asyncDir, "status.json");
+      const disk = JSON.parse(fs.readFileSync(statusFile, "utf8"));
+      disk.steps[0].lastActivityAt = base + 10;
+      delete disk.steps[0].currentTool;
+      fs.writeFileSync(statusFile, JSON.stringify(disk));
+
+      test.owner.markStepLiveness(0);
+      tick();
+      assert.equal(test.status.statusPayload.steps[0]?.currentTool, undefined);
+      assert.equal(test.status.statusPayload.steps[0]?.lastActivityAt, base + 20);
+      test.owner.disposeActivityTimer();
+    } finally {
+      Date.now = realNow;
+      cleanup(test.asyncDir);
+    }
+  });
+
+  it("keeps a live sibling in flight when an end carries an unmatched id", () => {
+    const test = makeOwner();
+    try {
+      const start = (toolCallId: string): ChildEvent => ({
+        type: "tool_execution_start",
+        toolName: "bash",
+        toolCallId,
+        args: { command: toolCallId },
+      });
+      test.owner.updateStepFromChildEvent(0, start("a"));
+      test.owner.updateStepFromChildEvent(0, {
+        type: "tool_execution_end",
+        toolName: "bash",
+        toolCallId: "ghost",
+      });
+      assert.equal(test.payload.steps[0]?.currentTool, "bash");
+      assert.equal(test.payload.currentTool, "bash");
+      test.owner.updateStepFromChildEvent(0, {
+        type: "tool_execution_end",
+        toolName: "bash",
+        toolCallId: "a",
+      });
+      assert.equal(test.payload.steps[0]?.currentTool, undefined);
+    } finally {
+      cleanup(test.asyncDir);
+    }
+  });
+
+  it("clears the run-level current tool when a new attempt drops in-flight calls", () => {
+    const test = makeOwner();
+    try {
+      test.owner.updateStepFromChildEvent(0, {
+        type: "tool_execution_start",
+        toolName: "bash",
+        toolCallId: "a",
+        args: { command: "x" },
+      });
+      assert.equal(test.payload.currentTool, "bash");
+      test.owner.updateStepModel(0, { model: "mock/test-model" } as never);
+      assert.equal(test.payload.steps[0]?.currentTool, undefined);
+      assert.equal(test.payload.currentTool, undefined);
+      assert.equal(test.payload.currentPath, undefined);
     } finally {
       cleanup(test.asyncDir);
     }

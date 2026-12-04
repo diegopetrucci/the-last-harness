@@ -986,6 +986,45 @@ process.stdout.write(ticket.body);
     );
   });
 
+  it("treats streamed message_update output as liveness without recording child events", async () => {
+    mockPi.onCall({
+      steps: [
+        { jsonl: [events.assistantMessageUpdate("chunk 0")] },
+        ...Array.from({ length: 14 }, (_, index) => ({
+          delay: 100,
+          jsonl: [events.assistantMessageUpdate(`chunk ${index + 1}`)],
+        })),
+        { delay: 100, jsonl: [events.assistantMessage("Streamed answer.")] },
+      ],
+    });
+
+    const id = `async-streaming-liveness-${Date.now().toString(36)}`;
+    const asyncDir = path.join(ASYNC_DIR, id);
+    executeAsyncSingle(id, {
+      agent: "scout",
+      task: "Stream output for longer than the idle threshold",
+      agentConfig: makeAgent("scout"),
+      ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: "session-1" },
+      artifactConfig: DISABLED_ARTIFACT_CONFIG,
+      shareEnabled: false,
+      sessionRoot: path.join(tempDir, "sessions"),
+      controlConfig: {
+        enabled: true,
+        needsAttentionAfterMs: 500,
+        notifyOn: ["needs_attention"],
+        notifyChannels: ["event", "async"],
+      },
+    });
+
+    const resultPath = await waitForAsyncResultFile(id);
+    const result = JSON.parse(fs.readFileSync(resultPath, "utf-8")) as AsyncResultPayload;
+    assert.equal(result.success, true);
+    const eventsPath = path.join(asyncDir, "events.jsonl");
+    const eventText = fs.existsSync(eventsPath) ? fs.readFileSync(eventsPath, "utf-8") : "";
+    assert.doesNotMatch(eventText, /subagent\.control|"reason":"idle"/);
+    assert.doesNotMatch(eventText, /"type":"message_update"/);
+  });
+
   it("does not claim or deliver attention when notification channels are empty", async () => {
     mockPi.onCall({
       steps: [{ delay: 1_300, jsonl: [events.assistantMessage("No notification needed.")] }],
@@ -1062,6 +1101,56 @@ process.stdout.write(ticket.body);
     assert.doesNotMatch(eventText, /"reason":"idle"/);
     assert.equal(status.activityState, undefined);
     assert.equal(status.steps?.[0]?.activityState, undefined);
+    assert.equal(payload.state, "complete");
+    assert.equal(payload.success, true);
+  });
+
+  it("background runs stay quiet while a slower parallel tool outlives its sibling", async () => {
+    mockPi.onCall({
+      steps: [
+        {
+          jsonl: [
+            events.toolStart("bash", { command: "echo slow" }, "call-slow"),
+            events.toolStart("read", { path: "README.md" }, "call-fast"),
+          ],
+        },
+        { jsonl: [events.toolEnd("read", "call-fast")] },
+        { delay: 1_300, jsonl: [events.toolEnd("bash", "call-slow")] },
+        { jsonl: [events.assistantMessage("Both tools finished.")] },
+      ],
+    });
+
+    const id = `async-parallel-tool-idle-guard-${Date.now().toString(36)}`;
+    const asyncDir = path.join(ASYNC_DIR, id);
+    executeAsyncSingle(id, {
+      agent: "scout",
+      task: "Investigate behavior",
+      agentConfig: makeAgent("scout"),
+      ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: "session-1" },
+      artifactConfig: DISABLED_ARTIFACT_CONFIG,
+      shareEnabled: false,
+      sessionRoot: path.join(tempDir, "sessions"),
+      controlConfig: {
+        enabled: true,
+        needsAttentionAfterMs: 200,
+        notifyOn: ["needs_attention"],
+        notifyChannels: ["event", "async"],
+      },
+    });
+
+    await waitForAsyncStatusPredicate(
+      asyncDir,
+      (status) =>
+        status.steps?.[0]?.currentTool === "bash" &&
+        (status.steps?.[0]?.recentTools ?? []).some((item) => item.tool === "read"),
+      "slow tool still shown after fast sibling ended",
+    );
+    const resultPath = await waitForAsyncResultFile(id);
+    const payload = JSON.parse(fs.readFileSync(resultPath, "utf-8")) as AsyncResultPayload;
+    const eventText = fs.existsSync(path.join(asyncDir, "events.jsonl"))
+      ? fs.readFileSync(path.join(asyncDir, "events.jsonl"), "utf-8")
+      : "";
+    assert.doesNotMatch(eventText, /"reason":"idle"/);
     assert.equal(payload.state, "complete");
     assert.equal(payload.success, true);
   });

@@ -26,6 +26,7 @@ import {
   formatProtocolOutputLimit,
   formatStderrLineOverflow,
   formatStderrTailOverflow,
+  isChildLivenessEnvelope,
   MAX_CHILD_RAW_STDOUT_BYTES,
   MAX_CHILD_STDERR_LINE_BYTES,
   parseChildProtocolInput,
@@ -211,6 +212,8 @@ export function runPiStreaming(
     onChildSpawned?: (processGroupId: number) => void;
     /** Latest context usage as child events arrive (best-effort; must not throw). */
     onContextUsage?: (usage: ContextUsageDiagnostics) => void;
+    /** Streaming output envelope seen (liveness only; not a child event). Must not throw. */
+    onLiveness?: () => void;
   },
 ): Promise<RunPiStreamingResult> {
   return new Promise((resolve) => {
@@ -317,6 +320,15 @@ export function runPiStreaming(
         // orchestration logic.
         appendChildEvent(parsed.value);
         transcriptWriter?.writeStdoutLine(line);
+        // Streaming envelopes prove liveness only: refresh the activity clock
+        // without promoting them to protocol events.
+        if (isChildLivenessEnvelope(parsed.value)) {
+          try {
+            context?.onLiveness?.();
+          } catch {
+            // Liveness is best-effort.
+          }
+        }
         return;
       }
       const event = parsed.event;

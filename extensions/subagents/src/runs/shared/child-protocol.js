@@ -161,6 +161,12 @@ export function isChildProtocolEvent(value) {
             return false;
     }
 }
+const CHILD_LIVENESS_ENVELOPE_TYPES = new Set(["message_update"]);
+export function isChildLivenessEnvelope(value) {
+    return (isRecord(value) &&
+        typeof value.type === "string" &&
+        CHILD_LIVENESS_ENVELOPE_TYPES.has(value.type));
+}
 export function parseChildProtocolInput(line) {
     let parsed;
     try {

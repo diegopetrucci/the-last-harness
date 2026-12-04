@@ -608,12 +608,29 @@ export const events = {
     };
   },
 
-  toolStart(toolName: string, args: Record<string, unknown> = {}): object {
-    return { type: "tool_execution_start", toolName, args };
+  /** `toolCallId` mirrors Pi's per-call id so tests can model out-of-order parallel ends. */
+  toolStart(toolName: string, args: Record<string, unknown> = {}, toolCallId?: string): object {
+    return {
+      type: "tool_execution_start",
+      toolName,
+      args,
+      ...(toolCallId ? { toolCallId } : {}),
+    };
   },
 
-  toolEnd(toolName: string): object {
-    return { type: "tool_execution_end", toolName };
+  /**
+   * Streaming assistant delta envelope. It is not a ChildProtocolEvent: runners
+   * may only treat it as proof of liveness.
+   */
+  assistantMessageUpdate(text = "streaming"): object {
+    return {
+      type: "message_update",
+      message: { role: "assistant", content: [{ type: "text", text }] },
+    };
+  },
+
+  toolEnd(toolName: string, toolCallId?: string): object {
+    return { type: "tool_execution_end", toolName, ...(toolCallId ? { toolCallId } : {}) };
   },
 
   toolResult(toolName: string, text: string, isError = false): object {

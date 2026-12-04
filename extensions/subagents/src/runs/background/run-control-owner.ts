@@ -23,6 +23,7 @@ import {
 } from "../shared/subagent-control.ts";
 import { childUsageNumber } from "../shared/child-protocol.ts";
 import { appendRecentProgressItem } from "../../shared/recent-progress.ts";
+import { createInFlightTools, type InFlightTool } from "../shared/in-flight-tools.ts";
 import { resolveCurrentPath } from "../shared/long-running-guard.ts";
 import { extractTextFromContent, extractToolArgsPreview, readStatus } from "../../shared/utils.ts";
 import { canonicalSubagentModelIdentity } from "../shared/model-fallback.ts";
@@ -122,6 +123,8 @@ interface BackgroundRunControlOwner {
   appendControlEvent(event: ReturnType<typeof buildControlEvent>): void;
   updateStepModel(flatIndex: number, attempt: ModelAttemptStart, now?: number): void;
   updateStepFromChildEvent(flatIndex: number, event: ChildEvent): void;
+  /** Refresh the step activity clock for streamed output (not a child event). */
+  markStepLiveness(flatIndex: number): void;
   flushPendingStepSteers(flatIndex: number): void;
   clearActivityState(): void;
   startActivityTimer(): void;
@@ -167,6 +170,11 @@ export function createBackgroundRunControlOwner(
   const observedIdleSince: Array<number | undefined> = statusPayload.steps.map((step) =>
     latestTimestamp(step.lastActivityAt, step.startedAt, overallStartTime),
   );
+  // Latest wall-clock streaming observation per step; folded into step activity by the watchdog.
+  const livenessObservedAt: Array<number | undefined> = statusPayload.steps.map(() => undefined);
+  // Pi starts every tool call of a turn before any ends, so one "current tool" slot cannot
+  // tell the idle watchdog whether a tool is still running.
+  const inFlightToolsByStep = statusPayload.steps.map(() => createInFlightTools());
   const runtimeModelContexts: Array<
     { identity: SubagentModelIdentity; contextWindow: number } | undefined
   > = statusPayload.steps.map(() => undefined);
@@ -343,9 +351,29 @@ export function createBackgroundRunControlOwner(
     pendingStepSteers.push(...remaining);
   }
 
+  /** Publish the step's most recently started still-running tool in the step snapshot. */
+  function showInFlightStepTool(index: number): void {
+    const step = statusPayload.steps[index];
+    if (!step) return;
+    const tool = inFlightToolsByStep[index]?.latest();
+    step.currentTool = tool?.tool;
+    step.currentToolArgs = tool?.args;
+    step.currentToolStartedAt = tool?.startedAt;
+    step.currentPath = tool?.path;
+  }
+
+  /** Drop tracked calls whose end can no longer arrive (new child attempt, next turn). */
+  function clearStepInFlightTools(index: number): void {
+    inFlightToolsByStep[index]?.clear();
+    showInFlightStepTool(index);
+  }
+
   function updateStepModel(index: number, attempt: ModelAttemptStart, now = Date.now()): void {
     const step = markActivity(index, now);
     if (!step) return;
+    // Each attempt spawns a fresh child; a call left in flight can never report its end.
+    clearStepInFlightTools(index);
+    syncTopLevelCurrentTool();
     step.compaction = undefined;
     runtimeModelContexts[index] = undefined;
     activeConfiguredModels[index] = attempt.model;
@@ -358,6 +386,12 @@ export function createBackgroundRunControlOwner(
     if (attempt.modelAttempts?.length) step.modelAttempts = attempt.modelAttempts;
     statusPayload.lastUpdate = now;
     status.writeStatusPayload();
+  }
+
+  /** Refresh the step activity clock for streamed output; not a child event, tool, or output. */
+  function markStepLiveness(index: number): void {
+    if (!statusPayload.steps[index]) return;
+    livenessObservedAt[index] = Math.max(livenessObservedAt[index] ?? 0, Date.now());
   }
 
   function updateStepFromChildEvent(index: number, event: ChildEvent): void {
@@ -387,30 +421,40 @@ export function createBackgroundRunControlOwner(
         if (!step) return;
       }
       step.toolCount = (step.toolCount ?? 0) + 1;
-      step.currentTool = event.toolName;
-      step.currentToolArgs = extractToolArgsPreview(event.args ?? {});
-      step.currentToolStartedAt = now;
-      step.currentPath = resolveCurrentPath(event.toolName, event.args);
+      const startedTool: InFlightTool = {
+        ...(typeof event.toolCallId === "string" ? { toolCallId: event.toolCallId } : {}),
+        tool: event.toolName,
+        args: extractToolArgsPreview(event.args ?? {}),
+        path: resolveCurrentPath(event.toolName, event.args),
+        startedAt: now,
+      };
+      inFlightToolsByStep[index]?.start(startedTool);
+      showInFlightStepTool(index);
       statusPayload.toolCount = (statusPayload.toolCount ?? 0) + 1;
     } else if (event.type === "tool_execution_end") {
-      if (step.currentTool) {
+      const endedTool = inFlightToolsByStep[index]?.end({
+        ...(typeof event.toolCallId === "string" ? { toolCallId: event.toolCallId } : {}),
+        ...(event.toolName !== undefined ? { toolName: event.toolName } : {}),
+      });
+      if (endedTool) {
+        // Record the call that actually ended; a parallel sibling may still be running.
         step.recentTools ??= [];
         appendRecentProgressItem(step.recentTools, {
-          tool: step.currentTool,
-          args: step.currentToolArgs || "",
+          tool: endedTool.tool,
+          args: endedTool.args || "",
           endMs: now,
         });
       }
-      step.currentTool = undefined;
-      step.currentToolArgs = undefined;
-      step.currentToolStartedAt = undefined;
-      step.currentPath = undefined;
+      showInFlightStepTool(index);
     } else if (event.type === "tool_result_end" && event.message)
       appendRecentStepOutput(
         step,
         extractTextFromContent(event.message.content).split("\n").slice(-10),
       );
     else if (event.type === "message_end" && event.message?.role === "assistant") {
+      // The next assistant turn starts only after the tool batch ended, so any call still
+      // tracked missed its end event; drop it rather than pausing idle detection forever.
+      clearStepInFlightTools(index);
       appendRecentStepOutput(
         step,
         extractTextFromContent(event.message.content).split("\n").slice(-10),
@@ -561,6 +605,29 @@ export function createBackgroundRunControlOwner(
         if (diskStep?.currentTool !== undefined) step.currentTool = diskStep.currentTool;
         else if (step.currentTool && diskStep) step.currentTool = undefined;
       }
+      // Fold after disk adoption so newer persisted state wins over streaming liveness.
+      const livenessAt = livenessObservedAt[index];
+      if (
+        livenessAt !== undefined &&
+        livenessAt >
+          (latestTimestamp(
+            observedIdleSince[index],
+            step.lastActivityAt,
+            step.startedAt,
+            overallStartTime,
+          ) ?? 0)
+      ) {
+        // Streaming output is newer activity: recover exactly like a protocol event does
+        // (clear idle state in memory, persist; no control event), so a later stall opens a
+        // distinct idle episode.
+        observedIdleSince[index] = livenessAt;
+        step.lastActivityAt = livenessAt;
+        if (step.activityState || step.idleEpisodeId) {
+          step.activityState = undefined;
+          step.idleEpisodeId = undefined;
+          changed = true;
+        }
+      }
       const activityAt = latestTimestamp(observedIdleSince[index], idleSince) ?? idleSince;
       runLastActivityAt = Math.max(runLastActivityAt, activityAt);
       if (
@@ -568,7 +635,8 @@ export function createBackgroundRunControlOwner(
           config: controlConfig,
           startedAt: step.startedAt ?? overallStartTime,
           lastActivityAt: activityAt,
-          toolCallInFlight: Boolean(step.currentTool),
+          toolCallInFlight:
+            (inFlightToolsByStep[index]?.size ?? 0) > 0 || Boolean(step.currentTool),
           compactionInFlight: Boolean(step.compaction),
           now,
         }) !== "needs_attention" ||
@@ -660,6 +728,7 @@ export function createBackgroundRunControlOwner(
     appendControlEvent,
     updateStepModel,
     updateStepFromChildEvent,
+    markStepLiveness,
     flushPendingStepSteers,
     clearActivityState,
     startActivityTimer,

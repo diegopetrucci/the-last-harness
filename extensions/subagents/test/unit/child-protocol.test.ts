@@ -14,6 +14,7 @@ import {
   formatProtocolOutputLimit,
   formatStderrLineOverflow,
   formatStderrTailOverflow,
+  isChildLivenessEnvelope,
   isChildProtocolEvent,
   MAX_CHILD_ERROR_BYTES,
   parseChildProtocolInput,
@@ -214,6 +215,33 @@ describe("child protocol validation", () => {
 
     for (const line of malformed)
       assert.notEqual(parseChildProtocolInput(line).kind, "event", line);
+  });
+});
+
+describe("child liveness envelopes", () => {
+  it("classifies streaming envelopes as liveness only, not protocol events", () => {
+    const streaming = { type: "message_update", message: { role: "assistant" }, delta: "x" };
+    assert.equal(isChildLivenessEnvelope(streaming), true);
+    assert.equal(parseChildProtocolInput(JSON.stringify(streaming)).kind, "unknown");
+    assert.equal(parseKnownEvent(JSON.stringify(streaming)), undefined);
+  });
+
+  it("does not classify other envelopes, non-objects, or raw stdout as liveness", () => {
+    const rejected = [
+      null,
+      undefined,
+      42,
+      "message_update",
+      [],
+      ["message_update"],
+      {},
+      { type: 42 },
+      { type: "message_end" },
+      { type: "tool_execution_start", toolName: "read" },
+      { type: "turn_end" },
+    ];
+    for (const value of rejected)
+      assert.equal(isChildLivenessEnvelope(value), false, JSON.stringify(value) ?? "undefined");
   });
 });
 

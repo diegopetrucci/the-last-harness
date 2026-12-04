@@ -863,6 +863,7 @@ async function runSubagentWithInput(config, plan) {
                         statusOwner.writeStatusPayload();
                     },
                     onChildEvent: (event) => controlOwner.updateStepFromChildEvent(fi, event),
+                    onLiveness: () => controlOwner.markStepLiveness(fi),
                     onAttemptEnd: (facts) => {
                         statusOwner.recordAttemptFacts(fi, facts);
                     },
@@ -1081,6 +1082,7 @@ async function runSubagentWithInput(config, plan) {
                     statusOwner.writeStatusPayload();
                 },
                 onChildEvent: (event) => controlOwner.updateStepFromChildEvent(flatIndex, event),
+                onLiveness: () => controlOwner.markStepLiveness(flatIndex),
                 onAttemptEnd: (facts) => {
                     statusOwner.recordAttemptFacts(flatIndex, facts);
                 },

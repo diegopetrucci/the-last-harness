@@ -237,6 +237,8 @@ interface SingleStepContext {
    */
   registerLeaseCheckpoint?: (hook: ((progress: AttemptLeaseProgress) => void) | undefined) => void;
   onChildEvent?: (event: ChildEvent) => void;
+  /** Called when the child streams output (liveness only). */
+  onLiveness?: () => void;
   /** Called after each child attempt has fully settled, including failures. */
   onAttemptEnd?: (facts: SubagentAttemptFacts) => void;
   /** Async lifecycle directory used for persisted overlap attribution. */
@@ -1360,6 +1362,7 @@ export async function runSingleStep(
           configuredModel: candidate,
           contextWindow: contextWindowForModel(candidate, step.contextWindows),
           contextWindows: step.contextWindows,
+          ...(stepCtx.onLiveness ? { onLiveness: stepCtx.onLiveness } : {}),
           ...(sessionLease
             ? {
                 onChildSpawned: (groupId: number) => sessionLease.recordProcessGroup(groupId),

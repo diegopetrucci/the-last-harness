@@ -206,6 +206,7 @@ extensions/subagents/src/runs/shared/active-runtime.js linguist-generated=true
 extensions/subagents/src/runs/shared/child-protocol.js linguist-generated=true
 extensions/subagents/src/runs/shared/deadline-timer.js linguist-generated=true
 extensions/subagents/src/runs/shared/executor-types.js linguist-generated=true
+extensions/subagents/src/runs/shared/in-flight-tools.js linguist-generated=true
 extensions/subagents/src/runs/shared/lifecycle-privacy.js linguist-generated=true
 extensions/subagents/src/runs/shared/lifecycle-state.js linguist-generated=true
 extensions/subagents/src/runs/shared/long-running-guard.js linguist-generated=true
