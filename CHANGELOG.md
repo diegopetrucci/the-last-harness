@@ -17,6 +17,10 @@ All notable changes to The Last Harness will be documented in this file.
 - The session-limit report now includes the current session when it was opened from a file outside the default session directory (`tlh --session <path>`), and no longer fails when the default sessions root is missing ([#964](https://github.com/diegopetrucci/the-last-harness/pull/964)).
 - `/tokens` now counts Pi-recorded nested usage (non-`cache_warm` usage entries and tool-result usage) and reports it in its own section ([#966](https://github.com/diegopetrucci/the-last-harness/pull/966)).
 
+### Internal
+
+- Fixed the flaky `pi-subagent-test-*` temp-dir leak: leak reports now name the real test file and list leaked contents, and async integration tests reap detached runners and mock-Pi children before removing their temp dirs ([#969](https://github.com/diegopetrucci/the-last-harness/pull/969)).
+
 ## [0.51.2] - 2026-12-03
 
 ### Changed
