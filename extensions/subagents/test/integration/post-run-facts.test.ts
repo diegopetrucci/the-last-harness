@@ -4,7 +4,7 @@ import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createMockPi, createTempDir, makeAgent, removeTempDir } from "../support/helpers.ts";
+import { createMockPi, createTempDir, makeAgent } from "../support/helpers.ts";
 import type { MockPi } from "../support/helpers.ts";
 import {
   ASYNC_DIR,
@@ -14,6 +14,7 @@ import {
   type AsyncStatusPayload,
   executeAsyncParallel,
   executeAsyncSingle,
+  teardownAsyncTestTempDir,
   waitForAsyncResultFile,
   waitForMarker,
 } from "../support/async-execution-helpers.ts";
@@ -59,8 +60,8 @@ describe("async post-run facts", () => {
     mockPi.reset();
   });
 
-  afterEach(() => {
-    removeTempDir(tempDir);
+  afterEach(async () => {
+    await teardownAsyncTestTempDir(tempDir, mockPi);
   });
 
   it("persists developer editing facts in status, artifacts, and rendered output", async () => {

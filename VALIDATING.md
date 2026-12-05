@@ -43,7 +43,9 @@ node --experimental-strip-types --import ./extensions/subagents/test/support/reg
 
 ## Temp-dir leak attribution
 
-Both leak guards (`npm test` and the CI shard runner) set `TLH_TEMP_DIR_OWNER_LOG` to a log file inside their per-run `TMPDIR` root (allowlisted, so never reported). Only when it is set, the subagent test helper `createTempDir()` appends the created directory name and the creating test file (`process.argv[1]`, repo-relative when possible, else `unknown`; write failures are ignored), and leak reports print `(created by <file>)` next to each leaked name. The variable is test-only; unset it has no effect.
+Both leak guards (`npm test` and the CI shard runner) set `TLH_TEMP_DIR_OWNER_LOG` to a log file inside their per-run `TMPDIR` root (allowlisted, so never reported). Only when it is set, the subagent test helper `createTempDir()` appends the created directory name and the creating test file (the test process entry script, captured when the helper module loads — before a test can install mock Pi, which rewrites `process.argv[1]` — rendered repo-relative when possible, else `unknown`; write failures are ignored), and leak reports print `(created by <file>)` next to each leaked name. The variable is test-only; unset it has no effect.
+
+Independently of that log, each leak line is followed by a small, deterministic listing of the relative paths inside the leaked directory (sorted, bounded by the guard's entry and depth caps with an explicit truncation note, and tolerant of unreadable or vanished directories). The paths identify the late writer that recreated a removed directory — for example `sessions/async-*/...` points at a detached runner or mock-Pi child.
 
 ## Test-runner concurrency policy
 

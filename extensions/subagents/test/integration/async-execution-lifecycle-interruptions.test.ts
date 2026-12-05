@@ -11,13 +11,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  createMockPi,
-  createTempDir,
-  events,
-  makeAgent,
-  removeTempDir,
-} from "../support/helpers.ts";
+import { createMockPi, createTempDir, events, makeAgent } from "../support/helpers.ts";
 import type { MockPi } from "../support/helpers.ts";
 import { deliverInterruptRequest } from "../../src/runs/background/control-channel.ts";
 import { resolveAsyncResumeTarget } from "../../src/runs/background/async-resume.ts";
@@ -30,6 +24,7 @@ import {
   executeAsyncSingle,
   readAsyncPayload,
   requestAsyncInterrupt,
+  teardownAsyncTestTempDir,
   waitForAsyncResultFile,
   waitForAsyncState,
   waitForAsyncStatusPredicate,
@@ -161,8 +156,8 @@ describe("async execution lifecycle interruptions", () => {
     mockPi.reset();
   });
 
-  afterEach(() => {
-    removeTempDir(tempDir);
+  afterEach(async () => {
+    await teardownAsyncTestTempDir(tempDir, mockPi);
   });
 
   it("publishes complete mock call records atomically for normal and stale invocations", async () => {
@@ -549,7 +544,7 @@ describe("async execution lifecycle interruptions", () => {
           assert.ok(resumeTarget.sessionFile, "session file must be present from result artifact");
           // F3(b): paused child correctly identified via interrupted flag.
         } finally {
-          // Restore the async dir so afterEach cleanup does not leave orphans.
+          // Restore the async dir so afterEach's temp-dir teardown does not leave orphans.
           try {
             fs.renameSync(renamedDir, runAsyncDir);
           } catch {
