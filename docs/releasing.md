@@ -36,9 +36,20 @@ npm version "$version" --no-git-tag-version
 git diff -- package.json
 ```
 
-Update `CHANGELOG.md` with a `## [$version] - YYYY-MM-DD` section; the entry rules are in [CONTRIBUTING.md](../CONTRIBUTING.md#style-and-change-expectations).
+### CHANGELOG entry rules
 
-Then draft or edit `release-notes/v$version.md`, the user-facing release body. The TLH architect drafts it from the `CHANGELOG.md` section and the maintainer edits it; follow [`release-notes/README.md`](../release-notes/README.md). Release creation fails if this file is missing or empty.
+`CHANGELOG.md` is written at release time, not at PR time: PRs do not edit it.
+
+Add the `## [$version] - YYYY-MM-DD` section directly below `## Unreleased` by sweeping every PR merged since the previous release tag (`git log vPREV..HEAD`, `gh pr list --state merged`) and moving any existing `## Unreleased` entries into it. Reconcile by PR number so nothing is duplicated: draft entries only for merged PRs that `## Unreleased` does not already cover.
+
+- A terse one-line entry per change, with its PR link (one PR can appear under more than one heading).
+- User-facing lines describe the symptom a user would notice, not the mechanism.
+- Contributor-only changes (CI, tests, docs tooling, agent instructions) go under `### Internal`.
+- Keep the existing `### Added`, `### Changed`, `### Fixed`, and `### Internal` groupings.
+
+### Release notes and validation
+
+After the `CHANGELOG.md` section is written, draft or edit `release-notes/v$version.md`, the user-facing release body. The TLH architect drafts it from the `CHANGELOG.md` section and the maintainer edits it; follow [`release-notes/README.md`](../release-notes/README.md). Release creation fails if this file is missing or empty.
 
 Before validation, update release-sensitive docs that include concrete versioned install guidance or runtime pins:
 
