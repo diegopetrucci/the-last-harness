@@ -4,6 +4,10 @@ All notable changes to The Last Harness will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- `tlh usage [--json] [--provider <anthropic|openai-codex>]` reports read-only subscription usage through the managed wrapper, and `tlh version --json` now lists the wrapper's `capabilities` (`usage-json`) so hosts such as tlh-gui can feature-detect support ([docs](docs/commands.md#tlh-usage)).
+
 ### Changed
 
 - Bumped the pinned Pi runtime 1.7.0 → 1.8.0 ([#964](https://github.com/diegopetrucci/the-last-harness/pull/964)).

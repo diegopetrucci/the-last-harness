@@ -15,6 +15,7 @@ const ACCOUNT_ID_KEYS = [
 ];
 const USAGE_PERCENT_KEYS = ["used_percent", "usedPercent", "utilization"];
 const WINDOW_DURATION_SECONDS_KEYS = ["limit_window_seconds", "limitWindowSeconds"];
+const MAX_ISO_DATE_MS = 8_640_000_000_000_000;
 function asObject(value) {
     return value && typeof value === "object" && !Array.isArray(value)
         ? value
@@ -77,7 +78,7 @@ function pickString(source, keys) {
     }
     return undefined;
 }
-function decodeJwtPayload(token) {
+export function decodeJwtPayload(token) {
     try {
         const parts = token.split(".");
         if (parts.length !== 3) {
@@ -128,17 +129,21 @@ function normalizeCount(value) {
     }
     return Math.round(value * 1000) / 1000;
 }
+function isoTimeFromMs(ms) {
+    if (!Number.isFinite(ms) || Math.abs(ms) > MAX_ISO_DATE_MS) {
+        return undefined;
+    }
+    return new Date(ms).toISOString();
+}
 function normalizeIsoTime(value) {
     if (typeof value === "string" && value.trim()) {
-        const ms = Date.parse(value);
-        return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+        return isoTimeFromMs(Date.parse(value));
     }
     const numeric = finiteNumber(value);
     if (numeric === undefined) {
         return undefined;
     }
-    const ms = numeric > 10_000_000_000 ? numeric : numeric * 1000;
-    return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+    return isoTimeFromMs(numeric > 10_000_000_000 ? numeric : numeric * 1000);
 }
 function resetAtFromRelativeSeconds(source, nowMs) {
     const seconds = pickNumber(source, [
@@ -149,7 +154,7 @@ function resetAtFromRelativeSeconds(source, nowMs) {
         "resetsInSeconds",
         "resets_in_seconds",
     ]);
-    return seconds !== undefined ? new Date(nowMs + seconds * 1000).toISOString() : undefined;
+    return seconds !== undefined ? isoTimeFromMs(nowMs + seconds * 1000) : undefined;
 }
 function normalizeWindowDurationMs(source) {
     const seconds = pickNumber(source, WINDOW_DURATION_SECONDS_KEYS);
@@ -166,7 +171,7 @@ function normalizeResetTime(source, nowMs) {
         normalizeIsoTime(source.endTime) ??
         resetAtFromRelativeSeconds(source, nowMs));
 }
-function normalizeUsageWindow(source, key, label, nowMs) {
+export function normalizeUsageWindow(source, key, label, nowMs) {
     const window = asObject(source);
     if (!window) {
         return undefined;
@@ -358,7 +363,7 @@ function isRuntimeCredentialOverride(modelRegistry, provider) {
         return false;
     }
 }
-function openAiHeaders(accessToken, accountId) {
+export function openAiHeaders(accessToken, accountId) {
     const headers = {
         Accept: "application/json",
         Authorization: `Bearer ${accessToken}`,
@@ -368,7 +373,7 @@ function openAiHeaders(accessToken, accountId) {
     }
     return headers;
 }
-function anthropicHeaders(accessToken) {
+export function anthropicHeaders(accessToken) {
     return {
         Accept: "application/json",
         Authorization: `Bearer ${accessToken}`,

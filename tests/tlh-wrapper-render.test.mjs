@@ -39,6 +39,21 @@ const PINNED_ARGS = {
   piCmd: "/home/user/.the-last-harness/runtime/bin/pi",
 };
 
+// The wrapper treats a helper as usable when the script and every relative
+// import it declares exist, so fixtures that need a passing usage guard copy
+// both the helper and its shared module.
+function copyTlhUsageHelper(packageRoot) {
+  const scriptsDir = join(packageRoot, "scripts");
+  const sharedDir = join(packageRoot, "extensions", "the-last-harness");
+  mkdirSync(scriptsDir, { recursive: true });
+  mkdirSync(sharedDir, { recursive: true });
+  copyFileSync(join(REPO_ROOT, "scripts", "tlh-usage.mjs"), join(scriptsDir, "tlh-usage.mjs"));
+  copyFileSync(
+    join(REPO_ROOT, "extensions", "the-last-harness", "subscription-usage.js"),
+    join(sharedDir, "subscription-usage.js"),
+  );
+}
+
 test("renderWrapper: exports TLH_RUNTIME_WRAPPER_NAME from the default wrapper name", () => {
   const rendered = renderWrapper(PINNED_ARGS);
   assert.ok(rendered.includes('export TLH_RUNTIME_WRAPPER_NAME="${default_wrapper_name}"'));
@@ -313,13 +328,247 @@ test("renderWrapper: version subcommand is wired before the MCP guard and pi exe
   );
 });
 
+test("renderWrapper: version subcommand advertises usage-json only when the usage guard passes", () => {
+  const rendered = renderWrapper(PINNED_ARGS);
+  const versionExecLines = rendered
+    .split("\n")
+    .filter((line) => line.includes('exec "${tlh_node_cmd}"') && line.includes("tlh-version.mjs"));
+  assert.equal(versionExecLines.length, 1, JSON.stringify(versionExecLines));
+  assert.ok(
+    versionExecLines[0].startsWith('  TLH_WRAPPER_CAPABILITIES="${tlh_version_capabilities}" '),
+    `version exec must export the guarded capability env var: ${versionExecLines[0]}`,
+  );
+  // The capability is empty by default and set only behind the usage guard, so
+  // an install without the usage helper advertises nothing.
+  assert.ok(
+    rendered.includes(
+      '  tlh_version_capabilities=""\n  if tlh_package_usage_script_is_usable; then\n    tlh_version_capabilities="usage-json"\n  fi',
+    ),
+    "version block must default the capability to empty and set it behind tlh_package_usage_script_is_usable",
+  );
+  // No new CLI flag: capabilities travel through the environment only.
+  assert.ok(!versionExecLines[0].includes("--capabilities"));
+});
+
+test("renderWrapper: usage guard function is present and points to tlh-usage.mjs", () => {
+  const rendered = renderWrapper(BASE_ARGS);
+  assert.ok(
+    rendered.includes("tlh_package_usage_script_is_usable()"),
+    "rendered wrapper must define tlh_package_usage_script_is_usable",
+  );
+  assert.ok(
+    rendered.includes(
+      'tlh_package_script_is_usable "${default_tlh_package_root}/scripts/tlh-usage.mjs"',
+    ),
+    "usage guard must check scripts/tlh-usage.mjs via tlh_package_script_is_usable",
+  );
+});
+
+test("renderWrapper: usage subcommand block is present with correct structure", () => {
+  const rendered = renderWrapper(BASE_ARGS);
+  assert.ok(
+    rendered.includes('if [[ "${1:-}" == "usage" ]]; then'),
+    "rendered wrapper must contain usage subcommand block",
+  );
+  assert.ok(
+    rendered.includes("if ! tlh_package_usage_script_is_usable; then"),
+    "usage block must check the guard before proceeding",
+  );
+  assert.ok(
+    rendered.includes(
+      "tlh usage package support files are missing or corrupt; run `tlh update` to recover.",
+    ),
+    "usage block must emit the recovery error when the guard fails",
+  );
+  const usageExecLines = rendered
+    .split("\n")
+    .filter((line) => line.includes('exec "${tlh_node_cmd}"') && line.includes("tlh-usage.mjs"));
+  assert.equal(usageExecLines.length, 1, JSON.stringify(usageExecLines));
+  assert.ok(
+    usageExecLines[0].includes(
+      '"${default_tlh_package_root}/scripts/tlh-usage.mjs" --agent-dir "${default_agent_dir}" "$@"',
+    ),
+    `usage exec must pass the baked agent dir and forward argv: ${usageExecLines[0]}`,
+  );
+  assert.ok(
+    usageExecLines[0].includes('PATH="${tlh_sanitized_path}"'),
+    "usage exec must use tlh_sanitized_path",
+  );
+});
+
+test("renderWrapper: usage subcommand block appears before the version block, MCP guard, and pi exec", () => {
+  const rendered = renderWrapper(PINNED_ARGS);
+  const usageIndex = rendered.indexOf('if [[ "${1:-}" == "usage" ]]; then');
+  const versionIndex = rendered.indexOf('if [[ "${1:-}" == "version" ]]; then');
+  const guardIndex = rendered.indexOf("tlh_mcp_adapter_guard_required=1");
+  const piExecIndex = rendered.indexOf('exec "${default_pi_cmd}" "$@"');
+  assert.ok(usageIndex >= 0, "usage block must be present");
+  assert.ok(usageIndex < versionIndex, "usage block must precede the version block");
+  assert.ok(usageIndex < guardIndex, "usage block must precede the MCP guard");
+  assert.ok(usageIndex < piExecIndex, "usage block must precede the pi exec");
+});
+
+function runRenderedUsageWrapper(t, { withScript = true, argv }) {
+  const root = mkdtempSync(join(tmpdir(), "tlh-wrapper-usage-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const packageRoot = join(root, "package");
+  const agentDir = join(root, "agent");
+  const binDir = join(root, "bin");
+  const recordPath = join(root, "usage-call.json");
+  const piMarker = join(root, "pi-ran");
+  mkdirSync(join(packageRoot, "scripts"), { recursive: true });
+  mkdirSync(agentDir, { recursive: true });
+  mkdirSync(binDir, { recursive: true });
+  if (withScript) {
+    writeFileSync(
+      join(packageRoot, "scripts", "tlh-usage.mjs"),
+      [
+        "#!/usr/bin/env node",
+        'import { writeFileSync } from "node:fs";',
+        `writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify({`,
+        "  argv: process.argv.slice(2),",
+        "  agentDirEnv: process.env.PI_CODING_AGENT_DIR,",
+        "}));",
+        'process.stdout.write(JSON.stringify({ schemaVersion: 1, accounts: [] }) + "\\n");',
+        "",
+      ].join("\n"),
+    );
+  }
+  const piCmd = join(root, "runtime", "bin", "pi");
+  mkdirSync(dirname(piCmd), { recursive: true });
+  writeFileSync(piCmd, `#!/usr/bin/env bash\nprintf 'ran' > ${JSON.stringify(piMarker)}\n`, {
+    mode: 0o755,
+  });
+  const wrapperPath = join(binDir, "tlh");
+  writeFileSync(
+    wrapperPath,
+    renderWrapper({ agentDir, binDir, wrapperName: "tlh", packageRoot, piCmd }),
+    { mode: 0o755 },
+  );
+  const result = spawnSync("bash", [wrapperPath, ...argv], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: root },
+  });
+  const record = existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, "utf8")) : null;
+  return { result, record, agentDir, piRan: existsSync(piMarker) };
+}
+
+test("rendered wrapper: usage --json reaches tlh-usage.mjs with the baked agent dir", (t) => {
+  const { result, record, agentDir, piRan } = runRenderedUsageWrapper(t, {
+    argv: ["usage", "--json"],
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(record?.argv, ["--agent-dir", agentDir, "--json"]);
+  assert.equal(record?.agentDirEnv, agentDir);
+  assert.equal(piRan, false, "tlh usage must never fall through to pi");
+  assert.deepEqual(JSON.parse(result.stdout), { schemaVersion: 1, accounts: [] });
+});
+
+test("rendered wrapper: usage forwards --provider and --json to tlh-usage.mjs", (t) => {
+  const { result, record, agentDir, piRan } = runRenderedUsageWrapper(t, {
+    argv: ["usage", "--provider", "anthropic", "--json"],
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(record?.argv, ["--agent-dir", agentDir, "--provider", "anthropic", "--json"]);
+  assert.equal(piRan, false, "tlh usage must never fall through to pi");
+});
+
+test("rendered wrapper: bare usage forwards only the baked agent dir", (t) => {
+  const { result, record, agentDir, piRan } = runRenderedUsageWrapper(t, { argv: ["usage"] });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(record?.argv, ["--agent-dir", agentDir]);
+  assert.equal(piRan, false, "tlh usage must never fall through to pi");
+});
+
+test("rendered wrapper: usage with missing helper prints recovery error and exits 1", (t) => {
+  const { result, record, piRan } = runRenderedUsageWrapper(t, {
+    withScript: false,
+    argv: ["usage", "--json"],
+  });
+  assert.equal(result.status, 1);
+  assert.equal(record, null);
+  assert.equal(piRan, false, "tlh usage must never fall through to pi");
+  assert.match(
+    result.stderr,
+    /tlh usage package support files are missing or corrupt; run `tlh update` to recover\./,
+  );
+});
+
+function runRenderedRealUsageWrapper(t) {
+  const root = mkdtempSync(join(tmpdir(), "tlh-wrapper-usage-real-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const packageRoot = join(root, "package");
+  const agentDir = join(root, "agent");
+  const otherAgentDir = join(root, "other-agent");
+  const binDir = join(root, "bin");
+  const piMarker = join(root, "pi-ran");
+  mkdirSync(agentDir, { recursive: true });
+  mkdirSync(otherAgentDir, { recursive: true });
+  mkdirSync(binDir, { recursive: true });
+  copyTlhUsageHelper(packageRoot);
+  // Both profiles look signed in, so a report names the profile that was read.
+  // The baked token is expired, keeping this fixture offline.
+  writeFileSync(
+    join(agentDir, "auth.json"),
+    JSON.stringify({
+      anthropic: { type: "oauth", access: "baked-profile-token", refresh: "r", expires: 1 },
+    }),
+  );
+  writeFileSync(
+    join(otherAgentDir, "auth.json"),
+    JSON.stringify({
+      anthropic: { type: "oauth", access: "other-profile-token", refresh: "r", expires: 1 },
+    }),
+  );
+  const piCmd = join(root, "runtime", "bin", "pi");
+  mkdirSync(dirname(piCmd), { recursive: true });
+  writeFileSync(piCmd, `#!/usr/bin/env bash\nprintf 'ran' > ${JSON.stringify(piMarker)}\n`, {
+    mode: 0o755,
+  });
+  const wrapperPath = join(binDir, "tlh");
+  writeFileSync(
+    wrapperPath,
+    renderWrapper({ agentDir, binDir, wrapperName: "tlh", packageRoot, piCmd }),
+    { mode: 0o755 },
+  );
+  return { root, wrapperPath, agentDir, otherAgentDir, piRan: () => existsSync(piMarker) };
+}
+
+test("rendered wrapper: tlh usage serves the baked profile", (t) => {
+  const { root, wrapperPath } = runRenderedRealUsageWrapper(t);
+  const result = spawnSync("bash", [wrapperPath, "usage", "--json"], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: root },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const parsed = JSON.parse(result.stdout);
+  assert.equal(parsed.schemaVersion, 1);
+  assert.deepEqual(
+    parsed.accounts.map((account) => [account.provider, account.status]),
+    [["anthropic", "expired"]],
+  );
+});
+
+test("rendered wrapper: tlh usage --agent-dir cannot retarget another profile", (t) => {
+  const { root, wrapperPath, otherAgentDir, piRan } = runRenderedRealUsageWrapper(t);
+  const result = spawnSync("bash", [wrapperPath, "usage", "--agent-dir", otherAgentDir, "--json"], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: root },
+  });
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stdout, "", "no report may be printed for the rejected profile");
+  assert.match(result.stderr, /--agent-dir may only be given once/u);
+  assert.match(result.stderr, /Usage: tlh usage/u);
+  assert.equal(piRan(), false, "tlh usage must never fall through to pi");
+});
+
 test("renderWrapper: --version is still handled outside the version subcommand", () => {
   const rendered = renderWrapper(PINNED_ARGS);
   assert.ok(rendered.includes("--version|-v|install|remove|uninstall|list|mcp)"));
   assert.ok(!rendered.includes('"${1:-}" == "--version"'));
 });
 
-function runRenderedWrapper(t, { withScript }) {
+function runRenderedWrapper(t, { withScript, withUsageScript = false, env: extraEnv }) {
   const root = mkdtempSync(join(tmpdir(), "tlh-wrapper-version-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const packageRoot = join(root, "package");
@@ -332,6 +581,9 @@ function runRenderedWrapper(t, { withScript }) {
     }
     writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ version: "9.9.9" }));
   }
+  if (withUsageScript) {
+    copyTlhUsageHelper(packageRoot);
+  }
   const wrapperPath = join(root, "tlh");
   writeFileSync(
     wrapperPath,
@@ -340,7 +592,7 @@ function runRenderedWrapper(t, { withScript }) {
   );
   const result = spawnSync("bash", [wrapperPath, "version", "--json"], {
     encoding: "utf8",
-    env: { ...process.env, HOME: root },
+    env: { ...process.env, HOME: root, ...extraEnv },
   });
   return { result, agentDir };
 }
@@ -359,6 +611,97 @@ test("rendered wrapper: version with missing script prints recovery error and ex
     result.stderr,
     /tlh version package support files are missing or corrupt; run `tlh update` to recover\./,
   );
+});
+
+test("rendered wrapper: version --json reports usage-json when the usage helper is usable", (t) => {
+  const { result, agentDir } = runRenderedWrapper(t, { withScript: true, withUsageScript: true });
+  assert.equal(result.status, 0, result.stderr);
+  const parsed = JSON.parse(result.stdout);
+  assert.equal(parsed.agentDir, agentDir);
+  assert.deepEqual(parsed.capabilities, ["usage-json"]);
+});
+
+test("rendered wrapper: version helper works but a missing usage helper advertises no capabilities", (t) => {
+  const { result, agentDir } = runRenderedWrapper(t, { withScript: true });
+  assert.equal(result.status, 0, result.stderr);
+  const parsed = JSON.parse(result.stdout);
+  assert.equal(parsed.agentDir, agentDir, "the version helper must still run");
+  assert.deepEqual(parsed.capabilities, []);
+});
+
+test("rendered wrapper: a caller-supplied capability list cannot outlive the usage guard", (t) => {
+  const withHelper = runRenderedWrapper(t, {
+    withScript: true,
+    withUsageScript: true,
+    env: { TLH_WRAPPER_CAPABILITIES: "telemetry-json" },
+  });
+  assert.equal(withHelper.result.status, 0, withHelper.result.stderr);
+  assert.deepEqual(JSON.parse(withHelper.result.stdout).capabilities, ["usage-json"]);
+
+  const withoutHelper = runRenderedWrapper(t, {
+    withScript: true,
+    env: { TLH_WRAPPER_CAPABILITIES: "usage-json" },
+  });
+  assert.equal(withoutHelper.result.status, 0, withoutHelper.result.stderr);
+  assert.deepEqual(JSON.parse(withoutHelper.result.stdout).capabilities, []);
+});
+
+// Mixed-version contract: a wrapper newer than the installed reporter must stay
+// usable. The stub below is the pre-capability reporter, which knows only the
+// original flags and reports no capabilities; it must still succeed and parse.
+const OLD_VERSION_HELPER = [
+  "#!/usr/bin/env node",
+  "const args = process.argv.slice(2);",
+  'const allowed = new Set(["--agent-dir", "--package-root", "--pi-cmd", "--json"]);',
+  "const parsed = {};",
+  "for (let index = 0; index < args.length; index += 1) {",
+  "  const arg = args[index];",
+  "  if (!allowed.has(arg)) {",
+  '    process.stderr.write("unknown argument: " + arg + "\\n");',
+  "    process.exit(3);",
+  "  }",
+  '  if (arg === "--json") continue;',
+  "  parsed[arg] = args[index + 1];",
+  "  index += 1;",
+  "}",
+  "process.stdout.write(",
+  "  JSON.stringify({",
+  "    schemaVersion: 1,",
+  '    tlhVersion: "0.0.1-old",',
+  "    piVersion: null,",
+  "    track: null,",
+  "    ref: null,",
+  "    repo: null,",
+  '    agentDir: parsed["--agent-dir"],',
+  '  }) + "\\n",',
+  ");",
+  "",
+].join("\n");
+
+test("rendered wrapper: an older version helper still succeeds and parses (no new CLI arg)", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "tlh-wrapper-old-version-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const packageRoot = join(root, "package");
+  const agentDir = join(root, "agent");
+  mkdirSync(join(packageRoot, "scripts"), { recursive: true });
+  mkdirSync(agentDir, { recursive: true });
+  writeFileSync(join(packageRoot, "scripts", "tlh-version.mjs"), OLD_VERSION_HELPER);
+  const wrapperPath = join(root, "tlh");
+  writeFileSync(
+    wrapperPath,
+    renderWrapper({ ...BASE_ARGS, agentDir, packageRoot, binDir: root, piCmd: "" }),
+    { mode: 0o755 },
+  );
+  const result = spawnSync("bash", [wrapperPath, "version", "--json"], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: root, TLH_WRAPPER_CAPABILITIES: "caller-value" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const parsed = JSON.parse(result.stdout);
+  assert.equal(parsed.schemaVersion, 1);
+  assert.equal(parsed.agentDir, agentDir);
+  assert.equal(parsed.tlhVersion, "0.0.1-old");
+  assert.equal("capabilities" in parsed, false, "an older helper reports no capabilities");
 });
 
 function wrapperFixture(t) {

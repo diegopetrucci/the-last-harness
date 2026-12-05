@@ -398,6 +398,33 @@ These are `tlh` command-line subcommands, distinct from the `/slash commands` us
 
 `tlh sessions` is a read-only session analysis tool. It emits JSON to stdout so you can pipe to `jq`. Run `tlh sessions --mode per-session` for a per-session summary of tool-pair statistics and coverage, `tlh sessions --mode per-tool` for aggregated per-tool statistics across all sessions, or `tlh sessions --mode subagents` for a schema-v1 summary of locally persisted subagent telemetry, including foreground/async runs, usage, runtime, operation coverage, lineage, and synthetic wakeups. Coverage includes bounded correlation-evidence failure counters (`scanCaptureOverflow`, `rescanCaptureOverflow`, `digestMismatch`, and `generationMismatch`); a failed evidence join is omitted rather than trusted. Raw paths, cwd values, project labels, prompts, tasks, outputs, arguments, and raw run identifiers are omitted from the default report; bounded metadata such as roles, models, usage, and costs may still be present. Pass `--include-paths` only when you need local profile and session-directory provenance. The command reads the active isolated profile's session JSONL files, never reads `run-history.jsonl`, does not contact remote telemetry services, and never writes to session or profile files.
 
+### `tlh usage`
+
+`tlh usage` reports the subscription usage stored in the isolated profile (Anthropic Claude and OpenAI Codex/ChatGPT OAuth) without a running session. It is read-only: it reads `<agent-dir>/auth.json` without refreshing or rewriting credentials, makes no model calls, and never prints token material. Run `tlh usage` for a short human summary, `tlh usage --json` for JSON on stdout, or `tlh usage --provider <anthropic|openai-codex>` to report one issuer. The wrapper dispatches it before the MCP adapter startup guard and the runtime, and it exits 2 for argument errors (nothing on stdout) and 1 when the wrapper cannot run the helper (missing or corrupt support files, or no `node`).
+
+```json
+{
+  "schemaVersion": 1,
+  "accounts": [
+    {
+      "provider": "anthropic",
+      "status": "ok",
+      "accountKey": "anthropic:account:<uuid>",
+      "accountEmail": "<email>",
+      "plan": { "id": "pro", "label": "Pro" },
+      "windows": [
+        { "kind": "five-hour", "label": "5-hour", "usedPercent": 27, "resetsAt": "<iso-timestamp>" }
+      ],
+      "observedAt": 1760000000000,
+      "retryAfterSeconds": null,
+      "message": null
+    }
+  ]
+}
+```
+
+The authoritative output contract (field meanings, `status` values, window kinds, and which issuers appear) is `UsageReport` in [`scripts/tlh-usage.mts`](../scripts/tlh-usage.mts); hosts should ignore unknown fields and treat `status` values they do not know as unavailable. An unfiltered report omits issuers with no stored OAuth credential, while `--provider` always answers for the requested issuer.
+
 ### `tlh version`
 
 `tlh version` reports stable, machine-readable install information for external tools such as tlh-gui. It is read-only, makes no network calls, and dispatches before the MCP adapter startup guard and the runtime. Run `tlh version` for a human summary or `tlh version --json` for pretty-printed JSON on stdout. It exits 0 on success, 2 for argument errors (nothing on stdout), and 1 when the wrapper cannot run the reporter (missing or corrupt support files, or no `node`).
@@ -410,11 +437,12 @@ These are `tlh` command-line subcommands, distinct from the `/slash commands` us
   "track": "latest-release",
   "ref": "<release-tag>",
   "repo": "diegopetrucci/the-last-harness",
-  "agentDir": "<home>/.the-last-harness/agent"
+  "agentDir": "<home>/.the-last-harness/agent",
+  "capabilities": ["usage-json"]
 }
 ```
 
-Every field is always present. A missing, invalid, or wrong-typed value is `null` (except `schemaVersion` and `agentDir`).
+Every field is always present. A missing, invalid, or wrong-typed value is `null` (except `schemaVersion`, `agentDir`, and `capabilities`, which may be `[]`).
 
 | Field           | Source                                                                                                     |
 | --------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -425,10 +453,13 @@ Every field is always present. A missing, invalid, or wrong-typed value is `null
 | `ref`           | Installed tag or ref from install metadata: release tag on `latest-release`, tag on `pinned-tag`, ref on `ref`; may be `null` on `custom` or when unknown |
 | `repo`          | Install metadata: the source repository                                                                    |
 | `agentDir`      | The wrapper's authoritative isolated profile path                                                          |
+| `capabilities`  | Capabilities the executing wrapper advertises through the `TLH_WRAPPER_CAPABILITIES` environment variable, filtered to values this reporter knows; `[]` from an older wrapper |
 
 `track` is one of the four values above or `null`; consumers should tolerate new `track` values added in future schema-compatible releases.
 
-Known limitation: installs from a non-local custom package source (for example `github:owner/repo` or an npm source) have no resolvable package root, so `tlh version` (like `tlh doctor` and `tlh sessions`) exits 1 there; consumers fall back as for older TLH.
+`capabilities` is how a host detects that the wrapper it is talking to can dispatch an optional helper; it is sent in the environment rather than as a CLI argument, so an older reporter keeps working from a newer wrapper and reports no `capabilities` at all. Advertised values are `usage-json` today, meaning `tlh usage --json` is available (see [`tlh usage`](#tlh-usage)); the wrapper advertises it only while the installed usage helper passes the same usability guard `tlh usage` uses, so the list never promises a dispatch this install cannot perform. Feature-detect the value rather than comparing versions, and ignore unknown entries, since the list grows in schema-compatible releases.
+
+Known limitation: installs from a non-local custom package source (for example `github:owner/repo` or an npm source) have no resolvable package root, so `tlh version`, `tlh usage`, `tlh doctor`, and `tlh sessions` exit 1 there; consumers fall back as for older TLH.
 
 Only `latest-release` moves to newer releases via `tlh update`. `pinned-tag` reinstalls its tag, `ref` follows that ref, and `custom` requires a manual installer rerun.
 

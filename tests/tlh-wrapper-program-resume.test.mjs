@@ -41,7 +41,7 @@ function assertPlainPiExec(run, args) {
 }
 
 test("helpers and subcommands never see the token or the stash, even if the stash name was exported", (t) => {
-  for (const sub of ["update", "defaults", "tickets", "doctor", "sessions", "version"]) {
+  for (const sub of ["update", "defaults", "tickets", "doctor", "sessions", "usage", "version"]) {
     const run = runWrapper(t, {
       args: [sub],
       env: { ...OPT_IN, tlh_osc7577_stash: "caller-exported-stash" },
