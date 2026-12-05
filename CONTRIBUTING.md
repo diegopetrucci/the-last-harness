@@ -80,7 +80,7 @@ State each fact once, in its owner. Everywhere else keep at most one sentence pl
 - Node scripts are ESM and should use `node:` imports.
 - Keep installer output clear and actionable.
 - Update `README.md` or docs when a user-visible behavior change warrants it.
-- Every PR adds a terse one-line `CHANGELOG.md` entry under `## Unreleased` with a PR link; contributor-only changes (CI, tests, docs tooling, agent instructions) go under `### Internal`.
+- PRs do not edit `CHANGELOG.md`; entries are written at release time by sweeping merged PRs, following the entry rules in [docs/releasing.md](docs/releasing.md#changelog-entry-rules).
 - Avoid broad refactors or unrelated cleanup in focused changes.
 
 ### Retiring installer migrations
@@ -94,7 +94,7 @@ The provenance-gated and force-removal mechanisms themselves stay in place while
 
 ## Pull requests and CI
 
-Before requesting review, work through the checklist in the [pull request template](.github/PULL_REQUEST_TEMPLATE.md); it covers the safety invariants, tests, docs and `CHANGELOG.md`, and secret/path hygiene.
+Before requesting review, work through the checklist in the [pull request template](.github/PULL_REQUEST_TEMPLATE.md); it covers the safety invariants, tests, docs, and secret/path hygiene.
 
 Every PR description should end with an `Install this branch` command using the branch name in both the raw URL and `--ref` value:
 
