@@ -24,6 +24,8 @@ const ACCOUNT_ID_KEYS = [
 ] as const;
 const USAGE_PERCENT_KEYS = ["used_percent", "usedPercent", "utilization"] as const;
 const WINDOW_DURATION_SECONDS_KEYS = ["limit_window_seconds", "limitWindowSeconds"] as const;
+// ECMAScript date range limit; larger values make Date#toISOString throw.
+const MAX_ISO_DATE_MS = 8_640_000_000_000_000;
 
 type JsonRecord = Record<string, unknown>;
 type TlhSubscriptionUsageFetch = typeof globalThis.fetch;
@@ -167,7 +169,7 @@ function pickString(source: JsonRecord | undefined, keys: readonly string[]): st
 // Requires exactly 3 dot-separated segments and validates the payload against
 // the base64url alphabet before decoding (header-safety hardening: the decoded
 // account id flows into the ChatGPT-Account-Id request header).
-function decodeJwtPayload(token: string): JsonRecord | undefined {
+export function decodeJwtPayload(token: string): JsonRecord | undefined {
   try {
     const parts = token.split(".");
     if (parts.length !== 3) {
@@ -232,17 +234,24 @@ function normalizeCount(value: number | undefined): number | undefined {
   return Math.round(value * 1000) / 1000;
 }
 
+// Build an ISO timestamp only for values the Date range can actually express;
+// a hostile or corrupt reset time must not throw out of the normalizer.
+function isoTimeFromMs(ms: number): string | undefined {
+  if (!Number.isFinite(ms) || Math.abs(ms) > MAX_ISO_DATE_MS) {
+    return undefined;
+  }
+  return new Date(ms).toISOString();
+}
+
 function normalizeIsoTime(value: unknown): string | undefined {
   if (typeof value === "string" && value.trim()) {
-    const ms = Date.parse(value);
-    return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+    return isoTimeFromMs(Date.parse(value));
   }
   const numeric = finiteNumber(value);
   if (numeric === undefined) {
     return undefined;
   }
-  const ms = numeric > 10_000_000_000 ? numeric : numeric * 1000;
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+  return isoTimeFromMs(numeric > 10_000_000_000 ? numeric : numeric * 1000);
 }
 
 function resetAtFromRelativeSeconds(source: JsonRecord, nowMs: number): string | undefined {
@@ -254,7 +263,7 @@ function resetAtFromRelativeSeconds(source: JsonRecord, nowMs: number): string |
     "resetsInSeconds",
     "resets_in_seconds",
   ]);
-  return seconds !== undefined ? new Date(nowMs + seconds * 1000).toISOString() : undefined;
+  return seconds !== undefined ? isoTimeFromMs(nowMs + seconds * 1000) : undefined;
 }
 
 function normalizeWindowDurationMs(source: JsonRecord): number | undefined {
@@ -276,7 +285,7 @@ function normalizeResetTime(source: JsonRecord, nowMs: number): string | undefin
   );
 }
 
-function normalizeUsageWindow(
+export function normalizeUsageWindow(
   source: unknown,
   key: string,
   label: string,
@@ -537,7 +546,10 @@ function isRuntimeCredentialOverride(
   }
 }
 
-function openAiHeaders(accessToken: string, accountId: string | undefined): Record<string, string> {
+export function openAiHeaders(
+  accessToken: string,
+  accountId: string | undefined,
+): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: "application/json",
     Authorization: `Bearer ${accessToken}`,
@@ -548,7 +560,7 @@ function openAiHeaders(accessToken: string, accountId: string | undefined): Reco
   return headers;
 }
 
-function anthropicHeaders(accessToken: string): Record<string, string> {
+export function anthropicHeaders(accessToken: string): Record<string, string> {
   return {
     Accept: "application/json",
     Authorization: `Bearer ${accessToken}`,

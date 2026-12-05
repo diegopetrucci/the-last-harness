@@ -36,7 +36,10 @@ function makeFixture(t, { state, piVersion = "1.2.3" } = {}) {
   return { root, packageRoot, agentDir, piBin };
 }
 
-function run(fixture, { piCmd = fixture.piBin, extra = ["--json"], args } = {}) {
+function run(fixture, { piCmd = fixture.piBin, extra = ["--json"], args, capabilities } = {}) {
+  const env = { ...process.env };
+  delete env.TLH_WRAPPER_CAPABILITIES;
+  if (capabilities !== undefined) env.TLH_WRAPPER_CAPABILITIES = capabilities;
   return spawnSync(
     process.execPath,
     [
@@ -51,7 +54,7 @@ function run(fixture, { piCmd = fixture.piBin, extra = ["--json"], args } = {}) 
         ...extra,
       ]),
     ],
-    { encoding: "utf8" },
+    { encoding: "utf8", env },
   );
 }
 
@@ -88,6 +91,7 @@ test("latest-release install reports tag ref and exact key set", (t) => {
     "ref",
     "repo",
     "agentDir",
+    "capabilities",
   ]);
   assert.equal(out.schemaVersion, 1);
   assert.deepEqual(out, {
@@ -98,6 +102,7 @@ test("latest-release install reports tag ref and exact key set", (t) => {
     ref: "v0.9.0",
     repo: "owner/repo",
     agentDir: f.agentDir,
+    capabilities: [],
   });
 });
 
@@ -215,6 +220,49 @@ test("help exits zero", (t) => {
   const result = run(makeFixture(t), { args: ["--help"] });
   assert.equal(result.status, 0);
   assert.match(result.stdout, /Usage:/);
+});
+
+// Mixed-version contract: the executing wrapper advertises its capabilities in
+// TLH_WRAPPER_CAPABILITIES. An older wrapper (whose version block is reproduced
+// below) exports nothing, so a newer helper must still report an empty list.
+function runOldWrapperVersionDispatch(fixture) {
+  const env = { ...process.env };
+  delete env.TLH_WRAPPER_CAPABILITIES;
+  const wrapperPath = join(fixture.root, "old-wrapper.sh");
+  writeFileSync(
+    wrapperPath,
+    [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} --agent-dir ${JSON.stringify(fixture.agentDir)} --package-root ${JSON.stringify(fixture.packageRoot)} --pi-cmd "" "$@"`,
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  return spawnSync("bash", [wrapperPath, "--json"], { encoding: "utf8", env });
+}
+
+test("reports capabilities advertised by the executing wrapper", (t) => {
+  const f = makeFixture(t, { state: { track: "ref", ref: "main", repo: "o/r" } });
+  assert.deepEqual(runJson(f, { capabilities: "usage-json" }).capabilities, ["usage-json"]);
+  assert.deepEqual(
+    runJson(f, { capabilities: " telemetry-json , usage-json ,usage-json" }).capabilities,
+    ["usage-json"],
+    "unknown and duplicate capabilities are filtered out",
+  );
+  assert.deepEqual(runJson(f, { capabilities: "telemetry-json" }).capabilities, []);
+  assert.deepEqual(runJson(f, { capabilities: "" }).capabilities, []);
+  assert.deepEqual(runJson(f, { capabilities: "," }).capabilities, []);
+});
+
+test("an older wrapper sends no capabilities, so a newer helper reports an empty list", (t) => {
+  const f = makeFixture(t, { state: { track: "ref", ref: "main", repo: "o/r" } });
+  const result = runOldWrapperVersionDispatch(f);
+  assert.equal(result.status, 0, result.stderr);
+  const parsed = JSON.parse(result.stdout);
+  assert.equal(parsed.schemaVersion, 1);
+  assert.equal(parsed.agentDir, f.agentDir);
+  assert.deepEqual(parsed.capabilities, []);
 });
 
 test("unknown option or missing required flags fail with empty stdout", (t) => {

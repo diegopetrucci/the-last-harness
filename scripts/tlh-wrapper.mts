@@ -457,6 +457,9 @@ function renderWrapper(args: WrapperRenderArgs): string {
     "tlh_package_sessions_script_is_usable() {",
     '  tlh_package_script_is_usable "${default_tlh_package_root}/scripts/tlh-sessions.mjs"',
     "}",
+    "tlh_package_usage_script_is_usable() {",
+    '  tlh_package_script_is_usable "${default_tlh_package_root}/scripts/tlh-usage.mjs"',
+    "}",
     "tlh_package_version_script_is_usable() {",
     '  tlh_package_script_is_usable "${default_tlh_package_root}/scripts/tlh-version.mjs"',
     "}",
@@ -545,6 +548,16 @@ function renderWrapper(args: WrapperRenderArgs): string {
     '  PATH="${tlh_sanitized_path}" exec "${tlh_node_cmd}" "${default_tlh_package_root}/scripts/tlh-sessions.mjs" --agent-dir "${default_agent_dir}" "$@"',
     "fi",
     "",
+    'if [[ "${1:-}" == "usage" ]]; then',
+    "  shift",
+    "  if ! tlh_package_usage_script_is_usable; then",
+    "    printf 'error: tlh usage package support files are missing or corrupt; run `tlh update` to recover.\\n' >&2",
+    "    exit 1",
+    "  fi",
+    "  tlh_resolve_node",
+    '  PATH="${tlh_sanitized_path}" exec "${tlh_node_cmd}" "${default_tlh_package_root}/scripts/tlh-usage.mjs" --agent-dir "${default_agent_dir}" "$@"',
+    "fi",
+    "",
     'if [[ "${1:-}" == "version" ]]; then',
     "  shift",
     "  if ! tlh_package_version_script_is_usable; then",
@@ -552,7 +565,17 @@ function renderWrapper(args: WrapperRenderArgs): string {
     "    exit 1",
     "  fi",
     "  tlh_resolve_node",
-    '  PATH="${tlh_sanitized_path}" exec "${tlh_node_cmd}" "${default_tlh_package_root}/scripts/tlh-version.mjs" --agent-dir "${default_agent_dir}" --package-root "${default_tlh_package_root}" --pi-cmd "${default_pi_cmd}" "$@"',
+    // Advertise what this wrapper can dispatch through the reporter's
+    // TLH_WRAPPER_CAPABILITIES contract: a helper older than this wrapper
+    // ignores the variable, and a wrapper older than the helper sends nothing,
+    // so mixed installs stay parseable either way (no new CLI argument). A
+    // capability is advertised only when its own helper guard passes, so the
+    // reporter never promises a dispatch this install cannot perform.
+    '  tlh_version_capabilities=""',
+    "  if tlh_package_usage_script_is_usable; then",
+    '    tlh_version_capabilities="usage-json"',
+    "  fi",
+    '  TLH_WRAPPER_CAPABILITIES="${tlh_version_capabilities}" PATH="${tlh_sanitized_path}" exec "${tlh_node_cmd}" "${default_tlh_package_root}/scripts/tlh-version.mjs" --agent-dir "${default_agent_dir}" --package-root "${default_tlh_package_root}" --pi-cmd "${default_pi_cmd}" "$@"',
     "fi",
     "",
     // Pi >=1.7.0 honours `--agent-dir <dir>` (any position before `--`) by

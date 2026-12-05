@@ -13,6 +13,10 @@ import process from "node:process";
 const SCHEMA_VERSION = 1;
 const PI_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
 const MAX_PARENT_WALK = 16;
+// Capabilities this helper understands. The executing wrapper advertises its
+// own through TLH_WRAPPER_CAPABILITIES; anything else is ignored so an older
+// helper stays usable from a newer wrapper.
+const KNOWN_WRAPPER_CAPABILITIES = ["usage-json"];
 const USAGE = `Usage: tlh version [--json]
 
 Internal usage:
@@ -114,6 +118,20 @@ function validTrack(value) {
     const track = nonEmptyString(value);
     return track !== null && VALID_TRACKS.has(track) ? track : null;
 }
+/**
+ * Maps the wrapper-provided capability list onto the capabilities this helper
+ * knows, so the reporter never invents or forwards a value it cannot back.
+ * A wrapper older than this helper exports nothing, which reports `[]`.
+ */
+function knownWrapperCapabilities(value) {
+    if (value === undefined)
+        return [];
+    const advertised = new Set(value
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry !== ""));
+    return KNOWN_WRAPPER_CAPABILITIES.filter((capability) => advertised.has(capability));
+}
 function collect(args) {
     const pkg = readJsonObject(join(args.packageRoot, "package.json"));
     const state = readJsonObject(join(args.agentDir, "tlh", "install-state.json"));
@@ -125,6 +143,7 @@ function collect(args) {
         ref: state === null ? null : nonEmptyString(state.ref),
         repo: state === null ? null : nonEmptyString(state.repo),
         agentDir: args.agentDir,
+        capabilities: knownWrapperCapabilities(args.capabilitiesEnv),
     };
 }
 function formatText(info) {
@@ -162,6 +181,7 @@ function main() {
         agentDir: args.agentDir ?? "",
         packageRoot: args.packageRoot ?? "",
         piCmd: args.piCmd,
+        capabilitiesEnv: process.env.TLH_WRAPPER_CAPABILITIES,
     });
     process.stdout.write(args.json ? `${JSON.stringify(info, null, 2)}\n` : formatText(info));
 }

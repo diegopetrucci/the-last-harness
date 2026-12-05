@@ -1653,3 +1653,40 @@ test("generation guard: older eligible refresh superseded by newer ineligible re
   // The older refresh returns undefined (no active key after clearProvider)
   assert.equal(olderResult, undefined, "older superseded refresh returns undefined");
 });
+
+test("ignores out-of-range reset times instead of throwing", () => {
+  const openAiSnapshot = normalizeOpenAICodexUsage(
+    {
+      primary_window: {
+        used_percent: 12,
+        resets_at: 1e30,
+        limit_window_seconds: 18_000,
+      },
+      secondary_window: {
+        used_percent: 34,
+        reset_after_seconds: 1e30,
+        limit_window_seconds: 604_800,
+      },
+    },
+    { nowMs: NOW_MS },
+  );
+
+  assert.equal(openAiSnapshot?.windows.session.percent, 12);
+  assert.equal(openAiSnapshot?.windows.session.resetsAt, undefined);
+  assert.equal(openAiSnapshot?.windows.weekly?.percent, 34);
+  assert.equal(openAiSnapshot?.windows.weekly?.resetsAt, undefined);
+});
+
+test("ignores out-of-range ISO reset strings instead of throwing", () => {
+  const anthropicSnapshot = normalizeAnthropicUsage(
+    {
+      five_hour: { utilization: 8, resets_at: "+275760-09-13T00:00:00.001Z" },
+      seven_day: { utilization: 9, resets_at: "not-a-date" },
+    },
+    { nowMs: NOW_MS },
+  );
+
+  assert.equal(anthropicSnapshot?.windows.session.percent, 8);
+  assert.equal(anthropicSnapshot?.windows.session.resetsAt, undefined);
+  assert.equal(anthropicSnapshot?.windows.weekly?.resetsAt, undefined);
+});
