@@ -6,7 +6,7 @@ All notable changes to The Last Harness will be documented in this file.
 
 ### Added
 
-- `tlh usage [--json] [--provider <anthropic|openai-codex>]` reports read-only subscription usage through the managed wrapper, and `tlh version --json` now lists the wrapper's `capabilities` (`usage-json`) so hosts such as tlh-gui can feature-detect support ([docs](docs/commands.md#tlh-usage)).
+- `tlh usage [--json] [--provider <anthropic|openai-codex>]` reports read-only subscription usage through the managed wrapper, and `tlh version --json` now lists the wrapper's `capabilities` (`usage-json`) so hosts such as tlh-gui can feature-detect support ([#968](https://github.com/diegopetrucci/the-last-harness/pull/968), [docs](docs/commands.md#tlh-usage)).
 
 ### Changed
 
