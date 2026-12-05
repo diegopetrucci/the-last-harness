@@ -22,7 +22,7 @@ This is also how CI (`.github/workflows/ci.yml`, `release.yml`) and `.symphony/s
 
 Local gitleaks scans consume `.gitleaks.toml` as the allowlist for reviewed synthetic fixture values. That scan stays outside `npm run validate` and CI.
 
-Oxlint keeps its built-in default rule selection; `.oxlintrc.json` is the source of truth for which vendored anti-slop rules are enabled, the `max-lines` ceiling, and its per-path overrides. `npm run lint` runs Oxlint with `--deny-warnings` (see `package.json`), so any warning or error fails validation, and CI uses the same script. The enforcing formatting gate is `npm run format:check` (Oxfmt check mode; paths in `package.json`). The default root tests use Node's dot reporter. Imported subagent suites capture TAP so the runner can enforce their counts and print one concise success line; on any failure or invalid summary it relays the full TAP and stderr diagnostics.
+Oxlint keeps its built-in default rule selection; `.oxlintrc.json` is the source of truth for which vendored anti-slop rules are enabled, the `max-lines` ceiling, and its per-path overrides. `npm run lint` runs Oxlint with `--deny-warnings` and `--report-unused-disable-directives-severity=error` (see `package.json`), so any warning, error, or unused `eslint-disable` / `oxlint-disable` directive fails validation, and CI uses the same script. The enforcing formatting gate is `npm run format:check` (Oxfmt check mode; paths in `package.json`). The default root tests use Node's dot reporter. Imported subagent suites capture TAP so the runner can enforce their counts and print one concise success line; on any failure or invalid summary it relays the full TAP and stderr diagnostics.
 
 ## Fast checks for agents
 

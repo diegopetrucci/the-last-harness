@@ -482,7 +482,6 @@ export function createProviderAuthHealthStore(
       // Use let so the identity check in the finally block (probe === inFlight.get(provider))
       // can reference probe after it is assigned. TypeScript cannot infer that finally
       // only runs after the assignment, so the definite-assignment assertion (!) is needed.
-      // eslint-disable-next-line prefer-const
       let probe!: Promise<ProviderAuthHealthStatus>;
       probe = (async (): Promise<ProviderAuthHealthStatus> => {
         try {
