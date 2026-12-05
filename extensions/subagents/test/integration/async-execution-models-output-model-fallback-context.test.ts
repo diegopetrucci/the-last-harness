@@ -5,13 +5,7 @@ import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import {
-  createMockPi,
-  createTempDir,
-  events,
-  makeAgent,
-  removeTempDir,
-} from "../support/helpers.ts";
+import { createMockPi, createTempDir, events, makeAgent } from "../support/helpers.ts";
 import type { MockPi } from "../support/helpers.ts";
 import { scaleTestTimeout } from "../support/scale-timeout.ts";
 
@@ -23,6 +17,7 @@ import {
   executeAsyncSingle,
   readMockPiArgs,
   requestAsyncInterrupt,
+  teardownAsyncTestTempDir,
   waitForAsyncResultFile,
   waitForAsyncStatusPredicate,
   waitForMarker,
@@ -77,8 +72,8 @@ describe("async execution model restoration and fallback", () => {
     mockPi.reset();
   });
 
-  afterEach(() => {
-    removeTempDir(tempDir);
+  afterEach(async () => {
+    await teardownAsyncTestTempDir(tempDir, mockPi);
   });
 
   it("background runs record fallback attempts and final model", async () => {

@@ -121,6 +121,106 @@ export function formatLeakLines(leaks, owners) {
 }
 
 /**
+ * Caps for the per-leak path listing printed by both guards. The listing names
+ * the paths inside a leaked directory (for example
+ * `sessions/async-1/runner.log`), which is what identifies the late writer
+ * that recreated an already removed directory. Fixed caps keep the report
+ * short and identical across runs.
+ */
+export const LEAK_LISTING_MAX_ENTRIES = 12;
+export const LEAK_LISTING_MAX_DEPTH = 3;
+
+/**
+ * @param {string} dir
+ * @returns {boolean} whether `dir` can be read and is non-empty
+ */
+function directoryHasEntries(dir) {
+  try {
+    return readdirSync(dir).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Collect display paths inside one leaked directory, sorted by name and
+ * depth-first. Directory entries end with "/". The listing is diagnostic only:
+ * read errors (an unreadable or already vanished directory) are ignored
+ * instead of failing the run.
+ *
+ * @param {string} dir - the leaked directory
+ * @param {{ maxEntries?: number; maxDepth?: number }} [opts]
+ * @returns {{ paths: string[]; truncated: boolean }} paths relative to `dir`,
+ *   and whether any entries were omitted by the caps
+ */
+export function listLeakedPaths(
+  dir,
+  { maxEntries = LEAK_LISTING_MAX_ENTRIES, maxDepth = LEAK_LISTING_MAX_DEPTH } = {},
+) {
+  /** @type {string[]} */
+  const paths = [];
+  let truncated = false;
+  /**
+   * @param {string} absDir
+   * @param {string} prefix
+   * @param {number} depth - depth of `absDir`'s entries (1 = direct children)
+   */
+  const walk = (absDir, prefix, depth) => {
+    let entries;
+    try {
+      entries = readdirSync(absDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
+      if (paths.length >= maxEntries) {
+        truncated = true;
+        return;
+      }
+      const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+      if (!entry.isDirectory()) {
+        paths.push(rel);
+        continue;
+      }
+      paths.push(`${rel}/`);
+      if (depth < maxDepth) walk(join(absDir, entry.name), rel, depth + 1);
+      else if (directoryHasEntries(join(absDir, entry.name))) truncated = true;
+    }
+  };
+  walk(dir, "", 1);
+  return { paths, truncated };
+}
+
+/**
+ * Format the complete leak report: one line per leaked directory with its
+ * creator(s), followed by an indented bounded listing of the paths inside it.
+ *
+ * @param {string} root - the per-run TMPDIR root the leaked names are relative to
+ * @param {readonly string[]} leaks
+ * @param {ReadonlyMap<string, readonly string[]>} owners
+ * @param {{ maxEntries?: number; maxDepth?: number }} [opts]
+ * @returns {string} newline-joined lines
+ */
+export function formatLeakReport(root, leaks, owners, opts = {}) {
+  return leaks
+    .map((name) => {
+      const head = formatLeakLines([name], owners);
+      const { paths, truncated } = listLeakedPaths(join(root, name), opts);
+      const listing = paths.map((rel) => `    ${rel}`);
+      if (truncated) {
+        const maxEntries = opts.maxEntries ?? LEAK_LISTING_MAX_ENTRIES;
+        const maxDepth = opts.maxDepth ?? LEAK_LISTING_MAX_DEPTH;
+        listing.push(`    (listing truncated: at most ${maxEntries} paths to depth ${maxDepth})`);
+      } else if (listing.length === 0) {
+        listing.push("    (empty)");
+      }
+      return [head, ...listing].join("\n");
+    })
+    .join("\n");
+}
+
+/**
  * List the direct-child names inside `dir` that are absent from the
  * allowlist — these are considered leaked temp entries.
  *
@@ -460,7 +560,7 @@ export async function runWithTmpdirGuard({
     }
     if (leaks.length > 0) {
       process.stderr.write(
-        `[tlh] temp-dir leaks detected under ${root}:\n${formatLeakLines(leaks, readTempDirOwners(root))}\n`,
+        `[tlh] temp-dir leaks detected under ${root}:\n${formatLeakReport(root, leaks, readTempDirOwners(root))}\n`,
       );
       if (exitCode === 0) exitCode = 1;
     }

@@ -39,7 +39,7 @@ import {
 import { runLanes } from "./run-lane.mjs";
 import {
   findLeaks,
-  formatLeakLines,
+  formatLeakReport,
   readTempDirOwners,
   TEMP_DIR_OWNER_LOG_ENV,
   TEMP_DIR_OWNER_LOG_NAME,
@@ -363,7 +363,7 @@ export async function main(argv = process.argv.slice(2)) {
       }
       if (leaks.length > 0) {
         process.stderr.write(
-          `[tlh] temp-dir leaks detected in CI shard:\n${formatLeakLines(leaks, readTempDirOwners(tmpdirRoot))}\n`,
+          `[tlh] temp-dir leaks detected in CI shard:\n${formatLeakReport(tmpdirRoot, leaks, readTempDirOwners(tmpdirRoot))}\n`,
         );
         if (exitCode === 0) exitCode = 1;
       }

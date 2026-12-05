@@ -13,7 +13,7 @@ import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createMockPi, createTempDir, makeAgent, removeTempDir } from "../support/helpers.ts";
+import { createMockPi, createTempDir, makeAgent } from "../support/helpers.ts";
 import type { MockPi } from "../support/helpers.ts";
 import { INVALID_LAZY_SKILL_TOOL_POLICY_ERROR } from "../../src/runs/shared/pi-args.ts";
 import {
@@ -25,6 +25,7 @@ import {
   executeAsyncParallel,
   executeAsyncSingle,
   readAsyncPayload,
+  teardownAsyncTestTempDir,
   waitForAsyncResultFile,
   waitForMockPiCall,
 } from "../support/async-execution-helpers.ts";
@@ -56,10 +57,10 @@ describe("async execution runner deadlines and process failures", () => {
     mockPi.reset();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-    removeTempDir(tempDir);
+    await teardownAsyncTestTempDir(tempDir, mockPi);
   });
 
   it("does not fire or retain an above-Node-boundary async agent ceiling", async () => {

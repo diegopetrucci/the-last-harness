@@ -15,7 +15,6 @@ import {
   events,
   makeAgent,
   makeMinimalCtx,
-  removeTempDir,
 } from "../support/helpers.ts";
 import type { MockPi } from "../support/helpers.ts";
 import { discoverAgents } from "../../src/agents/agents.ts";
@@ -39,6 +38,7 @@ import {
   readMockPiArgs,
   removeLifecycleLock,
   startedMockPiPids,
+  teardownAsyncTestTempDir,
   waitForAsyncState,
   waitForAsyncStatusPredicate,
   waitForMockPiCall,
@@ -71,8 +71,7 @@ describe("async execution supervisor", () => {
   });
 
   afterEach(async () => {
-    await mockPi.cleanup();
-    removeTempDir(tempDir);
+    await teardownAsyncTestTempDir(tempDir, mockPi);
   });
 
   function makeAsyncExecutor(
@@ -730,7 +729,7 @@ describe("async execution supervisor", () => {
         // "continued" status is written before the continuation runner spawns
         // mock-pi, so the call may not exist yet when waitForAsyncState returns)
         // and then wait for all spawned mock-pi processes to exit so that
-        // afterEach's removeTempDir does not race with in-progress file writes.
+        // afterEach's temp-dir teardown does not race with in-progress file writes.
         await waitForMockPiCall(mockPi, 1, scaleTestTimeout(10_000));
         await waitForPidsToExit(
           startedMockPiPids(mockPi),

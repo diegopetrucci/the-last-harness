@@ -63,17 +63,24 @@ export function createTempDir(prefix = "pi-subagent-test-"): string {
 
 // Test-only leak attribution (see VALIDATING.md): when the guard runners set
 // TLH_TEMP_DIR_OWNER_LOG, append "<basename>\t<creating file>". Each test file
-// runs in its own Node process, so process.argv[1] is the test file (or the
-// runner script for detached children). Write failures are ignored.
+// runs in its own Node process, so the entry script is the test file (or the
+// runner script for detached children).
+//
+// The entry script is captured once here, at module load before any
+// MockPi.install(), because install() rewrites process.argv[1] to the mock CLI
+// path; reading argv at call time would attribute every temp dir created while
+// the mock is installed to the mock instead of the test file. Write failures
+// are ignored.
+const testEntryScript = process.argv[1];
+
 function recordTempDirOwner(dir: string): void {
   const logPath = process.env.TLH_TEMP_DIR_OWNER_LOG;
   if (!logPath) return;
   try {
-    const script = process.argv[1];
     let owner = "unknown";
-    if (script) {
-      const rel = path.relative(process.cwd(), path.resolve(script));
-      owner = rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : script;
+    if (testEntryScript) {
+      const rel = path.relative(process.cwd(), path.resolve(testEntryScript));
+      owner = rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : testEntryScript;
     }
     fs.appendFileSync(logPath, `${path.basename(dir)}\t${owner}\n`);
   } catch {

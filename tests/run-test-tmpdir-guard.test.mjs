@@ -17,6 +17,10 @@ import { fileURLToPath } from "node:url";
 import {
   findLeaks,
   formatLeakLines,
+  formatLeakReport,
+  LEAK_LISTING_MAX_DEPTH,
+  LEAK_LISTING_MAX_ENTRIES,
+  listLeakedPaths,
   main,
   readTempDirOwners,
   TEMP_DIR_OWNER_LOG_NAME,
@@ -378,15 +382,35 @@ test("runWithTmpdirGuard maps a signal-killed child to the conventional exit cod
   assert.equal(code, 130);
 });
 
-test("runWithTmpdirGuard returns 1 for a deliberately leaked directory", async () => {
+test("runWithTmpdirGuard returns 1 and lists the contents of a leaked directory", async () => {
   function spawn(_cmd, _args, opts) {
-    // Create a leaked entry in the guard TMPDIR
+    // Create a leaked entry with nested contents in the guard TMPDIR
     const root = opts?.env?.TMPDIR;
-    if (root) mkdirSync(join(root, "deliberate-leak"), { recursive: true });
+    if (root) {
+      mkdirSync(join(root, "deliberate-leak", "sessions", "async-1"), { recursive: true });
+      writeFileSync(join(root, "deliberate-leak", "sessions", "async-1", "runner.log"), "");
+    }
     return fakeChild(0);
   }
-  const code = await runWithTmpdirGuard({ spawn });
+
+  let diagnostic = "";
+  const originalWrite = process.stderr.write;
+  process.stderr.write = (chunk) => {
+    diagnostic += String(chunk);
+    return true;
+  };
+  let code;
+  try {
+    code = await runWithTmpdirGuard({ spawn });
+  } finally {
+    process.stderr.write = originalWrite;
+  }
+
   assert.equal(code, 1);
+  assert.match(
+    diagnostic,
+    / {2}deliberate-leak\n {4}sessions\/\n {4}sessions\/async-1\/\n {4}sessions\/async-1\/runner\.log\n/u,
+  );
 });
 
 test("runWithTmpdirGuard fails when its owned root is replaced by a file", async () => {
@@ -838,4 +862,79 @@ test("formatLeakLines prints owners when known and plain names otherwise", () =>
     formatLeakLines(["pi-a", "other"], owners),
     "  pi-a (created by a.test.ts, b.test.ts)\n  other",
   );
+});
+
+// The listing under each leak line is what identifies the late writer that
+// recreated a removed temp dir (for example sessions/async-1/... in the
+// detached runner or mock-Pi child case), so it must stay sorted and bounded.
+test("formatLeakReport lists sorted relative paths under each leaked dir", () => {
+  const root = tempDir();
+  mkdirSync(join(root, "pi-a", "sessions", "async-1"), { recursive: true });
+  writeFileSync(join(root, "pi-a", "sessions", "async-1", "runner.log"), "");
+  writeFileSync(join(root, "pi-a", "z.txt"), "");
+  writeFileSync(join(root, "pi-a", "b.txt"), "");
+  mkdirSync(join(root, "pi-b"));
+  const owners = new Map([["pi-a", ["a.test.ts"]]]);
+
+  assert.equal(
+    formatLeakReport(root, ["pi-a", "pi-b"], owners),
+    [
+      "  pi-a (created by a.test.ts)",
+      "    b.txt",
+      "    sessions/",
+      "    sessions/async-1/",
+      "    sessions/async-1/runner.log",
+      "    z.txt",
+      "  pi-b",
+      "    (empty)",
+    ].join("\n"),
+  );
+});
+
+test("formatLeakReport caps the entry count and notes truncation", () => {
+  const root = tempDir();
+  mkdirSync(join(root, "pi-many"));
+  for (let index = 0; index < LEAK_LISTING_MAX_ENTRIES + 4; index += 1) {
+    writeFileSync(join(root, "pi-many", `f${String(index).padStart(2, "0")}.txt`), "");
+  }
+
+  const lines = formatLeakReport(root, ["pi-many"], new Map()).split("\n");
+  assert.equal(lines[0], "  pi-many");
+  assert.deepEqual(
+    lines.slice(1, -1),
+    Array.from(
+      { length: LEAK_LISTING_MAX_ENTRIES },
+      (_, index) => `    f${String(index).padStart(2, "0")}.txt`,
+    ),
+    "only the first sorted entries are listed",
+  );
+  assert.equal(
+    lines.at(-1),
+    `    (listing truncated: at most ${LEAK_LISTING_MAX_ENTRIES} paths to depth ${LEAK_LISTING_MAX_DEPTH})`,
+  );
+});
+
+test("formatLeakReport caps depth and notes truncation", () => {
+  const root = tempDir();
+  mkdirSync(join(root, "pi-deep", "a", "b", "c"), { recursive: true });
+
+  assert.equal(
+    formatLeakReport(root, ["pi-deep"], new Map(), { maxDepth: 2 }),
+    [
+      "  pi-deep",
+      "    a/",
+      "    a/b/",
+      "    (listing truncated: at most 12 paths to depth 2)",
+    ].join("\n"),
+  );
+});
+
+test("leak listings ignore unreadable or vanished dirs instead of throwing", () => {
+  const root = tempDir();
+  const gone = join(root, "pi-gone");
+  mkdirSync(gone);
+  rmSync(gone, { recursive: true, force: true });
+
+  assert.deepEqual(listLeakedPaths(gone), { paths: [], truncated: false });
+  assert.equal(formatLeakReport(root, ["pi-gone"], new Map()), "  pi-gone\n    (empty)");
 });
