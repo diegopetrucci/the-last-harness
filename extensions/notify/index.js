@@ -381,11 +381,14 @@ export function createNotifyExtension(options = {}) {
                 debounceTimer = undefined;
             }
         });
-        pi.on("agent_settled", (_event, ctx) => {
+        pi.on("agent_settled", (event, ctx) => {
             pendingSettleCtx = undefined;
             if (debounceTimer !== undefined) {
                 clearTimeoutImpl(debounceTimer);
+                debounceTimer = undefined;
             }
+            if (event?.aborted === true)
+                return;
             debounceTimer = setTimeoutImpl(async () => {
                 debounceTimer = undefined;
                 await fireSettleNotification({
