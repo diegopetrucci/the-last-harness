@@ -753,3 +753,152 @@ test("[tlh-tdqf] re-armed timer re-checks active jobs and keeps pending context 
   await timers.advanceAsync(200);
   assert.equal(notifyCount, 1, "no further notifications");
 });
+
+// ---------------------------------------------------------------------------
+// Aborted-settle suppression (tmp-tbou)
+//
+// Pi's AgentSettledEvent carries `aborted: true` only after an explicit
+// session.abort() (Escape). A user-aborted run is not "ready for input", so no
+// channel may fire and any state queued by an earlier settle must be dropped.
+// ---------------------------------------------------------------------------
+
+test("user-aborted settle sends no notification", async () => {
+  const timers = createFakeTimers();
+  const pi = createPiHarness();
+  let notifyCount = 0;
+
+  const ext = createNotifyExtension({
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+    settleDebounceMs: 50,
+    onNotify: () => {
+      notifyCount += 1;
+    },
+  });
+  ext(pi);
+
+  pi.fireEvent("agent_settled", { aborted: true }, makeCtx());
+
+  assert.equal(timers.pendingCount(), 0, "an aborted settle must not schedule a debounce timer");
+
+  await timers.advanceAsync(200);
+  assert.equal(notifyCount, 0, "no notification may fire for a user-aborted run");
+});
+
+test("non-aborted settle still notifies (aborted:false and missing payload)", async () => {
+  const timers = createFakeTimers();
+  const pi = createPiHarness();
+  let notifyCount = 0;
+
+  const ext = createNotifyExtension({
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+    settleDebounceMs: 50,
+    onNotify: () => {
+      notifyCount += 1;
+    },
+  });
+  ext(pi);
+
+  // Explicit aborted:false.
+  pi.fireEvent("agent_settled", { aborted: false }, makeCtx());
+  await timers.advanceAsync(50);
+  assert.equal(notifyCount, 1, "aborted:false is a normal settle and must notify");
+
+  // Empty payload (older Pi builds without the `aborted` field).
+  pi.fireEvent("agent_settled", {}, makeCtx());
+  await timers.advanceAsync(50);
+  assert.equal(notifyCount, 2, "an empty payload is treated as not aborted");
+});
+
+test("missing event object is treated as not aborted", async () => {
+  const timers = createFakeTimers();
+  let notifyCount = 0;
+
+  // Collect the raw handler so we can invoke it with no event argument at all.
+  const handlers = new Map();
+  const pi = {
+    on(name, handler) {
+      handlers.set(name, handler);
+    },
+  };
+
+  const ext = createNotifyExtension({
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+    settleDebounceMs: 50,
+    onNotify: () => {
+      notifyCount += 1;
+    },
+  });
+  ext(pi);
+
+  handlers.get("agent_settled")(undefined, makeCtx());
+  await timers.advanceAsync(50);
+
+  assert.equal(notifyCount, 1, "an undefined event must not be treated as aborted");
+});
+
+test("aborted settle cancels a still-pending debounce from an earlier settle", async () => {
+  const timers = createFakeTimers();
+  const pi = createPiHarness();
+  let notifyCount = 0;
+
+  const ext = createNotifyExtension({
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+    settleDebounceMs: 100,
+    onNotify: () => {
+      notifyCount += 1;
+    },
+  });
+  ext(pi);
+
+  // A normal settle starts the debounce, then the user hits Escape.
+  pi.fireEvent("agent_settled", { aborted: false }, makeCtx());
+  assert.equal(timers.pendingCount(), 1, "first debounce timer should be pending");
+  await timers.advanceAsync(50);
+
+  pi.fireEvent("agent_settled", { aborted: true }, makeCtx());
+  assert.equal(timers.pendingCount(), 0, "aborted settle must clear the pending debounce timer");
+
+  await timers.advanceAsync(200);
+  assert.equal(notifyCount, 0, "the cancelled debounce must never fire");
+
+  // The next normal settle still works after an abort.
+  pi.fireEvent("agent_settled", { aborted: false }, makeCtx());
+  await timers.advanceAsync(100);
+  assert.equal(notifyCount, 1, "a later non-aborted settle notifies as before");
+});
+
+test("aborted settle clears activity-suppressed pending settle so a later falling edge is silent", async () => {
+  const timers = createFakeTimers();
+  const pi = createPiHarness();
+  let notifyCount = 0;
+
+  const ext = createNotifyExtension({
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+    settleDebounceMs: 50,
+    onNotify: () => {
+      notifyCount += 1;
+    },
+  });
+  ext(pi);
+
+  // Background work in flight → the settle debounce records a pending settle.
+  pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: true, activeAsyncJobIds: ["run-1"] });
+  pi.fireEvent("agent_settled", { aborted: false }, makeCtx());
+  await timers.advanceAsync(50);
+  assert.equal(notifyCount, 0, "suppressed while work is in flight");
+
+  // User aborts the run.
+  pi.fireEvent("agent_settled", { aborted: true }, makeCtx());
+
+  // Work later clears; the falling edge must not re-arm the pending settle.
+  pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: false, activeAsyncJobIds: [] });
+  assert.equal(timers.pendingCount(), 0, "falling edge must not re-arm after an aborted settle");
+
+  await timers.advanceAsync(200);
+  assert.equal(notifyCount, 0, "no notification after the abort cleared the pending settle");
+});

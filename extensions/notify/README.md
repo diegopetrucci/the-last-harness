@@ -100,4 +100,5 @@ Example:
 ## Notes
 
 - Hooks the `agent_settled` event so automatic retries, compaction retries, and queued follow-ups do not trigger intermediate notifications.
+- Runs you abort yourself (Escape) do not notify on any channel, and they cancel a notification still waiting on an earlier settle's debounce.
 - Terminal, desktop, bell, and sound channels can be enabled independently.

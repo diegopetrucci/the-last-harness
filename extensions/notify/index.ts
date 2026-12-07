@@ -557,11 +557,18 @@ export function createNotifyExtension(
       }
     });
 
-    pi.on("agent_settled", (_event, ctx) => {
+    pi.on("agent_settled", (event, ctx) => {
       pendingSettleCtx = undefined;
       if (debounceTimer !== undefined) {
         clearTimeoutImpl(debounceTimer);
+        debounceTimer = undefined;
       }
+
+      // Pi sets `aborted` only after an explicit session.abort() (Escape). A
+      // user-aborted run is not "ready for input", so drop the pending settle
+      // state and do not schedule a notification on any channel. A missing
+      // payload is treated as a normal, non-aborted settle.
+      if (event?.aborted === true) return;
 
       debounceTimer = setTimeoutImpl(async () => {
         debounceTimer = undefined;
