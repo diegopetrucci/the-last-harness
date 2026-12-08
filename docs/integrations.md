@@ -92,9 +92,9 @@ The context follows Rex's session-naming default, so it asks the agent to name t
 
 ### Program resume (OSC 7577)
 
-By default (`TLH_PROGRAM_RESUME` unset) the `tlh` wrapper removes `OSC7577_TOKEN` before launching anything, so terminals that implement OSC 7577 program resume, such as Rex, restore a TLH pane as a plain shell in its directory instead of a bare `pi` command that would bypass TLH. Apart from the opt-in below, there is no way to keep the token. See [#931](https://github.com/diegopetrucci/the-last-harness/issues/931).
+Unless the resume bridge described below is active, the `tlh` wrapper removes `OSC7577_TOKEN` before launching anything, so terminals that implement OSC 7577 program resume, such as Rex, restore a TLH pane as a plain shell in its directory instead of a bare `pi` command that would bypass TLH. There is no other way to keep the token. See [#931](https://github.com/diegopetrucci/the-last-harness/issues/931).
 
-Set `TLH_PROGRAM_RESUME=1` to opt in. A plain interactive session then resumes as `<wrapper name> --session <uuid>` in the session's working directory, where `<wrapper name>` is the name of the `tlh` wrapper you launched. The bridge is active only when all of these hold; otherwise the token is dropped as above:
+Resume is on when `TLH_PROGRAM_RESUME=1`, or when `TLH_PROGRAM_RESUME` is unset or empty inside a herdr-core terminal (`HC_TERMINAL_ID` set), which includes Herdr.app panes. Any other value, such as `0`, turns it off everywhere. Outside herdr-core terminals the token is still dropped by default, so set `TLH_PROGRAM_RESUME=1` there to opt in. A plain interactive session then resumes as `<wrapper name> --session <uuid>` in the session's working directory, where `<wrapper name>` is the name of the `tlh` wrapper you launched. The bridge is active only when all of these hold; otherwise the token is dropped as above:
 
 - The terminal provided a token, and stdin and stdout are a TTY.
 - None of `TMUX`, `STY`, `ZELLIJ`, `HERDR_ENV` or `HERDR_PANE_ID` is set, so tmux, screen, zellij and the Herdr TUI are excluded.
@@ -104,7 +104,9 @@ Set `TLH_PROGRAM_RESUME=1` to opt in. A plain interactive session then resumes a
 Only the exact shape `<wrapper name> --session <uuid>` resumes. A session started with restriction or resource flags (Pi's resume flags such as `--tools`, `-e`, `--no-extensions`, `--approve` or `--models`) or with a custom session dir is cleared instead, so the pane restores as a plain shell rather than a session with different capabilities.
 
 - **Rex** needs a trust rule; see [Set up resume in Rex](#set-up-resume-in-rex). Do not add a Rex `pi` rule for TLH sessions.
-- **Herdr.app** resumes authenticated reports without a rule.
+- **Herdr.app** needs herdr-core 0.1.23 or later (check with `hc --version`; see its [changelog](https://github.com/herdrdev/herdr-core/blob/master/CHANGELOG.md#0123---2026-12-01)). Resume is on by default and needs no rule. Only kept terminals are resumed, and Herdr.app panes are kept. Panes opened before updating herdr-core have no resume token, so start `tlh` in a pane opened after the update. To opt out, export `TLH_PROGRAM_RESUME=0` from your shell startup config (for zsh, `~/.zshrc` or a file it sources) so new and restored panes inherit it. It only affects sessions started afterwards, so quit a running session to clear the command it already reported.
+- **New sessions:** a new session resumes only after its first message, once Pi has a session file.
+- **Quitting:** quitting `tlh` clears the command, so the pane restores as a plain shell.
 - **Process title:** while the bridge is active, the process title is the wrapper name instead of `pi`. Rex then shows the generic node glyph instead of the Pi glyph, and Herdr.app can match the TLH `programs` entry. The Herdr TUI is excluded because it detects agents by process name.
 - **PATH:** the terminal runs the resumed command on the login-shell `PATH`, which may find a different `tlh` install than the one you launched.
 
