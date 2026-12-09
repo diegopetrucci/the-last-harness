@@ -261,18 +261,16 @@ The following carried-forward checks are required release-preparation work for t
 - **Provider-backed subagent flow:** verify a live parent/child subagent turn through the installed release candidate.
 - **Published-ref update convergence:** once the release ref advertises the Pi version pinned in `config/pi-runtime/package.json`, verify update convergence from that published ref.
 
-### Pi 1.8.0 comparison status (reviewed 2026-12-03)
+### Pi 1.9.0 comparison status (reviewed 2026-12-09)
 
-The 1.7.0→1.8.0 package comparison is recorded in [the upstream-sync inventory](docs/upstream-sync-inventory.md#pi-180-review-evidence). It was source inspection only: no provider, credential, or live-session checks were run. These checks remain pending:
+The 1.8.0→1.9.0 package comparison is recorded in [the upstream-sync inventory](docs/upstream-sync-inventory.md#pi-190-review-evidence). It was source inspection only: no provider, credential, or live-session checks were run. These checks remain pending:
 
-- **Exit hint text:** quit an interactive session and confirm the printed hint matches the manual-recovery forms for both a default-storage and an outside-the-session-dir session ([Program resume](docs/integrations.md#program-resume-osc-7577)).
-- **Externally located session:** resume it with `tlh --session '<path>'`, then check where `/fork` and `/clone` place the new session files.
-- **Session-limit report scope:** run the report in an externally located session as a confirmation in a real session; tests already cover files outside the default root.
-- **PTY terminal loss:** with `TLH_PROGRAM_RESUME=1`, close the PTY and check both upstream paths. A graceful SIGHUP shutdown exits 0 and intentionally keeps the last valid resume command, so a frame from the running session is expected. A dead terminal I/O stream (`EIO`-style) exits 129 after the bounded timeout. In both cases confirm no stray process remains and no new or unexpected resume frame appears beyond the last valid one.
-- **Model selection persistence:** verify it on the packaged layout.
-- **Carried forward from 1.7.0:** the Claude Pro/Max OAuth session, real resume and `/tree` restoration, and Gemini streaming and tool calls checks in the [1.7.0 status](docs/pin-bump-verification.md#historical-pi-170-comparison-status-reviewed-2026-11-27), plus the items it carries forward from 1.6.0 and earlier.
+- **`google-ai-ultra`:** with a real account, verify OAuth login, streaming, and tool calls through the new `google-interactions` API.
+- **Invalid `keybindings.json`:** under `tlh`, confirm the startup and `/reload` warning appears and the session still works.
+- **`/model` labels and ranking:** confirm the selector shows labels and ranks matches sensibly in the packaged layout.
+- **Carried forward from 1.8.0:** the items in the [1.8.0 status](docs/pin-bump-verification.md#historical-pi-180-comparison-status-reviewed-2026-12-03), plus the items it carries forward from 1.7.0 and earlier.
 
-Historical Pi 1.7.0, 1.6.0, 1.5.2, 1.5.0, 1.4.0, 1.3.0, 1.2.0, and 1.1.0 comparison status notes are in [docs/pin-bump-verification.md](docs/pin-bump-verification.md#historical-pi-170-comparison-status-reviewed-2026-11-27).
+Historical Pi 1.8.0, 1.7.0, 1.6.0, 1.5.2, 1.5.0, 1.4.0, 1.3.0, 1.2.0, and 1.1.0 comparison status notes are in [docs/pin-bump-verification.md](docs/pin-bump-verification.md#historical-pi-180-comparison-status-reviewed-2026-12-03).
 
 ## Final validation guidance
 
