@@ -122,6 +122,8 @@ export function runWrapper(t, options = {}) {
     "ZELLIJ",
     "HERDR_ENV",
     "HERDR_PANE_ID",
+    "HC_TERMINAL_ID",
+    "HC_TERMINAL_SOCKET",
   ]) {
     delete env[key];
   }
