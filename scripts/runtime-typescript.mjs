@@ -137,6 +137,144 @@ function loadGeneratedOutputRegistry(repoRoot) {
   );
 }
 
+function stripJsonComments(raw) {
+  let result = "";
+  let inString = false;
+  let escaped = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    const next = raw[i + 1];
+
+    if (inLineComment) {
+      if (ch === "\n") {
+        inLineComment = false;
+        result += ch;
+      }
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false;
+        i += 1;
+      } else if (ch === "\n") {
+        result += ch;
+      }
+      continue;
+    }
+
+    if (inString) {
+      result += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      result += ch;
+      continue;
+    }
+
+    if (ch === "/" && next === "/") {
+      inLineComment = true;
+      i += 1;
+      continue;
+    }
+
+    if (ch === "/" && next === "*") {
+      inBlockComment = true;
+      i += 1;
+      continue;
+    }
+
+    result += ch;
+  }
+
+  return result;
+}
+
+function globPatternToRegExp(pattern) {
+  const normalized = normalizeRepoRelativePath(pattern);
+  let regexSource = "^";
+  for (let i = 0; i < normalized.length; i += 1) {
+    if (normalized[i] === "*" && normalized[i + 1] === "*") {
+      if (normalized[i + 2] === "/") {
+        regexSource += "(?:.*/)?";
+        i += 2;
+      } else {
+        regexSource += ".*";
+        i += 1;
+      }
+      continue;
+    }
+    if (normalized[i] === "*") {
+      regexSource += "[^/]*";
+      continue;
+    }
+    regexSource += normalized[i].replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  }
+  regexSource += "$";
+  return new RegExp(regexSource);
+}
+
+function staticPrefixForPattern(pattern) {
+  const normalized = normalizeRepoRelativePath(pattern);
+  const wildcardIndex = normalized.indexOf("*");
+  if (wildcardIndex === -1) return normalized;
+  const beforeWildcard = normalized.slice(0, wildcardIndex).replace(/\/+$/, "");
+  return beforeWildcard || ".";
+}
+
+function loadMirrorConfigs(repoRoot) {
+  const configs = [];
+
+  const oxfmtPath = join(repoRoot, ".oxfmtrc.json");
+  if (existsSync(oxfmtPath)) {
+    const parsed = JSON.parse(stripJsonComments(readFileSync(oxfmtPath, "utf8")));
+    if (!Array.isArray(parsed?.ignorePatterns)) {
+      throw new Error(".oxfmtrc.json must declare an ignorePatterns array.");
+    }
+    configs.push({
+      configFile: ".oxfmtrc.json",
+      section: "ignorePatterns",
+      patterns: parsed.ignorePatterns.map((pattern) => normalizeRepoRelativePath(String(pattern))),
+    });
+  }
+
+  const oxlintPath = join(repoRoot, ".oxlintrc.json");
+  if (existsSync(oxlintPath)) {
+    const parsed = JSON.parse(stripJsonComments(readFileSync(oxlintPath, "utf8")));
+    const generatedOverride = Array.isArray(parsed?.overrides)
+      ? parsed.overrides.find(
+          (entry) => entry?.rules?.complexity === "off" && Array.isArray(entry.files),
+        )
+      : undefined;
+    if (!generatedOverride) {
+      throw new Error(
+        '.oxlintrc.json must declare a generated-mirrors override with rules.complexity = "off".',
+      );
+    }
+    configs.push({
+      configFile: ".oxlintrc.json",
+      section: 'overrides (rules.complexity: "off")',
+      patterns: generatedOverride.files.map((pattern) =>
+        normalizeRepoRelativePath(String(pattern)),
+      ),
+    });
+  }
+
+  return configs;
+}
+
 function loadConfig() {
   const repoRoot = realpathSync(
     resolveOverridePath(process.env.TLH_RUNTIME_TYPESCRIPT_REPO_ROOT, defaultRepoRoot),
@@ -148,6 +286,7 @@ function loadConfig() {
     ),
     targets: resolveConfiguredTargets(repoRoot),
     generatedOutputRegistry: loadGeneratedOutputRegistry(repoRoot),
+    mirrorConfigs: loadMirrorConfigs(repoRoot),
   };
 }
 
@@ -276,6 +415,47 @@ function listRegisteredTargetOutputs(config, target) {
     .sort();
 }
 
+function inspectMirrorConfigProblems(config, target, expectedOutputPaths) {
+  const targetRootPrefix = `${relativeRepoPath(target.sourceDir, config.repoRoot)}/`;
+  const excludedSourceDirs = target.excludedSourceDirs ?? [];
+  const problems = [];
+
+  for (const mirrorConfig of config.mirrorConfigs) {
+    const compiledPatterns = mirrorConfig.patterns.map((pattern) => ({
+      pattern,
+      regex: globPatternToRegExp(pattern),
+    }));
+    const missingOutputs = expectedOutputPaths.filter(
+      (outputPath) => !compiledPatterns.some(({ regex }) => regex.test(outputPath)),
+    );
+    const orphanPatterns = compiledPatterns
+      .filter(({ pattern }) => {
+        if (!pattern.startsWith(targetRootPrefix) || !pattern.endsWith(target.outputExtension)) {
+          return false;
+        }
+        const staticPrefixPath = join(config.repoRoot, staticPrefixForPattern(pattern));
+        if (excludedSourceDirs.some((excluded) => pathWithinOrEqual(excluded, staticPrefixPath))) {
+          return false;
+        }
+        return true;
+      })
+      .filter(({ regex }) => !expectedOutputPaths.some((outputPath) => regex.test(outputPath)))
+      .map(({ pattern }) => pattern)
+      .sort();
+
+    if (missingOutputs.length > 0 || orphanPatterns.length > 0) {
+      problems.push({
+        configFile: mirrorConfig.configFile,
+        section: mirrorConfig.section,
+        missingOutputs,
+        orphanPatterns,
+      });
+    }
+  }
+
+  return problems;
+}
+
 function inspectGeneratedOutputRegistry(config, target, sources) {
   const registeredOutputs = listRegisteredTargetOutputs(config, target);
   const expectedOutputPaths = sources.map((sourcePath) =>
@@ -296,6 +476,7 @@ function inspectGeneratedOutputRegistry(config, target, sources) {
   );
 
   return {
+    expectedOutputPaths,
     unregisteredOutputs,
     shippingOrphanOutputs,
   };
@@ -372,8 +553,30 @@ function buildRuntimeOutputs(config, target, sources) {
   }
 }
 
+function reportMirrorConfigProblems(mirrorConfigProblems) {
+  for (const problem of mirrorConfigProblems) {
+    if (problem.missingOutputs.length > 0) {
+      console.error(
+        `\nMissing generated runtime mirror entries in ${problem.configFile} (${problem.section}):`,
+      );
+      console.error(formatPathList(problem.missingOutputs));
+    }
+    if (problem.orphanPatterns.length > 0) {
+      console.error(
+        `\nOrphan generated runtime mirror entries in ${problem.configFile} (${problem.section}):`,
+      );
+      console.error(formatPathList(problem.orphanPatterns));
+    }
+  }
+}
+
 function checkFreshRuntimeOutputs(config, target, sources) {
   const registryProblems = inspectGeneratedOutputRegistry(config, target, sources);
+  const mirrorConfigProblems = inspectMirrorConfigProblems(
+    config,
+    target,
+    registryProblems.expectedOutputPaths,
+  );
   const compiledTarget = compileTargetToTemp(config, target);
   if (compiledTarget.status !== 0) {
     return compiledTarget.status;
@@ -411,6 +614,7 @@ function checkFreshRuntimeOutputs(config, target, sources) {
     if (
       registryProblems.unregisteredOutputs.length > 0 ||
       registryProblems.shippingOrphanOutputs.length > 0 ||
+      mirrorConfigProblems.length > 0 ||
       missingGeneratedOutputs.length > 0 ||
       missingOutputs.length > 0 ||
       staleOutputs.length > 0
@@ -424,6 +628,9 @@ function checkFreshRuntimeOutputs(config, target, sources) {
         console.error("\nOrphan generated runtime outputs would still ship:");
         console.error(formatPathList(registryProblems.shippingOrphanOutputs));
       }
+      if (mirrorConfigProblems.length > 0) {
+        reportMirrorConfigProblems(mirrorConfigProblems);
+      }
       if (missingGeneratedOutputs.length > 0) {
         console.error("\nTypeScript did not emit expected runtime outputs:");
         console.error(formatPathList(missingGeneratedOutputs));
@@ -436,7 +643,13 @@ function checkFreshRuntimeOutputs(config, target, sources) {
         console.error("\nStale generated runtime outputs:");
         console.error(formatPathList(staleOutputs));
       }
-      console.error("\nRun 'npm run build' to refresh generated runtime outputs.");
+      if (mirrorConfigProblems.length > 0) {
+        console.error(
+          "\nUpdate .oxfmtrc.json / .oxlintrc.json to match .gitattributes and run 'npm run check:runtime'.",
+        );
+      } else {
+        console.error("\nRun 'npm run build' to refresh generated runtime outputs.");
+      }
       return 1;
     }
 
