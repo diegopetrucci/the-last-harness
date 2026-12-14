@@ -288,7 +288,8 @@ export class PiPty {
     this.pid = undefined;
     const childEnv = { ...process.env };
     for (const key of Object.keys(childEnv)) {
-      if (/^(OSC7577|TLH_PROGRAM_RESUME|TMUX|STY|ZELLIJ|HERDR)/.test(key)) delete childEnv[key];
+      if (/^(OSC7577|TLH_PROGRAM_RESUME|TMUX|STY|ZELLIJ|HERDR|HC_TERMINAL_)/.test(key))
+        delete childEnv[key];
     }
     Object.assign(childEnv, {
       HOME: workspace.root,

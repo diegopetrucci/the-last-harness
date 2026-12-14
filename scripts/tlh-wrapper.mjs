@@ -577,8 +577,12 @@ function renderWrapper(args) {
         // listed in RUNTIME_OWNED_TOPLEVEL and the uninstall allow-list; Node creates
         // it automatically.  Scope: interactive pi exec path only.
         'export NODE_COMPILE_CACHE="${tlh_pinned_dir%/*}/node-compile-cache"',
-        // Opt-in OSC 7577 bridge (GitHub issue #934): only for a plain interactive
+        // OSC 7577 bridge (GitHub issue #934): only for a plain interactive
         // launch outside terminal multiplexers, with a usable preload and node.
+        // Opt-in via TLH_PROGRAM_RESUME=1, but on by default (#958) in herdr-core
+        // (Herdr.app) terminals, detected by HC_TERMINAL_ID: they need no trust
+        // rule and their panes are kept. Rex stays opt-in (a rule is needed and
+        // its process title swaps the Pi glyph). Any other value (0, true) is off.
         // Everything else execs exactly as before, with no token and no marker.
         // The ineligible-argument list comes from Pi 1.7.0: main.js dispatches
         // `auth`, install/remove/uninstall/update/list (package-manager-cli.js),
@@ -588,7 +592,7 @@ function renderWrapper(args) {
         // negatives are fine); every argument is scanned (Pi options such as
         // --name consume a bare `--` as their value, so it is not a stop marker).
         "tlh_program_resume_eligible=0",
-        'if [[ "${TLH_PROGRAM_RESUME-}" == "1" && "${tlh_osc7577_stash:+1}" == "1" && -z "${TMUX-}${STY-}${ZELLIJ-}${HERDR_ENV-}${HERDR_PANE_ID-}" && -t 0 && -t 1 ]]; then',
+        'if [[ ("${TLH_PROGRAM_RESUME-}" == "1" || (-z "${TLH_PROGRAM_RESUME-}" && -n "${HC_TERMINAL_ID-}")) && "${tlh_osc7577_stash:+1}" == "1" && -z "${TMUX-}${STY-}${ZELLIJ-}${HERDR_ENV-}${HERDR_PANE_ID-}" && -t 0 && -t 1 ]]; then',
         "  tlh_program_resume_eligible=1",
         '  for tlh_resume_arg in "$@"; do',
         '    case "${tlh_resume_arg}" in',

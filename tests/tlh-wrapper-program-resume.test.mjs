@@ -252,6 +252,45 @@ test("eligible TTY launch: node --import preload pi with token and marker", (t) 
   assert.ok(!launch.text.includes("tlh_osc7577_stash"));
 });
 
+const HERDR_CORE = { OSC7577_TOKEN: TOKEN, HC_TERMINAL_ID: "term-1" };
+
+for (const [label, extra] of [
+  ["unset", {}],
+  ["empty", { TLH_PROGRAM_RESUME: "" }],
+]) {
+  test(`herdr-core terminal with TLH_PROGRAM_RESUME ${label} enables the bridge`, (t) => {
+    const run = runWrapper(t, { args: ["hello"], env: { ...HERDR_CORE, ...extra }, tty: true });
+    assert.equal(run.result.status, 0, `${run.result.stdout}\n${run.result.stderr}`);
+    const launches = run.node.split("ARGV:").filter((r) => r.includes("--import"));
+    assert.equal(launches.length, 1);
+    const launch = parseRecord(`ARGV:${launches[0]}`);
+    assert.equal(launch.env.get("OSC7577_TOKEN"), TOKEN);
+    assert.equal(launch.env.get("TLH_PROGRAM_RESUME_ACTIVE"), "1");
+  });
+}
+
+const HERDR_CORE_OFF_CASES = [
+  ["TLH_PROGRAM_RESUME=0", { env: { ...HERDR_CORE, TLH_PROGRAM_RESUME: "0" }, tty: true }],
+  ["TLH_PROGRAM_RESUME=true", { env: { ...HERDR_CORE, TLH_PROGRAM_RESUME: "true" }, tty: true }],
+  ["HERDR_ENV set", { env: { ...HERDR_CORE, HERDR_ENV: "1" }, tty: true }],
+  ["TMUX set", { env: { ...HERDR_CORE, TMUX: "x" }, tty: true }],
+  ["empty token", { env: { ...HERDR_CORE, OSC7577_TOKEN: "" }, tty: true }],
+  ["missing token", { env: { HC_TERMINAL_ID: "term-1" }, tty: true }],
+  ["non-TTY", { env: { ...HERDR_CORE }, tty: false }],
+];
+
+for (const [name, options] of HERDR_CORE_OFF_CASES) {
+  test(`herdr-core gating: ${name} -> plain pi exec without token`, (t) => {
+    const args = ["hello"];
+    const run = runWrapper(t, { ...options, args });
+    assert.ok(!(run.node ?? "").includes("--import"), "bridge launch must not happen");
+    const pi = parseRecord(run.pi);
+    assert.ok(pi, "pi must run");
+    assert.equal(pi.argv, "[hello]");
+    assertNoTokenAnywhere(run);
+  });
+}
+
 test("inherited TLH_PROGRAM_RESUME_ACTIVE is dropped on ineligible launches", (t) => {
   const run = runWrapper(t, {
     args: ["hello"],
