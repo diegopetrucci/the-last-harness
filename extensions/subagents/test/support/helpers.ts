@@ -196,6 +196,8 @@ const defaultExtensionAPI = {
   registerVirtualModel(_model: unknown): void {},
   unregisterVirtualModel(_provider: string, _id: string): void {},
   registerToolRenderer(_resolver: unknown): void {},
+  registerPendingNamespace(_namespace: unknown, _ready: Promise<unknown>): void {},
+  getPendingNamespaces: () => [],
 } satisfies Omit<ExtensionAPI, "on" | "events">;
 
 // AgentConfig is imported from production so test fixtures stay in sync with the

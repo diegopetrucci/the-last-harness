@@ -798,6 +798,13 @@ function createTlhPrimaryAgentRuntime(pi, primaryAgents, subagentMetadata, runti
             syncPrimaryAgentState(ctx);
             activateTlhTicketRuntime(settings, getAgentDir(), ctx.cwd);
             await applyPrimaryDefaults(ctx);
+            if (ctx.model) {
+                event.systemPromptOptions.model = {
+                    id: ctx.model.id,
+                    name: ctx.model.name,
+                    provider: ctx.model.provider,
+                };
+            }
             return {
                 systemPrompt: buildActivePrimarySystemPrompt(event.systemPrompt, ctx.cwd, settings),
             };

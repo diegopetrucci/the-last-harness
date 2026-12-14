@@ -176,7 +176,7 @@ Both `npm test` and `npm run test:verbose` run through `scripts/run-test-tmpdir-
 
 `npm run typecheck` covers production subagent sources and all subagent test files under `extensions/subagents/test` (the exclusion that previously omitted that subtree has been removed). `npm run typecheck:runtime` covers runtime-specific sources. Discovered subagent test files pass strict typechecking with zero errors; the `ScaledMs` branded type enforces that wait helpers receive a scaled timeout rather than a raw literal. `npm run typecheck:subagents-test` provides a developer-convenience target for running the subagents-test typecheck in isolation.
 
-For runtime TypeScript changes under `scripts/` or `extensions/`, use `npm run typecheck:runtime` for the focused runtime-only typecheck, `npm run check:runtime` to confirm the generated `scripts/**/*.mjs` and same-layout `extensions/**/*.js` files are fresh without mutating the worktree, and `npm run build` only when you intentionally want to refresh those generated outputs. Edit the TypeScript sources, not the generated mirrors (see [local-development.md](docs/local-development.md#develop-the-first-party-subagent-runtime)).
+For runtime TypeScript changes under `scripts/` or `extensions/`, use `npm run typecheck:runtime` for the focused runtime-only typecheck, `npm run check:runtime` to confirm the generated `scripts/**/*.mjs` and same-layout `extensions/**/*.js` files are fresh without mutating the worktree, and `npm run build` only when you intentionally want to refresh those generated outputs. The same check fails when `.oxfmtrc.json` or the generated-mirror override in `.oxlintrc.json` no longer matches the `.gitattributes` generated-output registry. Edit the TypeScript sources, not the generated mirrors (see [local-development.md](docs/local-development.md#develop-the-first-party-subagent-runtime)).
 
 `npm run check:doc-links` runs as part of `npm run validate` and verifies that relative links, images, and `#anchor` fragments in git-tracked Markdown files resolve to an existing file and heading (GitHub slug rules, including `-1` duplicate suffixes). External links and links inside code are skipped, and vendored `skills/`, `node_modules/`, and `.tickets/` are excluded.
 
@@ -261,18 +261,21 @@ The following carried-forward checks are required release-preparation work for t
 - **Provider-backed subagent flow:** verify a live parent/child subagent turn through the installed release candidate.
 - **Published-ref update convergence:** once the release ref advertises the Pi version pinned in `config/pi-runtime/package.json`, verify update convergence from that published ref.
 
-### Pi 1.8.0 comparison status (reviewed 2026-12-03)
+### Pi 1.10.0 comparison status (reviewed 2026-12-13)
 
-The 1.7.0→1.8.0 package comparison is recorded in [the upstream-sync inventory](docs/upstream-sync-inventory.md#pi-180-review-evidence). It was source inspection only: no provider, credential, or live-session checks were run. These checks remain pending:
+The 1.8.0→1.10.0 package comparison (covering 1.9.0, 1.9.1, and 1.10.0) is recorded in [the upstream-sync inventory](docs/upstream-sync-inventory.md#pi-1100-review-evidence). It was source inspection plus targeted tests: no provider, credential, or live-session checks were run. These checks remain pending:
 
-- **Exit hint text:** quit an interactive session and confirm the printed hint matches the manual-recovery forms for both a default-storage and an outside-the-session-dir session ([Program resume](docs/integrations.md#program-resume-osc-7577)).
-- **Externally located session:** resume it with `tlh --session '<path>'`, then check where `/fork` and `/clone` place the new session files.
-- **Session-limit report scope:** run the report in an externally located session as a confirmation in a real session; tests already cover files outside the default root.
-- **PTY terminal loss:** with `TLH_PROGRAM_RESUME=1`, close the PTY and check both upstream paths. A graceful SIGHUP shutdown exits 0 and intentionally keeps the last valid resume command, so a frame from the running session is expected. A dead terminal I/O stream (`EIO`-style) exits 129 after the bounded timeout. In both cases confirm no stray process remains and no new or unexpected resume frame appears beyond the last valid one.
-- **Model selection persistence:** verify it on the packaged layout.
-- **Carried forward from 1.7.0:** the Claude Pro/Max OAuth session, real resume and `/tree` restoration, and Gemini streaming and tool calls checks in the [1.7.0 status](docs/pin-bump-verification.md#historical-pi-170-comparison-status-reviewed-2026-11-27), plus the items it carries forward from 1.6.0 and earlier.
+- **Claude Pro/Max OAuth with the `<model>` section:** run a multi-turn, tool-using session with `PI_ANTHROPIC_AUTH_DEBUG` set. Record that the billing header is present on continuations, and that the `<model>` section of the system prompt names the active model (it reaches Anthropic unshaped, because `pi-anthropic-auth` does not shape that section).
+- **Cross-provider model switch:** in the same session, switch between providers (for example Anthropic to OpenAI Codex and back), including a primary-agent switch that changes the model in `before_agent_start`, and confirm the `<model>` section names the model that serves the turn (exercises the TLH `before_agent_start` model refresh).
+- **Carried forward from 1.8.0:**
+  - **Exit hint text:** quit an interactive session and confirm the printed hint matches the manual-recovery forms for both a default-storage and an outside-the-session-dir session ([Program resume](docs/integrations.md#program-resume-osc-7577)).
+  - **Externally located session:** resume it with `tlh --session '<path>'`, then check where `/fork` and `/clone` place the new session files.
+  - **Session-limit report scope:** run the report in an externally located session as a confirmation in a real session; tests already cover files outside the default root.
+  - **PTY terminal loss:** with `TLH_PROGRAM_RESUME=1`, close the PTY and check both upstream paths. A graceful SIGHUP shutdown exits 0 and intentionally keeps the last valid resume command, so a frame from the running session is expected. A dead terminal I/O stream (`EIO`-style) exits 129 after the bounded timeout. In both cases confirm no stray process remains and no new or unexpected resume frame appears beyond the last valid one.
+  - **Model selection persistence:** verify it on the packaged layout.
+  - **Carried forward from 1.7.0:** the Claude Pro/Max OAuth session, real resume and `/tree` restoration, and Gemini streaming and tool calls checks in the [1.7.0 status](docs/pin-bump-verification.md#historical-pi-170-comparison-status-reviewed-2026-11-27), plus the items it carries forward from 1.6.0 and earlier.
 
-Historical Pi 1.7.0, 1.6.0, 1.5.2, 1.5.0, 1.4.0, 1.3.0, 1.2.0, and 1.1.0 comparison status notes are in [docs/pin-bump-verification.md](docs/pin-bump-verification.md#historical-pi-170-comparison-status-reviewed-2026-11-27).
+Historical Pi 1.8.0, 1.7.0, 1.6.0, 1.5.2, 1.5.0, 1.4.0, 1.3.0, 1.2.0, and 1.1.0 comparison status notes are in [docs/pin-bump-verification.md](docs/pin-bump-verification.md#historical-pi-180-comparison-status-reviewed-2026-12-03).
 
 ## Final validation guidance
 

@@ -1443,6 +1443,16 @@ function createTlhPrimaryAgentRuntime(
       syncPrimaryAgentState(ctx);
       activateTlhTicketRuntime(settings, getAgentDir(), ctx.cwd);
       await applyPrimaryDefaults(ctx);
+      // Pi normalizes systemPromptOptions once when emitting this event, so an
+      // in-handler model switch leaves the lazily rendered <model> section naming
+      // the previous model. Refresh it from the (possibly switched) current model.
+      if (ctx.model) {
+        event.systemPromptOptions.model = {
+          id: ctx.model.id,
+          name: ctx.model.name,
+          provider: ctx.model.provider,
+        };
+      }
       return {
         systemPrompt: buildActivePrimarySystemPrompt(event.systemPrompt, ctx.cwd, settings),
       };

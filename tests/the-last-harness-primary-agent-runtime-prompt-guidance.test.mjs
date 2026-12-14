@@ -24,6 +24,7 @@ import {
   selectablePrimaryAgents,
   contrarianMetadata,
   createPrimaryPrompt,
+  rushLikePrimary,
 } from "./the-last-harness-primary-agent-runtime-test-helpers.mjs";
 
 const RETIRED_DELTA_FOLLOW_UP_REVIEWS_FEATURE = "delta-follow-up-reviews";
@@ -1282,5 +1283,60 @@ test("child mode keeps retired experimental flags inert for code-reviewer sessio
       );
       assert.equal(buildChildExperimentalPrompt("code-reviewer", { enabledFeatures }), undefined);
     }
+  });
+});
+
+test("root before_agent_start forced prompt names the model selected by the in-handler switch", async (t) => {
+  const fixture = createIsolatedProfileFixture("tlh-primary-model-section-", {
+    cwd: true,
+    test: t,
+  });
+  createSyntheticGitWorktree(fixture.cwd);
+
+  await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
+    const luna = {
+      provider: "openai-codex",
+      id: "gpt-5.6-luna",
+      name: "Luna Previous",
+      reasoning: true,
+      thinkingLevelMap: { max: "max" },
+    };
+    const sonnet = {
+      provider: "anthropic",
+      id: "claude-sonnet-4-6",
+      name: "Sonnet Current",
+      reasoning: true,
+    };
+    const branchEntries = [
+      {
+        type: "custom",
+        customType: PRIMARY_AGENT_SESSION_STATE_ENTRY,
+        data: { selected: "architect" },
+      },
+    ];
+    const ctx = createToolCallContext(branchEntries, undefined, {
+      cwd: fixture.cwd,
+      model: luna,
+      modelRegistry: { getAvailable: () => [luna, sonnet] },
+    });
+    const { applySessionStart, beforeAgentStart, pi } = registerRuntimeHarness({
+      primaryAgents: new Map([["architect", rushLikePrimary("architect")]]),
+      subagentMetadata: [],
+    });
+    pi.setModel = async (model) => {
+      ctx.model = model;
+      return true;
+    };
+    await applySessionStart(ctx);
+    ctx.model = luna;
+
+    const result = await beforeAgentStart(
+      { systemPromptOptions: { model: { id: luna.id, name: luna.name, provider: luna.provider } } },
+      ctx,
+    );
+
+    assert.equal(ctx.model.id, sonnet.id, "primary defaults must switch the model in-handler");
+    assert.match(result.systemPrompt, /You are powered by the model Sonnet Current/);
+    assert.doesNotMatch(result.systemPrompt, /Luna Previous/);
   });
 });

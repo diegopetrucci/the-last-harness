@@ -397,3 +397,134 @@ test("runtime TypeScript check cleans temporary outputs when TypeScript compilat
     fixture.cleanup();
   }
 });
+
+test("runtime TypeScript check catches missing and orphan generated mirror entries in .oxfmtrc.json and .oxlintrc.json", () => {
+  const fixture = createScriptsFixture("export const answer = 42;\n");
+
+  try {
+    const buildResult = runRuntimeTypescript("build", fixture);
+    assert.equal(buildResult.status, 0, buildResult.stderr || buildResult.stdout);
+
+    writeFileSync(
+      join(fixture.fixtureRoot, ".oxfmtrc.json"),
+      `${JSON.stringify(
+        {
+          ignorePatterns: ["scripts/lib/stale.mjs", "protocol/session-mirror/v1/PROFILE.md"],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    writeFileSync(
+      join(fixture.fixtureRoot, ".oxlintrc.json"),
+      `{
+  // Generated runtime mirrors keep every rule except the complexity ceiling.
+  "overrides": [
+    {
+      "files": ["scripts/lib/orphan.mjs"],
+      "rules": {
+        "complexity": "off"
+      }
+    }
+  ]
+}
+`,
+    );
+
+    const driftedCheck = runRuntimeTypescript("check", fixture);
+    assert.equal(driftedCheck.status, 1, driftedCheck.stderr || driftedCheck.stdout);
+    assert.match(
+      driftedCheck.stderr,
+      /Missing generated runtime mirror entries in \.oxfmtrc\.json/,
+    );
+    assert.match(driftedCheck.stderr, /Orphan generated runtime mirror entries in \.oxfmtrc\.json/);
+    assert.match(driftedCheck.stderr, /scripts\/lib\/stale\.mjs/);
+    assert.doesNotMatch(driftedCheck.stderr, /PROFILE\.md/);
+    assert.match(
+      driftedCheck.stderr,
+      /Missing generated runtime mirror entries in \.oxlintrc\.json/,
+    );
+    assert.match(
+      driftedCheck.stderr,
+      /Orphan generated runtime mirror entries in \.oxlintrc\.json/,
+    );
+    assert.match(driftedCheck.stderr, /scripts\/lib\/orphan\.mjs/);
+    assert.match(driftedCheck.stderr, /scripts\/lib\/fixture\.mjs/);
+    assertNoTemporaryCheckOutputs(fixture.tempDir);
+
+    writeFileSync(
+      join(fixture.fixtureRoot, ".oxfmtrc.json"),
+      `${JSON.stringify(
+        {
+          ignorePatterns: ["scripts/lib/fixture.mjs", "protocol/session-mirror/v1/PROFILE.md"],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    writeFileSync(
+      join(fixture.fixtureRoot, ".oxlintrc.json"),
+      `{
+  "overrides": [
+    {
+      "files": ["scripts/lib/fixture.mjs"],
+      "rules": {
+        "complexity": "off"
+      }
+    }
+  ]
+}
+`,
+    );
+
+    const syncedCheck = runRuntimeTypescript("check", fixture);
+    assert.equal(syncedCheck.status, 0, syncedCheck.stderr || syncedCheck.stdout);
+    assert.match(syncedCheck.stdout, /Generated runtime outputs are fresh/);
+    assertNoTemporaryCheckOutputs(fixture.tempDir);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("runtime TypeScript check supports directory globs in mirror configs without treating excluded subtrees as orphans", () => {
+  const fixture = createExtensionsFixture("export const answer = 42;\n");
+
+  try {
+    const buildResult = runRuntimeTypescript("build", fixture);
+    assert.equal(buildResult.status, 0, buildResult.stderr || buildResult.stdout);
+
+    const subagentsDir = join(fixture.fixtureRoot, "extensions/subagents/src");
+    mkdirSync(subagentsDir, { recursive: true });
+    writeFileSync(
+      join(fixture.fixtureRoot, ".oxfmtrc.json"),
+      `${JSON.stringify(
+        {
+          ignorePatterns: ["extensions/fixture/*.js", "extensions/subagents/src/**/*.js"],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    writeFileSync(
+      join(fixture.fixtureRoot, ".oxlintrc.json"),
+      `${JSON.stringify(
+        {
+          overrides: [
+            {
+              files: ["extensions/fixture/*.js", "extensions/subagents/src/**/*.js"],
+              rules: { complexity: "off" },
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+
+    const syncedCheck = runRuntimeTypescript("check", fixture);
+    assert.equal(syncedCheck.status, 0, syncedCheck.stderr || syncedCheck.stdout);
+    assertNoTemporaryCheckOutputs(fixture.tempDir);
+  } finally {
+    fixture.cleanup();
+  }
+});

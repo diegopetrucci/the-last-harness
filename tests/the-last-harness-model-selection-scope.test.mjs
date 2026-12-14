@@ -273,7 +273,10 @@ test("native model selection has no TLH model-scope prompt and the selector prot
     active.current = selected;
     runtimeHarness.pi.model = selected;
     await fireModelSelect(runtimeHarness, context, selected, previous);
-    await runtimeHarness.beforeAgentStart({ systemPrompt: "base" }, context);
+    await runtimeHarness.beforeAgentStart(
+      { systemPrompt: "base", systemPromptOptions: {} },
+      context,
+    );
     assert.deepEqual(runtimeHarness.pi.model, selected);
     assert.deepEqual(readSettings(fixture.agent), {
       defaultProvider: previous.provider,
@@ -447,7 +450,10 @@ test("persist:false remains session-only and never writes a primary override", a
     );
 
     await session.setModel(selected, { persist: false });
-    await runtimeHarness.beforeAgentStart({ systemPrompt: "base" }, context);
+    await runtimeHarness.beforeAgentStart(
+      { systemPrompt: "base", systemPromptOptions: {} },
+      context,
+    );
     await manager.flush();
 
     assert.equal(readSettings(fixture.agent).defaultModel, previous.id);
@@ -505,7 +511,10 @@ test("session-only Enter survives turn/tree reapplication and clears at primary 
     await session.setModel(sessionModel, { persist: false });
     await manager.flush();
 
-    await runtimeHarness.beforeAgentStart({ systemPrompt: "base" }, context);
+    await runtimeHarness.beforeAgentStart(
+      { systemPrompt: "base", systemPromptOptions: {} },
+      context,
+    );
     assert.deepEqual(
       runtimeHarness.pi.model,
       sessionModel,
@@ -821,7 +830,10 @@ test("model cycling persists for the session and never creates or edits a primar
       const cycledModel = runtimeHarness.pi.model;
       assert.notDeepEqual(cycledModel, initialModel);
 
-      await runtimeHarness.beforeAgentStart({ systemPrompt: "base" }, context);
+      await runtimeHarness.beforeAgentStart(
+        { systemPrompt: "base", systemPromptOptions: {} },
+        context,
+      );
       await manager.flush();
       assert.deepEqual(
         runtimeHarness.pi.model,
