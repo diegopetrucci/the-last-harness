@@ -35,11 +35,7 @@ const validMinimal: ChildLocationSnapshot = {
 // ---------------------------------------------------------------------------
 
 /** Simulate persisted JSON by round-tripping through JSON serialisation. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function persisted(value: unknown) {
-  // Return type is intentionally inferred as `any` from JSON.parse so callers
-  // can pass the result directly to the validator under test (which accepts
-  // unknown).
   return JSON.parse(JSON.stringify(value));
 }
 

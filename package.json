@@ -40,7 +40,7 @@
     "check:runtime": "node scripts/runtime-typescript.mjs check",
     "check:startup-performance": "node scripts/check-startup-performance.mjs",
     "check:installer-performance": "node scripts/check-installer-performance.mjs",
-    "lint": "oxlint --deny-warnings scripts tests extensions protocol",
+    "lint": "oxlint --deny-warnings --report-unused-disable-directives-severity=error scripts tests extensions protocol",
     "format": "oxfmt scripts tests extensions protocol",
     "format:check": "oxfmt --check scripts tests extensions protocol",
     "lint:sh": "git ls-files '*.sh' | xargs shellcheck",
