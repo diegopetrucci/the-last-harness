@@ -157,7 +157,7 @@ After approval:
 1. Create a small dependency tree of `tk` tickets that breaks the work into reviewable slices.
 2. Use `tk create "<title>" -d "<description>" --acceptance "<criteria>"`; add `--design` only for non-obvious design notes.
 3. Capture any ticket-specific validation expectations in the ticket when they differ from the repository's normal validation flow.
-4. When a ticket will run while a merge, rebase, or cherry-pick is in progress, say so in the ticket and restate that the developer leaves the operation and its index and worktree state intact (no stash, reset, restore, clean, continue, abort, quit, or skip).
+4. When a ticket will run while a merge, rebase, or cherry-pick is in progress, say so in the ticket and restate that the developer must not run Git commands that change the operation, index, or worktree state (no stash, reset, restore, clean, continue, abort, quit, or skip). Edits the ticket requires, made with editing tools, remain allowed.
 5. Use `tk dep <id> <depends-on-id>` to wire dependencies.
 6. Name the session once, before showing the tickets: if it is still unnamed, call `name_session` with a short (3-6 words) outcome-focused label; no ticket IDs, no secrets or personal data. Never rename a session that already has a name.
 7. Present the ticket tree to the user.
