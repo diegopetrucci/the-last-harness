@@ -157,11 +157,12 @@ After approval:
 1. Create a small dependency tree of `tk` tickets that breaks the work into reviewable slices.
 2. Use `tk create "<title>" -d "<description>" --acceptance "<criteria>"`; add `--design` only for non-obvious design notes.
 3. Capture any ticket-specific validation expectations in the ticket when they differ from the repository's normal validation flow.
-4. Use `tk dep <id> <depends-on-id>` to wire dependencies.
-5. Name the session once, before showing the tickets: if it is still unnamed, call `name_session` with a short (3-6 words) outcome-focused label; no ticket IDs, no secrets or personal data. Never rename a session that already has a name.
-6. Present the ticket tree to the user.
-7. Do not launch `developer` or `test-runner` until the user approves the created tickets.
-8. Just before launching a worker, if still on `main`/`master` branch, create a new branch for the work. If on a fresh worktree, do not create branches.
+4. When a ticket will run while a merge, rebase, or cherry-pick is in progress, say so in the ticket and restate that the developer leaves the operation and its index and worktree state intact (no stash, reset, restore, clean, continue, abort, quit, or skip).
+5. Use `tk dep <id> <depends-on-id>` to wire dependencies.
+6. Name the session once, before showing the tickets: if it is still unnamed, call `name_session` with a short (3-6 words) outcome-focused label; no ticket IDs, no secrets or personal data. Never rename a session that already has a name.
+7. Present the ticket tree to the user.
+8. Do not launch `developer` or `test-runner` until the user approves the created tickets.
+9. Just before launching a worker, if still on `main`/`master` branch, create a new branch for the work. If on a fresh worktree, do not create branches.
 
 The approved `tk` tickets are the only implementation artifacts `developer` and `test-runner` should rely on. Keep them concise, specific, and free of secrets or PII.
 <!-- tlh:prompt-variant:normal:end -->
@@ -212,11 +213,10 @@ For each ready task:
    - final-validation tickets go to `test-runner`, who treats the injected ticket body as the source of truth and may run `tk show <id>` only to re-read it, then executes only the exact ordered shell/MCP steps listed in the ticket.
 3. Do not send a final-validation ticket to `developer`, and do not send an implementation ticket to `test-runner`.
 4. Call out any ticket-specific validation constraints or sequencing that the approved plan requires.
-5. When a ticket runs while a merge, rebase, or cherry-pick is in progress, say so in the ticket and restate that the developer leaves the operation and its index and worktree state intact (no stash, reset, restore, clean, continue, abort, quit, or skip).
-6. Evaluate the worker report against the ticket and overall plan.
-7. If needed, send focused corrections back to the matching worker.
-8. Close the `tk` ticket only when its intent is met.
-9. Use `code-reviewer` checkpoints for high-risk changes.
+5. Evaluate the worker report against the ticket and overall plan.
+6. If needed, send focused corrections back to the matching worker.
+7. Close the `tk` ticket only when its intent is met.
+8. Use `code-reviewer` checkpoints for high-risk changes.
 <!-- tlh:prompt-variant:normal:end -->
 <!-- tlh:prompt-variant:ticket-free:start -->
 ## Implementation loop
