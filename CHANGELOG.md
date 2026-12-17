@@ -4,22 +4,33 @@ All notable changes to The Last Harness will be documented in this file.
 
 ## Unreleased
 
+## [0.52.0] - 2026-12-15
+
 ### Added
 
 - `tlh usage [--json] [--provider <anthropic|openai-codex>]` reports read-only subscription usage through the managed wrapper, and `tlh version --json` now lists the wrapper's `capabilities` (`usage-json`) so hosts such as tlh-gui can feature-detect support ([#968](https://github.com/diegopetrucci/the-last-harness/pull/968), [docs](docs/commands.md#tlh-usage)).
 
 ### Changed
 
-- Bumped the pinned Pi runtime 1.7.0 → 1.8.0 ([#964](https://github.com/diegopetrucci/the-last-harness/pull/964)).
+- Bumped the pinned Pi runtime 1.7.0 → 1.10.0 and the bundled `pi-anthropic-auth` extension 3.6.0 → 3.9.0 ([#964](https://github.com/diegopetrucci/the-last-harness/pull/964), [#976](https://github.com/diegopetrucci/the-last-harness/pull/976)).
+- Herdr.app terminals now resume a kept `tlh` session by default: the resume bridge is on when `TLH_PROGRAM_RESUME` is unset inside a herdr-core terminal, Rex and other terminals stay opt-in, and `TLH_PROGRAM_RESUME=0` turns it off ([docs](docs/integrations.md#program-resume-osc-7577), [#958](https://github.com/diegopetrucci/the-last-harness/issues/958), [#974](https://github.com/diegopetrucci/the-last-harness/pull/974)).
 
 ### Fixed
 
+- Background subagents that run several tools at once are no longer reported as needing attention while a slower tool is still running, and progress keeps showing the tool that is still running ([#952](https://github.com/diegopetrucci/the-last-harness/pull/952)).
+- Background subagents that are streaming output are no longer flagged as needing attention while the output is flowing ([#952](https://github.com/diegopetrucci/the-last-harness/pull/952)).
 - The session-limit report now includes the current session when it was opened from a file outside the default session directory (`tlh --session <path>`), and no longer fails when the default sessions root is missing ([#964](https://github.com/diegopetrucci/the-last-harness/pull/964)).
-- `/tokens` now counts Pi-recorded nested usage (non-`cache_warm` usage entries and tool-result usage) and reports it in its own section ([#966](https://github.com/diegopetrucci/the-last-harness/pull/966)).
+- `/tokens` now reports nested model usage that Pi records from extensions and from tool results, and that it previously omitted, in its own section ([#966](https://github.com/diegopetrucci/the-last-harness/pull/966)).
+- Pressing Escape to stop a run no longer sends a "Ready for input" notification (terminal, desktop, bell, or sound) once the run settles ([#973](https://github.com/diegopetrucci/the-last-harness/pull/973)).
+- The system prompt no longer names the previous model after a model switch at session start ([#976](https://github.com/diegopetrucci/the-last-harness/pull/976)).
+- Bumped bundled `pi-mcp-adapter` 5.3.0 → 5.4.0: MCP servers that share a name but resolve to different URLs no longer overwrite each other's OAuth sign-in; existing OAuth sign-ins are not reused, so each OAuth-signed-in server needs one fresh `/mcp-auth <server>` after the update, while a saved plaintext token file for the same server URL is still imported and stored bearer tokens are unaffected.
 
 ### Internal
 
 - Fixed the flaky `pi-subagent-test-*` temp-dir leak: leak reports now name the real test file and list leaked contents, and async integration tests reap detached runners and mock-Pi children before removing their temp dirs ([#969](https://github.com/diegopetrucci/the-last-harness/pull/969)).
+- `CHANGELOG.md` entries are now written at release time instead of per PR, so contributors no longer come back to add a PR link after opening one ([docs](docs/releasing.md#changelog-entry-rules), [#970](https://github.com/diegopetrucci/the-last-harness/pull/970)).
+- `npm run check:runtime` now fails when the Oxfmt or Oxlint generated-output lists drift from `.gitattributes`, so generated files keep the complexity exemptions their sources have ([#971](https://github.com/diegopetrucci/the-last-harness/pull/971)).
+- `npm run lint` now fails on unused `eslint-disable`/`oxlint-disable` directives, and the two dead directives are removed ([#972](https://github.com/diegopetrucci/the-last-harness/pull/972)).
 
 ## [0.51.2] - 2026-12-03
 
@@ -48,8 +59,6 @@ All notable changes to The Last Harness will be documented in this file.
 - Installer, `tlh update`, `tlh doctor --repair` and `tlh defaults` no longer overwrite `settings.json` changes made by a running tlh session; they now cooperate with Pi's settings lock and fail or retry without writing ([docs](docs/install.md#concurrent-settings-writes), [#949](https://github.com/diegopetrucci/the-last-harness/pull/949)).
 - `tlh defaults migrate-mcp` now moves an eligible profile's adapter pin when there are no config files to copy, `tlh update` also repairs a stale pre-v5 adapter cache under a managed exact native pin, and `tlh doctor` warns about legacy-format project `.pi/mcp.json` files on v5 ([docs](docs/mcp.md#doctor-coverage), [#948](https://github.com/diegopetrucci/the-last-harness/pull/948)).
 - On systems whose `tr` is uutils (e.g. Ubuntu 26.04), uninstall could misread install-state and omit the `--force-include-pi` hint for a legacy `~/.local/bin/pi` ([#947](https://github.com/diegopetrucci/the-last-harness/pull/947)).
-- Subagents that run several tools at once are no longer reported as needing attention while a slower tool is still running, and progress keeps showing the tool that is still running ([#952](https://github.com/diegopetrucci/the-last-harness/pull/952)).
-- Background subagents that are streaming output are no longer flagged as needing attention while the output is flowing ([#952](https://github.com/diegopetrucci/the-last-harness/pull/952)).
 
 ### Internal
 
