@@ -509,7 +509,7 @@ export const MCP_ADAPTER_V5_SUCCESS_NOTICE = [
   "Review after the MCP adapter v5 move:",
   "  - Restart any running tlh sessions.",
   "  - Review project and parent-folder .pi/mcp.json files that use adapter-only fields (see docs/mcp.md).",
-  "  - Project MCP servers need one-time approval in a trusted interactive session before subagents can use them.",
+  "  - Project MCP servers are gated only by project trust (no separate approval).",
   "  - mcpScript is off by default (settings.scriptMode).",
 ].join("\n");
 

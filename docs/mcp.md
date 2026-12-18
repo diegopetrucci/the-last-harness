@@ -106,7 +106,7 @@ Not migrated automatically, and left held:
 **After the cutover**, the installer prints a review reminder. You need to:
 
 - Rename or merge project and parent-folder `.pi/mcp.json` files that hold adapter-only fields (`settings`, `imports`, `claudePlugins`, `mcp-servers`, or per-server fields such as `disabled` or `excludeTools`) into `.pi/mcp-adapter.json`. The v5 adapter ignores those fields in a native `.pi/mcp.json`, so an unrenamed file can silently lose settings such as `disabled`/`excludeTools`. See [Doctor coverage](#doctor-coverage) for the diagnostic.
-- Approve each project's MCP servers once in a trusted interactive session. Until then, headless subagents cannot use project-defined servers.
+- Project MCP servers need no separate approval; trusting the project directory is the only gate.
 - Set `settings.scriptMode` in an adapter config if you rely on `mcpScript`; it is off by default.
 - Restart any running tlh sessions.
 
