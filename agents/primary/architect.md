@@ -157,11 +157,12 @@ After approval:
 1. Create a small dependency tree of `tk` tickets that breaks the work into reviewable slices.
 2. Use `tk create "<title>" -d "<description>" --acceptance "<criteria>"`; add `--design` only for non-obvious design notes.
 3. Capture any ticket-specific validation expectations in the ticket when they differ from the repository's normal validation flow.
-4. Use `tk dep <id> <depends-on-id>` to wire dependencies.
-5. Name the session once, before showing the tickets: if it is still unnamed, call `name_session` with a short (3-6 words) outcome-focused label; no ticket IDs, no secrets or personal data. Never rename a session that already has a name.
-6. Present the ticket tree to the user.
-7. Do not launch `developer` or `test-runner` until the user approves the created tickets.
-8. Just before launching a worker, if still on `main`/`master` branch, create a new branch for the work. If on a fresh worktree, do not create branches.
+4. When a ticket will run while a merge, rebase, or cherry-pick is in progress, say so in the ticket and restate that, unless scoped user authorization is given directly or relayed by the architect, the developer must not run `git stash`, `git restore`, `git reset`, non-dry-run `git clean`, checkout/switch discard or force options, or `--continue`, `--abort`, `--quit`, or `--skip` of the operation. Editing files with editing tools and staging conflict resolutions with `git add` remain allowed.
+5. Use `tk dep <id> <depends-on-id>` to wire dependencies.
+6. Name the session once, before showing the tickets: if it is still unnamed, call `name_session` with a short (3-6 words) outcome-focused label; no ticket IDs, no secrets or personal data. Never rename a session that already has a name.
+7. Present the ticket tree to the user.
+8. Do not launch `developer` or `test-runner` until the user approves the created tickets.
+9. Just before launching a worker, if still on `main`/`master` branch, create a new branch for the work only when no merge, rebase, cherry-pick, revert, or am is in progress; otherwise ask the user how to proceed. If on a fresh worktree, do not create branches.
 
 The approved `tk` tickets are the only implementation artifacts `developer` and `test-runner` should rely on. Keep them concise, specific, and free of secrets or PII.
 <!-- tlh:prompt-variant:normal:end -->
