@@ -8,30 +8,32 @@ import { fileURLToPath } from "node:url";
 
 import { assertSupportedNodeRuntime, nodeVersionMeetsMinimum } from "../scripts/tlh-install.mjs";
 
-const REQUIREMENT = "Node.js >=24.22.1 <25 or >=26.12.1";
+const REQUIREMENT = "Node.js >=24.22.1 <25 or >=26.15.1";
 const unsupported = (found) =>
   `${REQUIREMENT} is required (found ${found}). Install or upgrade Node.js, then rerun the installer.`;
 const UNDETERMINED = `unable to determine Node.js version; The Last Harness requires ${REQUIREMENT}.`;
 
 // Shared edge-case table: raw `node --version` output -> expected outcome.
 // Both installers (stage-0 install.sh and stage-1 TypeScript) must agree on every row.
-const ACCEPTED = ["v24.22.1", " v24.22.1 ", "v26.12.1\r\n", "27.0.0", "24.30.0"];
+const ACCEPTED = ["v24.22.1", " v24.22.1 ", "v26.15.1\r\n", "27.0.0", "24.30.0"];
 const UNSUPPORTED = [
   ["v24.22.0", "v24.22.0"],
   ["v25.9.0", "v25.9.0"],
   ["v26.12.0", "v26.12.0"],
+  ["v26.12.1", "v26.12.1"],
+  ["v26.15.0", "v26.15.0"],
   ["v22.23.4", "v22.23.4"],
-  ["v26.12.1-nightly20261021", "v26.12.1-nightly20261021"],
+  ["v26.15.1-nightly20261218", "v26.15.1-nightly20261218"],
   ["v27.0.0-pre", "v27.0.0-pre"],
   [" 27.0.0-rc.1\r\n", "v27.0.0-rc.1"],
 ];
 const UNDETERMINED_INPUTS = ["", "garbage", "24.22.1junk", "24.22", "v24.22.1 junk", "vv24.22.1"];
 
 test("stage-1 enforces the TLH Node runtime minimums", () => {
-  for (const version of ["22.23.4", "24.22.0", "25.9.0", "26.12.0"]) {
+  for (const version of ["22.23.4", "24.22.0", "25.9.0", "26.12.1", "26.15.0"]) {
     assert.equal(nodeVersionMeetsMinimum(version), false, version);
   }
-  for (const version of ["24.22.1", "24.30.0", "26.12.1", "27.0.0"]) {
+  for (const version of ["24.22.1", "24.30.0", "26.15.1", "27.0.0"]) {
     assert.equal(nodeVersionMeetsMinimum(version), true, version);
   }
 });

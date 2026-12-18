@@ -510,8 +510,8 @@ export function outputLines(output: string): string[] {
 // Keep in sync with TLH_MIN_NODE_VERSIONS in install.sh.
 // Ordered per-line minimums: every entry except the last is bounded to its own
 // major; the last is an open floor.
-export const MIN_NODE_VERSIONS = ["24.22.1", "26.12.1"] as const;
-export const NODE_REQUIREMENT_TEXT = "Node.js >=24.22.1 <25 or >=26.12.1";
+export const MIN_NODE_VERSIONS = ["24.22.1", "26.15.1"] as const;
+export const NODE_REQUIREMENT_TEXT = "Node.js >=24.22.1 <25 or >=26.15.1";
 
 // Trim surrounding whitespace and strip one leading "v". Keep in sync with
 // normalize_node_version_stage0 in install.sh.
