@@ -4,7 +4,7 @@
     "aliases": ["openai-fast"],
     "replaces": ["npm:@diegopetrucci/pi-openai-fast"],
     "migrateReplacements": true,
-    "source": "npm:@diegopetrucci/pi-fast@0.1.14",
+    "source": "npm:@diegopetrucci/pi-fast@0.1.15",
     "description": "Enable optional Fast mode for supported direct OpenAI API, OpenAI Codex, and Anthropic Claude models."
   },
   {
@@ -34,7 +34,7 @@
   },
   {
     "id": "context-inspector",
-    "source": "npm:@diegopetrucci/pi-context-inspector@0.1.17",
+    "source": "npm:@diegopetrucci/pi-context-inspector@0.1.21",
     "description": "Open a local HTML dashboard explaining where the current session context is going."
   },
   {
