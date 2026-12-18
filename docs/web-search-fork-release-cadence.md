@@ -9,11 +9,7 @@ Upstream: `nicobailon/pi-web-access`
 
 ## Current TLH pin and capability boundary
 
-TLH no longer installs `pi-web-access` from a git dependency. The current bundled default is the scoped npm package:
-
-- TLH bundled extension source: the `pi-web-access` entry in `config/default-extensions.json` (the live scoped npm release, not a git dependency; its `tlh-v...` release tag matches that version)
-- Source repository: <https://github.com/diegopetrucci/pi-web-access>
-- Previous git-based TLH source retained for migration coverage: `git:github.com/diegopetrucci/pi-web-access@tlh-v0.10.7-1`
+The `pi-web-access` entry in [the bundled extension manifest](../config/default-extensions.json) lists the exact scoped npm version and the legacy sources used for migration. The fork's `tlh-v<version>` release tag identifies the source for that package.
 
 The supported web-search capabilities and profile requirements are documented in [web-search.md](web-search.md#current-surface).
 
@@ -63,7 +59,7 @@ Follow these steps the next time the scoped package pin is rolled:
    # or: git tag -s tlh-vX.Y.Z-1 -m "TLH fork of pi-web-access vX.Y.Z, revision 1"
    ```
 
-7. Publish the reviewed scoped package version from that source state. TLH's bundled install source should point at the resulting npm package version (for example `npm:@diegopetrucci/pi-web-access@X.Y.Z`), not at the git tag.
+7. Follow the [fork's release procedure](https://github.com/diegopetrucci/pi-web-access/blob/main/docs/RELEASING.md) to tag the reviewed commit and publish the scoped package. The workflow requires the exact `tlh-v<package-version>` tag. Use the resulting npm version for the TLH pin.
 
 8. If you created a review branch and same-name tag, push both explicitly (fully qualified) so Git does not have to infer which ref you meant:
    ```sh
@@ -71,7 +67,7 @@ Follow these steps the next time the scoped package pin is rolled:
    ```
 
 9. In the TLH repo:
-   - Update this document's current pin section with the new scoped npm package version.
+   - Verify the published npm package and its provenance against the reviewed release tag.
    - Bump only the `pi-web-access` `source` in `config/default-extensions.json`.
    - Keep the migration `replaces` list current when a prior TLH-managed source should be migrated forward.
    - Keep the current manifest behavior covered by `tests/default-extensions-cli-settings.test.mjs`; preserve historical migration fixtures for prior upstream and TLH sources.
@@ -81,9 +77,7 @@ Follow these steps the next time the scoped package pin is rolled:
 
 ## Rollback
 
-To roll back this package independently, restore the prior TLH release/commit or restore the prior `pi-web-access` manifest pin (`npm:@diegopetrucci/pi-web-access@0.10.10`) in a controlled release checkout, then rerun the isolated TLH install/update. Keep the original `$PI_CODING_AGENT_DIR/web-search.json` untouched and do not overwrite an existing `$PI_CODING_AGENT_DIR/extensions/pi-web-access/settings.json`; package-pin rollback is not permission for automatic configuration migration. Preserve any settings needed by the selected package, and remove only reviewed package-owned cache/settings paths.
-
-The same rule applies to a broader bundled-extension rollback: restore the previous TLH release rather than editing a user's normal `~/.pi/agent` profile. A rollback must preserve unrelated isolated settings and the normal-profile safety boundary.
+Follow the [web search rollback procedure](web-search.md#rollback) to restore the previous pin and preserve the isolated profile.
 
 ## Notes
 
