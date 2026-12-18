@@ -4,6 +4,21 @@ All notable changes to The Last Harness will be documented in this file.
 
 ## Unreleased
 
+## [0.52.1] - 2026-12-18
+
+### Changed
+
+- The `oracle` and `contrarian` subagents' `openai-codex` default moves from GPT-6.2 Astra to GPT-6.3 Astra; GPT-6.2 Astra remains selectable ([#978](https://github.com/diegopetrucci/the-last-harness/pull/978)).
+- Raised the Node 26 minimum to 26.15.1 in the installer and `engines`, rejecting 26.12.1–26.15.0 (affected by CVE-2026-143945); the Node 24 minimum is unchanged ([#979](https://github.com/diegopetrucci/the-last-harness/pull/979)).
+- Bumped bundled `pi-fast` 0.1.14 → 0.1.15 so `/fast` supports GPT-6.3 Astra; Ultrafast still refuses it ([#981](https://github.com/diegopetrucci/the-last-harness/pull/981)).
+- Bumped bundled `pi-context-inspector` 0.1.17 → 0.1.21 ([#981](https://github.com/diegopetrucci/the-last-harness/pull/981)).
+- Bumped bundled `pi-web-access` 0.29.4 → 0.29.5: it requires Node 26.15.1 on Node 26, and HTML extraction uses the patched `css-what` ([#982](https://github.com/diegopetrucci/the-last-harness/pull/982)).
+
+### Fixed
+
+- Project MCP servers no longer prompt for per-server approval; project trust is the only gate, which fixes `tlh gui` "Could not load models for TLH" in projects with an unapproved `.mcp.json` server (bundled `pi-mcp-adapter` 5.4.0 → 5.5.0) ([#980](https://github.com/diegopetrucci/the-last-harness/pull/980)).
+- The `developer` subagent no longer stashes, resets, restores, cleans, or aborts any git state (including its own work and an in-progress merge or rebase) without user authorization ([#883](https://github.com/diegopetrucci/the-last-harness/pull/883)).
+
 ## [0.52.0] - 2026-12-15
 
 ### Added
