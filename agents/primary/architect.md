@@ -162,7 +162,7 @@ After approval:
 6. Name the session once, before showing the tickets: if it is still unnamed, call `name_session` with a short (3-6 words) outcome-focused label; no ticket IDs, no secrets or personal data. Never rename a session that already has a name.
 7. Present the ticket tree to the user.
 8. Do not launch `developer` or `test-runner` until the user approves the created tickets.
-9. Just before launching a worker, if still on `main`/`master` branch, create a new branch for the work. If on a fresh worktree, do not create branches.
+9. Just before launching a worker, if still on `main`/`master` branch, create a new branch for the work only when no merge, rebase, cherry-pick, revert, or am is in progress; otherwise ask the user how to proceed. If on a fresh worktree, do not create branches.
 
 The approved `tk` tickets are the only implementation artifacts `developer` and `test-runner` should rely on. Keep them concise, specific, and free of secrets or PII.
 <!-- tlh:prompt-variant:normal:end -->
