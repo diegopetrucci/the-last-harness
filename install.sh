@@ -7,8 +7,8 @@ REF="${TLH_REF:-main}"
 # PINNED_PI_VERSION in scripts/tlh-install.mjs.
 # Ordered per-line minimums: every entry except the last is bounded to its own
 # major; the last is an open floor.
-TLH_MIN_NODE_VERSIONS=("24.22.1" "26.12.1")
-TLH_NODE_REQUIREMENT_TEXT="Node.js >=24.22.1 <25 or >=26.12.1"
+TLH_MIN_NODE_VERSIONS=("24.22.1" "26.15.1")
+TLH_NODE_REQUIREMENT_TEXT="Node.js >=24.22.1 <25 or >=26.15.1"
 TLH_PINNED_PI_VERSION="1.10.0"
 
 # Keep stage-0 remote support downloads bounded so an unavailable raw-file
