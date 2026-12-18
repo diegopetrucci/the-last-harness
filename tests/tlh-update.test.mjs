@@ -602,7 +602,7 @@ test("--extensions rejects a ranged native selector even with a compatible warm 
   writeSettings(agentDir, {
     packages: ["npm:@diegopetrucci/pi-mcp-adapter@^5.0.0"],
   });
-  writeInstalledMcpMetadata(agentDir, "5.4.0");
+  writeInstalledMcpMetadata(agentDir, "5.5.0");
   writeFakeRuntimePi(dir, piLog);
 
   const result = spawnUpdate(agentDir, ["--extensions"]);
