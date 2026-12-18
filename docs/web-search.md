@@ -171,7 +171,7 @@ The source file is left untouched. If the destination already exists, review or 
 
 ## Rollback
 
-The previous TLH pins for this update were `pi-fast@0.1.4`, `pi-anthropic-auth@3.3.2`, `pi-web-access@0.10.10`, and `pi-context-inspector@0.1.13`. To roll back, restore the prior TLH release/commit (or restore only those four manifest pins in a controlled release checkout) and rerun the isolated TLH install/update. The update flow may replace the managed package source, but it must not overwrite either `$PI_CODING_AGENT_DIR/web-search.json` or an existing `$PI_CODING_AGENT_DIR/extensions/pi-web-access/settings.json`.
+To roll back web access alone, copy the `pi-web-access` source from the previous reviewed revision of [the bundled extension manifest](../config/default-extensions.json) into a controlled release checkout. Leave other pins unchanged. For a full rollback, restore the prior TLH release. Rerun the isolated TLH install or update and preserve both `$PI_CODING_AGENT_DIR/web-search.json` and any existing `$PI_CODING_AGENT_DIR/extensions/pi-web-access/settings.json`.
 
 Before removing the newer package, preserve any settings you want to keep. If you explicitly clean up package-owned settings or cache, first validate the absolute profile path and canonicalize both destinations under that isolated profile; never remove paths from an unvalidated environment variable. These steps must not modify `~/.pi/agent` or any external service.
 
