@@ -57,6 +57,9 @@
     "scripts/tlh-wrapper.mjs",
     "extensions/annotate-git-diff/web/index.html",
     "extensions/the-last-harness/annotate-last-message/web/index.html",
-    "protocol/session-mirror/v1/PROFILE.md"
+    "protocol/session-mirror/v1/PROFILE.md",
+    "protocol/session-mirror/v1/CONFORMANCE.md",
+    "protocol/session-mirror/v1/manifest.json",
+    "protocol/session-mirror/v1/conformance.ts"
   ]
 }

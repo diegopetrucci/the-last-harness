@@ -702,7 +702,6 @@ test("pending refresh before session_shutdown does not redraw the old footer", a
   };
   const previousFetch = globalThis.fetch;
 
-  let fetchCalls = 0;
   let renderRequests = 0;
   const session = createTestSession();
   const credential = { type: "oauth", access: "oauth-access-token" };
@@ -724,7 +723,6 @@ test("pending refresh before session_shutdown does not redraw the old footer", a
     // session_shutdown fires.
     const pendingFetches = [];
     globalThis.fetch = () => {
-      fetchCalls += 1;
       return new Promise((resolve) => {
         pendingFetches.push(resolve);
       });
@@ -802,7 +800,6 @@ test("pending refresh before session switch redraws the new session's footer whe
   };
   const previousFetch = globalThis.fetch;
 
-  let fetchCalls = 0;
   let ctxARenders = 0;
   let ctxBRenders = 0;
   const session = createTestSession();
@@ -827,7 +824,6 @@ test("pending refresh before session switch redraws the new session's footer whe
     // only one fetch is ever in flight.
     const pendingFetches = [];
     globalThis.fetch = () => {
-      fetchCalls += 1;
       return new Promise((resolve) => {
         pendingFetches.push(resolve);
       });
@@ -1048,9 +1044,7 @@ async function withUsageEnv(run) {
 
 test("rpc mode publishes the usage segment as tlh-usage status, deduped, and republishes after /usage weekly", async () => {
   await withUsageEnv(async ({ session, cwd, authStorage }) => {
-    let fetchCalls = 0;
     globalThis.fetch = async () => {
-      fetchCalls += 1;
       return {
         ok: true,
         json: async () => ({

@@ -50,10 +50,16 @@ Note: The upstream frontmatter credits Matt Pocock's pr skill
 
 OpenClaw tmux skill
 -------------------
-Source: https://github.com/openclaw/openclaw/tree/7861f59337f9163040c9ccfb1c1f682ede689e27/skills/tmux
-Pinned commit: 7861f59337f9163040c9ccfb1c1f682ede689e27
+Source: https://github.com/openclaw/openclaw/tree/727315d776a33d97cfddabb5915ef646acc01f94/skills/tmux
+Pinned commit: 727315d776a33d97cfddabb5915ef646acc01f94
 Bundled files: skills/tmux/SKILL.md, skills/tmux/scripts/find-sessions.sh,
 and skills/tmux/scripts/wait-for-text.sh
+Modifications: The bundled copies are byte-for-byte the upstream files except
+for two edits applied on refresh: a `# shellcheck disable=SC2337` directive is
+added immediately above the `grep -Fqi` line in
+skills/tmux/scripts/find-sessions.sh, and every `{baseDir}/scripts/...`
+reference in skills/tmux/SKILL.md is rewritten to the skill-relative
+`scripts/...` path.
 License: MIT
 Copyright: Copyright (c) 2026 OpenClaw Foundation
 The upstream OpenClaw LICENSE points to THIRD_PARTY_NOTICES.md for notices

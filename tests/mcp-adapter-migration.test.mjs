@@ -714,7 +714,7 @@ test("JSONC URLs, escaped quotes, comments, and trailing commas are copied byte-
   removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   const body =
-    '{\n  // URL comments are data, not JSONC comments\n  "mcpServers": {\n    "docs": { "url": "https://example.invalid/path//part?q=\\\"ok\\\"", },\n  },\n}\n';
+    '{\n  // URL comments are data, not JSONC comments\n  "mcpServers": {\n    "docs": { "url": "https://example.invalid/path//part?q=\\"ok\\"", },\n  },\n}\n';
   writeLegacy(value.globalLegacy, body);
   const result = runDefaults(value, ["--apply", "--acknowledge-unverified-mcp-configs"]);
   assert.equal(result.status, 0, result.stderr);
