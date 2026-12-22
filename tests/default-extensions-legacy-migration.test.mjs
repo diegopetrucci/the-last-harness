@@ -4,7 +4,11 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 
 import { packageIdentity } from "../scripts/lib/default-extensions.mjs";
-import { MCP_ADAPTER_LEGACY_PIN_FLOOR } from "../scripts/lib/mcp-adapter-cutover.mjs";
+import {
+  MCP_ADAPTER_LEGACY_PIN_FLOOR,
+  MCP_ADAPTER_NATIVE_MAJOR,
+} from "../scripts/lib/mcp-adapter-cutover.mjs";
+import { bundledMcporterSource } from "./support/bundled-pins.mjs";
 
 import {
   bundledExtension,
@@ -805,7 +809,12 @@ test("mcporter migration holds prior TLH-managed and manual installs until v5 is
 test("mcporter migration holds the managed 2.36.0 pin idempotently", () => {
   const mcporter = bundledExtension("mcporter");
   assert.ok(mcporter, "bundled mcporter default should exist");
-  assert.equal(mcporter.source, "npm:@diegopetrucci/pi-mcp-adapter@5.5.0");
+  assert.equal(mcporter.source, bundledMcporterSource);
+  assert.ok(
+    Number(
+      bundledMcporterSource.slice("npm:@diegopetrucci/pi-mcp-adapter@".length).split(".")[0],
+    ) >= MCP_ADAPTER_NATIVE_MAJOR,
+  );
   assert.deepEqual(mcporter.aliases, ["pi-mcp-adapter", "mcp-adapter"]);
   assert.deepEqual(mcporter.replaces, [
     "npm:pi-mcp-adapter",
