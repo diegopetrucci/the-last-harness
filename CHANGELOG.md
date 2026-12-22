@@ -4,6 +4,10 @@ All notable changes to The Last Harness will be documented in this file.
 
 ## Unreleased
 
+### Changed
+
+- The [Rex setup guide](docs/integrations.md#restored-pane-is-blank) now explains when to remove the Powerlevel10k workaround. Rex Server 1.0.1 restored TLH sessions on macOS with the theme enabled ([#967](https://github.com/diegopetrucci/the-last-harness/issues/967)).
+
 ## [0.53.1] - 2026-12-22
 
 ### Changed
