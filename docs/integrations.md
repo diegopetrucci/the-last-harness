@@ -122,21 +122,4 @@ Manual recovery still works: Pi's exit hint prints a bare `pi --agent-dir ... --
 
 #### Restored pane is blank
 
-Observed with Rex 0.1.0-preview.25: Rex relaunches the command through `/usr/bin/login ... zsh +m -ilc`, so the shell is not the terminal's foreground process group. Prompt frameworks that enable job control while loading (seen with Powerlevel10k, whose gitstatus worker runs `setopt monitor`) then start `tlh` in the background. The TUI fails with `setRawMode ENOENT` (recorded in `<agent dir>/crashes.json`) and the shell is stopped.
-
-Workaround: skip the prompt framework when zsh runs a command, which is when `ZSH_EXECUTION_STRING` is set. For Powerlevel10k, guard the instant-prompt block and the theme and config sourcing:
-
-```zsh
-# Near the top of ~/.zshrc: the instant-prompt block
-if [[ -z ${ZSH_EXECUTION_STRING-} && -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
-  source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
-fi
-
-# Wherever the theme and its config are sourced
-if [[ -z ${ZSH_EXECUTION_STRING-} ]]; then
-  source /path/to/powerlevel10k.zsh-theme
-  [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
-fi
-```
-
-This is a Rex relaunch issue and can affect other resumed TUIs too. Drop the guard once Rex runs resumed commands in the foreground.
+If an older Rex server restores a blank pane with Powerlevel10k enabled, upgrade Rex Server. On macOS, Rex Server 1.0.1 restored `tlh` in the foreground with Powerlevel10k loaded. If you added `ZSH_EXECUTION_STRING` checks solely for this workaround, you can remove them from the instant prompt, theme and `~/.p10k.zsh` setup on that version.
