@@ -1240,6 +1240,11 @@ const GIT_IN_PROGRESS_OPERATION_OPTIONS_WITH_VALUES = {
   },
 };
 
+const GIT_IN_PROGRESS_OPERATIONS = Object.freeze(
+  Object.keys(GIT_IN_PROGRESS_OPERATION_OPTIONS_WITH_VALUES),
+);
+const GIT_IN_PROGRESS_FORBIDDEN_CONTROL_FLAGS = Object.freeze(["--abort", "--quit", "--skip"]);
+
 function gitInProgressOperationControlRequested(subcommand, args) {
   const { short, long } = GIT_IN_PROGRESS_OPERATION_OPTIONS_WITH_VALUES[subcommand];
   let skipNext = false;
@@ -1255,7 +1260,7 @@ function gitInProgressOperationControlRequested(subcommand, args) {
     if (arg === "--") {
       return false;
     }
-    if (["--abort", "--quit", "--skip"].includes(arg)) {
+    if (GIT_IN_PROGRESS_FORBIDDEN_CONTROL_FLAGS.includes(arg)) {
       return true;
     }
     skipNext = long.has(arg) || gitShortOptionConsumesNextToken(arg, short);
@@ -1738,6 +1743,8 @@ function readOnlyBashMutation(step) {
 
 export {
   GIT_GLOBAL_OPTIONS_WITH_VALUES,
+  GIT_IN_PROGRESS_FORBIDDEN_CONTROL_FLAGS,
+  GIT_IN_PROGRESS_OPERATIONS,
   SHELL_COMMAND_PREFIXES,
   SHELL_CONTROL_COMMAND_PREFIXES,
   bashMutationPath,
