@@ -4,6 +4,13 @@ All notable changes to The Last Harness will be documented in this file.
 
 ## Unreleased
 
+## [0.53.1] - 2026-12-22
+
+### Changed
+
+- The Anthropic default models move from Claude Opus 5.5 to Opus 5.6 (architect, product, rush, bug-hunter, oracle, code-reviewer, contrarian) and from Sonnet 5.5 to Sonnet 5.6 (developer); effort levels are unchanged.
+- `/fast` does not cover Opus 5.6 yet; Opus 5.5 remains selectable for fast mode ([#986](https://github.com/diegopetrucci/the-last-harness/issues/986)).
+
 ## [0.53.0] - 2026-12-22
 
 ### Changed
