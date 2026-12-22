@@ -18,7 +18,7 @@ The extension registers exactly these tools:
 
 - `web_search` — search Exa with one query or a bounded batch, optional recency, and hostname filters.
 - `fetch_content` — fetch up to six HTTP(S) URLs and extract readable Markdown locally.
-- `get_search_content` — retrieve bounded stored search or fetched content by response ID.
+- `get_search_content` — retrieve bounded stored search or fetched content by response ID; a stored search with exactly one query needs no query selector.
 
 There are no `/websearch`, `/curator`, or `/search` commands, `code_search` or `source_check` tools, alternate providers, automatic provider fallbacks, or bundled research skill. GitHub cloning, PDF extraction, video/YouTube handling, browser-cookie access, hosted extraction, and summary-review workflows are also removed. The three tools do not make hidden model calls or automatically fetch search-result pages.
 
@@ -47,6 +47,8 @@ The supported settings are exactly:
     "timeout": 30
   },
   "fetchContent": {
+    "preferMarkdown": false,
+    "userAgent": "my-agent/1.0",
     "domainPolicy": {
       "allow": ["docs.example.com"],
       "deny": ["private.example.com"]
@@ -59,6 +61,8 @@ The supported settings are exactly:
 - `exaApiKey` is optional. Precedence is isolated settings, then `EXA_API_KEY`, then keyless Exa MCP. An empty setting falls through to the environment; invalid values fail closed.
 - `fetch.timeout` is an integer from 1 through 120 seconds and defaults to 30.
 - `fetchContent.domainPolicy.allow` and `.deny` contain hostname arrays. The deny list wins, subdomains match, and wildcards are not accepted. This policy applies to `fetch_content`, not Exa's fixed endpoints.
+- `fetchContent.preferMarkdown` is a boolean and defaults to `false`. When `true`, `fetch_content` asks servers for Markdown first. That Markdown can be larger than readable extraction and may begin with site-written front matter, including instructions aimed at agents; treat it as untrusted page content.
+- `fetchContent.userAgent` is an optional string of 1–512 printable ASCII characters; invalid values fail the fetch before any request. When unset, `fetch_content` sends `pi-web-access-tlh`. It applies only to `fetch_content` page requests and redirects, not Exa. Setting a browser User-Agent means impersonating a browser and does not reliably avoid bot blocking.
 - `maxInlineContentChars` is an integer from 512 through 30,000 and defaults to 12,000.
 
 Unknown keys, custom provider endpoints, credential commands, and proxy settings are not supported. Settings are read for each request. There is no local Exa usage accounting; the cache stores fetched content only, with bounded expiry and size limits.
@@ -82,7 +86,7 @@ Running another `pi-web-access` provider alongside the TLH-managed package is un
 
 ## Manual migration from the legacy settings file
 
-TLH does not automatically migrate an existing isolated `<agent>/web-search.json`, persist its key, or modify the normal `~/.pi/agent` profile. The old file contains options that the current package deliberately removed, so do not copy it wholesale. Review it first and migrate only the supported `exaApiKey` field (if present); configure the new `fetch`, `fetchContent.domainPolicy`, and `maxInlineContentChars` settings separately. An older isolated `$PI_CODING_AGENT_DIR/exa-usage.json`, if present, is unused by the current package and is not auto-deleted.
+TLH does not automatically migrate an existing isolated `<agent>/web-search.json`, persist its key, or modify the normal `~/.pi/agent` profile. The old file contains options that the current package deliberately removed, so do not copy it wholesale. Review it first and migrate only the supported `exaApiKey` field (if present); configure the new `fetch`, `fetchContent` (`domainPolicy`, `preferMarkdown`, `userAgent`), and `maxInlineContentChars` settings separately. An older isolated `$PI_CODING_AGENT_DIR/exa-usage.json`, if present, is unused by the current package and is not auto-deleted.
 
 The following guarded example validates the profile and canonical paths inside Python, refuses the normal Pi profile and outside symlink targets, refuses to overwrite an existing destination, and writes only `exaApiKey`:
 
