@@ -156,7 +156,10 @@ test("repairMcpAdapterExactPin warns instead of claiming success when metadata s
   const calls = runRepair(repairConfig(agentDir));
   assert.deepEqual(calls.install, [target]);
   assert.equal(calls.warn.length, 1);
-  assert.match(calls.warn[0], /is 5\.0\.2 \(pinned 5\.5\.0\).*npm install/u);
+  assert.match(
+    calls.warn[0],
+    new RegExp(`is 5\\.0\\.2 \\(pinned ${escapeRegExp(currentVersion)}\\).*npm install`, "u"),
+  );
   assert.equal(
     calls.log.some((m) => /repaired/u.test(m)),
     false,
@@ -177,7 +180,7 @@ for (const [label, afterInstall, expected] of [
   [
     "wrong version",
     (dir) => writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version: "5.4.0" })),
-    /is 5\.4\.0 \(pinned 5\.5\.0\)/u,
+    new RegExp(`is 5\\.4\\.0 \\(pinned ${escapeRegExp(currentVersion)}\\)`, "u"),
   ],
 ]) {
   test(`repairMcpAdapterExactPin warns when post-install metadata is ${label}`, (t) => {

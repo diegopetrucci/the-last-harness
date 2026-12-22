@@ -1087,10 +1087,27 @@ function readBundledMcporterPin(defaultExtensionsPath) {
   return { source: mcporter.source, version };
 }
 
+function escapeRegExpLiteral(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function versionLiteralForms(version) {
+  return [version, version.split(".").join("\\."), version.split(".").join("\\\\.")];
+}
+
+function containsVersionLiteral(source, version) {
+  return versionLiteralForms(version).some((literal) => {
+    const pattern = new RegExp(`(?<![0-9.])${escapeRegExpLiteral(literal)}(?![0-9.])`);
+    return pattern.test(source);
+  });
+}
+
 function hardcodedPinHits(path, source, piVersion, mcpPin) {
   const hits = [];
   if (piVersion && source.includes(`TLH_PINNED_PI_VERSION = "${piVersion}"`)) {
     hits.push(`${path}: hardcoded TLH_PINNED_PI_VERSION ${JSON.stringify(piVersion)}`);
+  } else if (piVersion && containsVersionLiteral(source, piVersion)) {
+    hits.push(`${path}: hardcoded current Pi pin ${JSON.stringify(piVersion)}`);
   }
   if (!mcpPin) return hits;
   if (source.includes(mcpPin.source) || source.includes(`pi-mcp-adapter@${mcpPin.version}`)) {
@@ -1098,8 +1115,10 @@ function hardcodedPinHits(path, source, piVersion, mcpPin) {
     return hits;
   }
   if (
-    source.includes("pi-mcp-adapter") &&
-    (source.includes(`"${mcpPin.version}"`) || source.includes(`'${mcpPin.version}'`))
+    containsVersionLiteral(source, mcpPin.version) &&
+    (source.includes("pi-mcp-adapter") ||
+      source.includes(mcpPin.version.split(".").join("\\.")) ||
+      source.includes(mcpPin.version.split(".").join("\\\\.")))
   ) {
     hits.push(`${path}: hardcoded current MCP adapter version ${JSON.stringify(mcpPin.version)}`);
   }

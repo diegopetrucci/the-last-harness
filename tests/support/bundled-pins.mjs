@@ -56,3 +56,5 @@ export const bundledMcporterVersion = bundledMcporterSource.slice(
   `${bundledMcporterIdentity}@`.length,
 );
 export const bundledMcporterNewerVersion = nextPatchVersion(bundledMcporterVersion);
+export const bundledMcporterVersionPattern = escapeRegExp(bundledMcporterVersion);
+export const TLH_PINNED_PI_VERSION_PATTERN = escapeRegExp(TLH_PINNED_PI_VERSION);

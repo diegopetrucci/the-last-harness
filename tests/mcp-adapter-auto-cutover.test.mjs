@@ -28,7 +28,11 @@ import {
   writeFakeTk,
 } from "./install-stage1-core-test-helpers.mjs";
 import { makeTempDir, readPiLogRecords } from "./install-stage1-test-helpers.mjs";
-import { bundledMcporterSource, bundledMcporterVersion } from "./support/bundled-pins.mjs";
+import {
+  bundledMcporterSource,
+  bundledMcporterVersion,
+  bundledMcporterVersionPattern,
+} from "./support/bundled-pins.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const defaultsFile = join(repoRoot, "config", "default-extensions.json");
@@ -170,7 +174,10 @@ test("eligible managed 2.36.0 profile moves to v5 on full install; second run is
   assert.ok(flow.backups().length >= 1);
   const backed = flow.backups().map((n) => readFileSync(join(flow.agentDir, n), "utf8"));
   assert.ok(backed.some((b) => b.includes(legacySource)));
-  assert.match(out(first), /MCP adapter moved to v5 \(5\.5\.0\)/);
+  assert.match(
+    out(first),
+    new RegExp(`MCP adapter moved to v5 \\(${bundledMcporterVersionPattern}\\)`),
+  );
   assert.match(out(first), /Restart any running tlh sessions/);
   assert.match(out(first), /docs\/mcp\.md/);
   assert.match(out(first), /gated only by project trust/);
@@ -239,7 +246,12 @@ test("pi install exit 0 but reverts the v5 pin: no success claim, no blind resto
   assert.match(out(result), /NOT restored automatically/);
   assert.deepEqual(adapterPins(flow.settingsNow()), [legacySource]);
   assert.equal(installedVersion(flow.agentDir), nativeVersion);
-  assert.match(out(result), /Observed: adapter pin "?.*2\.36\.0.*installed adapter 5\.5\.0\./);
+  assert.match(
+    out(result),
+    new RegExp(
+      `Observed: adapter pin "?.*2\\.36\\.0.*installed adapter ${bundledMcporterVersionPattern}\\.`,
+    ),
+  );
   assert.ok(flow.backups().length >= 1);
   assert.ok(!flow.commands().some((c) => c.startsWith("update --extensions")));
 });
@@ -249,7 +261,12 @@ test("child leaves invalid adapter metadata: nonzero, exact observed state, npm 
   const result = flow.run([], { PI_MODE: "invalidmeta" });
   assert.notEqual(result.status, 0);
   const output = out(result);
-  assert.match(output, /installed adapter is missing or unreadable \(expected 5\.5\.0\)/);
+  assert.match(
+    output,
+    new RegExp(
+      `installed adapter is missing or unreadable \\(expected ${bundledMcporterVersionPattern}\\)`,
+    ),
+  );
   assert.ok(
     output.includes("Observed: adapter pin 2.36.0; installed adapter missing or unreadable."),
     output,
@@ -308,7 +325,10 @@ test("pi install exit 0 but installed version mismatch: no success claim, legacy
   const flow = setup(t);
   const result = flow.run([], { PI_MODE: "wrongversion" });
   assert.notEqual(result.status, 0);
-  assert.match(out(result), /installed adapter is 5\.0\.2 \(expected 5\.5\.0\)/);
+  assert.match(
+    out(result),
+    new RegExp(`installed adapter is 5\\.0\\.2 \\(expected ${bundledMcporterVersionPattern}\\)`),
+  );
   assert.doesNotMatch(out(result), /MCP adapter moved to v5/);
   assert.deepEqual(adapterPins(flow.settingsNow()), [legacySource]);
   assert.equal(installedVersion(flow.agentDir), "5.0.2");
@@ -438,7 +458,10 @@ test("--dry-run reports the planned cutover without writing", (t) => {
   const before = readFileSync(flow.settingsPath, "utf8");
   const result = flow.run(["--dry-run"]);
   assert.equal(result.status, 0, out(result));
-  assert.match(out(result), /Would move MCP adapter to v5 \(2\.36\.0 -> 5\.5\.0\)/);
+  assert.match(
+    out(result),
+    new RegExp(`Would move MCP adapter to v5 \\(2\\.36\\.0 -> ${bundledMcporterVersionPattern}\\)`),
+  );
   assert.equal(readFileSync(flow.settingsPath, "utf8"), before);
   assert.equal(flow.backups().length, 0);
   assert.equal(installedVersion(flow.agentDir), "2.36.0");
