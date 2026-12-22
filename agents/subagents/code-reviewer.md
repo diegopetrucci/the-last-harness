@@ -7,7 +7,7 @@ tlhModelDefaults:
     models: [gpt-6.2-sol]
     effort: medium
   - provider: anthropic
-    models: [claude-opus-5-5]
+    models: [claude-opus-5-6]
     effort: medium
   - provider: xai
     models: [grok-4.6]

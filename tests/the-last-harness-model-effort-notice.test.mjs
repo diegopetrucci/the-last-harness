@@ -457,7 +457,7 @@ test("notice not shown when packaged defaults unchanged (snapshot matches)", asy
   writeReconcileState(fixture.agent, {
     acknowledgedSnapshot: {
       architect: {
-        byProvider: { anthropic: { model: "anthropic/claude-opus-5-5", thinking: "medium" } },
+        byProvider: { anthropic: { model: "anthropic/claude-opus-5-6", thinking: "medium" } },
       },
     },
   });
@@ -475,7 +475,7 @@ test("notice not shown when packaged defaults unchanged (snapshot matches)", asy
 
 test("notice not shown in non-TUI mode (hasUI=false)", async (t) => {
   // Proves the hasUI early return in maybeNotifyModelEffortDrift suppresses an otherwise-firing
-  // notice. The byProvider snapshot is stale (claude-opus-4-5 vs current claude-opus-5-5), so drift
+  // notice. The byProvider snapshot is stale (claude-opus-4-5 vs current claude-opus-5-6), so drift
   // is real — a notice would fire if hasUI=false were removed. The test must fail under mutation.
   const fixture = createIsolatedProfileFixture("tlh-model-effort-notice-test-", {
     cwd: true,
@@ -651,7 +651,7 @@ test("notice suppressed after /reconcile decision updates acknowledged snapshot"
     updateReconcileAcknowledgedSnapshot(
       {
         architect: {
-          byProvider: { anthropic: { model: "anthropic/claude-opus-5-5", thinking: "medium" } },
+          byProvider: { anthropic: { model: "anthropic/claude-opus-5-6", thinking: "medium" } },
         },
       },
       new Date().toISOString(),

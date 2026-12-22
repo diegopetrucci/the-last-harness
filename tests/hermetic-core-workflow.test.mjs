@@ -293,7 +293,7 @@ function writeFakeTk(path) {
 
 function registerScriptedProviders(modelRegistry, scriptState) {
   const models = {
-    anthropic: ["claude-opus-5-5", "claude-sonnet-4-6"],
+    anthropic: ["claude-opus-5-6", "claude-sonnet-4-6"],
     "openai-codex": ["gpt-5.4", "gpt-5.5", "gpt-6.2-sol"],
   };
   for (const [provider, ids] of Object.entries(models)) {
@@ -323,7 +323,7 @@ function currentRole() {
 }
 
 function scriptedRoleForModel(model) {
-  if (model.provider === "anthropic" && model.id === "claude-opus-5-5") {
+  if (model.provider === "anthropic" && model.id === "claude-opus-5-6") {
     return "architect";
   }
   if (model.provider === "openai-codex" && model.id === "gpt-5.4") {
@@ -726,7 +726,7 @@ test(
     // reload() must run inside the hermetic env because the extension factory
     // fires during reload and reads process.env (registerTlhStartupMode).
     await withEnv(createHermeticRuntimeEnv(fixture), () => resourceLoader.reload());
-    const architectModel = modelRegistry.find("anthropic", "claude-opus-5-5");
+    const architectModel = modelRegistry.find("anthropic", "claude-opus-5-6");
     assert.ok(architectModel);
 
     const { session } = await withEnv(createHermeticRuntimeEnv(fixture), async () =>
@@ -1100,7 +1100,7 @@ test(
         });
         // Extension factory fires here with PI_SUBAGENT_CHILD unset → parent mode.
         await resourceLoader.reload();
-        const architectModel = modelRegistry.find("anthropic", "claude-opus-5-5");
+        const architectModel = modelRegistry.find("anthropic", "claude-opus-5-6");
         assert.ok(architectModel, "expected architect model to be registered");
 
         const { session } = await createAgentSession({

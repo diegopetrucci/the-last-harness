@@ -48,6 +48,7 @@ const TLH_HIDDEN_MODEL_DEFAULTS = Object.freeze([
     "anthropic/claude-sonnet-4-6",
     "anthropic/claude-sonnet-5",
     "anthropic/claude-sonnet-5-5",
+    "anthropic/claude-sonnet-5-6",
     "openai-codex/gpt-5.3-codex-spark",
     "openai-codex/gpt-5.4",
     "openai-codex/gpt-5.4-mini",

@@ -7,7 +7,7 @@ tlhModelDefaults:
     models: [gpt-5.6-luna]
     effort: max
   - provider: anthropic
-    models: [claude-sonnet-5-5]
+    models: [claude-sonnet-5-6]
     effort: medium
   - provider: xai
     models: [grok-4.6]

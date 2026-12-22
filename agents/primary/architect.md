@@ -3,7 +3,7 @@ name: architect
 description: Clarifies requirements, manages implementation tasks, and orchestrates minor subagents.
 tlhModelDefaults:
   - provider: anthropic
-    models: [claude-opus-5-5]
+    models: [claude-opus-5-6]
     effort: medium
   - provider: openai-codex
     models: [gpt-6.2-sol]
