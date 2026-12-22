@@ -5,6 +5,8 @@ import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { after, test } from "node:test";
 
+import { bundledMcporterSource, bundledMcporterVersion } from "./support/bundled-pins.mjs";
+
 const _tmpDirs = [];
 after(() => {
   for (const d of _tmpDirs) rmSync(d, { recursive: true, force: true });
@@ -252,6 +254,9 @@ function runCheckPackageVersions(fixture, extraArgs = []) {
       fixture.nodeModulesDir,
       // Skip runtime manifest check unless the caller provides a fixture dir
       "--runtime-manifest-dir",
+      "",
+      // Skip the repo test-tree pin scan unless a fixture supplies --tests-dir
+      "--tests-dir",
       "",
       ...extraArgs,
     ],
@@ -1448,4 +1453,59 @@ test("check-package-versions fails when runtime manifest overrides are absent wh
   assert.equal(result.status, 1);
   assert.match(result.stderr, /overrides is missing/);
   assert.match(result.stderr, /@earendil-works\/chord/);
+});
+
+test("check-package-versions rejects hardcoded current MCP adapter pins in tests", () => {
+  const fixture = tempFixture({
+    packageVersion: "1.2.3",
+    defaultExtensions: [{ id: "mcporter", source: bundledMcporterSource }],
+  });
+  const testsDir = join(dirname(fixture.packagePath), "tests");
+  mkdirSync(testsDir, { recursive: true });
+  writeFileSync(
+    join(testsDir, "mcp-adapter-cutover.test.mjs"),
+    `const nativeSource = ${JSON.stringify(bundledMcporterSource)};\n`,
+  );
+
+  const result = runCheckPackageVersions(fixture, ["--tests-dir", testsDir]);
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Tests must read current pins/);
+  assert.match(result.stderr, /mcp-adapter-cutover\.test\.mjs/);
+  assert.match(result.stderr, /tests\/support\/bundled-pins\.mjs/);
+  assert.match(result.stderr, new RegExp(bundledMcporterVersion.replaceAll(".", "\\.")));
+});
+
+test("check-package-versions rejects a hardcoded current Pi pin in the installer test helper", () => {
+  const fixture = tempFixture({ packageVersion: "1.2.3" });
+  const testsDir = join(dirname(fixture.packagePath), "tests");
+  mkdirSync(testsDir, { recursive: true });
+  writeFileSync(
+    join(testsDir, "install-stage1-core-test-helpers.mjs"),
+    `export const TLH_PINNED_PI_VERSION = ${JSON.stringify(FIXTURE_MANAGED_PI_VERSION)};\n`,
+  );
+
+  const result = runCheckPackageVersions(fixture, ["--tests-dir", testsDir]);
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Tests must read current pins/);
+  assert.match(result.stderr, /install-stage1-core-test-helpers\.mjs/);
+  assert.match(result.stderr, /TLH_PINNED_PI_VERSION "9\.8\.7"/);
+});
+
+test("check-package-versions accepts tests that omit live Pi and MCP pin literals", () => {
+  const fixture = tempFixture({
+    packageVersion: "1.2.3",
+    defaultExtensions: [{ id: "mcporter", source: bundledMcporterSource }],
+  });
+  const testsDir = join(dirname(fixture.packagePath), "tests");
+  mkdirSync(testsDir, { recursive: true });
+  writeFileSync(
+    join(testsDir, "mcp-adapter-cutover.test.mjs"),
+    'import { bundledMcporterSource } from "./support/bundled-pins.mjs";\nvoid bundledMcporterSource;\n',
+  );
+
+  const result = runCheckPackageVersions(fixture, ["--tests-dir", testsDir]);
+
+  assert.equal(result.status, 0, result.stderr);
 });

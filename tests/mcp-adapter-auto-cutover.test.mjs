@@ -28,10 +28,12 @@ import {
   writeFakeTk,
 } from "./install-stage1-core-test-helpers.mjs";
 import { makeTempDir, readPiLogRecords } from "./install-stage1-test-helpers.mjs";
+import { bundledMcporterSource, bundledMcporterVersion } from "./support/bundled-pins.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const defaultsFile = join(repoRoot, "config", "default-extensions.json");
-const nativeSource = "npm:@diegopetrucci/pi-mcp-adapter@5.5.0";
+const nativeSource = bundledMcporterSource;
+const nativeVersion = bundledMcporterVersion;
 const legacySource = "npm:@diegopetrucci/pi-mcp-adapter@2.36.0";
 const identity = "npm:@diegopetrucci/pi-mcp-adapter";
 const adapterDir = (agentDir) =>
@@ -64,7 +66,7 @@ function fakePiBody() {
     `    secret) printf '{"packages":[{"source":"npm:@diegopetrucci/pi-mcp-adapter@SENTINEL-SECRET","token":"SENTINEL-SECRET"}],"other":"SENTINEL-SECRET"}' >"$s"; exit 1 ;;`,
     `    secretbad) printf '{"other":"SENTINEL-SECRET" oops' >"$s"; exit 1 ;;`,
     '    concurrent) sed \'s/"packages": \\[/"concurrentEdit": true,\\n  "packages": [/\' "$s" >"$s.tmp" && mv "$s.tmp" "$s"; exit 1 ;;',
-    '    clobber) sed "s#pi-mcp-adapter@5.5.0#pi-mcp-adapter@2.36.0#" "$s" >"$s.tmp" && mv "$s.tmp" "$s" ;;',
+    `    clobber) sed "s#pi-mcp-adapter@${nativeVersion}#pi-mcp-adapter@2.36.0#" "$s" >"$s.tmp" && mv "$s.tmp" "$s" ;;`,
     "  esac",
     '  mkdir -p "$d"; printf \'{"name":"@diegopetrucci/pi-mcp-adapter","version":"%s"}\' "$v" >"$d/package.json"',
     "fi",
@@ -164,7 +166,7 @@ test("eligible managed 2.36.0 profile moves to v5 on full install; second run is
   const first = flow.run();
   assert.equal(first.status, 0, out(first));
   assert.deepEqual(adapterPins(flow.settingsNow()), [nativeSource]);
-  assert.equal(installedVersion(flow.agentDir), "5.5.0");
+  assert.equal(installedVersion(flow.agentDir), nativeVersion);
   assert.ok(flow.backups().length >= 1);
   const backed = flow.backups().map((n) => readFileSync(join(flow.agentDir, n), "utf8"));
   assert.ok(backed.some((b) => b.includes(legacySource)));
@@ -192,7 +194,7 @@ test("warm below-floor pin: floor rewrite plus cutover lands on v5 with matching
   const result = flow.run();
   assert.equal(result.status, 0, out(result));
   assert.deepEqual(adapterPins(flow.settingsNow()), [nativeSource]);
-  assert.equal(installedVersion(flow.agentDir), "5.5.0");
+  assert.equal(installedVersion(flow.agentDir), nativeVersion);
 });
 
 test("warm below-floor pin preceded by an entry merge-settings removes still cuts over", (t) => {
@@ -211,7 +213,7 @@ test("warm below-floor pin preceded by an entry merge-settings removes still cut
   assert.equal(result.status, 0, out(result));
   assert.deepEqual(adapterPins(flow.settingsNow()), [nativeSource]);
   assert.ok(!flow.settingsNow().packages.includes(removed));
-  assert.equal(installedVersion(flow.agentDir), "5.5.0");
+  assert.equal(installedVersion(flow.agentDir), nativeVersion);
 });
 
 test("failed pi install restores the legacy pin, stays launchable, exits nonzero", (t) => {
@@ -236,7 +238,7 @@ test("pi install exit 0 but reverts the v5 pin: no success claim, no blind resto
   // Pi rewrote settings, so TLH must not restore over them (bytes differ from what TLH wrote).
   assert.match(out(result), /NOT restored automatically/);
   assert.deepEqual(adapterPins(flow.settingsNow()), [legacySource]);
-  assert.equal(installedVersion(flow.agentDir), "5.5.0");
+  assert.equal(installedVersion(flow.agentDir), nativeVersion);
   assert.match(out(result), /Observed: adapter pin "?.*2\.36\.0.*installed adapter 5\.5\.0\./);
   assert.ok(flow.backups().length >= 1);
   assert.ok(!flow.commands().some((c) => c.startsWith("update --extensions")));
@@ -275,7 +277,7 @@ test("global config created by pi install: rolled back, preview notice, realign 
     /Run `npm install --prefix '[^']+\/agent\/npm' '@diegopetrucci\/pi-mcp-adapter@2\.36\.0'` FIRST to realign the cache, then `tlh update`/,
   );
   assert.deepEqual(adapterPins(flow.settingsNow()), [legacySource]);
-  assert.equal(installedVersion(flow.agentDir), "5.5.0");
+  assert.equal(installedVersion(flow.agentDir), nativeVersion);
 });
 
 for (const mode of ["secret", "secretbad"]) {
@@ -298,7 +300,7 @@ test("interrupted cutover (v5 pin written, install never ran, cache 2.36.0) is r
   const result = flow.run();
   assert.equal(result.status, 0, out(result));
   assert.deepEqual(adapterPins(flow.settingsNow()), [nativeSource]);
-  assert.equal(installedVersion(flow.agentDir), "5.5.0");
+  assert.equal(installedVersion(flow.agentDir), nativeVersion);
   assert.equal(guardStatus(flow.agentDir), 0);
 });
 

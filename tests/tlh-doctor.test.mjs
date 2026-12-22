@@ -20,6 +20,12 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 
 import { TLH_PINNED_PI_VERSION } from "./install-stage1-core-test-helpers.mjs";
+import {
+  bundledMcporterIdentity,
+  bundledMcporterNewerVersion,
+  bundledMcporterVersion,
+  escapeRegExp,
+} from "./support/bundled-pins.mjs";
 import { renderWrapper } from "../scripts/tlh-wrapper.mjs";
 import { makeInjectedScripts } from "./support/settings-cas-inject.mjs";
 
@@ -473,7 +479,7 @@ test("tlh doctor does not label a newer native adapter as held", (t) => {
     String(typeof entry === "string" ? entry : entry.source).includes("pi-mcp-adapter"),
   );
   assert.notEqual(adapterIndex, -1);
-  settings.packages[adapterIndex] = "npm:@diegopetrucci/pi-mcp-adapter@5.6.0";
+  settings.packages[adapterIndex] = `${bundledMcporterIdentity}@${bundledMcporterNewerVersion}`;
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
 
   const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
@@ -488,7 +494,10 @@ test("tlh doctor does not label a newer native adapter as held", (t) => {
   assert.equal(result.status, 0, output);
   assert.match(
     output,
-    /^OK[ \t]+MCP adapter cutover: state=native; selected=5\.6\.0; installed=missing; target=5\.5\.0$/m,
+    new RegExp(
+      `^OK[ \\t]+MCP adapter cutover: state=native; selected=${escapeRegExp(bundledMcporterNewerVersion)}; installed=missing; target=${escapeRegExp(bundledMcporterVersion)}$`,
+      "m",
+    ),
   );
   assert.doesNotMatch(output, /^.*MCP adapter cutover:.*held.*$/m);
 });
@@ -629,7 +638,7 @@ function writeInstalledAdapter(fixture, version) {
 for (const [name, installed, hint] of [
   ["a stale managed native install", "5.1.0", true],
   ["a managed native pin over a pre-v5 install", "2.36.0", true],
-  ["an up-to-date managed native install", "5.5.0", false],
+  ["an up-to-date managed native install", bundledMcporterVersion, false],
 ]) {
   test(`tlh doctor reports installed adapter version and repair hint for ${name}`, (t) => {
     const fixture = configureHealthyFixture(t);
@@ -644,7 +653,12 @@ for (const [name, installed, hint] of [
     const output = `${result.stdout}\n${result.stderr}`;
     assert.equal(result.status, 0, output);
     const line = output.match(/MCP adapter cutover:.*$/m)?.[0] ?? "";
-    assert.ok(line.includes(`selected=5.5.0; installed=${installed}; target=5.5.0`), line);
+    assert.ok(
+      line.includes(
+        `selected=${bundledMcporterVersion}; installed=${installed}; target=${bundledMcporterVersion}`,
+      ),
+      line,
+    );
     assert.equal(line.includes("run `tlh update` to repair"), hint, line);
   });
 }
@@ -672,7 +686,7 @@ test("tlh doctor suppresses the repair hint when PI_OFFLINE is set", (t) => {
 
 test("tlh doctor reports a git-tag selection's own installed version", (t) => {
   const fixture = configureHealthyFixture(t);
-  writeInstalledAdapter(fixture, "5.5.0");
+  writeInstalledAdapter(fixture, bundledMcporterVersion);
   const settingsPath = join(fixture.agentDir, "settings.json");
   const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
   const index = settings.packages.findIndex((entry) =>
@@ -688,7 +702,7 @@ test("tlh doctor reports a git-tag selection's own installed version", (t) => {
   );
   const line = doctorLine(fixture);
   assert.ok(line.includes("installed=2.10.0"), line);
-  assert.ok(!line.includes("installed=5.5.0"), line);
+  assert.ok(!line.includes(`installed=${bundledMcporterVersion}`), line);
 });
 
 test("tlh doctor gives no repair hint when the project layer holds a legacy adapter", (t) => {
