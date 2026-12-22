@@ -1,3 +1,6 @@
+export const SUBAGENT_ASYNC_STARTED_EVENT = "subagent:async-started";
+export const SUBAGENT_ASYNC_COMPLETE_EVENT = "subagent:async-complete";
+export const SUBAGENT_CONTROL_EVENT = "subagent:control-event";
 export const SUBAGENT_ASYNC_RESTORED_EVENT = "subagent:async-restored";
 
 const RESTORE_PROVIDER_STATE_KEY = "__tlhBundledSubagentRestoreProvider";

@@ -2,9 +2,7 @@ import { isRecord } from "./common.js";
 import { parseProviderModelReference } from "./model-defaults.js";
 import type { ProviderAuthHealthStore } from "./provider-auth-health.js";
 
-// Keep in sync with extensions/subagents/src/shared/types.ts:SUBAGENT_ASYNC_COMPLETE_EVENT.
-// Do NOT import from that package — it carries its own upstream provenance.
-export const SUBAGENT_ASYNC_COMPLETE_EVENT = "subagent:async-complete";
+export { SUBAGENT_ASYNC_COMPLETE_EVENT } from "../shared/subagent-restore-contract.js";
 
 /**
  * Return true when an error string from a failed ModelAttempt carries a

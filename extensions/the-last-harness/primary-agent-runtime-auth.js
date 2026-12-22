@@ -1,7 +1,7 @@
 // Generated from extensions/the-last-harness/primary-agent-runtime-auth.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { isRecord } from "./common.js";
 import { parseProviderModelReference } from "./model-defaults.js";
-export const SUBAGENT_ASYNC_COMPLETE_EVENT = "subagent:async-complete";
+export { SUBAGENT_ASYNC_COMPLETE_EVENT } from "../shared/subagent-restore-contract.js";
 export function isHighConfidenceAuthSignatureInAttemptError(error) {
     const lower = error.toLowerCase();
     return (lower.includes("invalid_grant") ||

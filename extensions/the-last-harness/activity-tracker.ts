@@ -11,13 +11,13 @@ import { TLH_EFFECTIVE_ACTIVITY_EVENT } from "../shared/tlh-effective-activity.j
 import {
   isBundledSubagentRestoreProviderActive,
   resetBundledSubagentRestoreProvider,
+  SUBAGENT_ASYNC_COMPLETE_EVENT,
   SUBAGENT_ASYNC_RESTORED_EVENT,
+  SUBAGENT_ASYNC_STARTED_EVENT,
+  SUBAGENT_CONTROL_EVENT,
   type SubagentAsyncRestoredEvent,
 } from "../shared/subagent-restore-contract.js";
 
-const SUBAGENT_ASYNC_STARTED_EVENT = "subagent:async-started";
-const SUBAGENT_ASYNC_COMPLETE_EVENT = "subagent:async-complete";
-const SUBAGENT_CONTROL_EVENT = "subagent:control-event";
 const SUBAGENT_CHILD_ENV = "PI_SUBAGENT_CHILD";
 const RETRY_GRACE_REASON = "primary:retry-grace";
 const DEFAULT_RETRY_GRACE_MS = 1500;
