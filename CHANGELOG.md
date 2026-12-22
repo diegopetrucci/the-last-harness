@@ -4,6 +4,18 @@ All notable changes to The Last Harness will be documented in this file.
 
 ## Unreleased
 
+## [0.53.0] - 2026-12-22
+
+### Changed
+
+- Bumped the pinned Pi runtime 1.10.0 → 1.11.0: Claude Opus 5.6 and Sonnet 5.6 are selectable (TLH defaults unchanged), `@` file completion inserts plain paths, long transcripts stream with less CPU and long prompts edit faster, Markdown file links are clickable, and `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5-pro`, `o3` and `o3-pro` leave the direct `openai` provider catalog ([#984](https://github.com/diegopetrucci/the-last-harness/pull/984)).
+- Bumped bundled `pi-dirty-repo-guard` 0.1.13 → 0.1.15 and `pi-inline-bash` 0.1.14 → 0.1.17.
+- Refreshed the bundled `tmux` skill: `find-sessions.sh` matches session names literally, also finds sockets whose names start with a dot, and reports sessions with several clients as attached, and `wait-for-text.sh` exits on an invalid pattern instead of polling.
+
+### Internal
+
+- Refreshed direct dependencies and tooling (`@tailwindcss/browser`, `monaco-editor`, `oxlint`, `oxfmt`, `@types/node`), excluded the frozen `session-mirror/v1` files from oxfmt, and fixed new oxlint findings in tests.
+
 ## [0.52.1] - 2026-12-18
 
 ### Changed
