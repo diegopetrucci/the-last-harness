@@ -6,7 +6,7 @@ export const developerSubagent = {
   tlhModelDefaults: [
     {
       provider: "openai-codex",
-      models: [{ provider: "openai-codex", id: "gpt-5.6-luna" }],
+      models: [{ provider: "openai-codex", id: "fixture-developer-openai" }],
       effort: "max",
     },
     {

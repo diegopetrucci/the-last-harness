@@ -4,8 +4,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 
+import { packagedProviderDefault } from "./support/bundled-agent-defaults.mjs";
 import { developerSubagent } from "./the-last-harness-model-effort-test-helpers.mjs";
 import { createIsolatedProfileFixture, withEnv } from "./test-fixture-helpers.mjs";
+
+const architectAnthropicDefault = packagedProviderDefault("architect", "anthropic");
 
 const jiti = createJiti(import.meta.url);
 const {
@@ -457,7 +460,12 @@ test("notice not shown when packaged defaults unchanged (snapshot matches)", asy
   writeReconcileState(fixture.agent, {
     acknowledgedSnapshot: {
       architect: {
-        byProvider: { anthropic: { model: "anthropic/claude-opus-5-6", thinking: "medium" } },
+        byProvider: {
+          anthropic: {
+            model: architectAnthropicDefault.ref,
+            thinking: architectAnthropicDefault.effort,
+          },
+        },
       },
     },
   });
@@ -475,7 +483,7 @@ test("notice not shown when packaged defaults unchanged (snapshot matches)", asy
 
 test("notice not shown in non-TUI mode (hasUI=false)", async (t) => {
   // Proves the hasUI early return in maybeNotifyModelEffortDrift suppresses an otherwise-firing
-  // notice. The byProvider snapshot is stale (claude-opus-4-5 vs current claude-opus-5-6), so drift
+  // notice. The byProvider snapshot is stale (claude-opus-4-5 vs the current packaged architect default), so drift
   // is real — a notice would fire if hasUI=false were removed. The test must fail under mutation.
   const fixture = createIsolatedProfileFixture("tlh-model-effort-notice-test-", {
     cwd: true,
@@ -651,7 +659,12 @@ test("notice suppressed after /reconcile decision updates acknowledged snapshot"
     updateReconcileAcknowledgedSnapshot(
       {
         architect: {
-          byProvider: { anthropic: { model: "anthropic/claude-opus-5-6", thinking: "medium" } },
+          byProvider: {
+            anthropic: {
+              model: architectAnthropicDefault.ref,
+              thinking: architectAnthropicDefault.effort,
+            },
+          },
         },
       },
       new Date().toISOString(),
@@ -932,12 +945,16 @@ test("backfill: merges rather than replaces other roles and providers in existin
     // architect: has override, no anthropic baseline → will be backfilled.
     // developer: has override, has openai-codex baseline → must be preserved.
     tlh: { primaryAgent: { modelOverrides: { architect: "anthropic/claude-sonnet-4-6" } } },
-    subagents: { agentOverrides: { developer: { model: "openai-codex/gpt-5.6-luna" } } },
+    subagents: {
+      agentOverrides: { developer: { model: "openai-codex/fixture-developer-openai" } },
+    },
   });
   writeReconcileState(fixture.agent, {
     acknowledgedSnapshot: {
       // developer has a baseline for openai-codex but NOT for anthropic.
-      developer: { byProvider: { "openai-codex": { model: "openai-codex/gpt-5.6-luna" } } },
+      developer: {
+        byProvider: { "openai-codex": { model: "openai-codex/fixture-developer-openai" } },
+      },
     },
   });
 
@@ -961,7 +978,7 @@ test("backfill: merges rather than replaces other roles and providers in existin
   );
   assert.equal(
     devOpenai.model,
-    "openai-codex/gpt-5.6-luna",
+    "openai-codex/fixture-developer-openai",
     "developer openai-codex model must be unchanged",
   );
 

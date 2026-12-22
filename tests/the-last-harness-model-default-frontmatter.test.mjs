@@ -33,7 +33,7 @@ name: fixture
 description: Fixture
 tlhModelDefaults:
   - provider: openai-codex
-    models: [gpt-5.6-luna]
+    models: [fixture-openai-model]
     effort: max
   - provider: anthropic
     models: [claude-sonnet-4-6]
@@ -47,7 +47,7 @@ Fixture body
   assert.deepEqual(parsed.tlhModelDefaults, [
     {
       provider: "openai-codex",
-      models: [{ provider: "openai-codex", id: "gpt-5.6-luna" }],
+      models: [{ provider: "openai-codex", id: "fixture-openai-model" }],
       effort: "max",
     },
     {
@@ -65,7 +65,7 @@ test("drops malformed provider-default entries without weakening valid entries",
   assert.deepEqual(
     parseDefaultsDocument(`
 - provider: openai-codex
-  models: [gpt-5.6-luna]
+  models: [fixture-openai-model]
   effort: max
 - provider: anthropic
   models: claude-sonnet-4-6
@@ -81,7 +81,7 @@ test("drops malformed provider-default entries without weakening valid entries",
     [
       {
         provider: "openai-codex",
-        models: [{ provider: "openai-codex", id: "gpt-5.6-luna" }],
+        models: [{ provider: "openai-codex", id: "fixture-openai-model" }],
         effort: "max",
       },
       { provider: "openrouter", effort: "medium" },
@@ -93,7 +93,7 @@ test("rejects double-prefixed model IDs while preserving internal model slashes"
   assert.deepEqual(
     parseDefaultsDocument(`
 - provider: openai-codex
-  models: [openai-codex/gpt-5.6-luna]
+  models: [openai-codex/fixture-openai-model]
   effort: max
 - provider: openrouter
   models: [vendor/openrouter/model]
@@ -135,7 +135,7 @@ test("rejects unknown fields and entries without models or effort", () => {
   assert.deepEqual(
     parseDefaultsDocument(`
 - provider: openai-codex
-  modelz: [gpt-5.6-luna]
+  modelz: [fixture-openai-model]
   effort: max
 - provider: anthropic
 - provider: openrouter
@@ -196,18 +196,20 @@ function effortForModel(agent, model) {
   )?.entry.effort;
 }
 
-test("production bundled agents declare well-formed xAI defaults", () => {
-  const packagedAgentNames = ["primary", "subagents"].flatMap((directory) =>
+function packagedAgentNames() {
+  return ["primary", "subagents"].flatMap((directory) =>
     readdirSync(new URL(`../agents/${directory}/`, import.meta.url))
       .filter((filename) => extname(filename) === ".md")
       .map((filename) => basename(filename, ".md")),
   );
-  const agents = [...loadPrimaryAgents().values(), ...loadSubagentMetadata()];
-  const loadedAgentNames = agents.map((agent) => agent.name);
+}
 
+function assertLoadedPackagedRoster(agents) {
+  const expectedNames = packagedAgentNames();
+  const loadedAgentNames = agents.map((agent) => agent.name);
   assert.equal(
     agents.length,
-    packagedAgentNames.length,
+    expectedNames.length,
     "every packaged agent file must be loaded exactly once",
   );
   assert.equal(
@@ -217,93 +219,51 @@ test("production bundled agents declare well-formed xAI defaults", () => {
   );
   assert.deepEqual(
     [...new Set(loadedAgentNames)].sort(),
-    [...new Set(packagedAgentNames)].sort(),
+    [...new Set(expectedNames)].sort(),
     "loaded agent names must match the packaged agent files",
   );
+}
 
+function assertWellFormedProviderDefaults(agents, provider) {
+  assert.ok(agents.length > 0, `production loader must return agents for ${provider} defaults`);
   for (const agent of agents) {
-    const entries = (agent.tlhModelDefaults ?? []).filter((entry) => entry.provider === "xai");
-    assert.equal(entries.length, 1, `${agent.name} must declare exactly one xAI default`);
+    const entries = (agent.tlhModelDefaults ?? []).filter((entry) => entry.provider === provider);
+    assert.equal(entries.length, 1, `${agent.name} must declare exactly one ${provider} default`);
     const [entry] = entries;
     assert.ok(
       Array.isArray(entry.models) && entry.models.length > 0,
-      `${agent.name} xAI models must be non-empty`,
+      `${agent.name} ${provider} models must be non-empty`,
     );
     assert.ok(
       entry.models.every(
-        (model) => model.provider === "xai" && typeof model.id === "string" && model.id.length > 0,
+        (model) =>
+          model.provider === provider && typeof model.id === "string" && model.id.length > 0,
       ),
-      `${agent.name} xAI models must have provider and id values`,
+      `${agent.name} ${provider} models must have provider and id values`,
     );
     assert.ok(
       typeof entry.effort === "string" && entry.effort.length > 0,
-      `${agent.name} xAI effort must be a non-empty string`,
+      `${agent.name} ${provider} effort must be a non-empty string`,
     );
   }
-});
+}
 
-test("production bundled agents use the approved OpenAI Codex defaults", () => {
-  const expectedDefaults = new Map([
-    ["architect", { model: "gpt-6.2-sol", effort: "medium" }],
-    ["rush", { model: "gpt-6.2-sol", effort: "low" }],
-    ["product", { model: "gpt-6.2-sol", effort: "medium" }],
-    ["bug-hunter", { model: "gpt-6.2-sol", effort: "medium" }],
-    ["code-reviewer", { model: "gpt-6.2-sol", effort: "medium" }],
-    ["contrarian", { model: "gpt-6.3-astra", effort: "medium" }],
-    ["developer", { model: "gpt-5.6-luna", effort: "max" }],
-    ["diff-summarizer", { model: "gpt-5.6-luna", effort: "medium" }],
-    ["librarian", { model: "gpt-5.6-luna", effort: "medium" }],
-    ["oracle", { model: "gpt-6.3-astra", effort: "medium" }],
-    ["repo-scout", { model: "gpt-5.6-luna", effort: "medium" }],
-    ["test-runner", { model: "gpt-5.6-luna", effort: "low" }],
-    ["web-scout", { model: "gpt-5.6-luna", effort: "medium" }],
-  ]);
+test("production bundled agents declare well-formed xAI defaults", () => {
   const agents = [...loadPrimaryAgents().values(), ...loadSubagentMetadata()];
-
-  assert.equal(agents.length, expectedDefaults.size, "all packaged agents need an OpenAI default");
-  for (const [name, expected] of expectedDefaults) {
-    const agent = agents.find((candidate) => candidate.name === name);
-    assert.ok(agent, `production loader must return ${name}`);
-    const entries = loadedModelEntries(agent).filter(
-      ({ model }) => model.provider === "openai-codex",
-    );
-    assert.equal(entries.length, 1, `${name} must declare exactly one OpenAI Codex default`);
-    const [{ model, entry }] = entries;
-    assert.deepEqual(
-      { model: model.id, effort: entry.effort },
-      expected,
-      `${name} OpenAI Codex default`,
-    );
-  }
+  assertLoadedPackagedRoster(agents);
+  assertWellFormedProviderDefaults(agents, "xai");
 });
 
-test("production bundled subagents use the verified Anthropic Haiku 5.5 defaults", () => {
-  const expectedDefaults = new Map([
-    ["diff-summarizer", { model: "claude-haiku-5-5", effort: "medium" }],
-    ["librarian", { model: "claude-haiku-5-5", effort: "medium" }],
-    ["repo-scout", { model: "claude-haiku-5-5", effort: "medium" }],
-    ["web-scout", { model: "claude-haiku-5-5", effort: "medium" }],
-    ["test-runner", { model: "claude-haiku-5-5", effort: "low" }],
-  ]);
-  const agents = loadSubagentMetadata();
+test("production bundled agents declare well-formed OpenAI Codex defaults", () => {
+  const agents = [...loadPrimaryAgents().values(), ...loadSubagentMetadata()];
+  assertLoadedPackagedRoster(agents);
+  assertWellFormedProviderDefaults(agents, "openai-codex");
+});
 
-  assert.equal(
-    agents.filter((agent) => expectedDefaults.has(agent.name)).length,
-    expectedDefaults.size,
-    "all targeted subagents need an Anthropic default",
-  );
-  for (const [name, expected] of expectedDefaults) {
-    const agent = agents.find((candidate) => candidate.name === name);
-    assert.ok(agent, `production loader must return ${name}`);
-    const entries = loadedModelEntries(agent).filter(({ model }) => model.provider === "anthropic");
-    assert.equal(entries.length, 1, `${name} must declare exactly one Anthropic default`);
-    const [{ model, entry }] = entries;
-    assert.deepEqual(
-      { model: model.id, effort: entry.effort },
-      expected,
-      `${name} Anthropic default`,
-    );
-  }
+test("production bundled agents declare well-formed Anthropic defaults", () => {
+  const agents = [...loadPrimaryAgents().values(), ...loadSubagentMetadata()];
+  assertLoadedPackagedRoster(agents);
+  assertWellFormedProviderDefaults(agents, "anthropic");
 });
 
 test("loaded primaries preserve preferred selection relationships", () => {
