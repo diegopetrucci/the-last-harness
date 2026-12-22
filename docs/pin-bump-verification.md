@@ -216,9 +216,23 @@ At the time of this candidate-only run, published-ref update convergence was **n
 
 The post-publication check used a ticket-owned isolated `v0.42.1` latest-release install. Updating it converged to ref `v0.43.0` with `track=latest-release` and private Pi `0.87.1`. The isolated profile, runtime, wrapper, and temporary artifacts were cleaned up after verification; no secrets or ephemeral credential material were recorded.
 
+## Historical Pi 1.10.0 comparison status (reviewed 2026-12-13)
+
+The 1.8.0→1.10.0 package comparison (covering 1.9.0, 1.9.1, and 1.10.0) is recorded in [the upstream-sync inventory](upstream-sync-inventory.md#historical-pi-1100-review-evidence). It was source inspection plus targeted tests: no provider, credential, or live-session checks were run. These checks were pending when recorded; the still-open ones are carried forward in the [current VALIDATING.md status](../VALIDATING.md#pi-1110-comparison-status-reviewed-2026-12-21):
+
+- **Claude Pro/Max OAuth with the `<model>` section:** run a multi-turn, tool-using session with `PI_ANTHROPIC_AUTH_DEBUG` set. Record that the billing header is present on continuations, and that the `<model>` section of the system prompt names the active model (it reaches Anthropic unshaped, because `pi-anthropic-auth` does not shape that section).
+- **Cross-provider model switch:** in the same session, switch between providers (for example Anthropic to OpenAI Codex and back), including a primary-agent switch that changes the model in `before_agent_start`, and confirm the `<model>` section names the model that serves the turn (exercises the TLH `before_agent_start` model refresh).
+- **Carried forward from 1.8.0:**
+  - **Exit hint text:** quit an interactive session and confirm the printed hint matches the manual-recovery forms for both a default-storage and an outside-the-session-dir session ([Program resume](integrations.md#program-resume-osc-7577)).
+  - **Externally located session:** resume it with `tlh --session '<path>'`, then check where `/fork` and `/clone` place the new session files.
+  - **Session-limit report scope:** run the report in an externally located session as a confirmation in a real session; tests already cover files outside the default root.
+  - **PTY terminal loss:** with `TLH_PROGRAM_RESUME=1`, close the PTY and check both upstream paths. A graceful SIGHUP shutdown exits 0 and intentionally keeps the last valid resume command, so a frame from the running session is expected. A dead terminal I/O stream (`EIO`-style) exits 129 after the bounded timeout. In both cases confirm no stray process remains and no new or unexpected resume frame appears beyond the last valid one.
+  - **Model selection persistence:** verify it on the packaged layout.
+  - **Carried forward from 1.7.0:** the Claude Pro/Max OAuth session, real resume and `/tree` restoration, and Gemini streaming and tool calls checks in the [1.7.0 status](#historical-pi-170-comparison-status-reviewed-2026-11-27), plus the items it carries forward from 1.6.0 and earlier.
+
 ## Historical Pi 1.8.0 comparison status (reviewed 2026-12-03)
 
-The 1.7.0→1.8.0 package comparison is recorded in [the upstream-sync inventory](upstream-sync-inventory.md#historical-pi-180-review-evidence). It was source inspection only: no provider, credential, or live-session checks were run. These checks were carried forward to the [1.10.0 status](../VALIDATING.md#pi-1100-comparison-status-reviewed-2026-12-13):
+The 1.7.0→1.8.0 package comparison is recorded in [the upstream-sync inventory](upstream-sync-inventory.md#historical-pi-180-review-evidence). It was source inspection only: no provider, credential, or live-session checks were run. These checks were carried forward to the [1.10.0 status](#historical-pi-1100-comparison-status-reviewed-2026-12-13):
 
 - **Exit hint text:** quit an interactive session and confirm the printed hint matches the manual-recovery forms for both a default-storage and an outside-the-session-dir session ([Program resume](integrations.md#program-resume-osc-7577)).
 - **Externally located session:** resume it with `tlh --session '<path>'`, then check where `/fork` and `/clone` place the new session files.
