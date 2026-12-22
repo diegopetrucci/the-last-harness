@@ -10,6 +10,7 @@ import {
   evaluateMcpAdapterCutover,
   mcpAdapterStartupGuardNotice,
 } from "../scripts/lib/mcp-adapter-cutover.mjs";
+import { bundledMcporterVersion } from "./support/bundled-pins.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const defaultsPath = join(repoRoot, "config", "default-extensions.json");
@@ -73,7 +74,7 @@ test("startup guard admits only verified warm git checkouts and bounded npm rang
     assert.equal(mcpAdapterStartupGuardNotice(gitDecision), undefined);
 
     const rangeSource = "npm:@diegopetrucci/pi-mcp-adapter@^5.0.0";
-    writeMetadata(agentDir, "5.5.0");
+    writeMetadata(agentDir, bundledMcporterVersion);
     const rangeDecision = evaluateMcpAdapterCutover({ packages: [rangeSource] }, mcporter, {
       agentDir,
       homeDir: join(root, "home"),

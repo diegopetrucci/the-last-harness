@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 
@@ -26,6 +26,9 @@ const DEFAULT_PI_INSTALL_SCRIPT_PATHS = Object.freeze([
 ]);
 const DEFAULT_MODEL_SELECTION_SCOPE_PATH = "extensions/the-last-harness/model-selection-scope.ts";
 const DEFAULT_INSTALL_SH_PATH = "install.sh";
+const DEFAULT_TESTS_DIR = "tests";
+const MCP_ADAPTER_PACKAGE_NAME = "@diegopetrucci/pi-mcp-adapter";
+const MCP_ADAPTER_EXTENSION_ID = "mcporter";
 const MANAGED_PI_DEPENDENCIES = Object.freeze([
   { field: "peerDependencies", name: "@earendil-works/pi-coding-agent" },
   { field: "devDependencies", name: "@earendil-works/pi-coding-agent" },
@@ -52,6 +55,7 @@ Options:
   --gnosis-script <path>       Managed Gnosis script to validate (repeatable; defaults: scripts/tlh-gnosis.mts, scripts/tlh-gnosis.mjs, scripts/tlh-install.mjs)
   --pi-install-script <path>   TLH install script to validate PINNED_PI_VERSION in (repeatable; defaults: scripts/tlh-install.mts, scripts/tlh-install.mjs)
   --runtime-manifest-dir <dir> Directory with package.json+package-lock.json for Pi runtime lock validation (default: config/pi-runtime; pass "" to skip)
+  --tests-dir <dir>            Test tree scanned for hardcoded current Pi/MCP pins (default: tests; pass "" to skip)
   -h, --help                   Show this help
 `;
 }
@@ -65,6 +69,7 @@ function parseArgs(argv) {
     modelSelectionScopePath: DEFAULT_MODEL_SELECTION_SCOPE_PATH,
     nodeModulesDir: "",
     runtimeManifestDir: "config/pi-runtime",
+    testsDir: DEFAULT_TESTS_DIR,
     gnosisScriptPaths: [...DEFAULT_GNOSIS_SCRIPT_PATHS],
     piInstallScriptPaths: [...DEFAULT_PI_INSTALL_SCRIPT_PATHS],
     help: false,
@@ -111,6 +116,12 @@ function parseArgs(argv) {
     if (arg === "--runtime-manifest-dir") {
       // Empty string is a valid value meaning "skip runtime manifest check"
       args.runtimeManifestDir = argv[index + 1] ?? "";
+      index += 1;
+      continue;
+    }
+    if (arg === "--tests-dir") {
+      // Empty string is a valid value meaning "skip the test pin scan"
+      args.testsDir = argv[index + 1] ?? "";
       index += 1;
       continue;
     }
@@ -166,6 +177,10 @@ function parseArgs(argv) {
     if (arg.startsWith("--runtime-manifest-dir=")) {
       // Empty string value means "skip runtime manifest check"
       args.runtimeManifestDir = arg.slice("--runtime-manifest-dir=".length);
+      continue;
+    }
+    if (arg.startsWith("--tests-dir=")) {
+      args.testsDir = arg.slice("--tests-dir=".length);
       continue;
     }
     if (arg.startsWith("--gnosis-script=")) {
@@ -1043,6 +1058,97 @@ function validateRuntimeManifest(args, managedPiVersion, problems) {
   validateEarendilOverrides(manifestPath, manifest.overrides, lock, managedPiVersion, problems);
 }
 
+function listMjsFiles(dir) {
+  if (!existsSync(dir)) return [];
+  const files = [];
+  const pending = [dir];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const path = join(current, entry.name);
+      if (entry.isDirectory()) pending.push(path);
+      else if (entry.isFile() && entry.name.endsWith(".mjs")) files.push(path);
+    }
+  }
+  return files.sort();
+}
+
+function readBundledMcporterPin(defaultExtensionsPath) {
+  let defaultExtensions;
+  try {
+    defaultExtensions = readDefaultExtensions(defaultExtensionsPath);
+  } catch {
+    return undefined;
+  }
+  const mcporter = defaultExtensions.find((entry) => entry.id === MCP_ADAPTER_EXTENSION_ID);
+  if (!mcporter) return undefined;
+  const { name, version } = splitNpmPackageSpec(mcporter.source);
+  if (name !== MCP_ADAPTER_PACKAGE_NAME || !isPinnedExactVersion(version)) return undefined;
+  return { source: mcporter.source, version };
+}
+
+function escapeRegExpLiteral(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function versionLiteralForms(version) {
+  return [version, version.split(".").join("\\."), version.split(".").join("\\\\.")];
+}
+
+function containsVersionLiteral(source, version) {
+  return versionLiteralForms(version).some((literal) => {
+    const pattern = new RegExp(`(?<![0-9.])${escapeRegExpLiteral(literal)}(?![0-9.])`);
+    return pattern.test(source);
+  });
+}
+
+function hardcodedPinHits(path, source, piVersion, mcpPin) {
+  const hits = [];
+  if (piVersion && source.includes(`TLH_PINNED_PI_VERSION = "${piVersion}"`)) {
+    hits.push(`${path}: hardcoded TLH_PINNED_PI_VERSION ${JSON.stringify(piVersion)}`);
+  } else if (piVersion && containsVersionLiteral(source, piVersion)) {
+    hits.push(`${path}: hardcoded current Pi pin ${JSON.stringify(piVersion)}`);
+  }
+  if (!mcpPin) return hits;
+  if (source.includes(mcpPin.source) || source.includes(`pi-mcp-adapter@${mcpPin.version}`)) {
+    hits.push(`${path}: hardcoded current MCP adapter pin ${JSON.stringify(mcpPin.source)}`);
+    return hits;
+  }
+  if (
+    containsVersionLiteral(source, mcpPin.version) &&
+    (source.includes("pi-mcp-adapter") ||
+      source.includes(mcpPin.version.split(".").join("\\.")) ||
+      source.includes(mcpPin.version.split(".").join("\\\\.")))
+  ) {
+    hits.push(`${path}: hardcoded current MCP adapter version ${JSON.stringify(mcpPin.version)}`);
+  }
+  return hits;
+}
+
+function validateHardcodedCurrentPins(args, problems) {
+  if (!args.testsDir) return;
+  if (!existsSync(args.testsDir) || !statSync(args.testsDir).isDirectory()) {
+    problems.push(
+      `--tests-dir ${args.testsDir} does not exist or is not a directory; pass "" to skip the hardcoded pin scan.`,
+    );
+    return;
+  }
+
+  const files = listMjsFiles(args.testsDir);
+  const piVersion = readManagedPiVersion(args);
+  const mcpPin = readBundledMcporterPin(args.defaultExtensionsPath);
+  const hits = [];
+  for (const path of files) {
+    hits.push(...hardcodedPinHits(path, readTextFile(path), piVersion, mcpPin));
+  }
+  if (hits.length === 0) return;
+
+  problems.push(
+    "Tests must read current pins from install.sh / config/default-extensions.json via tests/support/bundled-pins.mjs instead of repeating the live version literals:\n" +
+      hits.map((hit) => `  - ${hit}`).join("\n"),
+  );
+}
+
 function collectProblems(args) {
   const packageJson = readJsonFile(args.packagePath);
   const packageLock = readJsonFile(args.lockfilePath);
@@ -1063,6 +1169,7 @@ function collectProblems(args) {
   validateNodeRequirements(args, packageJson, problems);
   validatePiTypeboxPin(args, packageJson, packageLock, problems);
   validateDefaultExtensionPins(args.defaultExtensionsPath, problems);
+  validateHardcodedCurrentPins(args, problems);
   validatePinnedManagedScriptDefaults(
     args.gnosisScriptPaths,
     "DEFAULT_GNOSIS_VERSION",
