@@ -354,6 +354,52 @@ test("runWithTmpdirGuard scrubs PI_SUBAGENT_* env but preserves other keys", asy
   }
 });
 
+test("runWithTmpdirGuard strips ambient Pi session vars but keeps PI_CODING_AGENT_DIR", async () => {
+  const envs = [];
+  function spawn(_cmd, _args, opts) {
+    envs.push(opts?.env);
+    return fakeChild(0);
+  }
+  await runWithTmpdirGuard({
+    spawn,
+    env: {
+      PI_CODING_AGENT_SESSION_DIR: "/ambient/sessions",
+      PI_SESSION_FILE: "/ambient/session.jsonl",
+      PI_SESSION_ID: "ambient",
+      PI_CODING_AGENT_DIR: "/ambient/agent",
+    },
+  });
+  assert.equal(envs.length, 4);
+  for (const env of envs) {
+    for (const key of ["PI_CODING_AGENT_SESSION_DIR", "PI_SESSION_FILE", "PI_SESSION_ID"]) {
+      assert.equal(key in env, false, key);
+    }
+    assert.equal(env.PI_CODING_AGENT_DIR, "/ambient/agent");
+  }
+});
+
+test("runWithTmpdirGuard child process does not see PI_CODING_AGENT_SESSION_DIR", async () => {
+  const out = join(tmpdir(), `tlh-env-probe-${process.pid}-${Date.now()}.txt`);
+  try {
+    const code = await runWithTmpdirGuard({
+      env: { ...process.env, PI_CODING_AGENT_SESSION_DIR: "/ambient/sessions", PROBE_OUT: out },
+      spawn: (_cmd, _args, opts) =>
+        childSpawn(
+          process.execPath,
+          [
+            "-e",
+            "require('fs').writeFileSync(process.env.PROBE_OUT, String(process.env.PI_CODING_AGENT_SESSION_DIR))",
+          ],
+          { env: opts.env, stdio: "ignore" },
+        ),
+    });
+    assert.equal(code, 0);
+    assert.equal(readFileSync(out, "utf8"), "undefined");
+  } finally {
+    rmSync(out, { force: true });
+  }
+});
+
 test("runWithTmpdirGuard removes the per-run root even when tests fail", async () => {
   let capturedRoot;
   function spawn(_cmd, _args, opts) {
