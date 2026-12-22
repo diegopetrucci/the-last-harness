@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { after } from "node:test";
+
+import { checkChangelogReleaseOnly } from "../scripts/check-changelog-release-only.mjs";
+
+const roots = [];
+after(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+
+const CHANGELOG =
+  "# Changelog\n\n## Unreleased\n\n## [1.0.0] - 2026-01-01\n\n### Fixed\n\n- Old fix.\n";
+
+function git(cwd, ...args) {
+  execFileSync("git", args, { cwd, stdio: "ignore" });
+}
+
+function repo({ commit = true } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "tlh-changelog-check-"));
+  roots.push(root);
+  git(root, "init", "-q", "-b", "main");
+  git(root, "config", "user.email", "t@example.com");
+  git(root, "config", "user.name", "t");
+  git(root, "config", "commit.gpgsign", "false");
+  writeFileSync(join(root, "package.json"), JSON.stringify({ version: "1.0.0" }));
+  writeFileSync(join(root, "CHANGELOG.md"), CHANGELOG);
+  if (commit) {
+    git(root, "add", ".");
+    git(root, "commit", "-q", "-m", "base");
+    git(root, "checkout", "-q", "-b", "feature");
+  }
+  return root;
+}
+
+const edit = (root, fn) =>
+  writeFileSync(join(root, "CHANGELOG.md"), fn(readFileSync(join(root, "CHANGELOG.md"), "utf8")));
+const bump = (root) =>
+  writeFileSync(join(root, "package.json"), JSON.stringify({ version: "1.1.0" }));
+
+test("fails when an entry is added without a version bump", () => {
+  const root = repo();
+  edit(root, (s) => `${s}- New entry.\n`);
+  const result = checkChangelogReleaseOnly({ cwd: root, env: {} });
+  assert.equal(result.status, "fail");
+  assert.match(result.message, /docs\/releasing\.md#changelog-entry-rules/);
+});
+
+test("fails when a line is added under Unreleased without a version bump", () => {
+  const root = repo();
+  edit(root, (s) => s.replace("## Unreleased\n", "## Unreleased\n\nNote: something.\n"));
+  assert.equal(checkChangelogReleaseOnly({ cwd: root, env: {} }).status, "fail");
+});
+
+test("passes an in-place line edit without a version bump", () => {
+  const root = repo();
+  edit(root, (s) => s.replace("Old fix.", "Old fix (typo fixed)."));
+  assert.equal(checkChangelogReleaseOnly({ cwd: root, env: {} }).status, "pass");
+});
+
+test("passes entries added together with a version bump", () => {
+  const root = repo();
+  edit(root, (s) => `${s}- New entry.\n`);
+  bump(root);
+  assert.equal(checkChangelogReleaseOnly({ cwd: root, env: {} }).status, "pass");
+});
+
+test("skips when no base ref exists", () => {
+  const root = repo({ commit: false });
+  const result = checkChangelogReleaseOnly({ cwd: root, env: {} });
+  assert.equal(result.status, "skip");
+});

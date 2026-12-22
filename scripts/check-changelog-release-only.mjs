@@ -1,0 +1,137 @@
+#!/usr/bin/env node
+/**
+ * Fail when a branch adds CHANGELOG.md entries without a package.json version
+ * bump. The changelog is written at release time (docs/releasing.md); in-place
+ * edits of existing lines (link or typo fixes) are allowed.
+ *
+ * Compares the working tree (including uncommitted changes) with the
+ * merge-base of HEAD and origin/main (fallback main). Skips with a notice when
+ * no base exists or when running on main itself.
+ */
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+
+const BASE_REFS = ["origin/main", "main"];
+const BULLET_RE = /^\s*[-*] /;
+
+function git(cwd, args) {
+  const result = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return result.status === 0 ? result.stdout : null;
+}
+
+function readVersion(text) {
+  try {
+    return JSON.parse(text ?? "").version;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Line range [start, end) (1-based) of the `## Unreleased` section. */
+function unreleasedRange(changelog) {
+  const lines = changelog.split("\n");
+  const start = lines.findIndex((line) => /^##\s+\[?Unreleased\b/i.test(line));
+  if (start === -1) return null;
+  let end = lines.findIndex((line, i) => i > start && line.startsWith("## "));
+  if (end === -1) end = lines.length;
+  return [start + 2, end + 1];
+}
+
+/**
+ * @param {{ cwd?: string; env?: Record<string, string | undefined> }} [options]
+ * @returns {{ status: "skip" | "pass" | "fail"; message: string }}
+ */
+export function checkChangelogReleaseOnly({ cwd = process.cwd(), env = process.env } = {}) {
+  const branch = git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim();
+  if (branch === "main" || env.GITHUB_REF_NAME === "main") {
+    return { status: "skip", message: "on main; skipping." };
+  }
+  let base = null;
+  for (const ref of BASE_REFS) {
+    if (git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]) === null) continue;
+    const mergeBase = git(cwd, ["merge-base", "HEAD", ref])?.trim();
+    if (mergeBase) {
+      base = mergeBase;
+      break;
+    }
+  }
+  if (base === null) {
+    return {
+      status: "skip",
+      message: "no origin/main or main base ref found; skipping.",
+    };
+  }
+
+  const baseVersion = readVersion(git(cwd, ["show", `${base}:package.json`]));
+  let workVersion;
+  try {
+    workVersion = readVersion(readFileSync(join(cwd, "package.json"), "utf8"));
+  } catch {
+    workVersion = undefined;
+  }
+  if (workVersion !== baseVersion) {
+    return {
+      status: "pass",
+      message: "package.json version changed; release commit.",
+    };
+  }
+
+  const diff = git(cwd, ["diff", "-U0", base, "--", "CHANGELOG.md"]);
+  if (!diff) return { status: "pass", message: "CHANGELOG.md unchanged." };
+
+  let range = null;
+  try {
+    range = unreleasedRange(readFileSync(join(cwd, "CHANGELOG.md"), "utf8"));
+  } catch {
+    // CHANGELOG.md deleted in the working tree: nothing can be added.
+  }
+  let addedBullets = 0;
+  let removedBullets = 0;
+  const unreleasedAdds = [];
+  let newLine = 0;
+  for (const line of diff.split("\n")) {
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (hunk) {
+      newLine = Number(hunk[1]);
+      continue;
+    }
+    if (line.startsWith("+++") || line.startsWith("---")) continue;
+    if (line.startsWith("+")) {
+      const text = line.slice(1);
+      if (BULLET_RE.test(text)) addedBullets++;
+      if (range && newLine >= range[0] && newLine < range[1] && text.trim() !== "") {
+        unreleasedAdds.push(text);
+      }
+      newLine++;
+    } else if (line.startsWith("-") && BULLET_RE.test(line.slice(1))) {
+      removedBullets++;
+    }
+  }
+
+  if (addedBullets > removedBullets || unreleasedAdds.length > 0) {
+    return {
+      status: "fail",
+      message:
+        "CHANGELOG.md gains entries but package.json version is unchanged. " +
+        "CHANGELOG.md is written at release time, not in PRs: drop the entry " +
+        "(see docs/releasing.md#changelog-entry-rules).",
+    };
+  }
+  return { status: "pass", message: "CHANGELOG.md has only in-place edits." };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { status, message } = checkChangelogReleaseOnly();
+  if (status === "fail") {
+    console.error(`check-changelog-release-only: ${message}`);
+    process.exit(1);
+  }
+  console.log(`check-changelog-release-only: ${status === "skip" ? "skipped, " : ""}${message}`);
+}

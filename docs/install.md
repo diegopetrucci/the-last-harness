@@ -59,23 +59,7 @@ These alternatives keep TLH isolated, but they are not the official latest stabl
 
 ## Installer options
 
-```text
---dry-run        Print actions and settings/keybinding changes without writing
---force          Allow scalar isolated defaults and installer wrapper overwrite
---no-settings     Install the package but skip isolated settings/keybinding merge
---no-wrapper      Skip creating the tlh wrapper command
---agent-dir DIR   Isolated Pi agent dir
-                  (default for release tags: ~/.the-last-harness/agent;
-                   default for main ref:     ~/.the-last-harness-main/agent)
---bin-dir DIR     Wrapper install dir, default ~/.local/bin
---wrapper-name N  Wrapper command name
-                  (default for release tags: tlh;
-                   default for main ref:     tlh-main)
---ref REF         Install from a branch, tag, or commit
---track TRACK     Update track: latest-release, pinned-tag, ref, custom
---quiet          Suppress installer progress output
---verbose        Show underlying pi, npm, and git output
-```
+The installer's flags and environment overrides are listed by `install.sh --help` (for the release installer: `curl -fsSL <release install.sh URL> | bash -s -- --help`).
 
 Example pinned-tag install:
 

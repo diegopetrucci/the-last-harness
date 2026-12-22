@@ -8,15 +8,7 @@ wrapper directory, credentials, or user cache.
 
 ## Reproduce the baseline
 
-Use Node.js (minimum in `engines.node` of `package.json`) from the repository root on a Unix-like system with
-network access and a PTY. The benchmark creates a temporary `HOME`, isolated
-profile/bin/cwd, npm cache, npm user/global configuration, Git configuration,
-XDG directories, and `TMPDIR`. It runs the installer and package manager in
-those paths, removes inherited credentials, disables telemetry, and intentionally leaves
-`PI_OFFLINE` unset for the measured first launch. Before each measured launch it
-seeds the isolated profile's `tlh/startup-state.json` with a current
-`updateCheck.checkedAt`, so the daily interval guard skips the background GitHub
-update fetch.
+Run from the repository root on a Unix-like system with network access and a PTY. The benchmark builds a fully isolated temporary environment (`HOME`, profile, npm, Git, XDG, `TMPDIR`), removes inherited credentials, disables telemetry, and leaves `PI_OFFLINE` unset for the measured launch; see `scripts/check-installer-performance.mts` for the exact setup.
 
 Inspect the current CLI without creating a workspace:
 
@@ -26,34 +18,7 @@ node scripts/check-installer-performance.mjs --help
 
 The release baseline invocations (`remote` with `--upgrade-from`, and `checkout` cold-only) are in [VALIDATING.md](../VALIDATING.md#installer-performance-baseline); the checker's `--help` is authoritative for flags.
 
-`checkout` mode is intentionally cold-only. `remote` mode is the only mode that
-supports `--scenarios all`, including the changed-pin upgrade; use
-`--upgrade-from` only with that remote all-scenario run. `remote` downloads the
-selected ref's installer and uses network-backed installation. `checkout` uses
-this checkout's `install.sh` and records its support-code revision separately.
-`all` runs cold-cache fresh, warm-cache fresh, unchanged reinstall, and
-changed-pin upgrade. Each cold sample gets a new npm cache; warm-cache samples
-copy a cache from a fully launched seed; reinstall and upgrade samples start
-from fully launched profiles. `--json` can be added when a credential-free
-machine-readable result is needed.
-
-The installer-performance checker sets `TLH_INSTALL_RECONCILIATION_TRACE=1` in
-its isolated child environment. Instrumented support code emits path-free
-`TLH_INSTALL_RECONCILIATION_EVENT` lines, and each attempted installer
-measurement records a `reconciliation` observation. It separates Pi
-reconciliation from TLH repair (`tlhRepairs`), records when Pi repaired
-dependencies without a TLH repair (`tlhRepairSkips`), and reports TLH-owned
-fetch and package-manager
-counts. `available` is true only when a managed-checkout summary was observed;
-otherwise the summary-derived counters are `null`/unavailable. `no-summary`
-means the installer emitted some trace but did not complete managed checkout;
-`no-trace` covers an unset opt-in, old support code, or an install that
-failed before tracing. An installer that was not run is reported separately.
-The trace is opt-in, and
-instrumentation failures cannot change installer behavior.
-
-`--upgrade-from` is invalid and unused for `--scenarios cold`, so the
-`checkout` invocation omits it.
+Mode and scenario rules (`checkout` is cold-only; `--upgrade-from` is valid only with remote `--scenarios all`) are enforced by argument validation in the checker; `--json` adds credential-free machine-readable output. The checker sets `TLH_INSTALL_RECONCILIATION_TRACE=1` in its isolated child environment so each measurement records a `reconciliation` observation; its fields and `available`/`no-summary`/`no-trace` states are defined in `scripts/check-installer-performance.mts`, and tracing cannot change installer behavior.
 
 ## Focused clone-based A/B observation
 

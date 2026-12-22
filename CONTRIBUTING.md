@@ -4,49 +4,27 @@ Thanks for helping improve The Last Harness (`tlh`). Keep changes small, safe, a
 
 ## Project invariants
 
-- `tlh` is an isolated profile/package for the upstream Pi runtime. It must never mutate a user's normal Pi configuration, and installer and wrapper changes must keep the isolated profile, conservative settings merge, and no-clobber `--force` rules. The full list of safety invariants is in [AGENTS.md](AGENTS.md#safety-requirements).
+`tlh` is an isolated profile for the upstream Pi runtime and must never mutate a user's normal Pi configuration. The safety invariants are in [AGENTS.md](AGENTS.md#safety-requirements).
 
 ## Development setup
 
-Use the Node.js version required by `engines.node` in `package.json`, from the repository root. Install dependencies with:
-
-```sh
-npm ci
-```
-
-Prefer temporary directories for installer and wrapper checks so local testing does not touch a real `tlh` profile or normal Pi profile.
+Use the Node.js version in `engines.node` of `package.json`, from the repository root, and run `npm ci`. Use temporary directories for installer and wrapper checks.
 
 ## Validation
 
-Main repository validation:
-
-```sh
-npm run validate
-```
-
-That path inherits the default quiet `npm test` dot reporter. For diagnostics, the verbose reporter and the full list of what validate runs are in [VALIDATING.md](VALIDATING.md).
-
-For installer-specific checks, use temporary paths, for example:
-
-```sh
-bash install.sh --dry-run --agent-dir "$(mktemp -d)/agent" --bin-dir "$(mktemp -d)"
-```
+Run `npm run validate` (what it covers, and diagnostics, are in [VALIDATING.md](VALIDATING.md); installer dry-run examples are in [local development](docs/local-development.md#test-installer-bootstrap-and-wrapper-behavior)).
 
 For vendored/adapted upstream code and Pi-sensitive compatibility shims, see [docs/upstream-sync-inventory.md](docs/upstream-sync-inventory.md) before editing those areas.
 
-Docs-only changes may use narrower validation, but inspect the rendered/content shape and review the diff before opening a PR.
-
-## Formatting
-
-`npm run format` (Oxfmt over `scripts/`, `tests/`, `extensions/`, and `protocol/`) is the formatter fixer; run it after editing those sources. Validation enforces the result via the `format:check` step inside `npm run validate`, so unformatted code fails CI.
+Docs-only changes may use narrower validation, but review the diff before opening a PR. `npm run format` fixes formatting; `format:check` enforces it in validation.
 
 ## Packaged vs contributor-only files
 
-The `files` allowlist in `package.json` defines what ships in the published npm package. `tools/` is excluded by omission because it is contributor-only tooling that never ships. The negated `docs/*` entries (for example `!docs/releasing.md`, `!docs/local-development.md`) keep contributor-only documentation out of the tarball while still publishing the core end-user docs.
+The `files` allowlist in `package.json` defines what ships in the npm package; `npm run check:package-contents` enforces it. Contributor-only docs and tooling are excluded.
 
 ## Repo-only eval workflows
 
-These workflows are contributor tooling for this repository only and are not part of the packaged TLH install surface. The commands, scenarios, scoring, and guardrails (live evals are opt-in and must use temp paths) are in [docs/workflow-evals.md](docs/workflow-evals.md).
+Contributor tooling only, not part of the packaged install: see [docs/workflow-evals.md](docs/workflow-evals.md).
 
 ## Documentation ownership
 
@@ -55,7 +33,8 @@ State each fact once, in its owner. Everywhere else keep at most one sentence pl
 | Topic | Owner |
 | --- | --- |
 | Safety invariants | [AGENTS.md](AGENTS.md#safety-requirements) |
-| Install, update, uninstall, installer flags | [docs/install.md](docs/install.md) |
+| Install, update, uninstall | [docs/install.md](docs/install.md) |
+| Installer flags | `install.sh --help`, `uninstall.sh` usage (doc-parity covers uninstall flags) |
 | Troubleshooting and recovery | [docs/troubleshooting.md](docs/troubleshooting.md) |
 | Slash commands and CLI subcommands | [docs/commands.md](docs/commands.md) |
 | Subagent dispatch, supervision, skills | [docs/subagents.md](docs/subagents.md) |
@@ -76,11 +55,10 @@ State each fact once, in its owner. Everywhere else keep at most one sentence pl
 ## Style and change expectations
 
 - Follow the existing structure and naming in the repository.
-- Shell should be Bash with `set -euo pipefail` and careful quoting.
-- Node scripts are ESM and should use `node:` imports.
 - Keep installer output clear and actionable.
+- Prefer explicit paths over implicit environment defaults when writing settings.
 - Update `README.md` or docs when a user-visible behavior change warrants it.
-- PRs do not edit `CHANGELOG.md`; entries are written at release time by sweeping merged PRs, following the entry rules in [docs/releasing.md](docs/releasing.md#changelog-entry-rules).
+- Do not add `CHANGELOG.md` entries in PRs; `npm run check:changelog-release-only` enforces it. Rules: [docs/releasing.md](docs/releasing.md#changelog-entry-rules).
 - Avoid broad refactors or unrelated cleanup in focused changes.
 
 ### Retiring installer migrations
@@ -96,11 +74,7 @@ The provenance-gated and force-removal mechanisms themselves stay in place while
 
 Before requesting review, work through the checklist in the [pull request template](.github/PULL_REQUEST_TEMPLATE.md); it covers the safety invariants, tests, docs, and secret/path hygiene.
 
-Every PR description should end with an `Install this branch` command using the branch name in both the raw URL and `--ref` value:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/diegopetrucci/the-last-harness/<branch>/install.sh | bash -s -- --ref <branch> --track ref
-```
+Every PR description should end with the `Install this branch` command from the template, using the branch name in both the raw URL and `--ref` value.
 
 **Pin PRs** — PRs that update a still-external component's `config/default-extensions.json` fork tag (e.g. `tlh-vX.Y.Z-N`) — are manually authored. Use a consistent title and body:
 
@@ -113,8 +87,8 @@ curl -fsSL https://raw.githubusercontent.com/diegopetrucci/the-last-harness/<bra
 
 The `Install this branch` command above applies to pin PRs too. Subagents are first-party TLH code under `extensions/subagents/`, so do not open standalone subagent pin, publish, release, or fork-sync PRs; develop and validate that runtime as part of the root package per [docs/local-development.md](docs/local-development.md).
 
-CI runs on `pull_request` and on `push` to `main`. CI jobs, runners, and shards are described in [VALIDATING.md](VALIDATING.md) and defined in `.github/workflows/ci.yml`. Which status checks are required for merge is configured in GitHub repository rulesets — that is the source of truth, not this file.
+CI is defined in `.github/workflows/ci.yml`; required status checks are configured in GitHub repository rulesets, not here.
 
 ## Releases
 
-Releases are tag based and do not use a `stable` branch. Follow [docs/releasing.md](docs/releasing.md) for version preparation, validation, tag publishing, and release asset checks.
+Follow [docs/releasing.md](docs/releasing.md).
