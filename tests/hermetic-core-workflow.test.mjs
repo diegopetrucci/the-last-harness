@@ -27,10 +27,14 @@ import { createJiti } from "jiti";
 
 import { withEnv } from "./test-fixture-helpers.mjs";
 
+import { packagedProviderDefault } from "./support/bundled-agent-defaults.mjs";
 import { createInMemoryCredentialStore } from "./support/in-memory-credential-store.mjs";
 
 const jiti = createJiti(import.meta.url);
 const { default: theLastHarness } = await jiti.import("../extensions/the-last-harness.ts");
+const architectAnthropicDefault = packagedProviderDefault("architect", "anthropic");
+const architectOpenaiDefault = packagedProviderDefault("architect", "openai-codex");
+const reviewerOpenaiDefault = packagedProviderDefault("code-reviewer", "openai-codex");
 
 class ScriptedEventStream {
   #queue = [];
@@ -293,8 +297,8 @@ function writeFakeTk(path) {
 
 function registerScriptedProviders(modelRegistry, scriptState) {
   const models = {
-    anthropic: ["claude-opus-5-6", "claude-sonnet-4-6"],
-    "openai-codex": ["gpt-5.4", "gpt-5.5", "gpt-6.2-sol"],
+    anthropic: [architectAnthropicDefault.id, "claude-sonnet-4-6"],
+    "openai-codex": ["gpt-5.4", "gpt-5.5", architectOpenaiDefault.id, reviewerOpenaiDefault.id],
   };
   for (const [provider, ids] of Object.entries(models)) {
     modelRegistry.registerProvider(provider, {
@@ -323,13 +327,16 @@ function currentRole() {
 }
 
 function scriptedRoleForModel(model) {
-  if (model.provider === "anthropic" && model.id === "claude-opus-5-6") {
+  if (model.provider === "anthropic" && model.id === architectAnthropicDefault.id) {
     return "architect";
   }
   if (model.provider === "openai-codex" && model.id === "gpt-5.4") {
     return "developer";
   }
-  if (model.provider === "openai-codex" && (model.id === "gpt-5.5" || model.id === "gpt-6.2-sol")) {
+  if (
+    model.provider === "openai-codex" &&
+    (model.id === "gpt-5.5" || model.id === reviewerOpenaiDefault.id)
+  ) {
     return "code-reviewer";
   }
   return currentRole();
@@ -660,7 +667,9 @@ test(
             ? params.model.split("/")
             : role === "developer"
               ? ["openai-codex", "gpt-5.4"]
-              : ["openai-codex", "gpt-6.2-sol"];
+              : role === "code-reviewer"
+                ? ["openai-codex", reviewerOpenaiDefault.id]
+                : ["openai-codex", architectOpenaiDefault.id];
           // Strip thinking suffix (e.g. ':max') appended by TLH before registry lookup
           const registryId = modelKey[1]?.includes(":") ? modelKey[1].split(":")[0] : modelKey[1];
           const model = modelRegistry.find(modelKey[0], registryId);
@@ -726,7 +735,7 @@ test(
     // reload() must run inside the hermetic env because the extension factory
     // fires during reload and reads process.env (registerTlhStartupMode).
     await withEnv(createHermeticRuntimeEnv(fixture), () => resourceLoader.reload());
-    const architectModel = modelRegistry.find("anthropic", "claude-opus-5-6");
+    const architectModel = modelRegistry.find("anthropic", architectAnthropicDefault.id);
     assert.ok(architectModel);
 
     const { session } = await withEnv(createHermeticRuntimeEnv(fixture), async () =>
@@ -833,7 +842,7 @@ test(
       );
       assert.equal(
         scriptState.providerCalls.some(
-          (entry) => entry.role === "code-reviewer" && entry.model === "openai-codex/gpt-6.2-sol",
+          (entry) => entry.role === "code-reviewer" && entry.model === reviewerOpenaiDefault.ref,
         ),
         true,
         diagnostics,
@@ -1100,7 +1109,7 @@ test(
         });
         // Extension factory fires here with PI_SUBAGENT_CHILD unset → parent mode.
         await resourceLoader.reload();
-        const architectModel = modelRegistry.find("anthropic", "claude-opus-5-6");
+        const architectModel = modelRegistry.find("anthropic", architectAnthropicDefault.id);
         assert.ok(architectModel, "expected architect model to be registered");
 
         const { session } = await createAgentSession({
