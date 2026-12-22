@@ -14,6 +14,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
+import { bundledMcporterVersion } from "./support/bundled-pins.mjs";
+
 const repoRoot = resolve(import.meta.dirname, "..");
 const updateScript = join(repoRoot, "scripts", "tlh-update.mjs");
 const recoveryScript = join(repoRoot, "scripts", "tlh-recover-update.mjs");
@@ -602,7 +604,7 @@ test("--extensions rejects a ranged native selector even with a compatible warm 
   writeSettings(agentDir, {
     packages: ["npm:@diegopetrucci/pi-mcp-adapter@^5.0.0"],
   });
-  writeInstalledMcpMetadata(agentDir, "5.5.0");
+  writeInstalledMcpMetadata(agentDir, bundledMcporterVersion);
   writeFakeRuntimePi(dir, piLog);
 
   const result = spawnUpdate(agentDir, ["--extensions"]);
