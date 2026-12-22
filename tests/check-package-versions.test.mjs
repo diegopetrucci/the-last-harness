@@ -1476,6 +1476,29 @@ test("check-package-versions rejects hardcoded current MCP adapter pins in tests
   assert.match(result.stderr, new RegExp(bundledMcporterVersion.replaceAll(".", "\\.")));
 });
 
+test("check-package-versions reports a missing --tests-dir", () => {
+  const fixture = tempFixture({ packageVersion: "1.2.3" });
+  const testsDir = join(dirname(fixture.packagePath), "no-such-tests");
+
+  const result = runCheckPackageVersions(fixture, ["--tests-dir", testsDir]);
+
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes(testsDir), result.stderr);
+  assert.match(result.stderr, /does not exist or is not a directory/);
+});
+
+test("check-package-versions reports a --tests-dir that is a regular file", () => {
+  const fixture = tempFixture({ packageVersion: "1.2.3" });
+  const testsFile = join(dirname(fixture.packagePath), "tests-file");
+  writeFileSync(testsFile, "");
+
+  const result = runCheckPackageVersions(fixture, ["--tests-dir", testsFile]);
+
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes(testsFile), result.stderr);
+  assert.match(result.stderr, /does not exist or is not a directory/);
+});
+
 test("check-package-versions rejects a hardcoded current Pi pin in the installer test helper", () => {
   const fixture = tempFixture({ packageVersion: "1.2.3" });
   const testsDir = join(dirname(fixture.packagePath), "tests");

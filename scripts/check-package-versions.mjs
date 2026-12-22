@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 
@@ -1127,6 +1127,12 @@ function hardcodedPinHits(path, source, piVersion, mcpPin) {
 
 function validateHardcodedCurrentPins(args, problems) {
   if (!args.testsDir) return;
+  if (!existsSync(args.testsDir) || !statSync(args.testsDir).isDirectory()) {
+    problems.push(
+      `--tests-dir ${args.testsDir} does not exist or is not a directory; pass "" to skip the hardcoded pin scan.`,
+    );
+    return;
+  }
 
   const files = listMjsFiles(args.testsDir);
   const piVersion = readManagedPiVersion(args);
