@@ -435,7 +435,7 @@ test("subagent model-only drift with openai provider", () => {
     settings,
     "openai-codex",
   );
-  assert.equal(entry.packaged.model, "openai-codex/gpt-5.6-luna");
+  assert.equal(entry.packaged.model, "openai-codex/fixture-developer-openai");
   assert.equal(entry.packaged.thinking, "max");
 });
 
@@ -796,7 +796,7 @@ test("cross-provider: acknowledged under both providers, genuine change for acti
     developer: {
       byProvider: {
         anthropic: { model: "anthropic/stale-model", thinking: "medium" },
-        "openai-codex": { model: "openai-codex/gpt-5.6-luna", thinking: "max" },
+        "openai-codex": { model: "openai-codex/fixture-developer-openai", thinking: "max" },
       },
     },
   };
