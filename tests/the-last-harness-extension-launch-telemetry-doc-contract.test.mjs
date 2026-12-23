@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { hostname, userInfo } from "node:os";
 import test from "node:test";
 
 import { createJiti } from "jiti";
@@ -39,8 +38,20 @@ function documentedExclusions() {
   return [...section.matchAll(/^- (.+?)[,.]?$/gm)].map((match) => match[1]);
 }
 
+// Distinctive fake identity values: real usernames/hostnames (e.g. "runner", "dev") can
+// legitimately appear as substrings of public payload keys, so never compare against them.
+const IDENTITY_SENTINELS = {
+  USER: "tlh-sentinel-user-7f3a",
+  LOGNAME: "tlh-sentinel-logname-7f3a",
+  USERNAME: "tlh-sentinel-username-7f3a",
+  HOSTNAME: "tlh-sentinel-host-7f3a",
+  COMPUTERNAME: "tlh-sentinel-computer-7f3a",
+};
+
 async function captureLaunchPayload(t) {
-  const fixture = createIsolatedProfileFixture("tlh-telemetry-doc-contract-", { test: t });
+  const fixture = createIsolatedProfileFixture("tlh-telemetry-doc-contract-", {
+    test: t,
+  });
   writeTelemetryState(fixture);
   const requests = [];
   const previousFetch = globalThis.fetch;
@@ -51,6 +62,7 @@ async function captureLaunchPayload(t) {
   try {
     await withEnv(
       {
+        ...IDENTITY_SENTINELS,
         HOME: fixture.home,
         PI_CODING_AGENT_DIR: fixture.agent,
         TLH_TELEMETRY_NAMESPACE: "test-namespace",
@@ -130,9 +142,11 @@ test("launch telemetry payload contains none of the documented excluded categori
     for (const word of words) assert.equal(forbiddenWords.has(word), false, `${key}: ${word}`);
   }
 
-  const sensitiveValues = [fixture.home, fixture.agent, hostname(), userInfo().username].filter(
-    (v) => v && v.length > 2,
-  );
+  const sensitiveValues = [
+    fixture.home,
+    fixture.agent,
+    ...Object.values(IDENTITY_SENTINELS),
+  ].filter((v) => v && v.length > 2);
   for (const value of sensitiveValues) {
     assert.equal(body.includes(value), false, "payload leaked an environment-derived value");
   }

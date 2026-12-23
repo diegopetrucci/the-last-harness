@@ -92,30 +92,45 @@ export function checkChangelogReleaseOnly({ cwd = process.cwd(), env = process.e
   } catch {
     // CHANGELOG.md deleted in the working tree: nothing can be added.
   }
-  let addedBullets = 0;
-  let removedBullets = 0;
-  const unreleasedAdds = [];
+  // Per hunk, added bullets/content must be in-place replacements of removed lines.
+  let violation = false;
+  let hunk = null;
+  const finish = () => {
+    if (!hunk) return;
+    if (hunk.addedBullets > hunk.removedBullets) violation = true;
+    if (hunk.unreleasedAdds > hunk.removedLines) violation = true;
+    hunk = null;
+  };
   let newLine = 0;
   for (const line of diff.split("\n")) {
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-    if (hunk) {
-      newLine = Number(hunk[1]);
+    const header = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (header) {
+      finish();
+      hunk = {
+        addedBullets: 0,
+        removedBullets: 0,
+        removedLines: 0,
+        unreleasedAdds: 0,
+      };
+      newLine = Number(header[1]);
       continue;
     }
-    if (line.startsWith("+++") || line.startsWith("---")) continue;
+    if (!hunk || line.startsWith("+++") || line.startsWith("---")) continue;
     if (line.startsWith("+")) {
       const text = line.slice(1);
-      if (BULLET_RE.test(text)) addedBullets++;
+      if (BULLET_RE.test(text)) hunk.addedBullets++;
       if (range && newLine >= range[0] && newLine < range[1] && text.trim() !== "") {
-        unreleasedAdds.push(text);
+        hunk.unreleasedAdds++;
       }
       newLine++;
-    } else if (line.startsWith("-") && BULLET_RE.test(line.slice(1))) {
-      removedBullets++;
+    } else if (line.startsWith("-")) {
+      if (line.slice(1).trim() !== "") hunk.removedLines++;
+      if (BULLET_RE.test(line.slice(1))) hunk.removedBullets++;
     }
   }
+  finish();
 
-  if (addedBullets > removedBullets || unreleasedAdds.length > 0) {
+  if (violation) {
     return {
       status: "fail",
       message:

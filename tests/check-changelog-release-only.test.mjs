@@ -61,6 +61,26 @@ test("passes an in-place line edit without a version bump", () => {
   assert.equal(checkChangelogReleaseOnly({ cwd: root, env: {} }).status, "pass");
 });
 
+test("passes a correction of an existing Unreleased bullet", () => {
+  const base =
+    "# Changelog\n\n## Unreleased\n\n- Existing entry.\n\n## [1.0.0] - 2026-01-01\n\n- Old fix.\n";
+  const root = repo({ commit: false });
+  writeFileSync(join(root, "CHANGELOG.md"), base);
+  git(root, "add", ".");
+  git(root, "commit", "-q", "-m", "base");
+  git(root, "checkout", "-q", "-b", "feature");
+  edit(root, (s) => s.replace("Existing entry.", "Existing entry (corrected)."));
+  assert.equal(checkChangelogReleaseOnly({ cwd: root, env: {} }).status, "pass");
+});
+
+test("fails when a bullet is added in one hunk and another is deleted elsewhere", () => {
+  const root = repo();
+  edit(root, (s) =>
+    s.replace("## Unreleased\n", "## Unreleased\n\n- Sneaky entry.\n").replace("- Old fix.\n", ""),
+  );
+  assert.equal(checkChangelogReleaseOnly({ cwd: root, env: {} }).status, "fail");
+});
+
 test("passes entries added together with a version bump", () => {
   const root = repo();
   edit(root, (s) => `${s}- New entry.\n`);
