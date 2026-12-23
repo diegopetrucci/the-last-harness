@@ -28,7 +28,8 @@ function git(cwd, args) {
 
 function readVersion(text) {
   try {
-    return JSON.parse(text ?? "").version;
+    const version = JSON.parse(text ?? "").version;
+    return typeof version === "string" && /^\d+\.\d+\.\d+$/u.test(version) ? version : undefined;
   } catch {
     return undefined;
   }
@@ -70,11 +71,20 @@ export function checkChangelogReleaseOnly({ cwd = process.cwd(), env = process.e
   }
 
   const baseVersion = readVersion(git(cwd, ["show", `${base}:package.json`]));
+  if (baseVersion === undefined) {
+    return { status: "fail", message: "Cannot read a valid version from the base package.json." };
+  }
   let workVersion;
   try {
     workVersion = readVersion(readFileSync(join(cwd, "package.json"), "utf8"));
   } catch {
     workVersion = undefined;
+  }
+  if (workVersion === undefined) {
+    return {
+      status: "fail",
+      message: "Cannot read a valid version from the working tree package.json.",
+    };
   }
   if (workVersion !== baseVersion) {
     return {
@@ -84,7 +94,10 @@ export function checkChangelogReleaseOnly({ cwd = process.cwd(), env = process.e
   }
 
   const diff = git(cwd, ["diff", "-U0", "--inter-hunk-context=0", base, "--", "CHANGELOG.md"]);
-  if (!diff) return { status: "pass", message: "CHANGELOG.md unchanged." };
+  if (diff === null) {
+    return { status: "fail", message: "git diff failed while checking CHANGELOG.md." };
+  }
+  if (diff === "") return { status: "pass", message: "CHANGELOG.md unchanged." };
 
   let range = null;
   try {
