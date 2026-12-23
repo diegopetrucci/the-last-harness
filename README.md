@@ -61,12 +61,6 @@ A few quick-fire tips to get the most of the architect:
 
 These are smaller, laser-focused primary agents. I especially recommend `rush` for quicker fixes that the architect's workflow would be overkill for. `product` handles framing, tradeoffs, strategy, and ticket shaping — it doesn't write code. `bug-hunter` is read-only: reach for it when you want root cause before you've decided how to fix something.
 
-### Optional iPhone companion
-
-The `session-mirror-observer` experimental feature is **off by default**; nothing enables it on install. When you turn it on with `/experimental`, new sessions can mirror bounded TLH session state to a paired iPhone companion. Full behavior and limits are in the [command reference](docs/commands.md#experimental).
-
-TLH never automatically installs or pairs the companion, edits the normal profile, stores a second transcript, or promises background/network behavior. This is an experimental source and deterministic-test boundary, not a claim of fresh physical-device proof; see the [command reference](docs/commands.md) and [companion roadmap](https://github.com/diegopetrucci/the-last-harness/blob/main/docs/companion-roadmap.md) for limits and reported evidence.
-
 ## Everything else
 
 ### Subagents

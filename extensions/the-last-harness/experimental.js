@@ -1,7 +1,6 @@
 // Generated from extensions/the-last-harness/experimental.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { normalizeEnabledExperimentalFeatures, normalizeExperimentalFeatureId, readEnabledExperimentalFeatures, } from "../the-last-harness-subagent-safety.mjs";
 import { getTlhGlobalSettings } from "./primary-agent-runtime-settings.js";
-export const SESSION_MIRROR_OBSERVER_FEATURE = "session-mirror-observer";
 export const NO_DEVELOPER_FEATURE = "no-developer";
 export const TLH_EXPERIMENTAL_FEATURE_CHANGED_EVENT = "tlh:experimental-feature-changed";
 export const EXPERIMENTAL_COMMAND_HELP = [
@@ -9,12 +8,6 @@ export const EXPERIMENTAL_COMMAND_HELP = [
     "With no argument, /experimental opens the TLH experimental feature picker when UI is available, otherwise it lists feature status.",
 ].join(" ");
 export const TLH_EXPERIMENTAL_FEATURES = [
-    {
-        id: SESSION_MIRROR_OBSERVER_FEATURE,
-        description: "Opt-in iPhone companion session mirroring and replies; a paired companion can submit bounded plain-text user-message replies. Changes take effect on the next session.",
-        telemetry: false,
-        nextSessionOnly: true,
-    },
     {
         id: NO_DEVELOPER_FEATURE,
         description: "Omit the bundled developer from TLH's allowed minor-agent roster and block new developer dispatches. Changes take effect at the next session start, including /reload.",
