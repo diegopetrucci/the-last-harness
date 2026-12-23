@@ -52,7 +52,6 @@
         "extensions/the-last-harness.js",
         "extensions/the-last-harness/*.js",
         "extensions/the-last-harness/annotate-last-message/*.js",
-        "extensions/the-last-harness/session-mirror/*.js",
         "extensions/annotate-git-diff/*.js",
         "extensions/shared/*.js",
         "extensions/notify/*.js",
@@ -106,14 +105,6 @@
       ],
       "rules": {
         "complexity": "off"
-      }
-    },
-    {
-      // This normative conformance source is frozen by the bridge manifests;
-      // keep its byte-pinned contract while retaining every other lint rule.
-      "files": ["protocol/session-mirror/v1/conformance.ts"],
-      "rules": {
-        "max-lines": "off"
       }
     }
   ]

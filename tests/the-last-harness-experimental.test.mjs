@@ -10,16 +10,19 @@ import { createIsolatedProfileFixture, withEnv } from "./test-fixture-helpers.mj
 const RETIRED_RUN_TESTS_LAST_FEATURE = "run-tests-last";
 const RETIRED_DELTA_FOLLOW_UP_REVIEWS_FEATURE = "delta-follow-up-reviews";
 const RETIRED_CI_FAILURE_INVESTIGATION_FEATURE = "ci-failure-investigation";
+const RETIRED_SESSION_MIRROR_OBSERVER_FEATURE = "session-mirror-observer";
 const RETIRED_EXPERIMENTAL_FEATURES = [
   RETIRED_DELTA_FOLLOW_UP_REVIEWS_FEATURE,
   RETIRED_CI_FAILURE_INVESTIGATION_FEATURE,
+  RETIRED_SESSION_MIRROR_OBSERVER_FEATURE,
 ];
+const RETIRED_FEATURES_PATTERN =
+  /session-mirror-observer|session-mirror-replies|delta-follow-up-reviews|ci-failure-investigation/;
 const LEGACY_UNKNOWN_FEATURE = "legacy-flag";
 const SERIAL_TEST = { concurrency: false };
 const jiti = createJiti(import.meta.url);
 const {
   NO_DEVELOPER_FEATURE,
-  SESSION_MIRROR_OBSERVER_FEATURE,
   buildPrimaryExperimentalPrompt,
   getTlhExperimentalConfig,
   isTlhExperimentalFeatureEnabled,
@@ -80,7 +83,7 @@ function registeredExperimentalCommand() {
 }
 
 test(
-  "experimental command exposes the companion mirroring feature as a default-off picker entry",
+  "experimental command exposes no-developer as a default-off picker entry",
   SERIAL_TEST,
   async (t) => {
     const fixture = createIsolatedProfileFixture("tlh-experimental-test-", { test: t });
@@ -91,11 +94,11 @@ test(
       const command = registeredExperimentalCommand();
       assert.deepEqual(
         (await command.getArgumentCompletions("enable ")).map((completion) => completion.value),
-        [`enable ${SESSION_MIRROR_OBSERVER_FEATURE}`, `enable ${NO_DEVELOPER_FEATURE}`],
+        [`enable ${NO_DEVELOPER_FEATURE}`],
       );
       assert.deepEqual(
         (await command.getArgumentCompletions("status ")).map((completion) => completion.value),
-        ["status", `status ${SESSION_MIRROR_OBSERVER_FEATURE}`, `status ${NO_DEVELOPER_FEATURE}`],
+        ["status", `status ${NO_DEVELOPER_FEATURE}`],
       );
       assert.equal(await command.getArgumentCompletions("unknown"), null);
 
@@ -107,14 +110,8 @@ test(
       assert.doesNotMatch(notifications.at(-1)?.message ?? "", /contrarian/);
       assert.doesNotMatch(notifications.at(-1)?.message ?? "", /delta-follow-up-reviews/);
       assert.doesNotMatch(notifications.at(-1)?.message ?? "", /ci-failure-investigation/);
-      assert.match(notifications.at(-1)?.message ?? "", /session-mirror-observer/);
-      assert.match(notifications.at(-1)?.message ?? "", /iPhone companion session mirroring/i);
-      assert.match(
-        notifications.at(-1)?.message ?? "",
-        /paired companion can submit .*user-message replies/i,
-      );
-      assert.doesNotMatch(notifications.at(-1)?.message ?? "", /aggregate-only/i);
-      assert.doesNotMatch(notifications.at(-1)?.message ?? "", /session-mirror-replies/);
+      assert.match(notifications.at(-1)?.message ?? "", /no-developer/);
+      assert.doesNotMatch(notifications.at(-1)?.message ?? "", RETIRED_FEATURES_PATTERN);
       assert.match(notifications.at(-1)?.message ?? "", /next session/i);
       assert.equal(existsSync(settingsPath), false, "listing does not auto-add the feature flag");
       assert.doesNotMatch(notifications.at(-1)?.message ?? "", /embedded-subagents/);
@@ -126,41 +123,6 @@ test(
         staleStatus.notifications.at(-1)?.message ?? "",
         /unknown tlh experimental feature/i,
       );
-    });
-  },
-);
-
-test(
-  "session-mirror observer enable warns about paired replies and defers activation",
-  SERIAL_TEST,
-  async (t) => {
-    const fixture = createIsolatedProfileFixture("tlh-experimental-test-", { test: t });
-
-    await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-      const command = registeredExperimentalCommand();
-      const { ctx, notifications } = createCommandContext(fixture.dir);
-      await command.handler(`enable ${SESSION_MIRROR_OBSERVER_FEATURE}`, ctx);
-      assert.equal(notifications.at(-1)?.type, "info");
-      assert.match(
-        notifications.at(-1)?.message ?? "",
-        /paired companion can submit .*user-message replies/i,
-      );
-      assert.match(
-        notifications.at(-1)?.message ?? "",
-        /enabling takes effect on the next session/i,
-      );
-      assert.match(notifications.at(-1)?.message ?? "", /current activation/i);
-
-      await command.handler(`disable ${SESSION_MIRROR_OBSERVER_FEATURE}`, ctx);
-      assert.match(
-        notifications.at(-1)?.message ?? "",
-        /disabling takes effect on the next session/i,
-      );
-      assert.match(
-        notifications.at(-1)?.message ?? "",
-        /currently enabled session retains activation until a new session/i,
-      );
-      assert.match(notifications.at(-1)?.message ?? "", /not immediate revocation/i);
     });
   },
 );
@@ -228,26 +190,20 @@ test(
 
       assert.equal(selectCalls.length, 2);
       assert.match(selectCalls[0].prompt, /toggle tlh experimental features/i);
-      assert.match(selectCalls[0].options[0], new RegExp(SESSION_MIRROR_OBSERVER_FEATURE));
+      assert.match(selectCalls[0].options[0], new RegExp(NO_DEVELOPER_FEATURE));
       assert.match(selectCalls[0].options[0], /disabled \(default\)/i);
-      const observerOption = selectCalls[0].options.find((option) =>
-        option.includes(SESSION_MIRROR_OBSERVER_FEATURE),
-      );
-      assert.match(observerOption ?? "", /iPhone companion session mirroring/i);
-      assert.match(observerOption ?? "", /paired companion can submit .*user-message replies/i);
-      assert.match(observerOption ?? "", /disabled \(default\)/i);
       assert.deepEqual(
         JSON.parse(readFileSync(settingsPath, "utf8")).tlh.experimental.enabledFeatures,
-        [SESSION_MIRROR_OBSERVER_FEATURE],
+        [NO_DEVELOPER_FEATURE],
       );
       assert.match(selectCalls[1].options[0], /enabled/i);
       assert.match(
         notifications.at(-1)?.message ?? "",
-        /Updated TLH experimental feature session-mirror-observer/,
+        /Updated TLH experimental feature no-developer/,
       );
       assert.deepEqual(pi.emittedEvents.at(-1), {
         name: "tlh:experimental-feature-changed",
-        payload: { cwd: fixture.dir, enabled: true, featureId: SESSION_MIRROR_OBSERVER_FEATURE },
+        payload: { cwd: fixture.dir, enabled: true, featureId: NO_DEVELOPER_FEATURE },
       });
     });
   },
@@ -270,11 +226,8 @@ test(
       assert.equal(selectCalls.length, 0);
       assert.equal(notifications.at(-1)?.type, "info");
       assert.match(notifications.at(-1)?.message ?? "", /TLH experimental features:/);
-      assert.match(notifications.at(-1)?.message ?? "", /session-mirror-observer/);
-      assert.doesNotMatch(
-        notifications.at(-1)?.message ?? "",
-        /delta-follow-up-reviews|ci-failure-investigation/,
-      );
+      assert.match(notifications.at(-1)?.message ?? "", /no-developer/);
+      assert.doesNotMatch(notifications.at(-1)?.message ?? "", RETIRED_FEATURES_PATTERN);
     });
   },
 );
@@ -297,11 +250,8 @@ test(
       assert.equal(selectCalls.length, 0);
       assert.equal(notifications.at(-1)?.type, "info");
       assert.match(notifications.at(-1)?.message ?? "", /TLH experimental features:/);
-      assert.match(notifications.at(-1)?.message ?? "", /session-mirror-observer/);
-      assert.doesNotMatch(
-        notifications.at(-1)?.message ?? "",
-        /delta-follow-up-reviews|ci-failure-investigation/,
-      );
+      assert.match(notifications.at(-1)?.message ?? "", /no-developer/);
+      assert.doesNotMatch(notifications.at(-1)?.message ?? "", RETIRED_FEATURES_PATTERN);
     });
   },
 );
@@ -393,6 +343,7 @@ test(
       ...RETIRED_EXPERIMENTAL_FEATURES.map((feature) => [feature]),
       ["contrarian"],
       ["session-mirror-replies"],
+      [RETIRED_SESSION_MIRROR_OBSERVER_FEATURE],
     ]) {
       const fixture = createIsolatedProfileFixture("tlh-experimental-test-", { test: t });
       const settingsPath = join(fixture.agent, "settings.json");
@@ -419,12 +370,9 @@ test(
         let { ctx, notifications } = createCommandContext(fixture.dir);
         await command.handler("", ctx);
         assert.equal(notifications.at(-1)?.type, "info");
-        assert.match(notifications.at(-1)?.message ?? "", /session-mirror-observer/);
+        assert.match(notifications.at(-1)?.message ?? "", /no-developer/);
         assert.match(notifications.at(-1)?.message ?? "", /disabled \(default\)/);
-        assert.doesNotMatch(
-          notifications.at(-1)?.message ?? "",
-          /delta-follow-up-reviews|ci-failure-investigation/,
-        );
+        assert.doesNotMatch(notifications.at(-1)?.message ?? "", RETIRED_FEATURES_PATTERN);
         assert.doesNotMatch(notifications.at(-1)?.message ?? "", /run-tests-last/);
 
         ({ ctx, notifications } = createCommandContext(fixture.dir));
@@ -432,11 +380,8 @@ test(
         assert.equal(notifications.at(-1)?.type, "info");
         assert.match(notifications.at(-1)?.message ?? "", /unknown tlh experimental feature/i);
         assert.match(notifications.at(-1)?.message ?? "", /run-tests-last/);
-        assert.match(notifications.at(-1)?.message ?? "", /session-mirror-observer/);
-        assert.doesNotMatch(
-          notifications.at(-1)?.message ?? "",
-          /delta-follow-up-reviews|ci-failure-investigation/,
-        );
+        assert.match(notifications.at(-1)?.message ?? "", /no-developer/);
+        assert.doesNotMatch(notifications.at(-1)?.message ?? "", RETIRED_FEATURES_PATTERN);
 
         for (const action of ["enable", "disable", "toggle"]) {
           ({ ctx, notifications } = createCommandContext(fixture.dir));
@@ -478,7 +423,7 @@ test(
             enabledFeatures: [
               "session-mirror-replies",
               ...RETIRED_EXPERIMENTAL_FEATURES,
-              SESSION_MIRROR_OBSERVER_FEATURE,
+              NO_DEVELOPER_FEATURE,
             ],
           },
         },
@@ -498,17 +443,14 @@ test(
         assert.equal(isTlhExperimentalFeatureEnabled(config, retiredFeature), false);
       }
       // Known flag in the same array still works.
-      assert.equal(isTlhExperimentalFeatureEnabled(config, SESSION_MIRROR_OBSERVER_FEATURE), true);
+      assert.equal(isTlhExperimentalFeatureEnabled(config, NO_DEVELOPER_FEATURE), true);
 
       // List shows only the registered feature, with no error output or stale flags.
       let { ctx, notifications } = createCommandContext(fixture.dir);
       await command.handler("list", ctx);
       assert.equal(notifications.at(-1)?.type, "info");
-      assert.match(notifications.at(-1)?.message ?? "", /session-mirror-observer/);
-      assert.doesNotMatch(
-        notifications.at(-1)?.message ?? "",
-        /session-mirror-replies|delta-follow-up-reviews|ci-failure-investigation/,
-      );
+      assert.match(notifications.at(-1)?.message ?? "", /no-developer/);
+      assert.doesNotMatch(notifications.at(-1)?.message ?? "", RETIRED_FEATURES_PATTERN);
 
       for (const retiredFeature of RETIRED_EXPERIMENTAL_FEATURES) {
         ({ ctx, notifications } = createCommandContext(fixture.dir));
@@ -545,18 +487,18 @@ test(
       const command = registeredExperimentalCommand();
       const { ctx, notifications } = createCommandContext(fixture.dir);
 
-      await command.handler(`enable ${SESSION_MIRROR_OBSERVER_FEATURE}`, ctx);
+      await command.handler(`enable ${NO_DEVELOPER_FEATURE}`, ctx);
 
       const writtenAfterFirst = JSON.parse(readFileSync(settingsPath, "utf8"));
       assert.deepEqual(writtenAfterFirst.tlh.primaryAgent, { selected: "architect" });
       assert.deepEqual(writtenAfterFirst.tlh.experimental.enabledFeatures, [
         LEGACY_UNKNOWN_FEATURE,
-        SESSION_MIRROR_OBSERVER_FEATURE,
+        NO_DEVELOPER_FEATURE,
       ]);
       assert.equal(
         isTlhExperimentalFeatureEnabled(
           getTlhExperimentalConfig(fixture.dir),
-          SESSION_MIRROR_OBSERVER_FEATURE,
+          NO_DEVELOPER_FEATURE,
         ),
         true,
       );
@@ -578,15 +520,15 @@ test(
       );
       assert.match(
         notifications.at(-1)?.message ?? "",
-        /Updated TLH experimental feature session-mirror-observer/,
+        /Updated TLH experimental feature no-developer/,
       );
       assert.match(
         notifications.at(-1)?.message ?? "",
-        /Undo with \/experimental disable session-mirror-observer/,
+        /Undo with \/experimental disable no-developer/,
       );
       assert.match(notifications.at(-1)?.message ?? "", /Backup:/);
 
-      await command.handler(`enable ${SESSION_MIRROR_OBSERVER_FEATURE}`, ctx);
+      await command.handler(`enable ${NO_DEVELOPER_FEATURE}`, ctx);
 
       assert.deepEqual(
         readdirSync(fixture.agent).filter((entry) => entry.startsWith("settings.json.bak-")),
@@ -594,7 +536,7 @@ test(
       );
       assert.match(
         notifications.at(-1)?.message ?? "",
-        /No change to TLH experimental feature session-mirror-observer/,
+        /No change to TLH experimental feature no-developer/,
       );
       assert.doesNotMatch(notifications.at(-1)?.message ?? "", /Backup:/);
     });
@@ -602,7 +544,7 @@ test(
 );
 
 test(
-  "session-mirror enable, disable, and toggle preserve unrelated settings",
+  "no-developer enable, disable, and toggle preserve unrelated settings",
   SERIAL_TEST,
   async (t) => {
     const fixture = createIsolatedProfileFixture("tlh-experimental-test-", { test: t });
@@ -626,7 +568,7 @@ test(
       const command = registeredExperimentalCommand();
       const { ctx, notifications } = createCommandContext(fixture.dir);
 
-      await command.handler(`enable ${SESSION_MIRROR_OBSERVER_FEATURE}`, ctx);
+      await command.handler(`enable ${NO_DEVELOPER_FEATURE}`, ctx);
       let settings = JSON.parse(readFileSync(settingsPath, "utf8"));
       assert.equal(settings.defaultThinkingLevel, "medium");
       assert.deepEqual(settings.tlh.primaryAgent, { selected: "architect" });
@@ -634,37 +576,20 @@ test(
         settings.tlh.experimental.enabledFeatures.includes(LEGACY_UNKNOWN_FEATURE),
         true,
       );
-      assert.equal(
-        settings.tlh.experimental.enabledFeatures.includes(SESSION_MIRROR_OBSERVER_FEATURE),
-        true,
-      );
-      assert.match(
-        notifications.at(-1)?.message ?? "",
-        /paired companion can submit .*user-message replies/i,
-      );
+      assert.equal(settings.tlh.experimental.enabledFeatures.includes(NO_DEVELOPER_FEATURE), true);
 
-      await command.handler(`toggle ${SESSION_MIRROR_OBSERVER_FEATURE}`, ctx);
+      await command.handler(`toggle ${NO_DEVELOPER_FEATURE}`, ctx);
       settings = JSON.parse(readFileSync(settingsPath, "utf8"));
       assert.equal(settings.defaultThinkingLevel, "medium");
       assert.deepEqual(settings.tlh.primaryAgent, { selected: "architect" });
       assert.deepEqual(settings.tlh.experimental.enabledFeatures, [LEGACY_UNKNOWN_FEATURE]);
-      assert.match(
-        notifications.at(-1)?.message ?? "",
-        /disabling takes effect on the next session/i,
-      );
-      assert.match(
-        notifications.at(-1)?.message ?? "",
-        /currently enabled session retains activation until a new session/i,
-      );
+      assert.match(notifications.at(-1)?.message ?? "", /captured no-developer policy until then/i);
 
-      await command.handler(`toggle ${SESSION_MIRROR_OBSERVER_FEATURE}`, ctx);
+      await command.handler(`toggle ${NO_DEVELOPER_FEATURE}`, ctx);
       settings = JSON.parse(readFileSync(settingsPath, "utf8"));
       assert.equal(settings.defaultThinkingLevel, "medium");
       assert.deepEqual(settings.tlh.primaryAgent, { selected: "architect" });
-      assert.equal(
-        settings.tlh.experimental.enabledFeatures.includes(SESSION_MIRROR_OBSERVER_FEATURE),
-        true,
-      );
+      assert.equal(settings.tlh.experimental.enabledFeatures.includes(NO_DEVELOPER_FEATURE), true);
     });
   },
 );
@@ -697,14 +622,14 @@ test(
       const command = registeredExperimentalCommand();
 
       let { ctx, notifications } = createCommandContext(fixture.dir);
-      await command.handler(`enable ${SESSION_MIRROR_OBSERVER_FEATURE}`, ctx);
+      await command.handler(`enable ${NO_DEVELOPER_FEATURE}`, ctx);
       assert.match(
         notifications.at(-1)?.message ?? "",
         /settings\.json\.bak-2026-07-19T16-17-18-901Z/,
       );
 
       ({ ctx, notifications } = createCommandContext(fixture.dir));
-      await command.handler(`disable ${SESSION_MIRROR_OBSERVER_FEATURE}`, ctx);
+      await command.handler(`disable ${NO_DEVELOPER_FEATURE}`, ctx);
       assert.match(
         notifications.at(-1)?.message ?? "",
         /settings\.json\.bak-2026-07-19T16-17-18-901Z-1/,
@@ -724,7 +649,7 @@ test(
     assert.equal(readFileSync(join(fixture.agent, backups[0]), "utf8"), initialSettings);
     assert.equal(
       readFileSync(join(fixture.agent, backups[1]), "utf8"),
-      `${JSON.stringify({ tlh: { experimental: { enabledFeatures: [LEGACY_UNKNOWN_FEATURE, SESSION_MIRROR_OBSERVER_FEATURE] } } }, null, 2)}\n`,
+      `${JSON.stringify({ tlh: { experimental: { enabledFeatures: [LEGACY_UNKNOWN_FEATURE, NO_DEVELOPER_FEATURE] } } }, null, 2)}\n`,
     );
   },
 );
@@ -737,7 +662,7 @@ test(
     const disableSettingsPath = join(disableFixture.agent, "settings.json");
     writeFileSync(
       disableSettingsPath,
-      `${JSON.stringify({ tlh: { experimental: { enabledFeatures: [SESSION_MIRROR_OBSERVER_FEATURE] } } }, null, 2)}\n`,
+      `${JSON.stringify({ tlh: { experimental: { enabledFeatures: [NO_DEVELOPER_FEATURE] } } }, null, 2)}\n`,
     );
 
     await withEnv(
@@ -746,14 +671,14 @@ test(
         const command = registeredExperimentalCommand();
         const { ctx, notifications } = createCommandContext(disableFixture.dir);
 
-        await command.handler(`disable ${SESSION_MIRROR_OBSERVER_FEATURE}`, ctx);
+        await command.handler(`disable ${NO_DEVELOPER_FEATURE}`, ctx);
 
         const written = JSON.parse(readFileSync(disableSettingsPath, "utf8"));
         assert.deepEqual(written.tlh.experimental.enabledFeatures, []);
         assert.match(notifications.at(-1)?.message ?? "", /It is now disabled/);
         assert.match(
           notifications.at(-1)?.message ?? "",
-          /Undo with \/experimental enable session-mirror-observer/,
+          /Undo with \/experimental enable no-developer/,
         );
       },
     );
@@ -765,7 +690,7 @@ test(
       const command = registeredExperimentalCommand();
       const { ctx, notifications } = createCommandContext(normalFixture.dir);
 
-      await command.handler(`enable ${SESSION_MIRROR_OBSERVER_FEATURE}`, ctx);
+      await command.handler(`enable ${NO_DEVELOPER_FEATURE}`, ctx);
 
       assert.equal(existsSync(join(normalAgent, "settings.json")), false);
       assert.equal(notifications.at(-1)?.type, "error");
@@ -806,6 +731,66 @@ test(
       assert.deepEqual(
         readdirSync(fixture.agent).filter((entry) => entry.startsWith("settings.json.bak-")),
         [],
+      );
+    });
+  },
+);
+
+test(
+  "retired session-mirror-observer flag stays unlisted, unknown to actions, and preserved by other writes",
+  SERIAL_TEST,
+  async (t) => {
+    const fixture = createIsolatedProfileFixture("tlh-experimental-test-", { test: t });
+    const settingsPath = join(fixture.agent, "settings.json");
+    const initialSettings = `${JSON.stringify(
+      {
+        defaultThinkingLevel: "medium",
+        tlh: {
+          experimental: { enabledFeatures: [RETIRED_SESSION_MIRROR_OBSERVER_FEATURE] },
+        },
+      },
+      null,
+      2,
+    )}\n`;
+    writeFileSync(settingsPath, initialSettings);
+
+    await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
+      const command = registeredExperimentalCommand();
+      assert.deepEqual(
+        (await command.getArgumentCompletions("enable ")).map((completion) => completion.value),
+        [`enable ${NO_DEVELOPER_FEATURE}`],
+      );
+      assert.equal(
+        isTlhExperimentalFeatureEnabled(
+          getTlhExperimentalConfig(fixture.dir),
+          RETIRED_SESSION_MIRROR_OBSERVER_FEATURE,
+        ),
+        false,
+      );
+
+      let { ctx, notifications } = createCommandContext(fixture.dir);
+      await command.handler("list", ctx);
+      assert.doesNotMatch(notifications.at(-1)?.message ?? "", RETIRED_FEATURES_PATTERN);
+
+      ({ ctx, notifications } = createCommandContext(fixture.dir));
+      await command.handler(`enable ${RETIRED_SESSION_MIRROR_OBSERVER_FEATURE}`, ctx);
+      assert.equal(notifications.at(-1)?.type, "error");
+      assert.match(notifications.at(-1)?.message ?? "", /unknown tlh experimental feature/i);
+      assert.equal(readFileSync(settingsPath, "utf8"), initialSettings);
+
+      ({ ctx, notifications } = createCommandContext(fixture.dir));
+      await command.handler(`enable ${NO_DEVELOPER_FEATURE}`, ctx);
+      const written = JSON.parse(readFileSync(settingsPath, "utf8"));
+      assert.equal(written.defaultThinkingLevel, "medium");
+      assert.deepEqual(
+        [...written.tlh.experimental.enabledFeatures].sort(),
+        [NO_DEVELOPER_FEATURE, RETIRED_SESSION_MIRROR_OBSERVER_FEATURE].sort(),
+      );
+
+      await command.handler(`disable ${NO_DEVELOPER_FEATURE}`, ctx);
+      assert.deepEqual(
+        JSON.parse(readFileSync(settingsPath, "utf8")).tlh.experimental.enabledFeatures,
+        [RETIRED_SESSION_MIRROR_OBSERVER_FEATURE],
       );
     });
   },
