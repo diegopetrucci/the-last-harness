@@ -409,7 +409,7 @@ test("runtime TypeScript check catches missing and orphan generated mirror entri
       join(fixture.fixtureRoot, ".oxfmtrc.json"),
       `${JSON.stringify(
         {
-          ignorePatterns: ["scripts/lib/stale.mjs", "protocol/session-mirror/v1/PROFILE.md"],
+          ignorePatterns: ["scripts/lib/stale.mjs", "docs/PROFILE.md"],
         },
         null,
         2,
@@ -456,7 +456,7 @@ test("runtime TypeScript check catches missing and orphan generated mirror entri
       join(fixture.fixtureRoot, ".oxfmtrc.json"),
       `${JSON.stringify(
         {
-          ignorePatterns: ["scripts/lib/fixture.mjs", "protocol/session-mirror/v1/PROFILE.md"],
+          ignorePatterns: ["scripts/lib/fixture.mjs", "docs/PROFILE.md"],
         },
         null,
         2,

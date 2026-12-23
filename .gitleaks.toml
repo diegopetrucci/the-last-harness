@@ -5,7 +5,9 @@ minVersion = "v8.30.1"
 useDefault = true
 
 # Keep the default generic-api-key rule active everywhere else. These are
-# exact synthetic values in the reviewed test/eval and protocol fixture paths below.
+# exact synthetic values in the reviewed test/eval paths below. The companion
+# protocol/local-bridge path and value exceptions cover only historical blobs of
+# removed fixtures.
 # Suffix-matched paths stay portable under random temporary scan roots; they are not
 # repository-root anchored.
 [[rules]]
