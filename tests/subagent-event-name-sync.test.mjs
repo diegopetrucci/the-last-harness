@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
+import ts from "typescript";
+
+import { makeTempDir } from "./test-fixture-helpers.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const jiti = createJiti(import.meta.url);
@@ -17,11 +20,6 @@ const EVENT_EXPORTS = Object.freeze([
   "SUBAGENT_ASYNC_COMPLETE_EVENT",
   "SUBAGENT_CONTROL_EVENT",
   "SUBAGENT_ASYNC_RESTORED_EVENT",
-]);
-
-const PRIMARY_CONSUMERS = Object.freeze([
-  "extensions/the-last-harness/activity-tracker.ts",
-  "extensions/the-last-harness/primary-agent-runtime-auth.ts",
 ]);
 
 test("primary and subagent runtimes share the same async event names", () => {
@@ -45,18 +43,27 @@ test("primary and subagent runtimes share the same async event names", () => {
   );
 });
 
-test("primary consumers import shared subagent event names instead of restating them", () => {
+function eventRestatements(root) {
+  const events = EVENT_EXPORTS.map((name) => shared[name]);
   const hits = [];
-  for (const relativePath of PRIMARY_CONSUMERS) {
-    const source = readFileSync(join(repoRoot, relativePath), "utf8");
-    for (const exportName of EVENT_EXPORTS) {
-      const eventName = shared[exportName];
-      if (typeof eventName === "string" && source.includes(`"${eventName}"`)) {
-        hits.push(`${relativePath} restates ${eventName}`);
+  for (const path of globSync("extensions/the-last-harness{.ts,/**/*.ts}", { cwd: root })) {
+    if (path.endsWith(".d.ts")) continue;
+    const source = readFileSync(join(root, path), "utf8");
+    if (!events.some((event) => source.includes(event))) continue;
+    const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest);
+    function visit(node) {
+      if (ts.isStringLiteralLike(node) && events.includes(node.text)) {
+        hits.push(`${path} restates ${node.text}`);
       }
+      ts.forEachChild(node, visit);
     }
+    visit(file);
   }
+  return hits;
+}
 
+test("primary consumers import shared subagent event names instead of restating them", () => {
+  const hits = eventRestatements(repoRoot);
   assert.deepEqual(
     hits,
     [],
@@ -65,4 +72,21 @@ test("primary consumers import shared subagent event names instead of restating 
       ...hits,
     ].join("\n"),
   );
+});
+
+test("event guard finds new nested primary source literals and skips generated files and fixtures", (t) => {
+  const root = makeTempDir("tlh-event-guard-", t);
+  const dir = join(root, "extensions", "the-last-harness", "nested");
+  mkdirSync(dir, { recursive: true });
+  const event = shared.SUBAGENT_CONTROL_EVENT;
+  const source = `bus.on('${event}', handler);`;
+  writeFileSync(join(dir, "consumer.ts"), source);
+  writeFileSync(join(dir, "consumer.js"), source);
+  writeFileSync(join(dir, "other.ts"), `// "${event}"\nconst name = "${event}-other";`);
+  mkdirSync(join(root, "tests"));
+  writeFileSync(join(root, "tests", "fixture.ts"), source);
+
+  assert.deepEqual(eventRestatements(root), [
+    `${join("extensions", "the-last-harness", "nested", "consumer.ts")} restates ${event}`,
+  ]);
 });
