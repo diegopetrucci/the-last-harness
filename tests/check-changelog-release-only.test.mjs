@@ -19,7 +19,7 @@ function git(cwd, ...args) {
   execFileSync("git", args, { cwd, stdio: "ignore" });
 }
 
-function repo({ commit = true } = {}) {
+function repo({ commit = true, changelog = CHANGELOG } = {}) {
   const root = mkdtempSync(join(tmpdir(), "tlh-changelog-check-"));
   roots.push(root);
   git(root, "init", "-q", "-b", "main");
@@ -27,7 +27,7 @@ function repo({ commit = true } = {}) {
   git(root, "config", "user.name", "t");
   git(root, "config", "commit.gpgsign", "false");
   writeFileSync(join(root, "package.json"), JSON.stringify({ version: "1.0.0" }));
-  writeFileSync(join(root, "CHANGELOG.md"), CHANGELOG);
+  writeFileSync(join(root, "CHANGELOG.md"), changelog);
   if (commit) {
     git(root, "add", ".");
     git(root, "commit", "-q", "-m", "base");
@@ -91,11 +91,22 @@ test("fails when an entry is added without a version bump", () => {
   assert.match(result.message, /docs\/releasing\.md#changelog-entry-rules/);
 });
 
-test("fails when a line is added under Unreleased without a version bump", () => {
-  const root = repo();
-  edit(root, (s) => s.replace("## Unreleased\n", "## Unreleased\n\nNote: something.\n"));
-  assert.equal(checkChangelogReleaseOnly({ cwd: root, env: {} }).status, "fail");
-});
+for (const heading of ["## Unreleased", "## [Unreleased]", "## \\[Unreleased\\]"]) {
+  test(`rejects a new line under ${heading} without a version bump`, () => {
+    const root = repo({ changelog: CHANGELOG.replace("## Unreleased", heading) });
+    edit(root, (s) => s.replace(heading, `${heading}\n\nNote: something.`));
+    assert.equal(checkChangelogReleaseOnly({ cwd: root, env: {} }).status, "fail");
+  });
+}
+
+for (const setting of ["color.ui", "color.diff"]) {
+  test(`rejects a new bullet with ${setting}=always`, () => {
+    const root = repo();
+    git(root, "config", setting, "always");
+    edit(root, (s) => `${s}- New entry.\n`);
+    assert.equal(checkChangelogReleaseOnly({ cwd: root, env: {} }).status, "fail");
+  });
+}
 
 test("passes an in-place line edit without a version bump", () => {
   const root = repo();
@@ -106,11 +117,7 @@ test("passes an in-place line edit without a version bump", () => {
 test("passes a correction of an existing Unreleased bullet", () => {
   const base =
     "# Changelog\n\n## Unreleased\n\n- Existing entry.\n\n## [1.0.0] - 2026-01-01\n\n- Old fix.\n";
-  const root = repo({ commit: false });
-  writeFileSync(join(root, "CHANGELOG.md"), base);
-  git(root, "add", ".");
-  git(root, "commit", "-q", "-m", "base");
-  git(root, "checkout", "-q", "-b", "feature");
+  const root = repo({ changelog: base });
   edit(root, (s) => s.replace("Existing entry.", "Existing entry (corrected)."));
   assert.equal(checkChangelogReleaseOnly({ cwd: root, env: {} }).status, "pass");
 });
