@@ -20,11 +20,15 @@ const UNDETERMINED = `unable to determine Node.js version; The Last Harness requ
 
 const [node24Min, node26Min] = MIN_NODE_VERSIONS;
 
-function previousPatch(version) {
+function belowMinimum(version) {
   const [major, minor, patch] = version.split(".").map(Number);
-  assert.ok(Number.isInteger(patch) && patch > 0, `cannot derive previous patch from ${version}`);
-  return `${major}.${minor}.${patch - 1}`;
+  if (patch > 0) return `${major}.${minor}.${patch - 1}`;
+  if (minor > 0) return `${major}.${minor - 1}.0`;
+  return `${major - 1}.0.0`;
 }
+
+const below24 = belowMinimum(node24Min);
+const below26 = belowMinimum(node26Min);
 
 function majorMinor(version) {
   const [major, minor] = version.split(".");
@@ -41,11 +45,11 @@ function laterMinor(version) {
 const laterNode24 = laterMinor(node24Min);
 const ACCEPTED = [`v${node24Min}`, ` v${node24Min} `, `v${node26Min}\r\n`, "27.0.0", laterNode24];
 const UNSUPPORTED = [
-  [`v${previousPatch(node24Min)}`, `v${previousPatch(node24Min)}`],
+  [`v${below24}`, `v${below24}`],
   ["v25.9.0", "v25.9.0"],
   ["v26.12.0", "v26.12.0"],
   ["v26.12.1", "v26.12.1"],
-  [`v${previousPatch(node26Min)}`, `v${previousPatch(node26Min)}`],
+  [`v${below26}`, `v${below26}`],
   ["v22.23.4", "v22.23.4"],
   [`v${node26Min}-nightly20261218`, `v${node26Min}-nightly20261218`],
   ["v27.0.0-pre", "v27.0.0-pre"],
@@ -60,14 +64,21 @@ const UNDETERMINED_INPUTS = [
   `vv${node24Min}`,
 ];
 
-test("stage-1 enforces the TLH Node runtime minimums", () => {
-  for (const version of [
-    "22.23.4",
-    previousPatch(node24Min),
-    "25.9.0",
-    "26.12.1",
-    previousPatch(node26Min),
+test("runtime fixtures straddle patch, minor and major minimums", () => {
+  for (const [minimum, expected] of [
+    ["30.1.2", "30.1.1"],
+    ["30.1.0", "30.0.0"],
+    ["30.0.0", "29.0.0"],
   ]) {
+    const lower = belowMinimum(minimum);
+    assert.equal(lower, expected);
+    assert.equal(nodeVersionMeetsMinimum(lower, [minimum]), false, lower);
+    assert.equal(nodeVersionMeetsMinimum(minimum, [minimum]), true, minimum);
+  }
+});
+
+test("stage-1 enforces the TLH Node runtime minimums", () => {
+  for (const version of ["22.23.4", below24, "25.9.0", "26.12.1", below26]) {
     assert.equal(nodeVersionMeetsMinimum(version), false, version);
   }
   for (const version of [node24Min, laterNode24, node26Min, "27.0.0"]) {
