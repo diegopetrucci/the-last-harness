@@ -1,7 +1,0 @@
-{
-  "handle": "launch-handle-a",
-  "reasons": ["producer-disconnect", "takeover", "accepted-event", "eviction"],
-  "lifecycle": ["listener-stop", "device-disconnect", "backgrounding"],
-  "dropIsImmediate": true,
-  "dropIsIdempotent": true
-}

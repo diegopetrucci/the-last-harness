@@ -116,12 +116,6 @@ function parseArgs(argv) {
 //     Rechecked 2026-10-08 when the eager facades started importing
 //     createRetryableLazyImport from here.
 //
-//   the-last-harness/session-mirror/status-allowlists.js
-//     Two frozen readonly string lists and no imports. No module-level mutable
-//     state. Shared so the eager session-mirror observer facade and the lazy
-//     probe graph (observer.js, session-adapter.js) use one list each.
-//     Verified 2026-10-08.
-//
 //   extensions/shared/project-agent-worktree.js
 //     Pure filesystem/path validation helpers with no peer imports or mutable
 //     module state. Shared by eager built-in guidance and the lazy on-demand
@@ -141,7 +135,6 @@ function parseArgs(argv) {
 const SHARED_MODULE_ALLOWLIST = new Set([
   "the-last-harness/common.js",
   "the-last-harness/mcp-tools.js",
-  "the-last-harness/session-mirror/status-allowlists.js",
   "shared/project-agent-worktree.js",
 ]);
 

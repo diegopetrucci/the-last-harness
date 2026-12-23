@@ -20,8 +20,7 @@
     "tests/**/*.ts",
     "tests/**/*.d.ts",
     "scripts/**/*.ts",
-    "scripts/**/*.d.ts",
-    "protocol/**/*.ts"
+    "scripts/**/*.d.ts"
   ],
   "exclude": [
     "node_modules",

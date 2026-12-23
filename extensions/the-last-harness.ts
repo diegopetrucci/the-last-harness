@@ -40,7 +40,6 @@ import { maybeNotifyModelEffortDrift } from "./the-last-harness/model-effort-not
 import { registerReconcileCommand } from "./the-last-harness/reconcile-command.js";
 import { registerNameSessionTool } from "./the-last-harness/session-name.js";
 import { registerSubagentSettingsCommand } from "./the-last-harness/subagent-settings.js";
-import { registerSessionMirrorObserverFacade } from "./the-last-harness/session-mirror-observer-facade.js";
 import { createLazyTlhSubscriptionUsageService } from "./the-last-harness/subscription-usage-facade.js";
 import { handleTlhChangelogCommand } from "./the-last-harness/changelog.js";
 import { scheduleTlhLaunchTelemetry } from "./the-last-harness/launch-telemetry.js";
@@ -208,14 +207,6 @@ export default function theLastHarness(pi: ExtensionAPI) {
   // Main sessions only: the primary runtime returns early for child subagent
   // processes, and the tool module re-checks PI_SUBAGENT_CHILD itself.
   registerNameSessionTool(pi);
-
-  // Parent-only registration keeps minor-agent child processes free of the
-  // observer command and lifecycle hooks. The facade still leaves its
-  // observer/probe/adapter implementation behind an attestation-gated
-  // retryable dynamic import.
-  registerSessionMirrorObserverFacade(pi, {
-    sendUserMessage: (text) => pi.sendUserMessage(text),
-  });
 
   installTlhPackageUpdateNotificationOverride();
   installTlhNewVersionNotificationOverride();
