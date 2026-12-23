@@ -4,6 +4,8 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { MIN_NODE_VERSIONS } from "../scripts/tlh-install.mjs";
+
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const workflowPath = resolve(repoRoot, ".github/workflows/macos-ci-benchmark.yml");
 const workflow = readFileSync(workflowPath, "utf8");
@@ -34,11 +36,15 @@ test("macOS benchmark workflow is manual-only and preserves the default CI workf
   assert.match(workflow, /concurrency:\n  group: macos-ci-benchmark\n  cancel-in-progress: false/u);
   assert.match(workflow, /runs-on: macos-latest/u);
   assert.match(workflow, /timeout-minutes: 30/u);
-  assert.match(workflow, /node-version: '24\.22\.1'/u);
+  const node24 = MIN_NODE_VERSIONS.find((version) => version.startsWith("24."));
+  assert.ok(node24);
+  assert.ok(workflow.includes(`node-version: '${node24}'`));
   assert.match(workflow, /cache: 'npm'/u);
   assert.match(workflow, /uses: actions\/cache@v6/u);
   assert.match(workflow, /path: node_modules/u);
-  assert.match(workflow, /key: node-modules-\$\{\{ runner\.os \}\}/u);
+  assert.ok(
+    workflow.includes(`key: node-modules-\${{ runner.os }}-\${{ runner.arch }}-${node24}-`),
+  );
 });
 
 test("macOS benchmark dispatch exposes only the controlled layout and concurrency inputs", () => {
