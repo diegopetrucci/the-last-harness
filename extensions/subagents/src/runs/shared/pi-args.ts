@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isExtensionToolPath } from "../../agents/identity.ts";
+import { isExtensionToolPath, normalizeLegacyMcpTools } from "../../agents/identity.ts";
 import { TEMP_ROOT_DIR } from "../../shared/types.ts";
 import { splitKnownThinkingSuffix } from "../../shared/model-info.ts";
 const TASK_ARG_LIMIT = 8000;
@@ -120,6 +120,13 @@ interface BuildPiArgsResult {
   tempDir?: string;
 }
 
+const CHILD_MCP_TOOL_ENTRIES = [
+  "mcp__*",
+  "list_mcp_resources",
+  "list_mcp_resource_templates",
+  "read_mcp_resource",
+] as const;
+
 interface ResolvedToolPolicy {
   namedToolNames: string[];
   toolExtensionPaths: string[];
@@ -156,10 +163,9 @@ function resolveToolPolicy(
     return { namedToolNames: [], toolExtensionPaths: [], hasOnlyExtensionPaths: false };
   }
   const declaredTools = Array.isArray(tools)
-    ? tools
-        .filter((tool): tool is string => typeof tool === "string")
-        .map((tool) => tool.trim())
-        .filter((tool) => tool && !tool.startsWith("mcp:"))
+    ? normalizeLegacyMcpTools(tools.filter((tool): tool is string => typeof tool === "string"))
+        // Agents cannot hand-pick MCP tools; TLH appends the MCP entries itself for codemode.
+        .filter((tool) => !tool.startsWith("mcp__"))
     : [];
   const toolExtensionPaths = [...new Set(declaredTools.filter(isExtensionToolPath))];
   const namedToolNames = [...new Set(declaredTools.filter((tool) => !isExtensionToolPath(tool)))];
@@ -271,6 +277,12 @@ function buildPiArgsInternal(
       if (requiresContactSupervisor && !allowedToolNames.includes(CONTACT_SUPERVISOR_TOOL_NAME)) {
         allowedToolNames.push(CONTACT_SUPERVISOR_TOOL_NAME);
       }
+      if (allowedToolNames.includes("codemode")) {
+        // Pi 1.11 only activates direct-exposure MCP tools (which codemode can then call) once
+        // an `mcp__` entry exists, and then filters MCP tools by `--tools`; its resource tools
+        // do not start with `mcp__`, so they are named explicitly.
+        allowedToolNames.push(...CHILD_MCP_TOOL_ENTRIES);
+      }
       if (allowedToolNames.length > 0) {
         args.push("--tools", allowedToolNames.join(","));
       } else {
@@ -380,11 +392,6 @@ function buildPiArgsInternal(
   if (input.childIndex !== undefined) {
     env[SUBAGENT_CHILD_INDEX_ENV] = String(input.childIndex);
   }
-  // Sentinel required by @diegopetrucci/pi-mcp-adapter (bundled in TLH):
-  // the adapter's init.ts checks envDirect !== "__none__" before bootstrapping direct MCP tools.
-  // An unset MCP_DIRECT_TOOLS means "bootstrap everything configured", which would silently
-  // widen every child subagent's tool surface. This assignment must not be removed.
-  env.MCP_DIRECT_TOOLS = "__none__";
   if (input.steerInboxDir) {
     env[SUBAGENT_STEER_INBOX_ENV] = input.steerInboxDir;
   }

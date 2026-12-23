@@ -27,8 +27,8 @@ const DEFAULT_PI_INSTALL_SCRIPT_PATHS = Object.freeze([
 const DEFAULT_MODEL_SELECTION_SCOPE_PATH = "extensions/the-last-harness/model-selection-scope.ts";
 const DEFAULT_INSTALL_SH_PATH = "install.sh";
 const DEFAULT_TESTS_DIR = "tests";
-const MCP_ADAPTER_PACKAGE_NAME = "@diegopetrucci/pi-mcp-adapter";
-const MCP_ADAPTER_EXTENSION_ID = "mcporter";
+const PROJECT_MCP_JSON_PACKAGE_NAME = "@diegopetrucci/pi-project-mcp-json";
+const PROJECT_MCP_JSON_EXTENSION_ID = "project-mcp-json";
 const MANAGED_PI_DEPENDENCIES = Object.freeze([
   { field: "peerDependencies", name: "@earendil-works/pi-coding-agent" },
   { field: "devDependencies", name: "@earendil-works/pi-coding-agent" },
@@ -1073,18 +1073,18 @@ function listMjsFiles(dir) {
   return files.sort();
 }
 
-function readBundledMcporterPin(defaultExtensionsPath) {
+function readBundledProjectMcpJsonPin(defaultExtensionsPath) {
   let defaultExtensions;
   try {
     defaultExtensions = readDefaultExtensions(defaultExtensionsPath);
   } catch {
     return undefined;
   }
-  const mcporter = defaultExtensions.find((entry) => entry.id === MCP_ADAPTER_EXTENSION_ID);
-  if (!mcporter) return undefined;
-  const { name, version } = splitNpmPackageSpec(mcporter.source);
-  if (name !== MCP_ADAPTER_PACKAGE_NAME || !isPinnedExactVersion(version)) return undefined;
-  return { source: mcporter.source, version };
+  const entry = defaultExtensions.find((item) => item.id === PROJECT_MCP_JSON_EXTENSION_ID);
+  if (!entry) return undefined;
+  const { name, version } = splitNpmPackageSpec(entry.source);
+  if (name !== PROJECT_MCP_JSON_PACKAGE_NAME || !isPinnedExactVersion(version)) return undefined;
+  return { source: entry.source, version };
 }
 
 function escapeRegExpLiteral(value) {
@@ -1110,17 +1110,19 @@ function hardcodedPinHits(path, source, piVersion, mcpPin) {
     hits.push(`${path}: hardcoded current Pi pin ${JSON.stringify(piVersion)}`);
   }
   if (!mcpPin) return hits;
-  if (source.includes(mcpPin.source) || source.includes(`pi-mcp-adapter@${mcpPin.version}`)) {
-    hits.push(`${path}: hardcoded current MCP adapter pin ${JSON.stringify(mcpPin.source)}`);
+  if (source.includes(mcpPin.source) || source.includes(`pi-project-mcp-json@${mcpPin.version}`)) {
+    hits.push(`${path}: hardcoded current project-mcp-json pin ${JSON.stringify(mcpPin.source)}`);
     return hits;
   }
   if (
     containsVersionLiteral(source, mcpPin.version) &&
-    (source.includes("pi-mcp-adapter") ||
+    (source.includes("pi-project-mcp-json") ||
       source.includes(mcpPin.version.split(".").join("\\.")) ||
       source.includes(mcpPin.version.split(".").join("\\\\.")))
   ) {
-    hits.push(`${path}: hardcoded current MCP adapter version ${JSON.stringify(mcpPin.version)}`);
+    hits.push(
+      `${path}: hardcoded current project-mcp-json version ${JSON.stringify(mcpPin.version)}`,
+    );
   }
   return hits;
 }
@@ -1136,7 +1138,7 @@ function validateHardcodedCurrentPins(args, problems) {
 
   const files = listMjsFiles(args.testsDir);
   const piVersion = readManagedPiVersion(args);
-  const mcpPin = readBundledMcporterPin(args.defaultExtensionsPath);
+  const mcpPin = readBundledProjectMcpJsonPin(args.defaultExtensionsPath);
   const hits = [];
   for (const path of files) {
     hits.push(...hardcodedPinHits(path, readTextFile(path), piVersion, mcpPin));

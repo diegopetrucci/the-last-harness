@@ -1,201 +1,141 @@
-# MCP adapter
+# MCP
 
-TLH ships a scoped package of `pi-mcp-adapter` as the non-critical bundled default `mcporter`, pinned to a published `npm:@diegopetrucci/pi-mcp-adapter` version (see `config/default-extensions.json`). The adapter provides TLH's proxy-first MCP gateway and lazy-loading startup behavior without making MCP a critical part of the profile.
+TLH uses Pi's built-in MCP support. Pi connects to the servers in its `mcp.json` files and exposes their tools to the model. TLH adds a bundled loader for the root `.mcp.json`, wires its agents to MCP through `codemode`, and runs a one-time [migration](#migrating-from-the-mcp-adapter) from the retired MCP adapter. This page owns TLH's MCP behavior; Pi's own reference is [Pi MCP docs (v1.11.0)](https://github.com/earendil-works/pi/blob/v1.11.0/packages/coding-agent/docs/mcp.md).
 
-When the MCP status line is visible, TLH appends an approximate retained-context estimate such as `MCP: 1/1 servers, atlassian • (3.2% of context)`. The estimate includes active MCP tool definitions plus retained MCP tool calls and results in the current context. It is a local display aid, not a provider billing value, and may change after messages, tool results, branch changes, compaction, or MCP activation change what remains in context.
+Common commands, all from Pi:
 
-## Default usage
-
-TLH uses the adapter in a proxy-first way: by default you get one `mcp` tool that routes requests to your configured MCP servers, instead of exposing every MCP tool directly. All packaged primary and minor agents declare this generic gateway while preserving their other tools.
-
-- Primary agents and `developer` may call the gateway within their authorized task scope and existing role boundaries.
-- Read-only minors are instructed to avoid mutations and escalate uncertain side effects. This is prompt guidance, not gateway enforcement; the gateway itself may still expose a tool with side effects.
-- The packaged `test-runner` is the intentional unrestricted exception: it may use assigned generic MCP steps to discover, connect to, and invoke any configured server/tool, including tools that change server-side state. Its exact validation-ticket and repository/ticket restrictions still apply.
-
-Direct `mcp:*` child tools remain filtered out, and `MCP_DIRECT_TOOLS=__none__` prevents an unset direct-tool setting from bootstrapping configured direct tools.
-
-Common slash commands:
-
-- `/mcp` — show adapter status.
-- `/mcp setup` — walk through MCP setup.
-- `/mcp tools` — list available MCP tools.
-- `/mcp reconnect` — reconnect all configured servers.
-- `/mcp reconnect <server>` — reconnect one server.
-- `/mcp-auth <server>` — complete OAuth login for one server.
+- `/mcp` — list servers, inspect tools, reconnect, change exposure, enable or disable a server.
+- `/mcp login <server>` and `/mcp logout <server>` — OAuth sign-in and sign-out.
+- `/reload` — apply configuration changes made outside the session.
 
 ## Configuration
 
-- Bundled default id: `mcporter`
-- Extension source: the `mcporter` entry in `config/default-extensions.json`
-- Shared server config: `~/.config/mcp/mcp.json`
-- TLH/Pi native config: `${PI_CODING_AGENT_DIR}/mcp.json` (by default `~/.the-last-harness/agent/mcp.json`)
-- Project shared config: `.mcp.json`
-- Project Pi native config: `.pi/mcp.json`
-- Global adapter-owned config: `${PI_CODING_AGENT_DIR}/mcp-adapter.json`
-- Project adapter-owned config: `.pi/mcp-adapter.json`
+| File                            | Scope                                  | Loaded by                                                  |
+| ------------------------------- | -------------------------------------- | ---------------------------------------------------------- |
+| `<agent-dir>/mcp.json`          | Isolated TLH profile                   | Pi (default `~/.the-last-harness/agent/mcp.json`)          |
+| `.pi/mcp.json`                  | Project, trusted projects only         | Pi                                                         |
+| `.mcp.json` in the project root | Project, shared with other MCP clients | `pi-project-mcp-json` 0.1.8 (non-critical bundled default) |
 
-Use the shared `mcp.json` files for server definitions. Use `mcp-adapter.json` for adapter-owned `settings`, imports, and overrides; do not put those adapter-specific options in a native Pi `mcp.json`.
+Server entries use the usual `mcpServers` object; see Pi's docs for the fields. Pi reads only these files: `~/.config/mcp/mcp.json`, `mcp-adapter.json`, and `~/.agents` configs are no longer loaded. A project entry replaces a profile entry with the same name.
 
-### Configuration precedence and native translation
+### Root `.mcp.json`
 
-For the normal TLH profile, these sources are applied in order. Most layers merge same-named server entries field by field, so partial adapter overrides retain unset definition fields rather than replacing the complete server definition. Explicit transport overrides (`command`, `url`, or `socket`) discard incompatible fields from the other transport; when a changed `url` is applied, inherited URL-bound authentication material (`headers`, `bearerToken`, `bearerTokenEnv`, `bearerTokenStore`, `requestHeadersCommand`, `caFile`, object-valued `auth`, and non-`false` `oauth`) is cleared, while authentication explicitly supplied by the higher-precedence definition remains. The native project `.pi/mcp.json` entry replaces a matching native `${PI_CODING_AGENT_DIR}/mcp.json` entry before the project adapter override is applied:
+`pi-project-mcp-json` maps root `.mcp.json` servers into Pi. It translates `disabled`, `requestTimeoutMs`, `directTools`, and `auth: "oauth"`/`false`, and ignores adapter-only fields that do not change access (`lifecycle`, `idleTimeout`, `searchKeywords`, `debug`, `trace`). It skips a server entirely when the entry has:
 
-1. `~/.config/mcp/mcp.json`
-2. `${PI_CODING_AGENT_DIR}/mcp.json`
-3. `${PI_CODING_AGENT_DIR}/mcp-adapter.json`
-4. opted-in ancestor `.mcp.json` and `.pi/mcp-adapter.json` files, farthest first
-5. `.mcp.json`
-6. `.pi/mcp.json`
-7. `.pi/mcp-adapter.json`
+- `includeTools`, `excludeTools`, or `approveTools`, because Pi cannot enforce them there;
+- `auth` other than `"oauth"` or `false`, or `headersHelper`;
+- any unknown field, or a non-boolean `disabled`;
+- a top-level `settings.approveTools` (skips every server in the file).
 
-`~/.agents/mcp.json` and `~/.agents/mcp/mcp.json` are not in this list: the adapter detects them but does not load them by default. Like other host configs, they load only through an explicit `imports` entry in an adapter config, and imported servers take the importing file's position in this list, below that file's own `mcpServers` entries.
+Define skipped servers natively in `.pi/mcp.json`. If a root `.mcp.json` server has the same name as a server in the global `<agent-dir>/mcp.json`, the global one wins. TLH never edits root `.mcp.json`, since other clients share it. Because the file is project-scoped, the loader follows Pi's project trust rules.
 
-Ancestor discovery is opt-in through `settings.ancestorConfigRoots` in a user-global or explicitly selected adapter config. Within a directory, adapter-owned config overrides shared config; project files override global files.
+### Headless trust
 
-`mcporter` reads the native `${PI_CODING_AGENT_DIR}/mcp.json` and `.pi/mcp.json` server entries and translates supported Pi fields. In native `mcp.json`, `enabled: false` is translated to the adapter's `disabled: true`; native `exposure` and `toolExposure` are also translated to the corresponding adapter controls. By contrast, `disabled: true` is the adapter-owned setting for shared `mcp.json` and `mcp-adapter.json` configuration.
+Pi reads project `.pi/mcp.json` only in a trusted project. Headless runs (print, JSON, and RPC modes, including TLH subagents) skip it unless the project has a saved `/trust` decision or `defaultProjectTrust` is `"always"`. Run `/trust` once in an interactive session in that project.
 
-Pi 1.8.0's per-server `"protocol": "2026-07-28"` key in a native `mcp.json` is not translated by the default adapter (the adapter version pinned in [`config/default-extensions.json`](../config/default-extensions.json) lists it as ignored), so it does not force the stateless revision through the TLH gateway; the adapter negotiates through its own `protocolVersion`.
+## How agents use MCP
 
-Existing adapter-specific fields in a native `mcp.json` are ignored rather than migrated. Explicitly relocate or merge those fields into the corresponding `${PI_CODING_AGENT_DIR}/mcp-adapter.json` or `.pi/mcp-adapter.json`; `mcporter` does not rewrite native Pi files, automatically migrate their fields, or write user files on their behalf. Top-level adapter `settings`, `imports`, and plugin configuration likewise belong in `mcp-adapter.json`.
+Every packaged agent declares `codemode`. Agents call servers from codemode scripts and look up APIs with `api()`.
 
-The adapter expects a top-level `mcpServers` object. Minimal examples:
+- **Primary agents** also keep Pi-activated direct-exposure MCP tools active, so tools of servers with `exposure: "direct"` stay callable directly.
+- **Subagents** that allow `codemode` launch with `--tools ...,codemode,mcp__*,list_mcp_resources,list_mcp_resource_templates,read_mcp_resource`. In that child, `codemode` and `deferred` servers are reachable without being declared, `direct` servers are declared by the wildcard, and `hidden` tools stay unreachable. TLH strips only entries that literally start with `mcp__` from a custom agent's `tools`; patterns such as `mcp_*` or `*__*` and `+`/`-` modifier entries are not stripped and pass through to Pi, since agent specs are trusted user config.
+- **Read-only minors** are instructed to avoid mutations and to escalate uncertain side effects. This is prompt guidance, not enforcement; a server tool may still have side effects.
+- **`test-runner`** is the intentional unrestricted exception: it may run assigned MCP steps against any configured server, within its validation-ticket restrictions.
+- **Validation steps.** An MCP step in a final-validation ticket is an exact `codemode` script. MCP errors resolve with `isError: true` instead of throwing, so the script must check `isError` on every result and fail the step when it is set.
 
-```json
-{
-  "mcpServers": {
-    "chrome-devtools": {
-      "command": "npx",
-      "args": ["-y", "chrome-devtools-mcp@latest"]
-    },
-    "example-remote": {
-      "url": "https://example.com/mcp",
-      "auth": "oauth"
-    }
-  }
-}
-```
+### Exposure
 
-For stdio servers, use `command` plus `args`. For HTTP servers, use `url`; add `auth: "oauth"` when the server uses OAuth, then run `/mcp-auth <server>` to finish login. Upstream also supports `${VAR}` and `$env:VAR` interpolation (`${VAR:-default}` uses the default when `VAR` is unset) in fields such as `env`, `headers`, `cwd`, and `bearerToken`.
+`exposure` (per server) and `toolExposure` (per tool) are `direct`, `deferred`, `codemode`, or `hidden`. Change them with `/mcp` or in `mcp.json`; the values are described in Pi's docs.
 
-## Guarded rollout and migration
+### Known limits
 
-The bundled default remains the `mcporter` pin in `config/default-extensions.json`. That manifest pin is a choice for a fresh component, not proof that an existing profile or any project config is safe to reinterpret. A profile that already selects a pre-v5 adapter, an unresolved/custom/ambiguous selection, or conflicting installed metadata is held rather than silently advanced. `--force`, `--yes`, and an update fallback do not override that hold. Three exceptions apply; `scripts/lib/mcp-adapter-cutover.mts` and `scripts/lib/mcp-adapter-repair.mts` own the exact rules:
+- The resource tools (`list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`) exist only after a resource-capable server has connected. A first script that reads resources can fail with "does not exist"; retry after the server connects.
+- Every child connects every enabled server, so many subagents multiply server processes and connections.
+- Pi treats an unset or empty environment variable in `${VAR}` as an error. The adapter substituted an empty string.
+- OAuth refresh locking is an open upstream issue ([#10901](https://github.com/earendil-works/pi/issues/10901), [#11135](https://github.com/earendil-works/pi/issues/11135)). Parallel subagents share `mcp-auth.json` and can race on token refresh; sign in again with `/mcp login <server>` if a server reports an auth failure.
 
-- **Legacy floor.** A held profile whose single adapter entry is a TLH-managed exact `@diegopetrucci/pi-mcp-adapter` pin older than `MCP_ADAPTER_LEGACY_PIN_FLOOR` is moved by install and full `tlh update` to that last pre-v5 release. Ranges, unpinned, object, replacement-identity, opted-out, and multiple-entry selections are untouched.
-- **Cache repair.** Install and full `tlh update` reinstall the profile npm cache when the single plain adapter entry is a TLH-managed exact native pin equal to the manifest pin and the installed adapter is older, including a pre-v5 install. Settings are not rewritten, and it never downgrades or touches pre-v5, unmanaged, object/filtered, replacement, git, range, or multi-entry pins.
-- **Automatic v5 cutover** (below), which supersedes the hold for the narrow profile shape it describes.
+## OAuth
 
-### Automatic installer cutover
+Remote servers that need OAuth require no credentials in `mcp.json`. Run `/mcp login <server>` (or select the server in `/mcp`). Pi stores tokens in `<agent-dir>/mcp-auth.json`. Adapter tokens are not carried over, so every OAuth server needs one sign-in after the switch.
 
-Install and full `tlh update` move a held profile to the manifest v5 pin only when **all** of these hold:
+## Migrating from the MCP adapter
 
-- the profile has exactly one adapter entry, a plain string exact pin of the canonical `@diegopetrucci/pi-mcp-adapter` package that TLH manages, declared below 3.0.0 (a floor-rewritten pin counts; installed metadata, if present, must be valid and non-conflicting, except for the predicted legacy-floor rewrite);
-- neither `${PI_CODING_AGENT_DIR}/mcp.json` nor `${PI_CODING_AGENT_DIR}/mcp-adapter.json` exists (any entry at either path, even empty or dangling, counts as present);
-- the profile is not opted out of the adapter, the profile project layer does not hold, TLH's npm root is safe, offline mode is off, and `--no-settings` is not used;
-- the durable opt-out below is not set.
+Earlier TLH releases bundled an MCP adapter (`mcporter`) that provided a generic `mcp` gateway. It is retired. Install and full `tlh update` run a one-time cutover per isolated profile; [install.md](install.md#native-mcp-cutover) owns the install-side exception.
 
-TLH backs up `settings.json` (the normal `settings.json.backup-*` mechanism), writes the pin, runs the isolated `pi install`, then verifies both the on-disk pin and the installed version. If any step fails, the installer restores the previous pin only when `settings.json` is still exactly the file TLH wrote (same bytes and same file), keeps the backup, prints the observed state and recovery commands, and exits nonzero. If `settings.json` changes after TLH's last check but before the write, or stays locked by a running tlh session, the cutover is skipped with a notice: in those pre-write cases nothing is written, `pi install` is not run, and the profile keeps its current pin until you re-run `tlh update` (see [Concurrent settings writes](install.md#concurrent-settings-writes)). A failure after the write takes the restore-or-report path above instead; a forward write whose outcome cannot be confirmed is reported with recovery steps and is not restored automatically. `--dry-run` only reports what would change.
+### What the cutover does
 
-Not migrated automatically, and left held:
+- **Marker.** It runs only while `tlh.nativeMcpCutover` is missing from `settings.json`, and writes the marker (with the detected `adapterFormat`) only after the steps below succeed, so a failed run retries. A `<agent-dir>/.tlh-native-mcp-cutover.pending.json` file records an interrupted conversion so a retry does not convert twice.
+- **Adapter format.** It detects `v5`, `pre-v5`, or `unknown` from the adapter package selection (declared exact version, else the installed version). With no active adapter selection (none present, `mcporter` opted out, or disabled by a package filter such as `extensions: []`) it records `none` and converts nothing, so servers the adapter never loaded are not granted; `migrate-mcp` treats `none` like `unknown` unless `--adapter-format` is given. `PI_MCP_CONFIG_MODE=exclusive` also skips conversion.
+- **Global config.** It converts the adapter's global layers into `<agent-dir>/mcp.json`, backing up an existing file as `mcp.json.backup-<timestamp>`. Servers defined only in a v5 `mcp.json` stay byte-for-byte. `~/.config/mcp/mcp.json` and `mcp-adapter.json` are never modified.
+- **Adapter removal.** It removes every recognized adapter package entry (`npm:@diegopetrucci/pi-mcp-adapter`, `npm:pi-mcp-adapter`, old git spellings, string or object form), including ones you installed yourself, with the normal `settings.json.backup-*` backup. It also clears the retired `mcporter` opt-out, its provenance record, and `tlh.mcpAdapter`.
+- **`-builtin:mcp`.** A TLH-marked `-builtin:mcp` exclusion (`tlh.builtinMcpExclusionManaged: true`) is withdrawn with its marker, but only once the cutover completes (a deferred run keeps it); `tlh doctor --repair` never runs the cutover, and withdraws a TLH-marked exclusion only once the cutover marker exists. A hand-added one is kept with a warning, because it disables Pi MCP; remove it from `extensions` in `settings.json`.
+- **Deferred.** An unreadable MCP config layer, or a symlinked or non-regular `<agent-dir>/mcp.json`, defers the whole cutover with a warning (adapter kept, no marker) until you fix the file. An unknown or `none` format, or exclusive mode, converts nothing, but still removes the adapter and writes the marker.
+- **Summary.** It prints a count-only summary (never server names, URLs, or values), even with `--quiet`.
+- **Re-added adapter.** After the marker exists, an adapter package you add again is kept, but it replaces Pi MCP and agents lose MCP access. `tlh doctor` and `tlh update` warn; remove it with `tlh remove <package source>`.
 
-- a profile with a global `mcp.json` or `mcp-adapter.json`: the installer prints a notice to run the `tlh defaults migrate-mcp` preview below, only when that global config file is the sole remaining blocker;
-- unmanaged, custom, range, object/filtered, multi-entry, and 3.x–4.x selections.
+### Conversion rules
 
-**Stay on the legacy adapter.** Set `"tlh": { "mcpAdapter": { "stayOnLegacy": true } }` in the isolated `settings.json` to opt out durably. Any value other than `false` or absent, and a non-object `tlh.mcpAdapter`, also opts out; only `false` or no key allows the cutover. It stops only the automatic cutover; `tlh defaults migrate-mcp` is unaffected.
+The converter reproduces the adapter's global precedence, then writes Pi-native entries. It never widens access: anything it cannot express exactly is disabled (`enabled: false`) and reported instead of dropped.
 
-**After the cutover**, the installer prints a review reminder. You need to:
+| Adapter field                                                                           | Native result                                                           |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `disabled: true`                                                                        | `enabled: false`                                                        |
+| `directTools` `true` / `"search"` / array                                               | `exposure: "direct"` / `"deferred"` / per-tool `toolExposure: "direct"` |
+| `excludeTools`                                                                          | `toolExposure` `hidden` entries                                         |
+| `includeTools`                                                                          | `toolExposure` `{"*": "hidden", <tool>: <server exposure>}`             |
+| `requestTimeoutMs`                                                                      | `timeout` in seconds                                                    |
+| `protocolVersion: "2026-07-28"`                                                         | `protocol`; other values dropped                                        |
+| `auth: "oauth"` or `false`                                                              | omitted (Pi infers OAuth)                                               |
+| `auth: {provider}`                                                                      | kept (global config only)                                               |
+| `bearerToken`, `bearerTokenEnv`, `auth: "bearer"`                                       | `headers.Authorization`, only when expressible exactly                  |
+| `${VAR}`, `$env:VAR`, `{env:VAR}`, `!command` in `env`, `headers`, `oauth.clientSecret` | Pi syntax (`${VAR}`, `!command`, `$$`, `$!`) when semantics match       |
+| `literalEnv`                                                                            | `$`-escaped into `env`                                                  |
 
-- Rename or merge project and parent-folder `.pi/mcp.json` files that hold adapter-only fields (`settings`, `imports`, `claudePlugins`, `mcp-servers`, or per-server fields such as `disabled` or `excludeTools`) into `.pi/mcp-adapter.json`. The v5 adapter ignores those fields in a native `.pi/mcp.json`, so an unrenamed file can silently lose settings such as `disabled`/`excludeTools`. See [Doctor coverage](#doctor-coverage) for the diagnostic.
-- Project MCP servers need no separate approval; trusting the project directory is the only gate.
-- Set `settings.scriptMode` in an adapter config if you rely on `mcpScript`; it is off by default.
-- Restart any running tlh sessions.
+Disabled for safety, with a report entry:
 
-For a legacy profile the automatic cutover does not take (for example one with a populated global config), use the migration command as a transaction. It only reads configs and isolated-profile settings; it does not connect to an MCP server, call a provider, access an OAuth/keyring store, or install a package:
+- `approveTools` other than `false` or `[]`, including a top-level `settings.approveTools` (it disables every server, even ones kept verbatim);
+- `inheritEnv: false`, because Pi servers would inherit more of the environment;
+- `excludeTools` that Pi's patterns cannot express (adapter `?` wildcards, prefixed names, aliases). Patterns that can only be over-approximated hide more, never fewer, tools.
 
-```sh
-# Preview only; repeat --project for each project you have selected.
-tlh defaults migrate-mcp --project /path/to/project
+Omitted, with a report entry:
 
-# Apply only after reviewing the preview and accepting its limits.
-tlh defaults migrate-mcp --project /path/to/project \
-  --apply --acknowledge-unverified-mcp-configs
-```
+- servers with variables in `args`, `url`, or `cwd` (the adapter interpolated them; Pi does not), `${VAR:-default}`, or command-based bearer tokens;
+- `socket` transport and `type: sse` servers;
+- server names Pi rejects, or that collide after Pi's `-`/`_` normalization.
 
-Preview is the default and makes no writes. Apply requires **both** `--apply` and `--acknowledge-unverified-mcp-configs`; `--preview`/`--dry-run`, `--force`, and `--yes` never substitute for that acknowledgement. The acknowledgement is deliberately explicit because the command cannot verify every project or every loader mode. Refused files stay unchanged and need manual review; do not work around a refusal by renaming the original or by adding an unreviewed import.
+Dropped fields, reported by field name only: `bearerTokenStore`, `requestHeadersCommand`, `caFile`, `httpTransport`, unsupported `oauth` subfields, `lifecycle`, `idleTimeout`, `toolPrefix`, `searchKeywords`, `exposeResources`, `tasks`, `trace`, `debug`. Adapter-only top-level keys (`settings`, `imports`, `claudePlugins`, `mcp-servers`) are dropped from the output; `imports` are reported by kind only and other apps' config files are never read. The report also counts HTTP servers that likely need a new sign-in. `$schema` and `autoEnableCodemode` are kept.
 
-### What the automatic lane does
+### Custom agents and `agentOverrides`
 
-The supported legacy lane is intentionally narrow:
+Custom agents and `subagents.agentOverrides` that call MCP should list `codemode` in `tools`. A legacy `mcp` entry is treated as `codemode`, so TLH appends the native MCP entries as usual, and legacy `mcp:server/tool` entries are dropped. A child with no `tools` list gets Pi's default MCP behavior: direct-exposure tools are declared and Pi auto-enables codemode.
 
-- A non-empty global `${PI_CODING_AGENT_DIR}/mcp.json` can be copied to its sibling `${PI_CODING_AGENT_DIR}/mcp-adapter.json`.
-- A non-empty selected project's `.pi/mcp.json` can be copied to `.pi/mcp-adapter.json`.
-- The selected profile/project must positively identify one managed pre-v5 adapter selection, and all selected inputs must pass the ownership, regular-file, access, alias, and race checks. A missing target or an exact byte-identical target is safe; a different existing target is a refusal.
-- JSONC comments and trailing commas are accepted for the narrow validation pass, but the copy preserves the original bytes, comments, ordering, and file mode. Native/shared originals are never rewritten, renamed, or deleted.
-- The owned profile pin is changed to the manifest's pinned version only after the copies are committed. With no files to copy, an eligible profile's pin still moves, and the command refuses with `race-detected` if a planned-absent global or selected-project config path appears before commit. Existing settings are backed up using TLH's normal `settings.json.backup-*` mechanism. If a transaction cannot verify rollback, it retains required copies and reports the residual state instead of claiming success.
+### Project configs: `tlh defaults migrate-mcp`
 
-The command does not merge or translate fields. It refuses native policy fields, imports, `claudePlugins`, alternate `mcp-servers` containers, ambiguous ownership, BOM/malformed/non-object files, simultaneous `command` and `url`, object-valued authentication, unsafe aliases, and other unsupported shapes. Review adapter-specific `settings`, imports, server approval/direct-tool policy, lifecycle or `mcpScript` behavior, project trust/headless behavior, exclusive-mode behavior, OAuth/credential-store behavior, and leftover native notices manually. The adapter's normal native-file translation is separate from this migration and is not activated by copying a file.
-
-### Project selection and traversal limits
-
-Without `--project`, only the global pair is considered. Each `--project DIR` selects that directory explicitly. The command walks lexical ancestors only to detect existing `.pi/mcp.json` files and report them as `ancestor-manual-only`; discovered ancestors are never copied or pinned automatically. It does not recursively scan the filesystem, visit sibling/unrelated projects, enable project trust, or infer an exclusive configuration from an unvisited directory. If an ancestor is intended to migrate, select that directory explicitly and review its independent settings and ownership checks.
-
-`.agents` is not an MCP ownership signal in this rollout. It is detection-only context for forks or integrations that choose to inspect it; TLH does not recursively import, trust, rename, or migrate `.agents` files. A fork adding `.agents` behavior must opt in explicitly and retain its own review/acknowledgement boundary; that fork behavior is not enabled by the TLH command.
-
-`migrate-mcp` refuses (`unsafe-path`) any selected profile directory (derived from `--settings`) or project directory (`--project DIR`) whose path passes through a symbolic link, including macOS system links such as `/tmp` → `/private/tmp` and `/var` → `/private/var`; pass a resolved path to work around this, e.g. `--project "$(realpath DIR)"` or `--settings "$(realpath SETTINGS_PATH)"`.
-
-### Package refresh and cold-start limits
-
-The migration commits configuration before refreshing the package cache. Run a normal full `tlh update` after successful apply. Pi's npm resource resolver can install missing packages and reconcile versions outside the configured range, but TLH's launch guard refuses conflicting cached metadata for a native exact pin before that resolver runs. `tlh update --extensions` skips exact npm pins and is not a cache-repair substitute.
-
-Pi retains distinct warm-cache and cold-cache paths. TLH's launch guard refuses unsafe or unverified selections; a compatible warm legacy launch may continue until explicitly migrated. The guard covers the selected profile/current project boundary, not live MCP connectivity, every project, or direct manual invocations of the upstream runtime/package manager. It is therefore not a provider, keyring, production, or universal loader-equivalence proof.
-
-### Rollback
-
-To roll back an automatic cutover or an applied migration, stop using it, inspect the TLH-created `settings.json.backup-*`, and restore the backed-up profile settings (or explicitly set that isolated profile's adapter entry back to `npm:@diegopetrucci/pi-mcp-adapter@2.36.0` while preserving unrelated settings). Also set `tlh.mcpAdapter.stayOnLegacy: true` (see [Automatic installer cutover](#automatic-installer-cutover)); otherwise the next install or `tlh update` moves an eligible profile to v5 again. Then restart/reload and refresh the profile through the normal update path. Copies left in `mcp-adapter.json` are inert to the `2.36.0` adapter; do not delete native originals as part of rollback. If a failed transaction retained copies or backups, inspect them before retrying.
-
-Do not roll back an existing v5 profile by changing only the packaged manifest to `2.36.0`: a manifest-only downgrade can make a future merge overwrite an explicitly selected v5 profile. An explicit profile pin or the backed-up settings must establish ownership first. A manifest change is only a separate decision for future fresh installs/updates, and must not be presented as a silent downgrade of profiles already on v5.
-
-## Doctor coverage
-
-`tlh doctor` remains read-only. It recognizes the native `mcp.json` files and the adapter-owned global/project `mcp-adapter.json` files, counts valid/invalid files using strict JSON without printing their contents, and reports a sanitized `MCP adapter cutover` state such as the held reason plus numeric selected, installed (or missing/invalid metadata), and target versions, with a ``run `tlh update` to repair`` hint when a stale managed native install is repairable by a normal update. When the profile is on native v5 and the current project has a `.pi/mcp.json` that looks like legacy adapter format, it also reports a `project MCP config format` WARN naming only fixed field names and counts (never server names or contents), with a rename or manual-merge hint; this is a diagnosis, not proof, and covers only the current project, using the effective project selection (profile plus project settings). The rename hint is the no-clobber `mv -n .pi/mcp.json .pi/mcp-adapter.json`; it is replaced by manual-merge guidance when any entry (including a dangling symlink) already exists at `.pi/mcp-adapter.json`, and by review-and-split guidance when the file mixes Pi-native and adapter-only fields across servers or within a single server (Pi-native policy keys `exposure`, `toolExposure`, `enabled`, `timeout` alongside adapter-only keys). The installed/selected summary is profile-level; the hint additionally requires the profile's project layer (`<agentDir>/.pi/settings.json`) not to hold, and is hidden when `PI_OFFLINE` enables offline mode. JSONC comments and trailing commas that a loader may accept can therefore be counted as invalid and reported as a warning; this is not actual-loader verification. The cutover summary evaluates isolated profile settings only; it does not apply project package overrides and is not a launch-safety verdict. It does not print server names, URLs, credentials, tokens, package sources, or config payloads, and it does not repair, reconnect, install, or call a provider. Doctor's current-project view is bounded; it is not an audit of unvisited projects or ancestor configs.
-
-## OAuth and direct tools
-
-For OAuth-backed servers, configure an HTTP `url` for the server and then run `/mcp-auth <server>` to finish login.
-
-`directTools` is opt-in. It exposes individual MCP tools directly instead of going through the proxy `mcp` tool, but it is more token-expensive and may need cache warm-up or a manual `/mcp reconnect <server>` before the direct tool list is ready.
-
-## Built-in MCP compatibility
-
-Pi includes a built-in `mcp` extension (`builtin:mcp`) that also registers the `/mcp` command. TLH's packaged settings defaults persist `-builtin:mcp` in the isolated profile before the bundled `mcporter` adapter loads. This keeps the adapter as the sole `/mcp` owner and prevents Pi's built-in-extension replacement warning; the warning should not appear in a normal TLH session.
-
-This is temporary compatibility behavior while `mcporter` owns `/mcp`. Install/update adds the exclusion only when `mcporter` is present and enabled in the bundled default-extension manifest. When TLH inserts it, the isolated settings record `tlh.builtinMcpExclusionManaged: true` as ownership evidence. A pre-existing exclusion without that marker is user-owned: TLH preserves it during opt-out and does not claim it when the adapter is enabled. Disabling `mcporter`, opting it out by package filter, or removing it from the manifest removes only a TLH-managed exclusion and clears the marker; unrelated extension settings remain unchanged.
-
-Keep the adapter enabled — it is the intended TLH MCP integration. To switch to native MCP, run `tlh defaults disable mcporter`; Pi's built-in `builtin:mcp` will load on next session start without a warning only if no `-builtin:mcp` exclusion remains in the isolated settings. TLH removes only a TLH-managed exclusion; a preserved user-owned exclusion continues to prevent native MCP from loading. If TLH migrates away from `mcporter`, that migration must explicitly remove any TLH-managed `-builtin:mcp` entry and its ownership marker while preserving unmarked user exclusions. Tracking upstream `builtin:mcp` progress is recorded in [#705](https://github.com/diegopetrucci/the-last-harness/issues/705), but that native migration is a non-goal of the per-agent gateway contract.
-
-If `mcporter` is disabled and native `builtin:mcp` loads, this provides core MCP connectivity without TLH's adapter-specific features (status-bar footer, proxy `mcp` tool). In particular, the packaged agents' generic proxy-gateway contract is lost while the adapter is disabled; enabling the native extension does not recreate that contract. Direct `mcp:*` child tools remain filtered out.
-
-## Pin updates
-
-The manifest value is a packaged default for future TLH install/update merges. Changing this manifest pin does not replace the package or rewrite configuration in an already-running profile; an existing session keeps its current adapter until that profile is updated and restarted/reloaded as appropriate.
-
-If a future release intentionally changes the packaged default, that is a separate release decision. Updating the manifest alone is not a rollback for an existing profile: use the backed-up settings or an explicit profile pin as described in [Rollback](#rollback), and keep the no-silent-downgrade rule for profiles already on v5.
-
-## Rollback and re-enable
-
-To undo an adapter opt-out and restore the packaged generic `mcp` gateway, re-enable the bundled adapter and restart or reload TLH:
+The cutover converts only global config. Convert a project's adapter layers (`.pi/mcp-adapter.json`, and adapter-format `.pi/mcp.json` for pre-v5 profiles) into native `.pi/mcp.json` with:
 
 ```sh
-tlh defaults enable mcporter
+tlh defaults migrate-mcp --project /path/to/project            # preview, writes nothing
+tlh defaults migrate-mcp --project /path/to/project --apply    # back up, then write
 ```
 
-This restores the adapter-specific proxy gateway and footer behavior; it does not migrate the profile to native MCP or change the child direct-tool safety sentinel. If the adapter is also disabled by a package filter on its package entry in the isolated settings, `tlh defaults enable mcporter` leaves that user-owned entry unchanged and prints a warning; edit or remove the package filter on that entry to load the adapter.
+`--project` is repeatable; `--adapter-format v5|pre-v5` overrides the format recorded by the cutover (without either, the command only previews and says the format is unknown). Apply backs up `.pi/mcp.json` and writes atomically with the file mode preserved. It never edits root `.mcp.json` or `.pi/mcp-adapter.json`; changes needed there are printed as manual steps. Project files cannot carry `auth: {provider}`, so such servers are reported, not written. Symlinked or non-regular targets are refused, and the removed `--acknowledge-unverified-mcp-configs` flag fails with a message. With several `--project` values, a write failure partway leaves earlier projects converted. Command syntax: [commands.md](commands.md#managing-bundled-extensions).
 
-## Opt out
+### Doctor checks
 
-If you do not want TLH to manage the bundled adapter for that isolated profile:
+`tlh doctor` is read-only and count-only. Its MCP section reports:
 
-```sh
-tlh defaults disable mcporter   # opt out; reload uses native MCP without TLH's proxy gateway
-tlh defaults enable mcporter    # re-enable the TLH gateway
-```
+- an adapter package present after the cutover marker (WARN);
+- an unmarked `-builtin:mcp` (WARN), or a TLH-marked one that `tlh update` will withdraw;
+- leftover adapter-only global config: `mcp-adapter.json`, `~/.config/mcp/mcp.json`, adapter-only keys in `<agent-dir>/mcp.json`, with import kinds (INFO, or WARN when imports are configured);
+- in the current project: `.pi/mcp-adapter.json` or adapter-only fields in `.pi/mcp.json` (WARN, with the `migrate-mcp --project` hint), root `.mcp.json` servers that `pi-project-mcp-json` still skips (WARN, counts by reason), and root `.mcp.json` names that collide with global servers (INFO);
+- project `.pi/mcp.json` in an untrusted or undecided project (INFO about headless runs).
+
+## Accepted losses
+
+- The footer no longer shows an MCP server count or retained-context estimate; Pi has no native status API. `/tokens` counts native MCP and `codemode` calls.
+- The adapter's `mcp` gateway, lazy lifecycle and idle timeouts, `toolPrefix`, `searchKeywords`, `exposeResources`, imports from other clients, `~/.config/mcp/mcp.json`, ancestor config discovery, and `mcp-adapter.json` are gone. Nested MCP calls inside `codemode` are counted but not token-estimated.
+- Servers using SSE or sockets, adapter bearer-token stores or header commands, and `${VAR}` in `args`/`url`/`cwd` need native replacements.
+
+## Undo
+
+There is no switch to stay on the adapter. To go back, reinstall the previous TLH release tag (see [install.md](install.md)), then restore the backups the cutover printed: the `settings.json.backup-*` file over the isolated `settings.json`, and `mcp.json.backup-*` over `<agent-dir>/mcp.json`. Remove `tlh.nativeMcpCutover` from the restored settings only if you want the cutover to run again. The source files under `~/.config/mcp/` and `mcp-adapter.json` were never modified.

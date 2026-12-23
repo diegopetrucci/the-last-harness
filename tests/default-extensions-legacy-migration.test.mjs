@@ -1,15 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import test from "node:test";
 
 import { packageIdentity } from "../scripts/lib/default-extensions.mjs";
-import {
-  MCP_ADAPTER_LEGACY_PIN_FLOOR,
-  MCP_ADAPTER_NATIVE_MAJOR,
-} from "../scripts/lib/mcp-adapter-cutover.mjs";
-import { bundledMcporterSource } from "./support/bundled-pins.mjs";
-
 import {
   bundledExtension,
   bundledExtensionsPath,
@@ -21,8 +14,7 @@ import {
   piTranscribeGitSource,
   piTranscribeNpmSource,
   previousBundledDirtyRepoGuardSource,
-  previousBundledMcporterSource,
-  previousMcporterSource,
+  previousPiWebAccessSource,
   readJson,
   retiredPlannotatorPackage,
   runNode,
@@ -698,222 +690,17 @@ test("tlh-defaults preserves pending retired default provenance across multiple 
   ]);
 });
 
-test("mcporter migration holds prior TLH-managed and manual installs until v5 is proven", () => {
-  const bundledPath = bundledExtensionsPath;
-  const mcporter = bundledExtension("mcporter");
-
-  const replacementMergeFixture = tempFixture();
-  writeFileSync(replacementMergeFixture.extensions, JSON.stringify([mcporter], null, 2));
-  writeFileSync(
-    replacementMergeFixture.settings,
-    JSON.stringify({ packages: [previousMcporterSource] }, null, 2),
-  );
-
-  runNode(mergeScript, [
-    replacementMergeFixture.defaults,
-    "--settings",
-    replacementMergeFixture.settings,
-    "--default-extensions",
-    replacementMergeFixture.extensions,
-    "--quiet",
-  ]);
-
-  const replacementMergedSettings = readJson(replacementMergeFixture.settings);
-  assert.deepEqual(replacementMergedSettings.packages, [previousMcporterSource, harnessPackage]);
-  assert.deepEqual(
-    replacementMergedSettings.tlh.defaultExtensionProvenance.managedPackageIdentities,
-    [],
-  );
-
-  const managedPinnedFixture = tempFixture();
-  writeFileSync(managedPinnedFixture.extensions, JSON.stringify([mcporter], null, 2));
-  writeFileSync(
-    managedPinnedFixture.settings,
-    JSON.stringify(
-      {
-        packages: [previousBundledMcporterSource],
-        tlh: {
-          defaultExtensionProvenance: {
-            managedPackageIdentities: ["npm:@diegopetrucci/pi-mcp-adapter"],
-          },
-        },
-      },
-      null,
-      2,
-    ),
-  );
-
-  runNode(mergeScript, [
-    managedPinnedFixture.defaults,
-    "--settings",
-    managedPinnedFixture.settings,
-    "--default-extensions",
-    managedPinnedFixture.extensions,
-    "--quiet",
-  ]);
-
-  const managedPinnedSettings = readJson(managedPinnedFixture.settings);
-  // A TLH-managed exact pre-floor pin advances to the last pre-v5 adapter, never to v5.
-  const flooredMcporterSource = `npm:@diegopetrucci/pi-mcp-adapter@${MCP_ADAPTER_LEGACY_PIN_FLOOR}`;
-  assert.deepEqual(managedPinnedSettings.packages, [flooredMcporterSource, harnessPackage]);
-  assert.equal(managedPinnedSettings.packages.includes(bundledSource("mcporter")), false);
-  assert.deepEqual(managedPinnedSettings.tlh.defaultExtensionProvenance.managedPackageIdentities, [
-    "npm:@diegopetrucci/pi-mcp-adapter",
-  ]);
-
-  const manualPinnedFixture = tempFixture();
-  writeFileSync(manualPinnedFixture.extensions, JSON.stringify([mcporter], null, 2));
-  writeFileSync(
-    manualPinnedFixture.settings,
-    JSON.stringify({ packages: [previousBundledMcporterSource] }, null, 2),
-  );
-
-  runNode(mergeScript, [
-    manualPinnedFixture.defaults,
-    "--settings",
-    manualPinnedFixture.settings,
-    "--default-extensions",
-    manualPinnedFixture.extensions,
-    "--quiet",
-  ]);
-
-  const manualPinnedSettings = readJson(manualPinnedFixture.settings);
-  assert.equal(manualPinnedSettings.packages.includes(previousBundledMcporterSource), true);
-  assert.equal(manualPinnedSettings.packages.includes(bundledSource("mcporter")), false);
-  assert.equal(manualPinnedSettings.packages.includes(harnessPackage), true);
-  assert.deepEqual(
-    manualPinnedSettings.tlh.defaultExtensionProvenance.managedPackageIdentities,
-    [],
-  );
-
-  const disableFixture = tempFixture();
-  writeFileSync(
-    disableFixture.settings,
-    JSON.stringify({ packages: [previousMcporterSource] }, null, 2),
-  );
-
-  runNode(defaultsScript, [
-    "--settings",
-    disableFixture.settings,
-    "--defaults",
-    bundledPath,
-    "disable",
-    "mcp-adapter",
-  ]);
-
-  const disabledSettings = readJson(disableFixture.settings);
-  assert.deepEqual(disabledSettings.tlh.disabledDefaultExtensions, ["mcporter"]);
-  assert.deepEqual(disabledSettings.packages, []);
-});
-
-test("mcporter migration holds the managed 2.36.0 pin idempotently", () => {
-  const mcporter = bundledExtension("mcporter");
-  assert.ok(mcporter, "bundled mcporter default should exist");
-  assert.equal(mcporter.source, bundledMcporterSource);
-  assert.ok(
-    Number(
-      bundledMcporterSource.slice("npm:@diegopetrucci/pi-mcp-adapter@".length).split(".")[0],
-    ) >= MCP_ADAPTER_NATIVE_MAJOR,
-  );
-  assert.deepEqual(mcporter.aliases, ["pi-mcp-adapter", "mcp-adapter"]);
-  assert.deepEqual(mcporter.replaces, [
-    "npm:pi-mcp-adapter",
-    "git:github.com/diegopetrucci/pi-mcp-adapter@tlh-v2.10.0-1",
-  ]);
-  assert.equal(mcporter.migrateReplacements, true);
-
-  const stalePin = "npm:@diegopetrucci/pi-mcp-adapter@2.36.0";
-  const fixture = tempFixture();
-  writeFileSync(fixture.extensions, JSON.stringify([mcporter], null, 2));
-  writeFileSync(
-    fixture.settings,
-    JSON.stringify(
-      {
-        packages: [harnessPackage, stalePin],
-        tlh: {
-          defaultExtensionProvenance: {
-            managedPackageIdentities: ["npm:@diegopetrucci/pi-mcp-adapter"],
-          },
-        },
-      },
-      null,
-      2,
-    ),
-  );
-
-  runNode(mergeScript, [
-    fixture.defaults,
-    "--settings",
-    fixture.settings,
-    "--default-extensions",
-    fixture.extensions,
-    "--quiet",
-  ]);
-
-  const firstSettings = readJson(fixture.settings);
-  assert.deepEqual(firstSettings.packages, [harnessPackage, stalePin]);
-  assert.deepEqual(firstSettings.tlh.defaultExtensionProvenance.managedPackageIdentities, [
-    "npm:@diegopetrucci/pi-mcp-adapter",
-  ]);
-
-  const firstRaw = readFileSync(fixture.settings, "utf8");
-  const secondOutput = runNode(mergeScript, [
-    fixture.defaults,
-    "--settings",
-    fixture.settings,
-    "--default-extensions",
-    fixture.extensions,
-  ]);
-  assert.match(secondOutput, /No settings changes needed\./);
-  assert.equal(readFileSync(fixture.settings, "utf8"), firstRaw);
-});
-
-test("merge holds a filtered active replacement object in place", () => {
-  const mcporter = bundledExtension("mcporter");
-  assert.ok(mcporter, "bundled mcporter default should exist");
-  const replacementEntry = {
-    source: previousMcporterSource,
-    extensions: ["-*"],
-    autoload: true,
-    resources: ["mcp.json"],
-    userMetadata: { preserve: true },
-  };
-  const fixture = tempFixture();
-  writeFileSync(fixture.extensions, JSON.stringify([mcporter], null, 2));
-  writeFileSync(
-    fixture.settings,
-    JSON.stringify(
-      { packages: [harnessPackage, replacementEntry], tlh: { userFlag: true } },
-      null,
-      2,
-    ),
-  );
-
-  runNode(mergeScript, [
-    fixture.defaults,
-    "--settings",
-    fixture.settings,
-    "--default-extensions",
-    fixture.extensions,
-    "--quiet",
-  ]);
-
-  const settings = readJson(fixture.settings);
-  assert.deepEqual(settings.packages, [harnessPackage, replacementEntry]);
-  assert.equal(settings.tlh.userFlag, true);
-});
-
 test("tlh-defaults reports a filtered active replacement as disabled by package filter", () => {
-  const mcporter = bundledExtension("mcporter");
-  assert.ok(mcporter, "bundled mcporter default should exist");
+  const webAccess = bundledExtension("pi-web-access");
+  assert.ok(webAccess, "bundled pi-web-access default should exist");
   const fixture = tempFixture();
-  writeFileSync(fixture.extensions, JSON.stringify([mcporter], null, 2));
+  writeFileSync(fixture.extensions, JSON.stringify([webAccess], null, 2));
   writeFileSync(
     fixture.settings,
     JSON.stringify(
       {
         packages: [
-          { source: previousMcporterSource, extensions: [], userMetadata: { preserve: true } },
+          { source: previousPiWebAccessSource, extensions: [], userMetadata: { preserve: true } },
         ],
       },
       null,
@@ -928,7 +715,7 @@ test("tlh-defaults reports a filtered active replacement as disabled by package 
     fixture.extensions,
     "list",
   ]);
-  assert.match(list, /disabled\s+mcporter/);
+  assert.match(list, /disabled\s+pi-web-access/);
   assert.match(list, /disabled by package filter/);
 
   const sources = runNode(defaultsScript, [
@@ -939,152 +726,6 @@ test("tlh-defaults reports a filtered active replacement as disabled by package 
     "sources",
   ]);
   assert.equal(sources.trim(), "");
-});
-
-test("merge lets an unfiltered canonical object win over a filtered replacement", () => {
-  const mcporter = bundledExtension("mcporter");
-  assert.ok(mcporter, "bundled mcporter default should exist");
-  const replacementEntry = {
-    source: previousMcporterSource,
-    extensions: [],
-    replacementMetadata: { stale: true },
-  };
-  const canonicalEntry = {
-    source: mcporter.source,
-    extensions: ["src/index.ts"],
-    canonicalMetadata: { preserve: true },
-  };
-  const fixture = tempFixture();
-  writeFileSync(fixture.extensions, JSON.stringify([mcporter], null, 2));
-  writeFileSync(
-    fixture.settings,
-    JSON.stringify(
-      {
-        packages: [harnessPackage, replacementEntry, canonicalEntry],
-        tlh: { defaultExtensionProvenance: { managedPackageIdentities: [] } },
-      },
-      null,
-      2,
-    ),
-  );
-
-  runNode(mergeScript, [
-    fixture.defaults,
-    "--settings",
-    fixture.settings,
-    "--default-extensions",
-    fixture.extensions,
-    "--quiet",
-  ]);
-
-  const settings = readJson(fixture.settings);
-  assert.deepEqual(settings.packages, [harnessPackage, replacementEntry, canonicalEntry]);
-});
-
-test("tlh-defaults enable holds a package-filter-disabled mcporter entry in place and prints a warning", () => {
-  const mcporter = bundledExtension("mcporter");
-  assert.ok(mcporter, "bundled mcporter default should exist");
-  const replacementEntry = {
-    source: previousMcporterSource,
-    extensions: [],
-    autoload: true,
-    userMetadata: { preserve: true },
-  };
-  const fixture = tempFixture();
-  writeFileSync(fixture.extensions, JSON.stringify([mcporter], null, 2));
-  writeFileSync(
-    fixture.settings,
-    JSON.stringify(
-      {
-        packages: [replacementEntry],
-        tlh: { disabledDefaultExtensions: ["mcporter"] },
-      },
-      null,
-      2,
-    ),
-  );
-
-  const result = spawnSync(
-    process.execPath,
-    [
-      defaultsScript,
-      "--settings",
-      fixture.settings,
-      "--defaults",
-      fixture.extensions,
-      "enable",
-      "mcporter",
-    ],
-    { encoding: "utf8" },
-  );
-  assert.equal(result.status, 0, `enable exited non-zero: ${result.stderr}`);
-
-  // Package-filter opt-out is preserved: packages stay unchanged (fail-closed gate).
-  const settings = readJson(fixture.settings);
-  assert.deepEqual(
-    settings.packages,
-    [replacementEntry],
-    "package-filter entry must be held in place unchanged",
-  );
-  // disabledDefaultExtensions is cleared (the disabled marker is removed).
-  assert.deepEqual(settings.tlh.disabledDefaultExtensions, []);
-
-  // A warning must be printed to stderr describing the package-filter hold.
-  assert.match(
-    result.stderr,
-    /mcporter remains disabled by a package filter/,
-    "stderr must warn that mcporter remains disabled by a package filter",
-  );
-  assert.match(
-    result.stderr,
-    /user-owned entry was left unchanged/,
-    "stderr must state the user-owned entry was left unchanged",
-  );
-  assert.match(
-    result.stderr,
-    /edit or remove the package filter/,
-    "stderr must instruct the user to edit or remove the filter",
-  );
-});
-
-test("tlh-defaults enable mcporter without a package filter prints no package-filter warning", () => {
-  const mcporter = bundledExtension("mcporter");
-  assert.ok(mcporter, "bundled mcporter default should exist");
-  const fixture = tempFixture();
-  writeFileSync(fixture.extensions, JSON.stringify([mcporter], null, 2));
-  writeFileSync(
-    fixture.settings,
-    JSON.stringify(
-      {
-        packages: [],
-        tlh: { disabledDefaultExtensions: ["mcporter"] },
-      },
-      null,
-      2,
-    ),
-  );
-
-  const result = spawnSync(
-    process.execPath,
-    [
-      defaultsScript,
-      "--settings",
-      fixture.settings,
-      "--defaults",
-      fixture.extensions,
-      "enable",
-      "mcporter",
-    ],
-    { encoding: "utf8" },
-  );
-  assert.equal(result.status, 0, `enable exited non-zero: ${result.stderr}`);
-
-  // Without a package filter, no package-filter warning should appear on stderr.
-  assert.doesNotMatch(
-    result.stderr,
-    /package filter/,
-    "stderr must not warn about a package filter when no package filter is present",
-  );
 });
 
 test("tlh-defaults disable migrates the fast alias and removes the replaced package", () => {

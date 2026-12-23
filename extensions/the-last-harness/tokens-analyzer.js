@@ -1,6 +1,6 @@
 // Generated from extensions/the-last-harness/tokens-analyzer.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { computeMedian, pairToolCalls } from "./tool-pairing.js";
-import { getMcpToolKind } from "./mcp-tools.js";
+import { getMcpToolKind, isNativeMcpCall } from "./mcp-tools.js";
 const NOISE_FLOOR_TOKENS = 1024;
 const BUILT_IN_TOOL_NAMES = new Set(["bash", "read", "edit", "write", "grep", "find", "ls"]);
 const CHARS_PER_TOKEN = 4;
@@ -72,8 +72,10 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
     let currentTurn;
     let totalToolResults = 0;
     let totalToolErrors = 0;
-    let mcpProxyCalls = 0;
     let mcpDirectCalls = 0;
+    let codemodeCalls = 0;
+    const nestedMcpCallIds = new Set();
+    const nestedMcpByTool = new Map();
     const cacheMissAnalyzer = createCacheMissAnalyzer(priceSource);
     for (const entry of entries) {
         if (entry.type === "compaction" || entry.type === "branch_summary") {
@@ -193,7 +195,7 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
                         resultCount: 0,
                         errorCount: 0,
                         approxTokens: 0,
-                        mcp: source.kind === "mcp-proxy" || source.kind === "mcp-direct",
+                        mcp: source.kind === "mcp",
                         source,
                     };
                     existing.callCount += 1;
@@ -212,14 +214,12 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
                     toolSourceUsage.set(source.key, sourceBucket);
                     turn.toolCalls.total += 1;
                     turn.toolCallCounts.set(block.name, (turn.toolCallCounts.get(block.name) ?? 0) + 1);
-                    if (source.kind === "mcp-proxy" || source.kind === "mcp-direct") {
+                    if (source.kind === "mcp") {
                         turn.toolCalls.mcp += 1;
-                        if (source.kind === "mcp-proxy") {
-                            mcpProxyCalls += 1;
-                        }
-                        else {
-                            mcpDirectCalls += 1;
-                        }
+                        mcpDirectCalls += 1;
+                    }
+                    else if (source.kind === "codemode") {
+                        codemodeCalls += 1;
                     }
                 }
             }
@@ -246,7 +246,7 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
                 resultCount: 0,
                 errorCount: 0,
                 approxTokens: 0,
-                mcp: source.kind === "mcp-proxy" || source.kind === "mcp-direct",
+                mcp: source.kind === "mcp",
                 source,
             };
             existing.resultCount += 1;
@@ -259,6 +259,17 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
             const resultSourceBucket = toolSourceUsage.get(source.key);
             if (resultSourceBucket) {
                 resultSourceBucket.approxTokens += resultApproxTokens;
+            }
+        }
+        const nestedCalls = message.nestedCalls?.calls;
+        for (const call of Array.isArray(nestedCalls) ? nestedCalls : []) {
+            const { id, name } = (call ?? {});
+            if (typeof name !== "string" || typeof id !== "string" || nestedMcpCallIds.has(id)) {
+                continue;
+            }
+            if (isNativeMcpCall(getMcpToolKind(name, toolCatalogByName.get(name)))) {
+                nestedMcpCallIds.add(id);
+                nestedMcpByTool.set(name, (nestedMcpByTool.get(name) ?? 0) + 1);
             }
         }
         const toolResultUsageCounted = recordNestedToolResultUsage(nested, message);
@@ -357,9 +368,13 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
             totalCalls: [...toolUsage.values()].reduce((sum, tool) => sum + tool.callCount, 0),
             totalResults: totalToolResults,
             totalErrors: totalToolErrors,
-            mcpCalls: mcpProxyCalls + mcpDirectCalls,
-            mcpProxyCalls,
+            mcpCalls: mcpDirectCalls + nestedMcpCallIds.size,
             mcpDirectCalls,
+            mcpCodemodeCalls: nestedMcpCallIds.size,
+            mcpCodemodeByTool: [...nestedMcpByTool.entries()]
+                .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+                .map(([toolName, count]) => ({ toolName, count })),
+            codemodeCalls,
             byTool: [...toolUsage.values()].sort((left, right) => right.approxTokens - left.approxTokens ||
                 right.callCount - left.callCount ||
                 right.resultCount - left.resultCount ||
@@ -723,35 +738,11 @@ function collectActiveBranchIds(activeLeafId, byId) {
 }
 function estimateToolSource(toolName, catalogEntry) {
     const mcpKind = getMcpToolKind(toolName, catalogEntry);
-    if (mcpKind === "proxy") {
-        return {
-            key: catalogEntry?.sourceInfo?.source
-                ? `mcp-proxy:${catalogEntry.sourceInfo.source}`
-                : "mcp-proxy",
-            label: catalogEntry?.sourceInfo?.source
-                ? `MCP proxy (${catalogEntry.sourceInfo.source})`
-                : "MCP proxy",
-            kind: "mcp-proxy",
-            source: catalogEntry?.sourceInfo?.source,
-            scope: catalogEntry?.sourceInfo?.scope,
-            origin: catalogEntry?.sourceInfo?.origin,
-            estimated: true,
-        };
+    if (mcpKind === "codemode") {
+        return { key: "codemode", label: "Codemode", kind: "codemode", estimated: true };
     }
-    if (mcpKind === "direct") {
-        return {
-            key: catalogEntry?.sourceInfo?.source
-                ? `mcp-direct:${catalogEntry.sourceInfo.source}`
-                : `mcp-direct:${toolName}`,
-            label: catalogEntry?.sourceInfo?.source
-                ? `MCP direct (${catalogEntry.sourceInfo.source})`
-                : `MCP direct (${toolName})`,
-            kind: "mcp-direct",
-            source: catalogEntry?.sourceInfo?.source,
-            scope: catalogEntry?.sourceInfo?.scope,
-            origin: catalogEntry?.sourceInfo?.origin,
-            estimated: true,
-        };
+    if (mcpKind !== undefined) {
+        return { key: "mcp", label: "MCP (native)", kind: "mcp", estimated: true };
     }
     if (BUILT_IN_TOOL_NAMES.has(toolName)) {
         return {

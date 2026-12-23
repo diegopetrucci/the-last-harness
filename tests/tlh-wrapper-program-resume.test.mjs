@@ -60,16 +60,6 @@ test("a caller-exported stash name does not leak into the plain pi exec", (t) =>
   assert.ok(!run.pi.includes("caller-exported-stash"));
 });
 
-test("the MCP startup guard never sees the token or the stash", (t) => {
-  const run = runWrapper(t, { env: { ...OPT_IN }, tty: true, args: [] });
-  assert.equal(run.result.status, 0, run.result.stderr);
-  // Guard + bridge launch both run under node; only the bridge launch gets the token.
-  const records = run.node.split("ARGV:").filter(Boolean);
-  const guard = records.find((r) => r.includes("--startup-guard"));
-  assert.ok(guard, "guard should have run");
-  assert.ok(!guard.includes(TOKEN) && !guard.includes("tlh_osc7577_stash"));
-});
-
 const GATING_CASES = [
   ["opt-in unset", { env: { OSC7577_TOKEN: TOKEN }, tty: true }],
   ["opt-in 0", { env: { ...OPT_IN, TLH_PROGRAM_RESUME: "0" }, tty: true }],
@@ -90,7 +80,6 @@ for (const [name, options] of GATING_CASES) {
     const args = ["hello"];
     const run = runWrapper(t, { ...options, args });
     if (options.tty) {
-      // The MCP guard runs under node; it is not the pi launch.
       assert.ok(!parseRecord(run.node)?.env.has("OSC7577_TOKEN"));
       assert.ok(!(run.node ?? "").includes("--import"), "bridge launch must not happen");
       const pi = parseRecord(run.pi);

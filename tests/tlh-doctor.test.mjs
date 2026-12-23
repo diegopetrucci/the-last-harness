@@ -9,7 +9,6 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,13 +19,6 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 
 import { TLH_PINNED_PI_VERSION } from "./install-stage1-core-test-helpers.mjs";
-import {
-  bundledMcporterIdentity,
-  bundledMcporterNewerVersion,
-  bundledMcporterVersion,
-  bundledMcporterVersionPattern,
-  escapeRegExp,
-} from "./support/bundled-pins.mjs";
 import { renderWrapper } from "../scripts/tlh-wrapper.mjs";
 import { makeInjectedScripts } from "./support/settings-cas-inject.mjs";
 
@@ -392,25 +384,18 @@ test("tlh doctor returns success for a healthy isolated profile", (t) => {
   assert.match(output, /OK\s+managed tk validation:/);
   assert.match(output, /OK\s+gh availability\/auth:/);
   assert.match(output, /OK\s+MCP\/web-search prerequisites:/);
-  assert.match(
-    output,
-    new RegExp(
-      `OK\\s+MCP adapter cutover: state=native; selected=${bundledMcporterVersionPattern}; installed=missing; target=${bundledMcporterVersionPattern}`,
-    ),
-  );
   assert.match(output, /Summary: .*0 FAIL/);
 });
 
-test("tlh doctor recognizes global and selected project adapter configs without reading their contents", (t) => {
+test("tlh doctor counts native MCP configs without reading their contents", (t) => {
   const fixture = configureHealthyFixture(t);
   writeFileSync(
-    join(fixture.agentDir, "mcp-adapter.json"),
-    JSON.stringify({ settings: { authToken: "secret-value" } }, null, 2),
+    join(fixture.agentDir, "mcp.json"),
+    JSON.stringify({ mcpServers: { "secret-server": { command: "secret-cmd" } } }),
   );
-  mkdirSync(join(fixture.root, ".pi"), { recursive: true });
   writeFileSync(
-    join(fixture.root, ".pi", "mcp-adapter.json"),
-    JSON.stringify({ imports: ["./shared.json"] }, null, 2),
+    join(fixture.root, ".mcp.json"),
+    JSON.stringify({ mcpServers: { other: { url: "https://example.invalid/mcp" } } }),
   );
 
   const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
@@ -424,339 +409,9 @@ test("tlh doctor recognizes global and selected project adapter configs without 
   const output = `${result.stdout}\n${result.stderr}`;
 
   assert.equal(result.status, 0, output);
-  assert.match(output, /MCP config present \(3; 2 adapter-owned\)/);
-  assert.match(
-    output,
-    new RegExp(
-      `OK\\s+MCP adapter cutover: state=native; selected=${bundledMcporterVersionPattern}; installed=missing; target=${bundledMcporterVersionPattern}`,
-    ),
-  );
-  assert.doesNotMatch(output, /secret-value|shared\.json/);
-});
-
-test("tlh doctor reports a held pre-v5 adapter with sanitized versions and no writes", (t) => {
-  const fixture = configureHealthyFixture(t);
-  const settingsPath = join(fixture.agentDir, "settings.json");
-  const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
-  const adapterIndex = settings.packages.findIndex((entry) =>
-    String(typeof entry === "string" ? entry : entry.source).includes("pi-mcp-adapter"),
-  );
-  assert.notEqual(adapterIndex, -1);
-  settings.packages[adapterIndex] = "npm:@diegopetrucci/pi-mcp-adapter@2.36.0";
-  writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
-  writeFileSync(
-    join(fixture.agentDir, "mcp-adapter.json"),
-    JSON.stringify({ settings: { authToken: "secret-value" } }, null, 2),
-  );
-  const settingsBeforeDoctor = readFileSync(settingsPath, "utf8");
-  const backupsBeforeDoctor = readdirSync(fixture.agentDir).filter((entry) =>
-    entry.startsWith("settings.json.backup-"),
-  ).length;
-
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
-
-  assert.equal(result.status, 0, output);
-  assert.match(
-    output,
-    new RegExp(
-      `WARN\\s+MCP adapter cutover: state=hold; reason=selected-pre-v5; selected=2\\.36\\.0; installed=missing; target=${bundledMcporterVersionPattern}; held`,
-    ),
-  );
-  assert.doesNotMatch(output, /secret-value|@diegopetrucci|https?:\/\//i);
-  assert.equal(readFileSync(settingsPath, "utf8"), settingsBeforeDoctor);
-  assert.equal(
-    readdirSync(fixture.agentDir).filter((entry) => entry.startsWith("settings.json.backup-"))
-      .length,
-    backupsBeforeDoctor,
-  );
-});
-
-test("tlh doctor does not label a newer native adapter as held", (t) => {
-  const fixture = configureHealthyFixture(t);
-  const settingsPath = join(fixture.agentDir, "settings.json");
-  const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
-  const adapterIndex = settings.packages.findIndex((entry) =>
-    String(typeof entry === "string" ? entry : entry.source).includes("pi-mcp-adapter"),
-  );
-  assert.notEqual(adapterIndex, -1);
-  settings.packages[adapterIndex] = `${bundledMcporterIdentity}@${bundledMcporterNewerVersion}`;
-  writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
-
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
-
-  assert.equal(result.status, 0, output);
-  assert.match(
-    output,
-    new RegExp(
-      `^OK[ \\t]+MCP adapter cutover: state=native; selected=${escapeRegExp(bundledMcporterNewerVersion)}; installed=missing; target=${escapeRegExp(bundledMcporterVersion)}$`,
-      "m",
-    ),
-  );
-  assert.doesNotMatch(output, /^.*MCP adapter cutover:.*held.*$/m);
-});
-
-function legacyProjectLine(
-  t,
-  { mcpJson, target = false, danglingTarget = false, projectSettings, pinProfile },
-) {
-  const fixture = configureHealthyFixture(t);
-  if (pinProfile) {
-    const settingsPath = join(fixture.agentDir, "settings.json");
-    const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
-    const index = settings.packages.findIndex((entry) =>
-      String(typeof entry === "string" ? entry : entry.source).includes("pi-mcp-adapter"),
-    );
-    settings.packages[index] = pinProfile;
-    writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
-  }
-  mkdirSync(join(fixture.root, ".pi"), { recursive: true });
-  writeFileSync(join(fixture.root, ".pi", "mcp.json"), JSON.stringify(mcpJson, null, 2));
-  if (target) writeFileSync(join(fixture.root, ".pi", "mcp-adapter.json"), "{}");
-  if (danglingTarget) {
-    symlinkSync(join(fixture.root, "nowhere"), join(fixture.root, ".pi", "mcp-adapter.json"));
-  }
-  if (projectSettings) {
-    writeFileSync(join(fixture.root, ".pi", "settings.json"), JSON.stringify(projectSettings));
-  }
-  const before = readFileSync(join(fixture.root, ".pi", "mcp.json"), "utf8");
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    cwd: fixture.root,
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
-  assert.equal(readFileSync(join(fixture.root, ".pi", "mcp.json"), "utf8"), before);
-  assert.doesNotMatch(output, /secret-token|secret-server|example\.invalid|secret-cmd/);
-  return output.match(/project MCP config format:.*$/m)?.[0];
-}
-
-const legacyAdapterFile = {
-  settings: { authToken: "secret-token" },
-  mcpServers: {
-    "secret-server": { url: "https://example.invalid/mcp", lifecycle: "lazy", auth: "bearer" },
-  },
-};
-
-test("tlh doctor suggests mv for legacy project mcp.json when the target is absent", (t) => {
-  const line = legacyProjectLine(t, { mcpJson: legacyAdapterFile });
-  assert.match(line, /diagnosis, not proof/);
-  assert.match(line, /top-level fields: settings/);
-  assert.match(line, /1 server\(s\) with adapter-only fields; 1 non-object auth value\(s\)/);
-  assert.match(line, /consider `mv -n \.pi\/mcp\.json \.pi\/mcp-adapter\.json` after reviewing/);
-});
-
-test("tlh doctor asks for manual merge when the adapter target already exists", (t) => {
-  const line = legacyProjectLine(t, { mcpJson: legacyAdapterFile, target: true });
-  assert.match(line, /already exists; merge manually and do not overwrite/);
-  assert.doesNotMatch(line, /`mv /);
-});
-
-test("tlh doctor treats a dangling-symlink adapter target as existing", (t) => {
-  const line = legacyProjectLine(t, { mcpJson: legacyAdapterFile, danglingTarget: true });
-  assert.match(line, /already exists; merge manually and do not overwrite/);
-  assert.doesNotMatch(line, /`mv /);
-});
-
-test("tlh doctor asks to review and split when one server mixes native policy and adapter-only keys", (t) => {
-  const line = legacyProjectLine(t, {
-    mcpJson: {
-      mcpServers: { only: { command: "secret-cmd", enabled: false, excludeTools: ["x"] } },
-    },
-  });
-  assert.match(line, /mixes Pi-native and adapter-only fields; review it and split/);
-  assert.doesNotMatch(line, /`mv /);
-});
-
-test("tlh doctor asks to review and split a mixed project mcp.json", (t) => {
-  const line = legacyProjectLine(t, {
-    mcpJson: {
-      imports: ["x"],
-      mcpServers: {
-        "secret-server": { command: "secret-cmd", args: [] },
-        other: { command: "x", lifecycle: "lazy" },
-      },
-    },
-  });
-  assert.match(line, /mixes Pi-native and adapter-only fields; review it and split/);
-  assert.doesNotMatch(line, /`mv /);
-});
-
-test("tlh doctor stays quiet for a pure Pi-native project mcp.json", (t) => {
-  const line = legacyProjectLine(t, {
-    mcpJson: {
-      mcpServers: { a: { command: "secret-cmd", args: [], auth: { type: "x" }, enabled: true } },
-    },
-  });
-  assert.equal(line, undefined);
-});
-
-test("tlh doctor stays quiet about legacy project mcp.json while the profile is on 2.36.0", (t) => {
-  const line = legacyProjectLine(t, {
-    mcpJson: legacyAdapterFile,
-    pinProfile: "npm:@diegopetrucci/pi-mcp-adapter@2.36.0",
-  });
-  assert.equal(line, undefined);
-});
-
-test("tlh doctor still diagnoses when the project only sets autoload:false for the adapter", (t) => {
-  const line = legacyProjectLine(t, {
-    mcpJson: legacyAdapterFile,
-    projectSettings: {
-      packages: [{ source: "npm:@diegopetrucci/pi-mcp-adapter", autoload: false }],
-    },
-  });
-  assert.match(line ?? "", /may be legacy adapter format/);
-});
-
-test("tlh doctor honors a project pin that overrides the adapter to pre-v5", (t) => {
-  const line = legacyProjectLine(t, {
-    mcpJson: legacyAdapterFile,
-    projectSettings: { packages: ["npm:@diegopetrucci/pi-mcp-adapter@2.36.0"] },
-  });
-  assert.equal(line, undefined);
-});
-
-function writeInstalledAdapter(fixture, version) {
-  const dir = join(fixture.agentDir, "npm", "node_modules", "@diegopetrucci", "pi-mcp-adapter");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "package.json"),
-    JSON.stringify({ name: "@diegopetrucci/pi-mcp-adapter", version }),
-  );
-}
-
-for (const [name, installed, hint] of [
-  ["a stale managed native install", "5.1.0", true],
-  ["a managed native pin over a pre-v5 install", "2.36.0", true],
-  ["an up-to-date managed native install", bundledMcporterVersion, false],
-]) {
-  test(`tlh doctor reports installed adapter version and repair hint for ${name}`, (t) => {
-    const fixture = configureHealthyFixture(t);
-    writeInstalledAdapter(fixture, installed);
-    const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-      env: {
-        HOME: fixture.home,
-        PATH: `${fixture.fakebin}:${process.env.PATH}`,
-        EXA_API_KEY: "hidden",
-      },
-    });
-    const output = `${result.stdout}\n${result.stderr}`;
-    assert.equal(result.status, 0, output);
-    const line = output.match(/MCP adapter cutover:.*$/m)?.[0] ?? "";
-    assert.ok(
-      line.includes(
-        `selected=${bundledMcporterVersion}; installed=${installed}; target=${bundledMcporterVersion}`,
-      ),
-      line,
-    );
-    assert.equal(line.includes("run `tlh update` to repair"), hint, line);
-  });
-}
-
-function doctorLine(fixture, extraEnv = {}) {
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-      ...extraEnv,
-    },
-  });
-  return `${result.stdout}\n${result.stderr}`.match(/MCP adapter cutover:.*$/m)?.[0] ?? "";
-}
-
-test("tlh doctor suppresses the repair hint when PI_OFFLINE is set", (t) => {
-  const fixture = configureHealthyFixture(t);
-  writeInstalledAdapter(fixture, "5.1.0");
-  assert.ok(doctorLine(fixture).includes("tlh update"));
-  const line = doctorLine(fixture, { PI_OFFLINE: "1" });
-  assert.ok(line.includes("installed=5.1.0"), line);
-  assert.ok(!line.includes("tlh update"), line);
-});
-
-test("tlh doctor reports a git-tag selection's own installed version", (t) => {
-  const fixture = configureHealthyFixture(t);
-  writeInstalledAdapter(fixture, bundledMcporterVersion);
-  const settingsPath = join(fixture.agentDir, "settings.json");
-  const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
-  const index = settings.packages.findIndex((entry) =>
-    String(typeof entry === "string" ? entry : entry.source).includes("pi-mcp-adapter"),
-  );
-  settings.packages[index] = "git:github.com/diegopetrucci/pi-mcp-adapter@tlh-v2.10.0-1";
-  writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
-  const gitDir = join(fixture.agentDir, "git", "github.com", "diegopetrucci", "pi-mcp-adapter");
-  mkdirSync(gitDir, { recursive: true });
-  writeFileSync(
-    join(gitDir, "package.json"),
-    JSON.stringify({ name: "pi-mcp-adapter", version: "2.10.0" }),
-  );
-  const line = doctorLine(fixture);
-  assert.ok(line.includes("installed=2.10.0"), line);
-  assert.ok(!line.includes(`installed=${bundledMcporterVersion}`), line);
-});
-
-test("tlh doctor gives no repair hint when the project layer holds a legacy adapter", (t) => {
-  const fixture = configureHealthyFixture(t);
-  writeInstalledAdapter(fixture, "5.1.0");
-  mkdirSync(join(fixture.agentDir, ".pi"), { recursive: true });
-  writeFileSync(join(fixture.agentDir, ".pi", "settings.json"), "{ not json");
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const line = `${result.stdout}\n${result.stderr}`.match(/MCP adapter cutover:.*$/m)?.[0] ?? "";
-  assert.ok(line.includes("installed=5.1.0"), line);
-  assert.ok(!line.includes("tlh update"), line);
-});
-
-test("tlh doctor holds an unresolved adapter selector without exposing its source", (t) => {
-  const fixture = configureHealthyFixture(t);
-  const settingsPath = join(fixture.agentDir, "settings.json");
-  const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
-  const adapterIndex = settings.packages.findIndex((entry) =>
-    String(typeof entry === "string" ? entry : entry.source).includes("pi-mcp-adapter"),
-  );
-  assert.notEqual(adapterIndex, -1);
-  settings.packages[adapterIndex] = "npm:@diegopetrucci/pi-mcp-adapter@^5";
-  writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
-
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
-
-  assert.equal(result.status, 0, output);
-  assert.match(
-    output,
-    new RegExp(
-      `WARN\\s+MCP adapter cutover: state=hold; reason=selected-version-unresolved; selected=unresolved; installed=missing; target=${bundledMcporterVersionPattern}; held`,
-    ),
-  );
-  assert.doesNotMatch(output, /@diegopetrucci|\^5/);
+  assert.match(output, /MCP config present \(2\)/);
+  assert.doesNotMatch(output, /MCP adapter cutover|project MCP config format/);
+  assert.doesNotMatch(output, /secret-server|secret-cmd|example\.invalid/);
 });
 
 test("tlh doctor ignores RTK executables on PATH", (t) => {
@@ -915,6 +570,46 @@ test("tlh doctor reports repairable settings drift without mutating settings or 
     "plain doctor must not create settings backups",
   );
   assert.doesNotMatch(output, /Repair actions:/);
+});
+
+test("tlh doctor --repair never runs the native MCP cutover or withdraws -builtin:mcp", (t) => {
+  const fixture = configureHealthyFixture(t);
+  const packageRoot = createFakeDoctorPackageRoot(fixture.root);
+  const settingsPath = join(fixture.agentDir, "settings.json");
+  const adapter = "npm:@diegopetrucci/pi-mcp-adapter@5.6.0";
+  mkdirSync(join(fixture.home, ".config", "mcp"), { recursive: true });
+  writeFileSync(
+    join(fixture.home, ".config", "mcp", "mcp.json"),
+    JSON.stringify({ mcpServers: { shared: { command: "other-client-server" } } }),
+  );
+  writeFileSync(
+    settingsPath,
+    JSON.stringify({
+      packages: [adapter],
+      extensions: ["-builtin:mcp"],
+      tlh: { builtinMcpExclusionManaged: true },
+    }),
+  );
+
+  const result = runDoctor(
+    ["--repair", "--agent-dir", fixture.agentDir, "--package-root", packageRoot],
+    {
+      env: {
+        HOME: fixture.home,
+        PATH: `${fixture.fakebin}:${process.env.PATH}`,
+        EXA_API_KEY: "hidden",
+      },
+    },
+  );
+  const output = `${result.stdout}\n${result.stderr}`;
+  const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+
+  assert.doesNotMatch(output, /Converted MCP config|MCP adapter package/);
+  assert.doesNotMatch(readFileSync(join(fixture.agentDir, "mcp.json"), "utf8"), /shared/);
+  assert.ok(settings.packages.includes(adapter));
+  assert.equal(settings.tlh.nativeMcpCutover, undefined);
+  assert.deepEqual(settings.extensions, ["-builtin:mcp"]);
+  assert.equal(settings.tlh.builtinMcpExclusionManaged, true);
 });
 
 test("tlh doctor --repair reports malformed settings and continues its summary", (t) => {

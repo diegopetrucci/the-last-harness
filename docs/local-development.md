@@ -4,10 +4,10 @@ Run these commands from the repository root with the Node.js version required by
 
 ## TelemetryDeck MCP (contributors only)
 
-The project-local [`.mcp.json`](../.mcp.json) provides a lazy, OAuth-backed `telemetrydeck` MCP server for approved contributor investigations. It is not part of TLH runtime telemetry behavior. Authenticate only when needed with:
+The project-local [`.mcp.json`](../.mcp.json) provides an OAuth-backed `telemetrydeck` MCP server for approved contributor investigations, loaded by the bundled `pi-project-mcp-json` (see [mcp.md](mcp.md#root-mcpjson)). It is not part of TLH runtime telemetry behavior. Authenticate only when needed with:
 
 ```text
-/mcp-auth telemetrydeck
+/mcp login telemetrydeck
 ```
 
 Treat TelemetryDeck data as sensitive and follow these mandatory constraints:

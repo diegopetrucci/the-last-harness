@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { getLegacyGlobalAgentsDir, isGlobalAgentsDir } from "../shared/profile.ts";
 import { getAgentDir, getProjectConfigDir } from "../shared/utils.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
-import { buildRuntimeName, parsePackageName } from "./identity.ts";
+import { buildRuntimeName, normalizeLegacyMcpTools, parsePackageName } from "./identity.ts";
 import { parseModelScopeConfig, type ModelScopeConfig } from "../runs/shared/model-scope.ts";
 import { isCanonicalPackagedMinorAgent } from "../../../shared/project-agent-provenance.ts";
 export { buildRuntimeName, frontmatterNameForConfig, parsePackageName } from "./identity.ts";
@@ -107,7 +107,7 @@ export interface AgentConfig {
   packageName?: string;
   description: string;
   /**
-   * Child tool policy after filtering MCP declarations.
+   * Child tool policy.
    * `undefined` means the tools field was omitted; `null` means it was explicit
    * but contained no named tools; an array is an explicit named allowlist.
    */
@@ -173,7 +173,7 @@ interface AgentDiscoveryResult {
 
 function splitToolList(rawTools: string[] | undefined): { tools?: string[] | null } {
   if (rawTools === undefined) return {};
-  const tools = rawTools.filter((tool) => !tool.startsWith("mcp:"));
+  const tools = normalizeLegacyMcpTools(rawTools);
   return { tools: tools.length > 0 ? tools : null };
 }
 
@@ -744,11 +744,7 @@ export function parseAgentDefinition(
   const runtimeName = buildRuntimeName(localName, packageName);
 
   const hasDeclaredToolsField = "tools" in frontmatter;
-  const tools =
-    frontmatter.tools
-      ?.split(",")
-      .map((t) => t.trim())
-      .filter((t) => Boolean(t) && !t.startsWith("mcp:")) ?? [];
+  const tools = normalizeLegacyMcpTools(frontmatter.tools?.split(",") ?? []);
   const defaultReads = frontmatter.defaultReads
     ?.split(",")
     .map((f) => f.trim())

@@ -402,7 +402,7 @@ describe("canonical packaged agent overrides", () => {
             systemPromptMode: "append",
             inheritProjectContext: true,
             inheritSkills: true,
-            tools: ["bash", "mcp:xcodebuild_list_sims"],
+            tools: ["bash", "codemode"],
             skills: ["tdd"],
             subagentOnlyExtensions: ["./tools/child-review.ts"],
             supervisorBridge: false,
@@ -423,7 +423,7 @@ describe("canonical packaged agent overrides", () => {
     assert.equal(developer.systemPromptMode, "append");
     assert.equal(developer.inheritProjectContext, true);
     assert.equal(developer.inheritSkills, true);
-    assert.deepEqual(developer.tools, ["bash"]);
+    assert.deepEqual(developer.tools, ["bash", "codemode"]);
     assert.deepEqual(developer.skills, ["tdd"]);
     assert.deepEqual(developer.subagentOnlyExtensions, ["./tools/child-review.ts"]);
     assert.equal(developer.supervisorBridge, false);
@@ -541,13 +541,13 @@ describe("canonical packaged agent overrides", () => {
     });
     writeCanonicalAgent(
       "developer",
-      "---\nname: developer\ndescription: TLH developer\nmodel: google/gemini-3-pro\nthinking: medium\ntools: read, mcp:local_tool\nskills: agent-skill\ninheritProjectContext: false\nsupervisorBridge: false\n---\n\nImplement the change.\n",
+      "---\nname: developer\ndescription: TLH developer\nmodel: google/gemini-3-pro\nthinking: medium\ntools: read, codemode\nskills: agent-skill\ninheritProjectContext: false\nsupervisorBridge: false\n---\n\nImplement the change.\n",
     );
 
     const developer = findAgent("developer");
     assert.equal(developer.model, "google/gemini-3-pro");
     assert.equal(developer.thinking, "medium");
-    assert.deepEqual(developer.tools, ["read"]);
+    assert.deepEqual(developer.tools, ["read", "codemode"]);
     assert.deepEqual(developer.skills, ["agent-skill"]);
     assert.equal(developer.inheritProjectContext, false);
     assert.equal(developer.supervisorBridge, false);
@@ -664,15 +664,15 @@ describe("canonical packaged agent overrides", () => {
     assert.equal(developer.override?.base.systemPrompt.trim(), "Original prompt.");
   });
 
-  it("preserves omitted, explicit-empty, MCP-only, and named tool policies in overrides", () => {
+  it("preserves omitted, explicit-empty, and named tool policies in overrides", () => {
     const settingsPath = path.join(tempHome, ".pi", "agent", "settings.json");
     writeJson(settingsPath, {
       subagents: {
         agentOverrides: {
           developer: { model: "mock/omitted" },
           "code-reviewer": { tools: [] },
-          "repo-scout": { tools: ["mcp:server/lookup"] },
-          "diff-summarizer": { tools: ["read", "mcp:server/lookup"] },
+          "repo-scout": { tools: [] },
+          "diff-summarizer": { tools: ["read", "codemode"] },
           librarian: { tools: false },
           "web-scout": { model: "mock/base-null" },
         },
@@ -706,12 +706,34 @@ describe("canonical packaged agent overrides", () => {
     assert.equal(findAgent("developer").tools, undefined);
     assert.equal(findAgent("code-reviewer").tools, null);
     assert.equal(findAgent("repo-scout").tools, null);
-    assert.deepEqual(findAgent("diff-summarizer").tools, ["read"]);
+    assert.deepEqual(findAgent("diff-summarizer").tools, ["read", "codemode"]);
     assert.equal(findAgent("librarian").tools, undefined);
 
     const baseNull = findAgent("web-scout");
     assert.ok(baseNull.override);
     assert.equal(baseNull.override.base.tools, null);
+  });
+
+  it("translates a legacy mcp override entry to codemode and drops mcp: entries", () => {
+    writeJson(path.join(tempHome, ".pi", "agent", "settings.json"), {
+      subagents: {
+        agentOverrides: {
+          "diff-summarizer": { tools: ["read", "mcp", "mcp:server/tool"] },
+          "repo-scout": { tools: ["mcp:server/tool"] },
+        },
+      },
+    });
+    writeCanonicalAgent(
+      "diff-summarizer",
+      "---\nname: diff-summarizer\ndescription: Named tools\n---\n\nNamed tools.\n",
+    );
+    writeCanonicalAgent(
+      "repo-scout",
+      "---\nname: repo-scout\ndescription: MCP-only tools\n---\n\nMCP-only tools.\n",
+    );
+
+    assert.deepEqual(findAgent("diff-summarizer").tools, ["read", "codemode"]);
+    assert.equal(findAgent("repo-scout").tools, null);
   });
 
   it("rejects malformed override tool values with a boundary error", () => {

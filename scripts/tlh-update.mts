@@ -4,7 +4,6 @@ import {
   chmodSync,
   constants,
   existsSync,
-  lstatSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -20,6 +19,8 @@ import { fileURLToPath } from "node:url";
 
 import type { JsonValue } from "@earendil-works/pi-ai";
 
+import { isNativeMcpCutoverComplete } from "./lib/native-mcp-cutover.mjs";
+import { settingsMcpFindings } from "./lib/native-mcp-report.mjs";
 import { pathIsProtectedPiConfig } from "./lib/tlh-install-paths.mjs";
 import {
   formatSubagentExtensionConfigMigration,
@@ -31,11 +32,6 @@ import {
   defaultTlhBinDir,
   expandHomePath,
 } from "./lib/tlh-install-utils.mjs";
-import { readDefaultExtensions } from "./lib/default-extensions.mjs";
-import {
-  evaluateMcpAdapterCutover,
-  MCP_ADAPTER_CUTOVER_EXTENSION_ID,
-} from "./lib/mcp-adapter-cutover.mjs";
 
 const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 const DEFAULT_WRAPPER_NAME = "tlh";
@@ -659,88 +655,6 @@ function assertPackageUpdateTargetSafe(agentDir: string): void {
   }
 }
 
-function isErrno(error: unknown, code: string): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === code
-  );
-}
-
-function readSettingsForPackageGuard(path: string, label: string): Record<string, unknown> {
-  let status;
-  try {
-    status = lstatSync(path);
-  } catch (error) {
-    if (isErrno(error, "ENOENT")) return {};
-    throw new Error(
-      `MCP adapter extension update held: could not verify ${label}; run \`tlh update\` after repairing the settings file.`,
-    );
-  }
-  if (status.isSymbolicLink() || !status.isFile()) {
-    throw new Error(
-      `MCP adapter extension update held: could not verify ${label}; run \`tlh update\` after repairing the settings file.`,
-    );
-  }
-  try {
-    const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("not an object");
-    if ("packages" in raw && raw.packages !== undefined && !Array.isArray(raw.packages)) {
-      throw new Error("packages must be an array");
-    }
-    return raw as Record<string, unknown>;
-  } catch {
-    throw new Error(
-      `MCP adapter extension update held: could not verify ${label}; run \`tlh update\` after repairing the settings file.`,
-    );
-  }
-}
-
-function assertMcpAdapterExtensionUpdateSafe(agentDir: string): void {
-  let extension;
-  try {
-    const defaultExtensionsPath = join(__dirname, "..", "config", "default-extensions.json");
-    extension = readDefaultExtensions(defaultExtensionsPath).find(
-      (entry) => entry.id === MCP_ADAPTER_CUTOVER_EXTENSION_ID,
-    );
-  } catch {
-    throw new Error(
-      "MCP adapter extension update held: the bundled default manifest could not be verified; run `tlh update` to repair the tlh package.",
-    );
-  }
-  if (!extension) {
-    throw new Error(
-      "MCP adapter extension update held: the bundled MCP adapter default could not be verified; run `tlh update` to repair the tlh package.",
-    );
-  }
-
-  const profileSettingsPath = settingsPath(agentDir);
-  const profileSettings = readSettingsForPackageGuard(profileSettingsPath, "profile settings");
-  const projectRoot = resolve(process.cwd());
-  const projectSettingsPath = join(projectRoot, ".pi", "settings.json");
-  const projectSettings = readSettingsForPackageGuard(projectSettingsPath, "project settings");
-  const decisions = [
-    evaluateMcpAdapterCutover(profileSettings, extension, {
-      agentDir,
-      homeDir: process.env.HOME || "",
-      optedOut: false,
-      preserveOptOut: false,
-    }),
-    evaluateMcpAdapterCutover(projectSettings, extension, {
-      agentDir: join(projectRoot, ".pi"),
-      homeDir: process.env.HOME || "",
-      optedOut: false,
-      preserveOptOut: false,
-    }),
-  ];
-  if (decisions.some((decision) => decision.action === "hold")) {
-    throw new Error(
-      "MCP adapter extension update held: the selected adapter migration is not safe to bypass; run `tlh update` or pin the adapter before retrying.",
-    );
-  }
-}
-
 function assertPackageUpdateArgs(args: Pick<CliArgs, "explicitOptions">): void {
   const unsupported = PACKAGE_UPDATE_UNSUPPORTED_OPTIONS.filter(([key]) =>
     args.explicitOptions.has(key),
@@ -769,10 +683,31 @@ function reportSubagentExtensionConfigMigration(
   if (message && !args.quiet) console.log(message);
 }
 
+function readSettingsForMcpReport(agentDir: string): JsonValue | undefined {
+  try {
+    return readJson(settingsPath(agentDir));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Marker state before an update runs; the cutover itself reports its own outcome. */
+function nativeMcpCutoverComplete(agentDir: string): boolean {
+  return isNativeMcpCutoverComplete(readSettingsForMcpReport(agentDir));
+}
+
+/** After the cutover has run: warn about a re-added adapter package or an unmarked `-builtin:mcp`. */
+function reportNativeMcpAttention(agentDir: string, cutoverWasComplete: boolean): void {
+  if (!cutoverWasComplete) return;
+  const findings = settingsMcpFindings(readSettingsForMcpReport(agentDir), {
+    builtinNeedsMarker: true,
+  });
+  for (const finding of findings) console.error(`warning: ${finding.detail}`);
+}
+
 function runPackageUpdate(args: CliArgs): void {
   assertPackageUpdateTargetSafe(args.agentDir);
   assertPackageUpdateArgs(args);
-  assertMcpAdapterExtensionUpdateSafe(args.agentDir);
   const sanitizedEnv = envWithSanitizedPath(process.env, args.agentDir);
   // Always use the absolute private TLH runtime pi binary rather than resolving
   // "pi" by name from PATH — identical logic to tlh-recover-update.mjs.
@@ -793,6 +728,7 @@ function runPackageUpdate(args: CliArgs): void {
   if (isTruthyEnv(process.env.PI_OFFLINE)) {
     throw new Error("PI_OFFLINE is set; refusing to run a network update.");
   }
+  const cutoverWasComplete = nativeMcpCutoverComplete(args.agentDir);
   if (!args.quiet) {
     console.log("Updating The Last Harness isolated extensions...");
     if (args.verbose) console.log(`Pi: ${piCommand}`);
@@ -816,6 +752,7 @@ function runPackageUpdate(args: CliArgs): void {
     args,
     migrateSubagentExtensionConfig({ agentDir: args.agentDir }),
   );
+  reportNativeMcpAttention(args.agentDir, cutoverWasComplete);
   process.exitCode = 0;
 }
 
@@ -892,6 +829,7 @@ async function main(): Promise<void> {
     if (args.verbose) console.log(`Installer: ${plan.url}`);
   }
 
+  const cutoverWasComplete = nativeMcpCutoverComplete(args.agentDir);
   let temp: DownloadedInstaller | undefined;
   try {
     temp = await downloadInstaller(plan.url);
@@ -910,6 +848,7 @@ async function main(): Promise<void> {
         args,
         migrateSubagentExtensionConfig({ agentDir: args.agentDir }),
       );
+      reportNativeMcpAttention(args.agentDir, cutoverWasComplete);
     }
   } finally {
     if (temp?.dir) {

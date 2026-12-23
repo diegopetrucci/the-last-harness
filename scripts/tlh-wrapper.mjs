@@ -413,12 +413,6 @@ function renderWrapper(args) {
         "tlh_package_version_script_is_usable() {",
         '  tlh_package_script_is_usable "${default_tlh_package_root}/scripts/tlh-version.mjs"',
         "}",
-        "tlh_package_mcp_adapter_guard_is_usable() {",
-        '  local tlh_guard_script="${default_tlh_package_root}/scripts/lib/mcp-adapter-cutover.mjs"',
-        '  local tlh_default_extensions="${default_tlh_package_root}/config/default-extensions.json"',
-        '  [[ -f "${tlh_guard_script}" && -f "${tlh_default_extensions}" ]] || return 1',
-        '  tlh_package_script_is_usable "${tlh_guard_script}"',
-        "}",
         'export PI_CODING_AGENT_DIR="${default_agent_dir}"',
         // Pre-disable upstream Pi's native OSC 7501 emitter (see GitHub issue #748;
         // available since Pi 1.1.0) so it cannot fight TLH's root-record reporter.
@@ -529,7 +523,7 @@ function renderWrapper(args) {
         "",
         // Pi >=1.7.0 honours `--agent-dir <dir>` (any position before `--`) by
         // overwriting PI_CODING_AGENT_DIR, which would escape the isolated profile.
-        // Refuse it (and the `=` form, to be conservative) before guard and exec.
+        // Refuse it (and the `=` form, to be conservative) before exec.
         'for tlh_agent_dir_arg in "$@"; do',
         '  case "${tlh_agent_dir_arg}" in',
         "    --) break ;;",
@@ -539,23 +533,6 @@ function renderWrapper(args) {
         "      ;;",
         "  esac",
         "done",
-        "",
-        "tlh_mcp_adapter_guard_required=1",
-        'case "${1:-}" in',
-        // Keep `tlh --version` reaching Pi: tlh-gui parses its output as the Pi runtime
-        // version, so it must print only the Pi version (use `tlh version` for TLH's).
-        "  --version|-v|install|remove|uninstall|list|mcp) tlh_mcp_adapter_guard_required=0 ;;",
-        "esac",
-        'if [[ "${tlh_mcp_adapter_guard_required}" == "1" ]]; then',
-        "  if ! tlh_package_mcp_adapter_guard_is_usable; then",
-        "    printf 'error: tlh MCP adapter startup guard support files are missing or corrupt; run `tlh update` to recover.\\n' >&2",
-        "    exit 1",
-        "  fi",
-        "  tlh_resolve_node",
-        '  if ! PATH="${tlh_sanitized_path}" "${tlh_node_cmd}" "${default_tlh_package_root}/scripts/lib/mcp-adapter-cutover.mjs" --startup-guard --agent-dir "${default_agent_dir}" --defaults "${default_tlh_package_root}/config/default-extensions.json" --cwd "${tlh_wrapper_cwd_physical}"; then',
-        "    exit 1",
-        "  fi",
-        "fi",
         "",
         // Validate the private pinned runtime and exec it.  No global PATH search:
         // default_pi_cmd is always the absolute private runtime binary.

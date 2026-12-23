@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { getLegacyGlobalAgentsDir, isGlobalAgentsDir } from "../shared/profile.js";
 import { getAgentDir, getProjectConfigDir } from "../shared/utils.js";
 import { parseFrontmatter } from "./frontmatter.js";
-import { buildRuntimeName, parsePackageName } from "./identity.js";
+import { buildRuntimeName, normalizeLegacyMcpTools, parsePackageName } from "./identity.js";
 import { parseModelScopeConfig } from "../runs/shared/model-scope.js";
 import { isCanonicalPackagedMinorAgent } from "../../../shared/project-agent-provenance.js";
 export { buildRuntimeName, frontmatterNameForConfig, parsePackageName } from "./identity.js";
@@ -55,7 +55,7 @@ class AgentDefinitionValidationError extends Error {
 function splitToolList(rawTools) {
     if (rawTools === undefined)
         return {};
-    const tools = rawTools.filter((tool) => !tool.startsWith("mcp:"));
+    const tools = normalizeLegacyMcpTools(rawTools);
     return { tools: tools.length > 0 ? tools : null };
 }
 function parsePositiveIntegerFrontmatter(value, field, label) {
@@ -495,10 +495,7 @@ export function parseAgentDefinition(content, source, filePath) {
     const packageName = parsedPackage.packageName;
     const runtimeName = buildRuntimeName(localName, packageName);
     const hasDeclaredToolsField = "tools" in frontmatter;
-    const tools = frontmatter.tools
-        ?.split(",")
-        .map((t) => t.trim())
-        .filter((t) => Boolean(t) && !t.startsWith("mcp:")) ?? [];
+    const tools = normalizeLegacyMcpTools(frontmatter.tools?.split(",") ?? []);
     const defaultReads = frontmatter.defaultReads
         ?.split(",")
         .map((f) => f.trim())

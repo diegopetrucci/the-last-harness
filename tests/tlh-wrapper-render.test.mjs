@@ -123,20 +123,11 @@ test("rendered wrapper: launch environment carries the runtime wrapper name only
   }
 });
 
-test("renderWrapper: MCP adapter startup guard runs before the pinned pi exec", () => {
+test("renderWrapper: no longer calls the retired MCP adapter startup guard", () => {
   const rendered = renderWrapper(PINNED_ARGS);
-  const guardIndex = rendered.indexOf(
-    'scripts/lib/mcp-adapter-cutover.mjs" --startup-guard --agent-dir "${default_agent_dir}"',
-  );
-  const piExecIndex = rendered.indexOf('exec "${default_pi_cmd}" "$@"');
 
-  assert.ok(guardIndex >= 0, "rendered wrapper must invoke the MCP adapter startup guard");
-  assert.ok(piExecIndex >= 0, "rendered wrapper must exec the pinned pi runtime");
-  assert.ok(guardIndex < piExecIndex, "startup guard must run before the pinned pi runtime");
-  assert.ok(
-    rendered.includes("tlh_package_mcp_adapter_guard_is_usable()"),
-    "rendered wrapper must validate the startup guard support graph",
-  );
+  assert.ok(rendered.includes('exec "${default_pi_cmd}" "$@"'));
+  assert.doesNotMatch(rendered, /mcp-adapter-cutover|startup-guard|mcp_adapter_guard/);
 });
 
 test("renderWrapper: NODE_COMPILE_CACHE export is present exactly once in the pi exec path", () => {
@@ -308,13 +299,11 @@ test("renderWrapper: NODE_COMPILE_CACHE export uses tlh_pinned_dir%/* (strip bin
   );
 });
 
-test("renderWrapper: version subcommand is wired before the MCP guard and pi exec", () => {
+test("renderWrapper: version subcommand is wired before the pi exec", () => {
   const rendered = renderWrapper(PINNED_ARGS);
   const versionIndex = rendered.indexOf('if [[ "${1:-}" == "version" ]]; then');
-  const guardIndex = rendered.indexOf("tlh_mcp_adapter_guard_required=1");
   const piExecIndex = rendered.indexOf('exec "${default_pi_cmd}" "$@"');
   assert.ok(versionIndex >= 0, "version block must be present");
-  assert.ok(versionIndex < guardIndex, "version block must precede the MCP guard");
   assert.ok(versionIndex < piExecIndex, "version block must precede the pi exec");
   assert.ok(
     rendered.includes(
@@ -396,15 +385,13 @@ test("renderWrapper: usage subcommand block is present with correct structure", 
   );
 });
 
-test("renderWrapper: usage subcommand block appears before the version block, MCP guard, and pi exec", () => {
+test("renderWrapper: usage subcommand block appears before the version block and pi exec", () => {
   const rendered = renderWrapper(PINNED_ARGS);
   const usageIndex = rendered.indexOf('if [[ "${1:-}" == "usage" ]]; then');
   const versionIndex = rendered.indexOf('if [[ "${1:-}" == "version" ]]; then');
-  const guardIndex = rendered.indexOf("tlh_mcp_adapter_guard_required=1");
   const piExecIndex = rendered.indexOf('exec "${default_pi_cmd}" "$@"');
   assert.ok(usageIndex >= 0, "usage block must be present");
   assert.ok(usageIndex < versionIndex, "usage block must precede the version block");
-  assert.ok(usageIndex < guardIndex, "usage block must precede the MCP guard");
   assert.ok(usageIndex < piExecIndex, "usage block must precede the pi exec");
 });
 
@@ -564,7 +551,6 @@ test("rendered wrapper: tlh usage --agent-dir cannot retarget another profile", 
 
 test("renderWrapper: --version is still handled outside the version subcommand", () => {
   const rendered = renderWrapper(PINNED_ARGS);
-  assert.ok(rendered.includes("--version|-v|install|remove|uninstall|list|mcp)"));
   assert.ok(!rendered.includes('"${1:-}" == "--version"'));
 });
 
@@ -934,8 +920,6 @@ test("rendered wrapper: refuses every argv shape Pi 1.7.0 honours as --agent-dir
     assert.match(result.stderr, /--agent-dir/, label);
     assert.match(result.stderr, /not supported/, label);
     assert.equal(ran, false, `pi must not run: ${label}`);
-    // The MCP guard would fail on the missing package root with a different message.
-    assert.doesNotMatch(result.stderr, /startup guard/, label);
   }
 });
 

@@ -343,8 +343,6 @@ These commands are provided by bundled default extensions and are visible in TLH
 | ----------- | ---------------------- | ------------------------------------------------------------------------------------------- |
 | `/context`  | `pi-context-inspector` | Open a local HTML breakdown of where this session's context is going                        |
 | `/fast`     | `pi-fast`              | Toggle Fast mode for supported direct OpenAI API, OpenAI Codex, and Anthropic Claude models |
-| `/mcp`      | `pi-mcp-adapter`       | Show MCP server status                                                                      |
-| `/mcp-auth` | `pi-mcp-adapter`       | Authenticate with an MCP server (OAuth)                                                     |
 
 ---
 
@@ -424,7 +422,7 @@ The authoritative output contract (field meanings, `status` values, window kinds
 
 ### `tlh version`
 
-`tlh version` reports stable, machine-readable install information for external tools such as tlh-gui. It is read-only, makes no network calls, and dispatches before the MCP adapter startup guard and the runtime. Run `tlh version` for a human summary or `tlh version --json` for pretty-printed JSON on stdout. It exits 0 on success, 2 for argument errors (nothing on stdout), and 1 when the wrapper cannot run the reporter (missing or corrupt support files, or no `node`).
+`tlh version` reports stable, machine-readable install information for external tools such as tlh-gui. It is read-only, makes no network calls, and dispatches before the runtime. Run `tlh version` for a human summary or `tlh version --json` for pretty-printed JSON on stdout. It exits 0 on success, 2 for argument errors (nothing on stdout), and 1 when the wrapper cannot run the reporter (missing or corrupt support files, or no `node`).
 
 ```json
 {
@@ -474,7 +472,10 @@ Individual bundled extensions can be disabled without affecting the others. Use 
 tlh defaults list        # show installed defaults and opt-out status
 tlh defaults disable <id>  # disable a separately managed default extension (e.g. tlh defaults disable context-inspector)
 tlh defaults enable <id>   # re-enable a disabled extension
+tlh defaults migrate-mcp --project DIR [--apply] [--adapter-format v5|pre-v5]
 ```
+
+`migrate-mcp` converts a project's former MCP adapter config into native `.pi/mcp.json`. It previews by default and writes only with `--apply`; `--project` is required and repeatable. Behavior and limits are owned by [mcp.md](mcp.md#project-configs-tlh-defaults-migrate-mcp).
 
 Disabling an extension removes it from the installed packages list on the next `tlh update` run. Its slash commands will no longer be available in new sessions after the extension is unloaded. This opt-out flow applies to separately managed non-critical default extensions only (those in `config/default-extensions.json`); the mandatory `quiet-tools` renderer has no supported disable/off path. First-party packaged extensions like `notify`, `/annotate-last-message`, and `/annotate-git-diff` are not managed by this flow.
 

@@ -898,7 +898,7 @@ Project chain.
 });
 
 describe("agent frontmatter tools policy", () => {
-  it("distinguishes omitted, explicit-empty, MCP-only, and named declarations", () => {
+  it("distinguishes omitted, explicit-empty, and named declarations", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-agent-tools-policy-"));
     tempDirs.push(dir);
     const agentsDir = canonicalAgentDir(dir);
@@ -925,22 +925,11 @@ Empty tools field.
 `,
     );
     writeAgent(
-      path.join(agentsDir, "repo-scout.md"),
-      `---
-name: repo-scout
-description: MCP-only tools
-tools: mcp:server/lookup, mcp:other/search
----
-
-MCP-only tools field.
-`,
-    );
-    writeAgent(
       path.join(agentsDir, "diff-summarizer.md"),
       `---
 name: diff-summarizer
 description: Named tools
-tools: read, bash, mcp, mcp:server/lookup
+tools: read, bash, codemode
 ---
 
 Named tools field.
@@ -950,12 +939,32 @@ Named tools field.
     const agents = discoverAgents(dir, "project").agents;
     assert.equal(agents.find((agent) => agent.name === "developer")?.tools, undefined);
     assert.equal(agents.find((agent) => agent.name === "code-reviewer")?.tools, null);
-    assert.equal(agents.find((agent) => agent.name === "repo-scout")?.tools, null);
     assert.deepEqual(agents.find((agent) => agent.name === "diff-summarizer")?.tools, [
       "read",
       "bash",
-      "mcp",
+      "codemode",
     ]);
+  });
+});
+
+describe("agent frontmatter legacy MCP tools", () => {
+  it("translates a legacy mcp entry to codemode and drops mcp: entries", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-agent-legacy-mcp-"));
+    tempDirs.push(dir);
+    writeAgent(
+      path.join(canonicalAgentDir(dir), "diff-summarizer.md"),
+      `---
+name: diff-summarizer
+description: Legacy MCP tools
+tools: read, mcp, mcp:server/tool, codemode
+---
+
+Legacy.
+`,
+    );
+
+    const agent = discoverAgents(dir, "project").agents.find((a) => a.name === "diff-summarizer");
+    assert.deepEqual(agent?.tools, ["read", "codemode"]);
   });
 });
 

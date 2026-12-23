@@ -875,6 +875,7 @@ test("canonical source cleanup resolves supported local source forms from the is
     disabledDefaultExtensions: ["notify"],
     userFlag: true,
     defaultExtensionProvenance: { managedPackageIdentities: [] },
+    nativeMcpCutover: { completed: true, adapterFormat: "none" },
   });
   assert.deepEqual(settings.userSetting, { preserve: true });
   assert.equal(output.match(/remove local TLH package superseded by canonical source/g)?.length, 7);

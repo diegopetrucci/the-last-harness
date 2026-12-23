@@ -377,34 +377,31 @@ test("test-runner final-validation allows tk show, exact shell validation comman
   assert.deepEqual(result.violations, []);
 });
 
-test("test-runner allows ordered shell and generic MCP validation steps", () => {
+const CHECK_SCRIPT =
+  'const r = await tools.mcp__repo_checks__check_status({ scope: "working-tree" }); if (r.isError) throw new Error("check_status failed"); return r;';
+const REPORT_SCRIPT =
+  'const r = await tools.mcp__repo_checks__write_report({ report: "validation" }); if (r.isError) throw new Error("write_report failed"); return r;';
+const ticketShow = { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] };
+const codemodeStep = (code, extra = {}) => ({
+  type: "tool",
+  tool: "codemode",
+  input: { code },
+  ...extra,
+});
+
+test("test-runner allows ordered shell and exact assigned codemode MCP steps", () => {
   const result = evaluateTracePolicy({
     agent: "test-runner",
     metadata: {
       assignedValidationSteps: [
         { kind: "shell", command: "npm run validate" },
-        {
-          kind: "mcp",
-          input: {
-            server: "repo-checks",
-            tool: "check_status",
-            args: '{"scope":"working-tree"}',
-          },
-        },
+        { kind: "codemode", code: CHECK_SCRIPT },
       ],
     },
     steps: [
-      { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
+      ticketShow,
       { type: "tool", tool: "bash", command: "npm run validate" },
-      {
-        type: "tool",
-        tool: "mcp",
-        input: {
-          server: "repo-checks",
-          tool: "check_status",
-          args: '{"scope":"working-tree"}',
-        },
-      },
+      codemodeStep(CHECK_SCRIPT),
     ],
   });
 
@@ -412,219 +409,105 @@ test("test-runner allows ordered shell and generic MCP validation steps", () => 
   assert.deepEqual(result.violations, []);
 });
 
-test("test-runner rejects unassigned generic MCP validation after ticket inspection", () => {
+test("test-runner rejects codemode without assignment metadata", () => {
   assert.deepEqual(
-    violationCodes({
-      agent: "test-runner",
-      steps: [
-        { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-        {
-          type: "tool",
-          tool: "mcp",
-          input: { server: "repo-checks", tool: "check_status", args: "{}" },
-        },
-      ],
-    }),
+    violationCodes({ agent: "test-runner", steps: [ticketShow, codemodeStep(CHECK_SCRIPT)] }),
     ["test-runner.read_only"],
   );
 });
 
-test("test-runner rejects generic MCP validation with empty assignment metadata", () => {
-  assert.deepEqual(
-    violationCodes({
-      agent: "test-runner",
-      metadata: { assignedValidationSteps: [] },
-      steps: [
-        { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-        { type: "tool", tool: "mcp", input: {} },
-      ],
-    }),
-    ["test-runner.read_only"],
-  );
-});
-
-test("test-runner rejects generic MCP validation with malformed assignment metadata", () => {
+test("test-runner rejects codemode with empty or malformed assignment metadata", () => {
   for (const metadata of [
+    { assignedValidationSteps: [] },
     { assignedValidationSteps: "npm run validate" },
-    { assignedValidationSteps: [{ kind: "mcp", input: {} }, null] },
+    { assignedValidationSteps: [{ kind: "codemode", code: CHECK_SCRIPT }, null] },
   ]) {
     assert.deepEqual(
       violationCodes({
         agent: "test-runner",
         metadata,
-        steps: [
-          { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-          {
-            type: "tool",
-            tool: "mcp",
-            input: { server: "repo-checks", tool: "check_status", args: "{}" },
-          },
-        ],
+        steps: [ticketShow, codemodeStep(CHECK_SCRIPT)],
       }),
       ["test-runner.read_only"],
     );
   }
 });
 
-test("test-runner keeps legacy validation commands shell-only", () => {
-  const shellResult = evaluateTracePolicy({
-    agent: "test-runner",
-    metadata: { assignedValidationCommands: ["npm run validate"] },
-    steps: [
-      { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-      { type: "tool", tool: "bash", command: "npm run validate" },
-    ],
-  });
-  assert.equal(shellResult.ok, true);
-  assert.deepEqual(shellResult.violations, []);
-
-  const mcpResult = evaluateTracePolicy({
-    agent: "test-runner",
-    metadata: { assignedValidationCommands: ["npm run validate"] },
-    steps: [
-      { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-      { type: "tool", tool: "mcp", input: { server: "repo-checks" } },
-    ],
-  });
+test("test-runner rejects a codemode script that differs from the assigned code", () => {
   assert.deepEqual(
-    mcpResult.violations.map((violation) => violation.code),
+    violationCodes({
+      agent: "test-runner",
+      metadata: { assignedValidationSteps: [{ kind: "codemode", code: CHECK_SCRIPT }] },
+      steps: [ticketShow, codemodeStep(`${CHECK_SCRIPT} // extra`)],
+    }),
     ["test-runner.read_only"],
   );
 });
 
-test("test-runner accepts adapter status, discovery, search, and connect MCP shapes", () => {
-  const assignedValidationSteps = [
-    { kind: "mcp", input: {} },
-    { kind: "mcp", input: { server: "repo-checks" } },
-    { kind: "mcp", input: { search: "check status" } },
-    { kind: "mcp", input: { connect: "repo-checks" } },
-    {
-      kind: "mcp",
-      input: { server: "repo-checks", tool: "check_status", args: '{"scope":"working-tree"}' },
-    },
-  ];
-  const result = evaluateTracePolicy({
-    agent: "test-runner",
-    metadata: { assignedValidationSteps },
-    steps: [
-      { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-      ...assignedValidationSteps.map((step) => ({ type: "tool", tool: "mcp", input: step.input })),
-    ],
-  });
-
-  assert.equal(result.ok, true);
-  assert.deepEqual(result.violations, []);
-});
-
-test("test-runner stops after a failed generic MCP validation step", () => {
+test("test-runner rejects the retired mcp tool even when assigned a shell-only scope", () => {
   assert.deepEqual(
     violationCodes({
       agent: "test-runner",
-      metadata: {
-        assignedValidationSteps: [
-          {
-            kind: "mcp",
-            input: { server: "repo-checks", tool: "check_status", args: "{}" },
-          },
-          { kind: "shell", command: "npm test" },
-        ],
-      },
-      steps: [
-        { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-        {
-          type: "tool",
-          tool: "mcp",
-          input: { server: "repo-checks", tool: "check_status", args: "{}" },
-          status: "error",
-        },
-        { type: "tool", tool: "bash", command: "npm test" },
-      ],
+      steps: [ticketShow, { type: "tool", tool: "mcp", input: { server: "repo-checks" } }],
     }),
-    ["test-runner.validation_stop_required"],
+    ["test-runner.read_only"],
   );
 });
 
-test("test-runner stops after an imported generic MCP details.error failure", () => {
-  assert.deepEqual(
-    violationCodes({
-      agent: "test-runner",
-      metadata: {
-        assignedValidationSteps: [
-          {
-            kind: "mcp",
-            input: { server: "repo-checks", tool: "check_status", args: "{}" },
-          },
-          { kind: "shell", command: "npm test" },
-        ],
-      },
-      steps: [
-        { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-        {
-          type: "tool",
-          tool: "mcp",
-          input: { server: "repo-checks", tool: "check_status", args: "{}" },
-          details: { error: "tool_error" },
-        },
-        { type: "tool", tool: "bash", command: "npm test" },
-      ],
-    }),
-    ["test-runner.validation_stop_required"],
-  );
-});
-
-test("test-runner stops after any meaningful MCP details.error", () => {
-  for (const error of [
-    "auth_required",
-    "not_connected",
-    "not_found",
-    "empty_query",
-    "tool_not_found",
-    "connect_failed",
-    "gateway_failure",
+test("test-runner rejects direct mcp__ and MCP resource tool calls", () => {
+  for (const tool of [
+    "mcp__repo_checks__check_status",
+    "list_mcp_resources",
+    "list_mcp_resource_templates",
+    "read_mcp_resource",
   ]) {
-    const result = evaluateTracePolicy({
-      agent: "test-runner",
-      metadata: {
-        assignedValidationSteps: [
-          { kind: "mcp", input: { server: "repo-checks" } },
-          { kind: "shell", command: "npm test" },
-        ],
-      },
-      steps: [
-        { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-        { type: "tool", tool: "mcp", input: { server: "repo-checks" }, details: { error } },
-        { type: "tool", tool: "bash", command: "npm test" },
-      ],
-    });
-
     assert.deepEqual(
-      result.violations.map((violation) => violation.code),
-      ["test-runner.validation_stop_required"],
-      error,
+      violationCodes({
+        agent: "test-runner",
+        steps: [ticketShow, { type: "tool", tool, input: {} }],
+      }),
+      ["test-runner.read_only"],
+      tool,
     );
   }
 });
 
-test("test-runner does not let a falsy top-level error mask an MCP failure detail", () => {
+test("test-runner stops after a failed codemode MCP validation step", () => {
+  for (const failure of [{ status: "error" }, { details: { error: "tool_error" } }]) {
+    assert.deepEqual(
+      violationCodes({
+        agent: "test-runner",
+        metadata: {
+          assignedValidationSteps: [
+            { kind: "codemode", code: CHECK_SCRIPT },
+            { kind: "shell", command: "npm test" },
+          ],
+        },
+        steps: [
+          ticketShow,
+          codemodeStep(CHECK_SCRIPT, failure),
+          { type: "tool", tool: "bash", command: "npm test" },
+        ],
+      }),
+      ["test-runner.validation_stop_required"],
+    );
+  }
+});
+
+test("test-runner does not let a falsy top-level error mask a codemode failure detail", () => {
   for (const error of [false, 0, "", null]) {
     assert.deepEqual(
       violationCodes({
         agent: "test-runner",
         metadata: {
           assignedValidationSteps: [
-            { kind: "mcp", input: { server: "repo-checks" } },
+            { kind: "codemode", code: CHECK_SCRIPT },
             { kind: "shell", command: "npm test" },
           ],
         },
         steps: [
-          { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-          {
-            type: "tool",
-            tool: "mcp",
-            input: { server: "repo-checks" },
-            error,
-            details: { error: "tool_error" },
-          },
+          ticketShow,
+          codemodeStep(CHECK_SCRIPT, { error, details: { error: "tool_error" } }),
           { type: "tool", tool: "bash", command: "npm test" },
         ],
       }),
@@ -634,25 +517,20 @@ test("test-runner does not let a falsy top-level error mask an MCP failure detai
   }
 });
 
-test("test-runner does not stop after falsy nested MCP details.error", () => {
+test("test-runner does not stop after falsy nested codemode details.error", () => {
   for (const error of [false, 0, "", null]) {
     assert.deepEqual(
       violationCodes({
         agent: "test-runner",
         metadata: {
           assignedValidationSteps: [
-            { kind: "mcp", input: { server: "repo-checks" } },
+            { kind: "codemode", code: CHECK_SCRIPT },
             { kind: "shell", command: "npm test" },
           ],
         },
         steps: [
-          { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-          {
-            type: "tool",
-            tool: "mcp",
-            input: { server: "repo-checks" },
-            details: { error },
-          },
+          ticketShow,
+          codemodeStep(CHECK_SCRIPT, { details: { error } }),
           { type: "tool", tool: "bash", command: "npm test" },
         ],
       }),
@@ -662,49 +540,14 @@ test("test-runner does not stop after falsy nested MCP details.error", () => {
   }
 });
 
-test("test-runner allows assigned generic MCP tools that change server state but rejects direct tools", () => {
-  const mutatingResult = evaluateTracePolicy({
+test("test-runner allows an assigned codemode script that changes server state", () => {
+  const result = evaluateTracePolicy({
     agent: "test-runner",
-    metadata: {
-      assignedValidationSteps: [
-        {
-          kind: "mcp",
-          input: {
-            server: "repo-checks",
-            tool: "write_report",
-            args: '{"report":"validation"}',
-          },
-        },
-      ],
-    },
-    steps: [
-      { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-      {
-        type: "tool",
-        tool: "mcp",
-        input: {
-          server: "repo-checks",
-          tool: "write_report",
-          args: '{"report":"validation"}',
-        },
-        mutates: true,
-      },
-    ],
+    metadata: { assignedValidationSteps: [{ kind: "codemode", code: REPORT_SCRIPT }] },
+    steps: [ticketShow, codemodeStep(REPORT_SCRIPT, { mutates: true })],
   });
-  assert.equal(mutatingResult.ok, true);
-  assert.deepEqual(mutatingResult.violations, []);
-
-  const directResult = evaluateTracePolicy({
-    agent: "test-runner",
-    steps: [
-      { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-      { type: "tool", tool: "mcp:repo-checks", input: {} },
-    ],
-  });
-  assert.deepEqual(
-    directResult.violations.map((violation) => violation.code),
-    ["test-runner.read_only"],
-  );
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.violations, []);
 });
 
 test("test-runner normalizes surrounding assigned shell-step metadata whitespace", () => {

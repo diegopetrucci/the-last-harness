@@ -90,12 +90,12 @@ All notable changes to The Last Harness will be documented in this file.
 
 ### Changed
 
-- The installer and full `tlh update` now move eligible held TLH-managed MCP adapter profiles (single exact pin below 3.0.0, no global `mcp.json`/`mcp-adapter.json`) to the native v5 adapter; set `tlh.mcpAdapter.stayOnLegacy: true` to opt out, and rename project `.pi/mcp.json` files that hold adapter-only fields to `.pi/mcp-adapter.json` ([docs](docs/mcp.md#automatic-installer-cutover), [#948](https://github.com/diegopetrucci/the-last-harness/pull/948)).
+- The installer and full `tlh update` now move eligible held TLH-managed MCP adapter profiles (single exact pin below 3.0.0, no global `mcp.json`/`mcp-adapter.json`) to the native v5 adapter; set `tlh.mcpAdapter.stayOnLegacy: true` to opt out, and rename project `.pi/mcp.json` files that hold adapter-only fields to `.pi/mcp-adapter.json` ([docs](docs/mcp.md#migrating-from-the-mcp-adapter), [#948](https://github.com/diegopetrucci/the-last-harness/pull/948)).
 
 ### Fixed
 
 - Installer, `tlh update`, `tlh doctor --repair` and `tlh defaults` no longer overwrite `settings.json` changes made by a running tlh session; they now cooperate with Pi's settings lock and fail or retry without writing ([docs](docs/install.md#concurrent-settings-writes), [#949](https://github.com/diegopetrucci/the-last-harness/pull/949)).
-- `tlh defaults migrate-mcp` now moves an eligible profile's adapter pin when there are no config files to copy, `tlh update` also repairs a stale pre-v5 adapter cache under a managed exact native pin, and `tlh doctor` warns about legacy-format project `.pi/mcp.json` files on v5 ([docs](docs/mcp.md#doctor-coverage), [#948](https://github.com/diegopetrucci/the-last-harness/pull/948)).
+- `tlh defaults migrate-mcp` now moves an eligible profile's adapter pin when there are no config files to copy, `tlh update` also repairs a stale pre-v5 adapter cache under a managed exact native pin, and `tlh doctor` warns about legacy-format project `.pi/mcp.json` files on v5 ([docs](docs/mcp.md#doctor-checks), [#948](https://github.com/diegopetrucci/the-last-harness/pull/948)).
 - On systems whose `tr` is uutils (e.g. Ubuntu 26.04), uninstall could misread install-state and omit the `--force-include-pi` hint for a legacy `~/.local/bin/pi` ([#947](https://github.com/diegopetrucci/the-last-harness/pull/947)).
 
 ### Internal
