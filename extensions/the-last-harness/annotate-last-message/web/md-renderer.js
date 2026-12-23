@@ -102,16 +102,16 @@
       return { type: "blank" };
     }
 
-    const trimmed = text.trimStart();
-    const indentLen = text.length - trimmed.length;
-
     // CommonMark block-indentation rule: constructs that HIDE or REPLACE
     // source characters (headings hide '#', thematic breaks replace the
     // whole line, blockquotes hide '>') must have at most 3 spaces of
-    // leading indentation. At 4+ spaces the line is indented code and
-    // must render literally. List markers are exempt: they preserve every
-    // source character and only restyle the bullet, so nested-list
-    // indentation stays lenient.
+    // leading indentation. At 4+ spaces, or with a leading tab, the line
+    // is not a block construct and must render literally. List markers
+    // are exempt: they preserve every source character and only restyle
+    // the bullet, so nested-list indentation stays lenient.
+    const indentMatch = /^ */.exec(text);
+    const indentLen = indentMatch[0].length;
+    const trimmed = text.slice(indentLen);
     const blockSafe = indentLen <= 3;
 
     // ATX heading: # … through ###### …

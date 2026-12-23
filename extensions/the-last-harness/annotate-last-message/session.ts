@@ -40,7 +40,6 @@ function assistantMessageText(
   };
 }
 
-// Keep in sync with the thematic-break rule in web/md-renderer.js classifyLine.
 const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 
 function buildSections(lines: string[]): LastAssistantMessageSection[] {
@@ -72,7 +71,6 @@ function buildSections(lines: string[]): LastAssistantMessageSection[] {
     startIndex = null;
   };
 
-  // Keep in sync with applyFenceState in web/md-renderer.js.
   let fenceChar = "";
   let fenceLen = 0;
   const inFence: boolean[] = [];
