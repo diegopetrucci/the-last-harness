@@ -38,7 +38,7 @@ function readVersion(text) {
 /** Line range [start, end) (1-based) of the `## Unreleased` section. */
 function unreleasedRange(changelog) {
   const lines = changelog.split("\n");
-  const start = lines.findIndex((line) => /^##\s+\[?Unreleased\b/i.test(line));
+  const start = lines.findIndex((line) => /^##\s+(?:\\?\[)?Unreleased\b/i.test(line));
   if (start === -1) return null;
   let end = lines.findIndex((line, i) => i > start && line.startsWith("## "));
   if (end === -1) end = lines.length;
@@ -93,7 +93,15 @@ export function checkChangelogReleaseOnly({ cwd = process.cwd(), env = process.e
     };
   }
 
-  const diff = git(cwd, ["diff", "-U0", "--inter-hunk-context=0", base, "--", "CHANGELOG.md"]);
+  const diff = git(cwd, [
+    "diff",
+    "--no-color",
+    "-U0",
+    "--inter-hunk-context=0",
+    base,
+    "--",
+    "CHANGELOG.md",
+  ]);
   if (diff === null) {
     return { status: "fail", message: "git diff failed while checking CHANGELOG.md." };
   }
