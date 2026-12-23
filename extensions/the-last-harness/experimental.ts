@@ -7,7 +7,6 @@ import {
 import { getTlhGlobalSettings } from "./primary-agent-runtime-settings.js";
 import type { AgentPrompt, TlhExperimentalConfig, TlhExperimentalFeatureId } from "./types.js";
 
-export const SESSION_MIRROR_OBSERVER_FEATURE: TlhExperimentalFeatureId = "session-mirror-observer";
 export const NO_DEVELOPER_FEATURE: TlhExperimentalFeatureId = "no-developer";
 export const TLH_EXPERIMENTAL_FEATURE_CHANGED_EVENT = "tlh:experimental-feature-changed";
 
@@ -35,13 +34,6 @@ type TlhExperimentalSlashAction =
   | { type: "enable" | "disable" | "toggle"; featureId: string };
 
 export const TLH_EXPERIMENTAL_FEATURES: TlhExperimentalFeature[] = [
-  {
-    id: SESSION_MIRROR_OBSERVER_FEATURE,
-    description:
-      "Opt-in iPhone companion session mirroring and replies; a paired companion can submit bounded plain-text user-message replies. Changes take effect on the next session.",
-    telemetry: false,
-    nextSessionOnly: true,
-  },
   {
     id: NO_DEVELOPER_FEATURE,
     description:

@@ -8,7 +8,7 @@ const { registerToggleTlhGitAttributionCommand } = await jiti.import(
   "../extensions/the-last-harness/attribution.ts",
 );
 const { registerEffortCommand } = await jiti.import("../extensions/the-last-harness/effort.ts");
-const { registerExperimentalCommand, SESSION_MIRROR_OBSERVER_FEATURE } = await jiti.import(
+const { registerExperimentalCommand, NO_DEVELOPER_FEATURE } = await jiti.import(
   "../extensions/the-last-harness/experimental.ts",
 );
 const { registerUsageCommand } = await jiti.import(
@@ -57,9 +57,9 @@ test("experimental facade registers experimental command with correct completion
   assert.equal(typeof command?.handler, "function");
   assert.ok(
     command
-      .getArgumentCompletions(`toggle ${SESSION_MIRROR_OBSERVER_FEATURE}`)
-      ?.some((item) => item.value === `toggle ${SESSION_MIRROR_OBSERVER_FEATURE}`),
-    "completions must include toggle for the session-mirror-observer feature",
+      .getArgumentCompletions(`toggle ${NO_DEVELOPER_FEATURE}`)
+      ?.some((item) => item.value === `toggle ${NO_DEVELOPER_FEATURE}`),
+    "completions must include toggle for the no-developer feature",
   );
 });
 
