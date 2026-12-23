@@ -81,6 +81,15 @@ test("fails when a bullet is added in one hunk and another is deleted elsewhere"
   assert.equal(checkChangelogReleaseOnly({ cwd: root, env: {} }).status, "fail");
 });
 
+test("ignores diff.interHunkContext when a bullet is added and another deleted", () => {
+  const root = repo();
+  git(root, "config", "diff.interHunkContext", "10");
+  edit(root, (s) =>
+    s.replace("## Unreleased\n", "## Unreleased\n\n- Sneaky entry.\n").replace("- Old fix.\n", ""),
+  );
+  assert.equal(checkChangelogReleaseOnly({ cwd: root, env: {} }).status, "fail");
+});
+
 test("passes entries added together with a version bump", () => {
   const root = repo();
   edit(root, (s) => `${s}- New entry.\n`);

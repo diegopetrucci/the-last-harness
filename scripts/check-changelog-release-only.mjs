@@ -83,7 +83,7 @@ export function checkChangelogReleaseOnly({ cwd = process.cwd(), env = process.e
     };
   }
 
-  const diff = git(cwd, ["diff", "-U0", base, "--", "CHANGELOG.md"]);
+  const diff = git(cwd, ["diff", "-U0", "--inter-hunk-context=0", base, "--", "CHANGELOG.md"]);
   if (!diff) return { status: "pass", message: "CHANGELOG.md unchanged." };
 
   let range = null;
