@@ -75,7 +75,7 @@ The adapter expects a top-level `mcpServers` object. Minimal examples:
 }
 ```
 
-For stdio servers, use `command` plus `args`. For HTTP servers, use `url`; add `auth: "oauth"` when the server uses OAuth, then run `/mcp-auth <server>` to finish login. Upstream also supports `${VAR}` and `$env:VAR` interpolation in fields such as `env`, `headers`, `cwd`, and `bearerToken`.
+For stdio servers, use `command` plus `args`. For HTTP servers, use `url`; add `auth: "oauth"` when the server uses OAuth, then run `/mcp-auth <server>` to finish login. Upstream also supports `${VAR}` and `$env:VAR` interpolation (`${VAR:-default}` uses the default when `VAR` is unset) in fields such as `env`, `headers`, `cwd`, and `bearerToken`.
 
 ## Guarded rollout and migration
 
