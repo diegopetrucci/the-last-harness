@@ -48,6 +48,29 @@ export interface ConvertLayersInput {
   target?: { layerId: string; text: string };
   scope: ConvertScope;
   unreadableLayers?: number;
+  /**
+   * Project scope only: `mcpServers` of the user-level native `<agent-dir>/mcp.json` (empty when
+   * missing). A project entry without a transport that names one of these becomes a
+   * transport-less Pi override; without it such entries stay omitted.
+   */
+  userServers?: Rec;
+  /** Project scope only: server names defined in root `.mcp.json` (not counted as unknown). */
+  rootServerNames?: string[];
+}
+
+/** Count-only outcome of the transport-less project overrides (never names or values). */
+export interface ProjectOverrideStats {
+  /** Overrides written. */
+  written: number;
+  /** Of those, written with `enabled: false` for a reason below. */
+  disabled: number;
+  disabledByReason: Record<string, number>;
+  /** Override field name (unknown names as "other") -> servers whose change Pi cannot express. */
+  manualFields: Record<string, number>;
+  /** Servers named by override entries that neither the user-level `mcp.json` nor root `.mcp.json` define. */
+  unknownServers: number;
+  /** Servers whose `directTools` was not carried (an exposure preference, not a restriction). */
+  directToolsNotCarried: number;
 }
 
 export type ConvertLayersResult =
@@ -56,6 +79,7 @@ export type ConvertLayersResult =
       text: string;
       changed: boolean;
       report: NativeMcpConversionReport;
+      overrides?: ProjectOverrideStats;
     }
   /** The target text could not be parsed; the reason is fixed (parser messages may hold secrets). */
   | { skip: "unreadable-native-config" };
@@ -93,6 +117,12 @@ function isRec(value: unknown): value is Rec {
 const NAME_RE = /^[A-Za-z0-9_-]+$/;
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const EXPOSURES = ["codemode", "deferred", "direct", "hidden"];
+// Pi resolves `MCP_EXPOSURE_ALIASES` (core/mcp-servers.js) before validating, so the alias is valid.
+const EXPOSURE_ALIASES: Record<string, string> = { "codemode-deferred": "codemode" };
+const isExposure = (x: unknown): x is string =>
+  typeof x === "string" && (EXPOSURES.includes(x) || Object.hasOwn(EXPOSURE_ALIASES, x));
+const resolveExposure = (x: string): string =>
+  Object.hasOwn(EXPOSURE_ALIASES, x) ? EXPOSURE_ALIASES[x]! : x;
 const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
 export const ADAPTER_ONLY_KEYS = ["settings", "imports", "claudePlugins", "mcp-servers"];
 export const IMPORT_KINDS = [
@@ -178,7 +208,26 @@ function stripJsonc(text: string): string {
       out += " ";
     } else out += c;
   }
-  return out.replace(/,(\s*[}\]])/g, "$1");
+  return stripTrailingCommas(out);
+}
+
+/** Drop commas followed (after whitespace) by `}`/`]`, skipping string contents. Comments are already gone. */
+function stripTrailingCommas(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j;
+    } else if (c === ",") {
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j]!)) j++;
+      if (text[j] !== "}" && text[j] !== "]") out += c;
+    } else out += c;
+  }
+  return out;
 }
 
 export function parseLoose(text: string): Rec | undefined {
@@ -298,10 +347,10 @@ function validateNative(name: string, v: unknown, scope: ConvertScope): string |
   if (v.timeout !== undefined && (typeof v.timeout !== "number" || !(v.timeout > 0))) {
     return "invalid-entry";
   }
-  if (v.exposure !== undefined && !EXPOSURES.includes(v.exposure as string)) return "invalid-entry";
+  if (v.exposure !== undefined && !isExposure(v.exposure)) return "invalid-entry";
   if (v.toolExposure !== undefined) {
     if (!isRec(v.toolExposure)) return "invalid-entry";
-    if (!Object.values(v.toolExposure).every((x) => EXPOSURES.includes(x as string))) {
+    if (!Object.values(v.toolExposure).every(isExposure)) {
       return "invalid-entry";
     }
   }
@@ -410,6 +459,14 @@ function secretsUnchanged(v: Rec): boolean {
   return !isRec(v.oauth) || same(v.oauth.clientSecret);
 }
 
+const OVERRIDE_KEYS = ["enabled", "exposure", "toolExposure"];
+
+/** A valid project-native entry that only overrides `enabled`/`exposure`/`toolExposure`. */
+function isNativeOverride(v: unknown): v is Rec {
+  if (!isRec(v) || !Object.keys(v).every((k) => OVERRIDE_KEYS.includes(k))) return false;
+  return validateNative("x", { command: "x", ...v }, "project") === undefined;
+}
+
 function readLayerEntries(
   layer: ConfigLayer,
   detectNative: boolean,
@@ -428,7 +485,12 @@ function readLayerEntries(
       // A native-looking entry in an adapter-format file is only trusted as native
       // when no secret-bearing value changes under adapter->Pi conversion.
       const trusted = layer.format === "native" || secretsUnchanged(value);
-      out.push({ name, def: nativeToAdapter(value), nativeFormat: trusted, raw: value });
+      out.push({
+        name,
+        def: nativeToAdapter(value),
+        nativeFormat: trusted,
+        raw: value,
+      });
       continue;
     }
     if (!isRec(value)) continue;
@@ -700,7 +762,12 @@ interface ConvertContext {
 
 type ConvertResult =
   | { omit: string }
-  | { entry: Rec; dropped: string[]; safety: string[]; settingsApproveUsed: boolean };
+  | {
+      entry: Rec;
+      dropped: string[];
+      safety: string[];
+      settingsApproveUsed: boolean;
+    };
 
 type OAuthResult = { oauth: Rec; dropped: string[] } | { omit: string };
 
@@ -842,7 +909,10 @@ function convertEntry(name: string, m: Model, ctx: ConvertContext): ConvertResul
         return { omit: "inexpressible-bearer" };
       }
       if (bearer !== undefined) {
-        out.headers = { ...(out.headers as Rec | undefined), Authorization: bearer };
+        out.headers = {
+          ...(out.headers as Rec | undefined),
+          Authorization: bearer,
+        };
       }
     } else if (e.bearerToken !== undefined || e.bearerTokenEnv !== undefined) {
       dropped.push("bearerToken");
@@ -881,6 +951,174 @@ function convertEntry(name: string, m: Model, ctx: ConvertContext): ConvertResul
   const invalid = validateNative(name, out, ctx.scope);
   if (invalid) return { omit: invalid };
   return { entry: out, dropped, safety, settingsApproveUsed };
+}
+
+// ------------------------------------------------------- project overrides
+
+const OVERRIDE_HANDLED = [
+  "disabled",
+  "directTools",
+  "includeTools",
+  "excludeTools",
+  "approveTools",
+];
+
+type OverrideResult =
+  | { entry: Rec; reasons: string[]; manual: string[]; directTools: boolean }
+  | { none: true; directTools: boolean };
+
+/**
+ * Pi's tool exposure lookup, mirrored from `getMcpToolExposure` in
+ * `@earendil-works/pi-coding-agent/dist/core/mcp-servers.js`: the exact `toolExposure` key, else the
+ * first `*` pattern (insertion order) that matches, else the server `exposure` (default codemode).
+ */
+function piLookup(cfg: Rec, tool: string): string {
+  const map = isRec(cfg.toolExposure) ? cfg.toolExposure : {};
+  // Own keys only (`toString` must not resolve to Object.prototype); invalid values hide.
+  const fix = (v: unknown) => (isExposure(v) ? resolveExposure(v) : "hidden");
+  if (Object.hasOwn(map, tool)) return fix(map[tool]);
+  for (const [pattern, value] of Object.entries(map)) {
+    if (pattern.includes("*") && piPattern(pattern).test(tool)) return fix(value);
+  }
+  return cfgExposure(cfg);
+}
+
+function cfgExposure(cfg: Rec): string {
+  return cfg.exposure === undefined ? "codemode" : resolveExposure(String(cfg.exposure));
+}
+
+/**
+ * `toolExposure` for a transport-less override that hides the project's excluded tools (`hidden`,
+ * the expanded exclude names/patterns) and, with `include` (exact names), everything else. Computed
+ * from `base`, Pi's effective entry (user-level entry + existing override).
+ *
+ * Pi 1.11 (extensions/mcp/config.js, readConfigFile) merges an override as
+ * `{ ...base.config, ...override }`, so an override `toolExposure` REPLACES the user-level map and
+ * must restate everything that should survive. Pi resolves exact keys first, then patterns in order.
+ * Built with a Map and `Object.fromEntries` so a `__proto__` key stays an own property.
+ */
+function overrideToolExposure(base: Rec, hidden: string[], include: string[]): Rec {
+  const patterns = hidden.filter((h) => h.includes("*"));
+  const exacts = hidden.filter((h) => !h.includes("*"));
+  const res = patterns.map(piPattern);
+  const excluded = (tool: string) => exacts.includes(tool) || res.some((re) => re.test(tool));
+  const out = new Map<string, unknown>();
+  const baseEntries = isRec(base.toolExposure) ? Object.entries(base.toolExposure) : [];
+  if (include.length === 0) {
+    for (const h of patterns) out.set(h, "hidden");
+    for (const [k, v] of baseEntries) if (k.includes("*") && !out.has(k)) out.set(k, v);
+    for (const [k, v] of baseEntries) if (!k.includes("*")) out.set(k, excluded(k) ? "hidden" : v);
+    for (const h of exacts) out.set(h, "hidden");
+    return Object.fromEntries(out);
+  }
+  for (const name of include) if (!excluded(name)) out.set(name, piLookup(base, name));
+  for (const h of patterns) if (h !== "*") out.set(h, "hidden");
+  out.set("*", "hidden");
+  return Object.fromEntries(out);
+}
+
+/**
+ * Backstop: the override to write must pass Pi's checks (aliases resolved; only
+ * `enabled`/`exposure`/`toolExposure`; valid values). Otherwise disable the server instead.
+ */
+export function checkedOverride(entry: Rec): { entry: Rec; invalid: boolean } {
+  return isNativeOverride(entry)
+    ? { entry, invalid: false }
+    : { entry: { enabled: false }, invalid: true };
+}
+
+/**
+ * Transport-less project override for a server defined in the user-level native `mcp.json`.
+ * `e` is the project's adapter-model entry, `existing` the override `.pi/mcp.json` already holds.
+ * The override never widens: it only disables or hides, `directTools` (an exposure preference) is
+ * not carried, and anything Pi cannot express disables the server.
+ */
+function convertOverride(
+  name: string,
+  e: Rec,
+  user: Rec,
+  existing: Rec,
+  ctx: ConvertContext,
+): OverrideResult {
+  const directTools = e.directTools !== undefined;
+  const base: Rec = { ...user, ...existing };
+  if (base.enabled === false) return { none: true, directTools };
+  const out: Rec = { ...existing };
+  const reasons: string[] = [];
+  const manual = [
+    ...new Set(
+      Object.keys(e)
+        .filter((k) => !OVERRIDE_HANDLED.includes(k))
+        .map((k) => (KNOWN_ADAPTER_KEYS.has(k) ? k : "other")),
+    ),
+  ];
+  if (manual.length > 0) reasons.push("override-fields");
+  const hidden: string[] = [];
+  for (const sel of Array.isArray(e.excludeTools) ? e.excludeTools : []) {
+    const r = typeof sel === "string" ? expandSelector(sel, name) : null;
+    if (r === null) reasons.push("excludeTools");
+    else hidden.push(...("approx" in r ? r.approx : r.forms));
+  }
+  const include = Array.isArray(e.includeTools) ? e.includeTools : [];
+  const exactInclude = include.filter((x): x is string => typeof x === "string" && !/[*?]/.test(x));
+  if (exactInclude.length !== include.length) reasons.push("includeTools");
+  if (hidden.length > 0 || exactInclude.length > 0) {
+    out.toolExposure = overrideToolExposure(base, hidden, exactInclude);
+  }
+  if (e.approveTools !== undefined) {
+    const off =
+      e.approveTools === false || (Array.isArray(e.approveTools) && e.approveTools.length === 0);
+    if (!off) reasons.push("approveTools");
+  } else if (ctx.settingsApprove) reasons.push("approveTools");
+  if (e.disabled === true || reasons.length > 0) out.enabled = false;
+  if (isDeepStrictEqual(out, existing)) return { none: true, directTools };
+  const checked = checkedOverride(out);
+  if (checked.invalid) reasons.push("override-invalid");
+  return { entry: checked.entry, reasons, manual, directTools };
+}
+
+/** Keep a project-native override the file already holds for a server that could not be converted. */
+function keepNativeOverride(
+  stats: ProjectOverrideStats | undefined,
+  raw: Rec | undefined,
+  keep: () => void,
+): void {
+  if (stats && raw) keep();
+}
+
+/** Handle a transport-less project entry; true when it was handled as an override. */
+function applyOverride(
+  name: string,
+  entry: Rec,
+  existingRaw: Rec | undefined,
+  input: ConvertLayersInput,
+  ctx: ConvertContext,
+  stats: ProjectOverrideStats,
+  planned: Map<string, { name: string; text?: string; entry?: Rec }>,
+): boolean {
+  if (!["command", "url", "socket", "type"].every((f) => entry[f] === undefined)) return false;
+  if (!NAME_RE.test(name)) return false;
+  const user = input.userServers![name];
+  if (!isRec(user) || validateNative(name, user, "global") !== undefined) {
+    if (!(input.rootServerNames ?? []).includes(name)) stats.unknownServers++;
+    return false;
+  }
+  const existing = existingRaw ?? {};
+  const r = convertOverride(name, entry, user, existing, ctx);
+  if (r.directTools) stats.directToolsNotCarried++;
+  if ("none" in r) {
+    // Nothing to add: keep the override the file already holds.
+    if (Object.keys(existing).length > 0) planned.set(name, { name, entry: existing });
+    return true;
+  }
+  planned.set(name, { name, entry: r.entry });
+  stats.written++;
+  if (r.entry.enabled === false && r.reasons.length > 0) {
+    stats.disabled++;
+    for (const reason of new Set(r.reasons)) bump(stats.disabledByReason, reason);
+  }
+  for (const field of r.manual) bump(stats.manualFields, field);
+  return true;
 }
 
 // ------------------------------------------------------------ orchestration
@@ -1048,7 +1286,12 @@ export function convertAdapterLayers(input: ConvertLayersInput): ConvertLayersRe
 
   const converted = new Map<
     string,
-    { entry: Rec; dropped: string[]; safety: string[]; settingsApproveUsed: boolean }
+    {
+      entry: Rec;
+      dropped: string[];
+      safety: string[];
+      settingsApproveUsed: boolean;
+    }
   >();
   const omitted = (reason: string) => {
     report.serversOmitted++;
@@ -1059,15 +1302,38 @@ export function convertAdapterLayers(input: ConvertLayersInput): ConvertLayersRe
     const key = name.replaceAll("-", "_");
     groups.set(key, [...(groups.get(key) ?? []), name]);
   }
+  const overrides: ProjectOverrideStats | undefined =
+    input.scope === "project" && input.userServers
+      ? {
+          written: 0,
+          disabled: 0,
+          disabledByReason: {},
+          manualFields: {},
+          unknownServers: 0,
+          directToolsNotCarried: 0,
+        }
+      : undefined;
+  // Only a native target (v5 `.pi/mcp.json`) can hold an existing override.
+  const existingOverride = (name: string): Rec | undefined =>
+    isNativeTarget && isNativeOverride(rawNativeServers[name]) ? rawNativeServers[name] : undefined;
   for (const [name, model] of models) {
     const key = name.replaceAll("-", "_");
     if (reserved.has(key) || (groups.get(key)?.length ?? 0) > 1) {
       omitted("namespace-collision");
       continue;
     }
+    if (
+      overrides &&
+      applyOverride(name, model.entry, existingOverride(name), input, ctx, overrides, planned)
+    ) {
+      continue;
+    }
     const result = convertEntry(name, model, ctx);
     if ("omit" in result) {
       omitted(result.omit);
+      keepNativeOverride(overrides, existingOverride(name), () => {
+        planned.set(name, { name, text: verbatimText(name) });
+      });
       continue;
     }
     converted.set(name, result);
@@ -1128,7 +1394,12 @@ export function convertAdapterLayers(input: ConvertLayersInput): ConvertLayersRe
   }
   if (!placed) items.push({ key: "mcpServers", text: serversText });
   const text = `{\n${items.map((i) => `${indent}${JSON.stringify(i.key)}: ${i.text}`).join(",\n")}\n}\n`;
-  return { text, changed: original === undefined || text !== original, report };
+  return {
+    text,
+    changed: original === undefined || text !== original,
+    report,
+    ...(overrides ? { overrides } : {}),
+  };
 }
 
 // ------------------------------------------------------------ global wrapper

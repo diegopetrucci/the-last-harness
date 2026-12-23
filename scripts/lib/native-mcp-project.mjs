@@ -73,7 +73,11 @@ function globalApproveToolsLayer(homeDir, agentDir, v5) {
     }
     return approve === undefined
         ? undefined
-        : { id: "global-settings", format: "adapter", value: { settings: { approveTools: approve } } };
+        : {
+            id: "global-settings",
+            format: "adapter",
+            value: { settings: { approveTools: approve } },
+        };
 }
 /** Plan the conversion for one project. Throws on refusal (symlink/non-regular files, unreadable target). */
 export function planProjectConversion(input) {
@@ -128,10 +132,17 @@ export function planProjectConversion(input) {
     if (approveLayer)
         layers.push(approveLayer);
     if (target) {
-        layers.push({ id: "project-native", format: v5 ? "native" : "adapter", value: target });
+        layers.push({
+            id: "project-native",
+            format: v5 ? "native" : "adapter",
+            value: target,
+        });
     }
     if (overlay)
         layers.push({ id: "project-adapter", format: "adapter", value: overlay });
+    // User-level native servers a transport-less project entry may override (read only).
+    const userText = readOptional(join(input.agentDir, "mcp.json"));
+    const userServers = serverMap(userText === undefined ? undefined : parseOrUndefined(userText));
     // Servers that only root `.mcp.json` defines cannot be converted (it is never written).
     const rootText = readOptional(join(projectDir, ".mcp.json"));
     const root = rootText === undefined ? undefined : parseOrUndefined(rootText);
@@ -139,10 +150,15 @@ export function planProjectConversion(input) {
         const rootNames = new Set(Object.keys(serverMap(root)));
         const nativeNames = new Set(v5 ? Object.keys(serverMap(target)) : []);
         const overrides = v5 ? serverMap(overlay) : serverMap(target);
-        plan.rootOverlayServers = Object.entries(overrides).filter(([name, entry]) => rootNames.has(name) && !nativeNames.has(name) && !hasTransport(entry)).length;
+        plan.rootOverlayServers = Object.entries(overrides).filter(([name, entry]) => rootNames.has(name) &&
+            !nativeNames.has(name) &&
+            !hasTransport(entry) &&
+            !isRec(userServers[name])).length;
     }
     const result = convertAdapterLayers({
         layers,
+        userServers,
+        rootServerNames: root ? Object.keys(serverMap(root)) : [],
         ...(targetBlank || targetText === undefined
             ? {}
             : { target: { layerId: "project-native", text: targetText } }),
@@ -153,9 +169,11 @@ export function planProjectConversion(input) {
         throw new Error(`${targetPath} could not be read for conversion; fix it before converting`);
     }
     plan.report = result.report;
+    plan.overrides = result.overrides;
     const r = result.report;
     const present = targetText !== undefined;
     const meaningful = r.serversConverted + r.serversDisabledForSafety + r.serversOmitted > 0 ||
+        (result.overrides?.written ?? 0) > 0 ||
         Object.keys(r.droppedFields).length > 0 ||
         adapterKeysOf(target).length > 0 ||
         (!present && r.serversKeptVerbatim > 0);
@@ -216,6 +234,15 @@ export function formatProjectPlan(plan, { apply, noAdapterAtCutover = false }) {
         else {
             lines.push("  .pi/mcp.json is already native and up to date; nothing to write.");
         }
+        const o = plan.overrides;
+        if (o && o.written > 0) {
+            lines.push(`  ${o.written} override(s) of user-level servers ${apply ? "written" : "would be written"} (transport-less; user-level definitions are not copied)` +
+                (o.disabled > 0 ? `, ${o.disabled} disabled for: ${countList(o.disabledByReason)}` : "") +
+                ".");
+        }
+        if (o && Object.keys(o.manualFields).length > 0) {
+            lines.push(`  Override fields Pi cannot express (servers): ${countList(o.manualFields)}`);
+        }
         if (r.serversOmitted > 0)
             lines.push(`  Omitted by reason: ${countList(r.omittedByReason)}`);
         if (r.serversDisabledForSafety > 0) {
@@ -238,6 +265,14 @@ export function formatProjectPlan(plan, { apply, noAdapterAtCutover = false }) {
     const manual = [];
     if (plan.rootOverlayServers > 0) {
         manual.push(`${plan.rootOverlayServers} server(s) are defined only in root .mcp.json and changed by the adapter overlay; root .mcp.json is shared with other clients and is never modified. Add native .pi/mcp.json entries for them by hand.`);
+    }
+    const unknown = plan.overrides?.unknownServers ?? 0;
+    if (unknown > 0) {
+        manual.push(`${unknown} project entr(ies) restrict servers that neither the user-level mcp.json nor root .mcp.json defines, so they were omitted; define those servers natively in .pi/mcp.json by hand.`);
+    }
+    const direct = plan.overrides?.directToolsNotCarried ?? 0;
+    if (direct > 0) {
+        manual.push(`directTools is not carried over for ${direct} server(s) (it is an exposure preference); set exposure in .pi/mcp.json or with /mcp.`);
     }
     if (plan.sources.includes(".pi/mcp-adapter.json")) {
         manual.push(".pi/mcp-adapter.json is left in place (Pi MCP ignores it); delete it once you no longer need it.");

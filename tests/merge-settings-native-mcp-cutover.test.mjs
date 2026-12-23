@@ -116,6 +116,19 @@ test("v5 adapter: converts, backs up, removes every adapter form, writes marker"
   assert.match(out, /install\.md#native-mcp-cutover/);
 });
 
+test("cutover keeps a server env value containing ,} unchanged", () => {
+  const f = fixture({ packages: [harnessPackage, `${adapterNpm}@5.6.0`] });
+  const token = "abc,}xyz,]end";
+  writeFileSync(
+    sharedPath(f),
+    `{"mcpServers":{"s":{"command":"x","env":{"TOKEN":${JSON.stringify(token)}},"args":["a,]b"]}}}`,
+  );
+  run(f);
+  const server = readJson(nativePath(f)).mcpServers.s;
+  assert.equal(server.env.TOKEN, token);
+  assert.deepEqual(server.args, ["a,]b"]);
+});
+
 test("created mcp.json uses mode 0600 and there is no mcp.json backup", () => {
   const f = fixture({ packages: [harnessPackage, `${adapterNpm}@5.6.0`] });
   writeJson(sharedPath(f), sharedServers);

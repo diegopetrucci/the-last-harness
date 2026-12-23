@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
   convertAdapterLayers,
   convertGlobalAdapterConfig,
+  parseLoose,
 } from "../scripts/lib/native-mcp-convert.mjs";
 
 function fixture(files) {
@@ -676,4 +677,20 @@ test("inexpressible includeTools entries are dropped and reported", () => {
   const r = servers({ adapter: { mcpServers: { s: sh({ includeTools: ["a?b", "ok"] }) } } });
   assert.deepEqual(r.servers.s.toolExposure, { ok: "codemode", "*": "hidden" });
   assert.equal(r.report.droppedFields.includeTools, 1);
+});
+
+test("parseLoose keeps string contents intact while stripping trailing commas", () => {
+  const cases = [
+    '{"a":"x,}y","b":["p,]q"]}',
+    '{"k,}":1,"j,]":[2]}',
+    '{"a":"say \\",}\\" now,]"}',
+    '{"a":"back\\\\",\n"b":"s,}"}',
+    '{"a":"http://x,}/* not a comment */ // nor this,]"}',
+  ];
+  for (const text of cases) assert.deepEqual(parseLoose(text), JSON.parse(text), text);
+});
+
+test("parseLoose still removes real JSONC trailing commas and comments", () => {
+  assert.deepEqual(parseLoose('{"a":[1,2,],"b":{"c":"d,}",},}'), { a: [1, 2], b: { c: "d,}" } });
+  assert.deepEqual(parseLoose('{"a":[1, /* c */ ],\n"b":2, // note\n}'), { a: [1], b: 2 });
 });
