@@ -87,6 +87,18 @@ export const VALIDATION_CHECKS = Object.freeze(
       order: 13,
     },
     {
+      id: "check-doc-drift",
+      argv: ["npm", "run", "check:doc-drift"],
+      lane: "pkg",
+      order: 14,
+    },
+    {
+      id: "check-changelog-release-only",
+      argv: ["npm", "run", "check:changelog-release-only"],
+      lane: "pkg",
+      order: 15,
+    },
+    {
       id: "merge-settings",
       argv: ["node", "scripts/merge-settings.mjs", "--dry-run"],
       lane: "pkg",

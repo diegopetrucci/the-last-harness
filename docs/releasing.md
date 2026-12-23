@@ -5,23 +5,16 @@ Releases are GitHub tag based. Pushing a semver tag such as `v0.1.0` runs `.gith
 1. verifies the tag commit is reachable from `origin/main`;
 2. verifies the tag matches `package.json`;
 3. runs the release checks;
-4. builds an npm-style package tarball;
-5. generates a pinned stage-0 `install.sh` asset with the tag and SHA-256 inventory for every stage-0 support fetch baked in, plus the `latest-release` update track for future updates;
-6. creates a GitHub Release whose body is `release-notes/v<version>.md` plus a full-changelog link, along with release assets.
+4. builds the package tarball and a pinned stage-0 `install.sh` asset (tag, SHA-256 inventory, `latest-release` update track);
+5. creates a GitHub Release from `release-notes/v<version>.md` plus a full-changelog link, with assets.
 
 There is no `stable` branch. A release is the immutable Git tag plus its GitHub Release assets. The stage-0 release asset verifies the bytes it fetches for stage 1 before executing them; explicitly repeating that asset's baked tag is still verified, while raw source/custom-ref/custom-base installers intentionally do not reuse another tag's hashes. The stage-1 installer (`scripts/tlh-install.mjs`) and `scripts/lib/` helpers must be present in both the tag and package tarball.
 
-The release build fails closed if the stage-0 inventory is incomplete, duplicated, unsafe, out of sync with stage 1, or points at anything other than regular checkout files. `scripts/generate-release-installer.mjs` is the single generator used by CI; do not hand-edit `dist/install.sh` or copy the old manual fallback. If a required release support file reports an integrity failure, no stage-1 code is run and the temporary support root is cleaned up; optional or bundled subagent mismatches are removed, warned about, and stage 1 continues with those resources unavailable. Recover by rerunning the official latest-release installer or a known-good pinned tag; use the isolated settings backup to roll back an install if stage 1 had already completed.
+The release build fails closed on a bad stage-0 inventory (`scripts/generate-release-installer.mjs` is the single generator; do not hand-edit `dist/install.sh`). On a required-file integrity failure no stage-1 code runs. Recover by rerunning the official latest-release installer or a known-good pinned tag; use the isolated settings backup to roll back an install if stage 1 had already completed.
 
 ## Installer compatibility boundary
 
 See the [installer compatibility boundary](install.md#installer-compatibility-boundary) for release-asset guarantees and supported installer paths.
-
-Saved pre-v0.27 raw source installers are outside the current support window. Download and run the current installer:
-
-```sh
-curl -fsSL https://github.com/diegopetrucci/the-last-harness/releases/latest/download/install.sh | bash -s --
-```
 
 For pin-PR title and body conventions (PRs updating `config/default-extensions.json` fork tags), see [CONTRIBUTING.md — Pull requests and CI](../CONTRIBUTING.md#pull-requests-and-ci).
 
@@ -42,10 +35,9 @@ git diff -- package.json
 
 Add the `## [$version] - YYYY-MM-DD` section directly below `## Unreleased` by sweeping every PR merged since the previous release tag (`git log vPREV..HEAD`, `gh pr list --state merged`) and moving any existing `## Unreleased` entries into it. Reconcile by PR number so nothing is duplicated: draft entries only for merged PRs that `## Unreleased` does not already cover.
 
-- A terse one-line entry per change, with its PR link (one PR can appear under more than one heading).
+- A terse one-line entry per change, with its PR link.
 - User-facing lines describe the symptom a user would notice, not the mechanism.
-- Contributor-only changes (CI, tests, docs tooling, agent instructions) go under `### Internal`.
-- Keep the existing `### Added`, `### Changed`, `### Fixed`, and `### Internal` groupings.
+- Contributor-only changes go under `### Internal`; keep the existing groupings.
 
 ### Release notes and validation
 
@@ -53,8 +45,7 @@ After the `CHANGELOG.md` section is written, draft or edit `release-notes/v$vers
 
 Before validation, update release-sensitive docs that include concrete versioned install guidance or runtime pins:
 
-- `docs/install.md`: pinned-tag install examples and the non-stable footer-label examples should use `v$version`.
-- `docs/releasing.md`: keep this checklist aligned when release validation adds or removes required documentation checks.
+- `docs/install.md`: run `node scripts/check-doc-drift.mjs --fix` to update versioned URLs and footer labels.
 
 For architect-managed work, keep implementation-ticket checks narrow and ticket-scoped, then put the exact validation steps in a separate final-validation `tk` ticket and dispatch it to `test-runner`. The ticket must contain ordered shell commands (with arguments) and/or exact adapter-shaped generic MCP inputs containing only the fields required by the selected status, discovery, search, connect, or call operation; `server`, `tool`, and `args` are optional overall, and `args` is a JSON string for tool calls. Derive the steps from `VALIDATING.md` or repository discovery; assigned MCP calls may invoke tools that change server-side state. `test-runner` executes that list and reports the outcomes without planning, editing, installing dependencies, or fixing failures. Keep dependency installation and release-preparation commands outside the execution-only runner. The release startup-performance check below is release-preparation work: run it in the primary session, not on the test-runner final-validation ticket.
 
@@ -74,9 +65,7 @@ repo="$PWD"; (cd "$(mktemp -d)" && node "$repo/scripts/check-startup-performance
 
 Run it from an empty temporary directory: from the repo root, `.pi/` project resources make Pi stop at the interactive "Trust project folder?" prompt when the checkout (for example a worktree) is untrusted, so the checker times out waiting for the header/footer. Architect-managed releases run it in the primary session because a delegated `test-runner` has no usable TTY (`setRawMode ENOENT` or a footer timeout).
 
-Keep this separate from `npm run validate`. The checker's behavior, the release objective, and the informational every-PR budget are described in [VALIDATING.md](../VALIDATING.md#release-tier-manual-validation).
-
-If the checker fails, investigate before release rather than treating it like a normal deterministic test failure.
+Keep this separate from `npm run validate`; the checker's behavior and release objective are in [VALIDATING.md](../VALIDATING.md#release-tier-manual-validation). If it fails, investigate before release.
 
 Commit the release prep:
 
@@ -100,8 +89,8 @@ git push origin "v$version"
 After the workflow finishes, confirm the GitHub Release exists and includes:
 
 - `install.sh` — generated stage-0 installer pinned to `v$version` and defaulting future updates to `latest-release`
-- `uninstall.sh` — uninstaller script (published as-is from the repository root)
-- `the-last-harness-$version.tgz` — package tarball from `npm pack`, including `scripts/tlh-install.mjs` and `scripts/lib/`
+- `uninstall.sh`
+- `the-last-harness-$version.tgz`
 
 ## Install checks
 

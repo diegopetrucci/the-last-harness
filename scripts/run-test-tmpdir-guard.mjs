@@ -76,6 +76,18 @@ export const TMPDIR_ALLOWLIST = [
 ];
 
 /**
+ * Ambient Pi session-location vars tests must not inherit: an exported
+ * PI_CODING_AGENT_SESSION_DIR redirects sessions away from each test's own
+ * agent dir. PI_CODING_AGENT_DIR is deliberately not listed; tests pin it
+ * themselves. Tests that need these set them explicitly.
+ */
+export const SCRUBBED_AMBIENT_ENV = [
+  "PI_CODING_AGENT_SESSION_DIR",
+  "PI_SESSION_FILE",
+  "PI_SESSION_ID",
+];
+
+/**
  * Read the owner log written by test helpers (one "<basename>\t<test file>"
  * line per created temp dir) into a name -> sorted unique owner files map.
  * A missing or unreadable log yields an empty map.
@@ -418,6 +430,7 @@ export async function runWithTmpdirGuard({
   };
   // Ambient subagent-child markers (e.g. PI_SUBAGENT_CHILD) must not leak into
   // tests; tests that need child mode set these explicitly.
+  for (const key of SCRUBBED_AMBIENT_ENV) delete guardEnv[key];
   for (const key of Object.keys(guardEnv)) {
     if (key.startsWith("PI_SUBAGENT_") || key.startsWith("PI_SUBAGENTS_")) delete guardEnv[key];
   }

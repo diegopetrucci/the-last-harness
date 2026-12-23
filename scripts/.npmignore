@@ -8,6 +8,7 @@ installer-smoke/stage0.sh
 installer-smoke/stage1.sh
 installer-smoke/static-and-manifest.sh
 installer-smoke/uninstall-runtime.sh
+check-doc-drift.mjs
 check-doc-links.mjs
 check-lazy-import-boundaries.mjs
 check-package-contents.mjs
@@ -35,3 +36,4 @@ test-concurrency.mjs
 run-validation.mjs
 runtime-typescript.mjs
 validation-checks.mjs
+check-changelog-release-only.mjs

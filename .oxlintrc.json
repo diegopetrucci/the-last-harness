@@ -26,6 +26,7 @@
   ],
   "rules": {
     "complexity": ["error", { "max": 70, "variant": "classic" }],
+    "unicorn/prefer-node-protocol": "error",
     "max-lines": ["error", { "max": 2000, "skipBlankLines": false, "skipComments": false }],
     // Anti-slop rules are adopted one at a time after reviewing their diagnostics.
     "anti-slop/no-chained-type-assertions": "error",

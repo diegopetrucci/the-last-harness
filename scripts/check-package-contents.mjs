@@ -207,6 +207,34 @@ if (unexpectedScriptFiles.length > 0 || missingScriptFiles.length > 0) {
   process.exit(1);
 }
 
+// No AGENTS.md (contributor guidance) may ship anywhere in the package.
+const publishedAgentsFiles = [...files].filter((file) => /(^|\/)AGENTS\.md$/.test(file));
+if (publishedAgentsFiles.length > 0) {
+  console.error("Published package contains AGENTS.md files:");
+  for (const file of publishedAgentsFiles.sort()) console.error(`  - ${file}`);
+  process.exit(1);
+}
+
+// Skill names in "Related Skills" sections of packaged skills must be packaged.
+const packagedSkillNames = new Set(
+  packagedSkillFiles.map((file) => file.split("/")[1]).filter(Boolean),
+);
+const phantomSkillRefs = [];
+for (const file of packagedSkillFiles.filter((f) => f.endsWith("/SKILL.md"))) {
+  const text = readFileSync(join(repoRoot, file), "utf8");
+  const section = /^##+\s+Related Skills\s*$([\s\S]*?)(?=^#{1,6}\s|(?![\s\S]))/im.exec(text);
+  if (!section) continue;
+  for (const match of section[1].matchAll(/skills\/([\w-]+)\/SKILL\.md|`([\w-]+)` skill/g)) {
+    const name = match[1] ?? match[2];
+    if (!packagedSkillNames.has(name)) phantomSkillRefs.push(`${file}: ${name}`);
+  }
+}
+if (phantomSkillRefs.length > 0) {
+  console.error("Packaged skills reference skills that are not in the package:");
+  for (const ref of phantomSkillRefs) console.error(`  - ${ref}`);
+  process.exit(1);
+}
+
 const forbiddenPrefixes = ["extensions/subagents/test/", "tests/"];
 const forbiddenFiles = [...files].filter((file) =>
   forbiddenPrefixes.some((prefix) => file.startsWith(prefix)),

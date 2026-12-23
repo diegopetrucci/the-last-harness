@@ -27,6 +27,10 @@ Source: https://github.com/manaflow-ai/cmux-skills/tree/c669666f8607529a39a1f74a
 Pinned commit: c669666f8607529a39a1f74ac0e8462e922dd13f
 Bundled files: skills/cmux-cli/SKILL.md and
 skills/cmux-cli/references/commands.md
+Modifications: The bundled copy is byte-for-byte the upstream files except for
+one edit applied on refresh: the upstream `Related Skills` section is removed
+from skills/cmux-cli/SKILL.md because it references skills TLH does not
+package (enforced by scripts/check-package-contents.mjs).
 License: MIT
 Copyright: Copyright (c) 2026 Manaflow, Inc.
 

@@ -2,8 +2,6 @@
 
 Run these commands from the repository root with the Node.js version required by `engines.node` in `package.json`. Prefer temporary isolated profile directories so local testing does not touch a real `tlh` or normal Pi profile.
 
-The deferred, contributor-only investigation of `anti-slop/no-unsafe-dictionary-type` is recorded in [Unsafe dictionary investigation (2026-08-18)](no-unsafe-dictionary-investigation-2026-08-18.md). It is evidence for a future decision only; do not enable the rule or apply cosmetic remediations from that note without a separately approved implementation slice.
-
 ## TelemetryDeck MCP (contributors only)
 
 The project-local [`.mcp.json`](../.mcp.json) provides a lazy, OAuth-backed `telemetrydeck` MCP server for approved contributor investigations. It is not part of TLH runtime telemetry behavior. Authenticate only when needed with:
@@ -45,21 +43,11 @@ Run the aggregate validation script. What it covers, the Oxlint configuration, t
 npm run validate
 ```
 
-If you are iterating on runtime TypeScript sources under `scripts/` or `extensions/`, you can run the focused commands directly:
-
-```sh
-npm run typecheck:runtime
-npm run check:runtime
-npm run lint
-npm run format:check
-npm run build
-```
-
-Use `npm run typecheck` for the main repository TypeScript check, `npm run typecheck:runtime` for the focused runtime TypeScript check covering `scripts/**/*.mts` and authoritative `extensions/**/*.ts`, `npm run check:runtime` to verify the generated `scripts/**/*.mjs` and same-layout `extensions/**/*.js` outputs are already fresh without rewriting them, and `npm run build` only when you intentionally want to refresh those generated runtime files. Review and edit the TypeScript sources rather than the generated `.mjs`/`.js` mirrors.
+For runtime TypeScript changes, the focused commands and generated-mirror rules are in [VALIDATING.md](../VALIDATING.md#typescript-scope).
 
 ## Develop the first-party subagent runtime
 
-`extensions/subagents/src/**/*.ts` is authoritative runtime source; same-layout `.js` files are generated. The runtime entrypoint is `extensions/subagents/src/extension/index.js`, declared directly in the root package's `pi.extensions`. It is not a standalone package dependency and must not be released, published, pinned, or upstream-synced separately from TLH.
+The runtime entrypoint is declared directly in the root package's `pi.extensions`. It is not a standalone package and must not be released, published, pinned, or upstream-synced separately from TLH.
 
 Use the narrow imported suites while iterating, then the full repository validation before handoff:
 
@@ -72,7 +60,7 @@ npm run check:runtime
 npm run validate
 ```
 
-If TypeScript changes intentionally affect generated runtime output, run `npm run build`, inspect both the source and generated diff, and rerun `npm run check:runtime`. Do not hand-edit the JavaScript mirror. The tests under `extensions/subagents/test/` are contributor-only and excluded from the published package; the runtime and Nico Bailon's notice at `extensions/subagents/LICENSE` are shipped.
+If TypeScript changes affect generated output, run `npm run build`, inspect both diffs, and rerun `npm run check:runtime`.
 
 ## Test the extension directly
 
@@ -169,6 +157,4 @@ TLH_PACKAGE_SOURCE="file:$PWD" bash install.sh \
 
 **File-source keybinding caveat (`/effort` picker, Ctrl+S):** under the `file:<checkout>` layout only, the `/effort` picker renders an empty key where `Ctrl+S` should appear, and pressing Ctrl+S does nothing—the picker stays open and no default is saved. Enter and Escape/Ctrl+C still work. This is not a TLH bug. Cause: the pinned Pi runtime renders selector hints from the global pi-tui keybindings registry via `keyDisplayText`/`getKeybindings`, and when TLH is installed from a checkout the checkout's own `node_modules/@earendil-works/pi-coding-agent` supplies a second `pi-coding-agent` (and nested `pi-tui`) module instance whose global keybindings registry is never initialised by the interactive app, so `app.*` binding ids resolve to no keys while `tui.*` ids still resolve from built-in defaults. The unpacked-package layout contains no `node_modules`, so a packaged install has a single module instance and behaves correctly. To verify Ctrl+S persistence, use the unpacked-package layout (npm pack, unpack, then `TLH_PACKAGE_SOURCE=file:<unpacked-package>`).
 
-You can also test a pushed TLH branch through GitHub. The `Install this branch` command is in [CONTRIBUTING.md](../CONTRIBUTING.md#pull-requests-and-ci); for temporary testing without touching your real `tlh` profile or wrapper, add `--agent-dir "$tmp/agent" --bin-dir "$tmp/bin"` to it (with `tmp="$(mktemp -d)"`) and run `"$tmp/bin/tlh"`.
-
-This is a TLH installer test, not a standalone subagent release flow.
+You can also test a pushed TLH branch through GitHub. The `Install this branch` command is in the [PR template](../.github/PULL_REQUEST_TEMPLATE.md); for temporary testing without touching your real `tlh` profile or wrapper, add `--agent-dir "$tmp/agent" --bin-dir "$tmp/bin"` to it (with `tmp="$(mktemp -d)"`) and run `"$tmp/bin/tlh"`.

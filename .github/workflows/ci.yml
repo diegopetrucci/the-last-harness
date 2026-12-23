@@ -60,6 +60,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          # check-changelog-release-only needs origin/main for its merge-base.
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
