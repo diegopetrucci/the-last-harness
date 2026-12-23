@@ -480,6 +480,13 @@ test("classifyLine: 3-space-indented # heading is still a heading", () => {
   assert.equal(result.text, "heading at 3 spaces");
 });
 
+test("classifyLine: tab-indented block markers are plain text", () => {
+  assert.equal(classifyLine("\t# Heading").type, "plain");
+  assert.equal(classifyLine("\t---").type, "plain");
+  assert.equal(classifyLine("\t> quote").type, "plain");
+  assert.equal(classifyLine(" \t---").type, "plain");
+});
+
 test("classifyLine: 4-space-indented list item is still a list item", () => {
   // List markers are exempt from the 3-space limit (they preserve all chars).
   const result = classifyLine("    - nested item");
