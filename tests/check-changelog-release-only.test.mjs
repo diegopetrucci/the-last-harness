@@ -41,6 +41,48 @@ const edit = (root, fn) =>
 const bump = (root) =>
   writeFileSync(join(root, "package.json"), JSON.stringify({ version: "1.1.0" }));
 
+test("distinguishes an empty changelog diff from a failed git diff", () => {
+  const root = repo();
+  assert.equal(checkChangelogReleaseOnly({ cwd: root, env: {} }).status, "pass");
+
+  edit(root, (s) => `${s}- New entry.\n`);
+  writeFileSync(join(root, ".git", "index"), "broken index");
+  const result = checkChangelogReleaseOnly({ cwd: root, env: {} });
+  assert.equal(result.status, "fail");
+  assert.match(result.message, /git diff/);
+});
+
+test("fails when the base commit has no package.json", () => {
+  const root = repo({ commit: false });
+  git(root, "add", "CHANGELOG.md");
+  git(root, "commit", "-q", "-m", "base");
+  git(root, "checkout", "-q", "-b", "feature");
+  edit(root, (s) => `${s}- New entry.\n`);
+  const result = checkChangelogReleaseOnly({ cwd: root, env: {} });
+  assert.equal(result.status, "fail");
+  assert.match(result.message, /base.*package\.json/);
+});
+
+test("a missing or invalid working version cannot qualify as a release", () => {
+  const root = repo();
+  edit(root, (s) => `${s}- New entry.\n`);
+  const manifest = join(root, "package.json");
+  rmSync(manifest);
+  for (const text of [
+    undefined,
+    "{",
+    "{}",
+    '{"version":42}',
+    '{"version":" "}',
+    '{"version":"bad"}',
+  ]) {
+    if (text !== undefined) writeFileSync(manifest, text);
+    const result = checkChangelogReleaseOnly({ cwd: root, env: {} });
+    assert.equal(result.status, "fail", text ?? "missing package.json");
+    assert.match(result.message, /working.*package\.json/);
+  }
+});
+
 test("fails when an entry is added without a version bump", () => {
   const root = repo();
   edit(root, (s) => `${s}- New entry.\n`);
