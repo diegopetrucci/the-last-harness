@@ -230,13 +230,14 @@ test("bundled quiet-tools is mandatory for canonical and alias IDs and remains d
     .trim()
     .split("\n")
     .filter(Boolean);
+  const quietToolsSource = bundledSource("quiet-tools");
   assert.deepEqual(
     sources.filter((source) => source.includes("pi-quiet-tools")),
-    ["npm:@diegopetrucci/pi-quiet-tools@0.1.18"],
+    [quietToolsSource],
   );
   assert.deepEqual(
     criticalSources.filter((source) => source.includes("pi-quiet-tools")),
-    ["npm:@diegopetrucci/pi-quiet-tools@0.1.18"],
+    [quietToolsSource],
   );
 
   for (const id of ["quiet-tools", "compact-bash"]) {

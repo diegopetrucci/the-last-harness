@@ -1556,6 +1556,28 @@ test("check-package-versions rejects a regex-escaped current Pi pin in tests", (
   assert.match(result.stderr, /hardcoded current Pi pin "9\.8\.7"/);
 });
 
+test("check-package-versions rejects a hardcoded current default-extension pin in tests", () => {
+  const quietToolsSource = "npm:@diegopetrucci/pi-quiet-tools@9.9.9";
+  const fixture = tempFixture({
+    packageVersion: "1.2.3",
+    defaultExtensions: [{ id: "quiet-tools", source: quietToolsSource }],
+  });
+  const testsDir = join(dirname(fixture.packagePath), "tests");
+  mkdirSync(testsDir, { recursive: true });
+  writeFileSync(
+    join(testsDir, "default-extensions-cli-settings.test.mjs"),
+    `assert.deepEqual(sources, [${JSON.stringify(quietToolsSource)}]);\n`,
+  );
+
+  const result = runCheckPackageVersions(fixture, ["--tests-dir", testsDir]);
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Tests must read current pins/);
+  assert.match(result.stderr, /default-extensions-cli-settings\.test\.mjs/);
+  assert.match(result.stderr, /quiet-tools/);
+  assert.match(result.stderr, /pi-quiet-tools@9\.9\.9/);
+});
+
 test("check-package-versions accepts tests that omit live Pi and MCP pin literals", () => {
   const fixture = tempFixture({
     packageVersion: "1.2.3",
