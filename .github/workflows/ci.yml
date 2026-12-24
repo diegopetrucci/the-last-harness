@@ -52,6 +52,11 @@ jobs:
     name: macOS scope
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # Read the pushed commit's pull request and that PR's check results.
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
     outputs:
       macos: ${{ steps.scope.outputs.macos }}
 
@@ -69,6 +74,8 @@ jobs:
 
       - name: Check whether macOS jobs are needed
         id: scope
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci-macos-scope.mjs
 
   validation:

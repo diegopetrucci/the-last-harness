@@ -8,7 +8,12 @@ import { fileURLToPath } from "node:url";
 
 import { parse } from "yaml";
 
-import { isDocsOnlyChange, isDocsPath, needsMacos } from "../scripts/ci-macos-scope.mjs";
+import {
+  isDocsOnlyChange,
+  isDocsPath,
+  MACOS_CHECKS,
+  needsMacos,
+} from "../scripts/ci-macos-scope.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const scriptPath = join(repoRoot, "scripts/ci-macos-scope.mjs");
@@ -81,9 +86,13 @@ test("only docs paths count as docs", () => {
 
 test("push diffs cover every pushed commit and both sides of a rename", (t) => {
   const { git, commit, cwd, eventPath } = createRepo(t);
-  const needed = (before) =>
-    needsMacos({ eventName: "push", eventPath: eventPath({ before }), cwd });
+  t.mock.method(console, "error", () => {});
   const head = () => git("rev-parse", "HEAD");
+  const api = () => {
+    throw new Error("no API in this test");
+  };
+  const needed = (before) =>
+    needsMacos({ eventName: "push", eventPath: eventPath({ before, after: head() }), cwd, api });
 
   let before = head();
   commit({ "docs/guide.md": "new guide\n", "README.md": "readme\n" });
@@ -107,6 +116,104 @@ test("push diffs cover every pushed commit and both sides of a rename", (t) => {
   before = head();
   commit({});
   assert.equal(needed(before), true, "empty diff");
+});
+
+// A code push whose merged PR passed every macOS check on the same tree. Each
+// test case changes one fact.
+function createMergedPush(t) {
+  const { git, commit, cwd, eventPath } = createRepo(t);
+  const before = git("rev-parse", "HEAD");
+  const after = commit({ "src/code.js": "merged code\n" });
+  const headSha = "a".repeat(40);
+  const repository = "owner/repo";
+  const pull = { number: 7, merged_at: "2026-01-01T00:00:00Z", merge_commit_sha: after };
+  const facts = {
+    pulls: [{ ...pull, head: { sha: headSha } }],
+    tree: git("rev-parse", `${after}^{tree}`),
+    comparison: { behind_by: 0, merge_base_commit: { sha: before } },
+    events: [{ event: "merged" }, { event: "closed" }],
+    runs: MACOS_CHECKS.map((name) => ({
+      name,
+      status: "completed",
+      conclusion: "success",
+      app: { slug: "github-actions" },
+    })),
+  };
+  const api = (path) => {
+    const responses = {
+      [`repos/${repository}/commits/${after}/pulls?per_page=100`]: facts.pulls,
+      [`repos/${repository}/git/commits/${headSha}`]: { tree: { sha: facts.tree } },
+      [`repos/${repository}/compare/${before}...${headSha}`]: facts.comparison,
+      [`repos/${repository}/issues/7/events?per_page=100`]: facts.events,
+      [`repos/${repository}/commits/${headSha}/check-runs?per_page=100`]: {
+        total_count: facts.totalCount ?? facts.runs.length,
+        check_runs: facts.runs,
+      },
+    };
+    assert.ok(path in responses, path);
+    return responses[path];
+  };
+  const event = { before, after, repository: { full_name: repository } };
+  const needed = (override = api) =>
+    needsMacos({ eventName: "push", eventPath: eventPath(event), cwd, api: override });
+  return { facts, needed };
+}
+
+test("a push skips macOS when its merged PR passed it on the same tree", (t) => {
+  t.mock.method(console, "error", () => {});
+  const { facts, needed } = createMergedPush(t);
+  assert.equal(needed(), false);
+
+  facts.runs.push({ ...facts.runs[0], conclusion: "failure", app: { slug: "other" } });
+  assert.equal(needed(), false, "another app's failure is ignored");
+});
+
+test("a push runs macOS unless every condition is proven", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const setRun = (changes) => (facts) => Object.assign(facts.runs[1], changes);
+  const setPull = (changes) => (facts) => Object.assign(facts.pulls[0], changes);
+  const cases = {
+    "tree mismatch": (facts) => (facts.tree = "b".repeat(40)),
+    "head behind the pushed parent": (facts) => (facts.comparison.behind_by = 1),
+    "comparison of another base": (facts) => (facts.comparison.merge_base_commit.sha = "d"),
+    "unexpected comparison shape": (facts) => (facts.comparison = { message: "Not Found" }),
+    "base changed": (facts) => facts.events.push({ event: "base_ref_changed" }),
+    "base changed automatically": (facts) =>
+      facts.events.push({ event: "automatic_base_change_succeeded" }),
+    "full events page": (facts) => (facts.events = Array(100).fill({ event: "labeled" })),
+    "unexpected events shape": (facts) => (facts.events = { message: "Not Found" }),
+    "unexpected event shape": (facts) => facts.events.push({}),
+    "check missing": (facts) => facts.runs.splice(1, 1),
+    "check cancelled": setRun({ conclusion: "cancelled" }),
+    "check skipped": setRun({ conclusion: "skipped" }),
+    "check neutral": setRun({ conclusion: "neutral" }),
+    "check pending": setRun({ status: "in_progress", conclusion: null }),
+    "check queued": setRun({ status: "queued", conclusion: null }),
+    "check from another app": setRun({ app: { slug: "other" } }),
+    "one of two runs failed": (facts) =>
+      facts.runs.push({ ...facts.runs[1], conclusion: "failure" }),
+    "check run pagination gap": (facts) => (facts.totalCount = 101),
+    "no PR": (facts) => (facts.pulls = []),
+    "PR not merged": setPull({ merged_at: null }),
+    "PR merge commit differs": setPull({ merge_commit_sha: "c".repeat(40) }),
+    "PR head missing": setPull({ head: null }),
+    "full PR page": (facts) => (facts.pulls = Array(100).fill(facts.pulls[0])),
+    "unexpected shape": (facts) => (facts.pulls = { message: "Not Found" }),
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    await t.test(name, (t) => {
+      const { facts, needed } = createMergedPush(t);
+      change(facts);
+      assert.equal(needed(), true);
+    });
+  }
+  await t.test("API error", (t) => {
+    const { needed } = createMergedPush(t);
+    const failing = () => {
+      throw new Error("HTTP 502");
+    };
+    assert.equal(needed(failing), true);
+  });
 });
 
 test("pull request diffs use the merge commit's base", (t) => {
@@ -147,28 +254,28 @@ test("pull request diffs use the merge commit's base", (t) => {
 test("errors and unknown events run macOS", (t) => {
   const { root, commit, git, cwd, eventPath } = createRepo(t);
   const before = git("rev-parse", "HEAD");
-  commit({ "README.md": "readme\n" });
+  const after = commit({ "README.md": "readme\n" });
   t.mock.method(console, "error", () => {});
 
-  const valid = eventPath({ before });
+  const valid = eventPath({ before, after });
   assert.equal(needsMacos({ eventName: "workflow_dispatch", eventPath: valid, cwd }), true);
   assert.equal(needsMacos({ eventName: "push", eventPath: join(root, "missing"), cwd }), true);
   assert.equal(needsMacos({ eventName: "push", eventPath: valid, cwd: root }), true);
-  const unknownBefore = eventPath({ before: "0".repeat(40) });
+  const unknownBefore = eventPath({ before: "0".repeat(40), after });
   assert.equal(needsMacos({ eventName: "push", eventPath: unknownBefore, cwd }), true);
 });
 
 test("the script writes its answer to the job output", (t) => {
   const { root, commit, git, cwd, eventPath } = createRepo(t);
   const before = git("rev-parse", "HEAD");
-  commit({ "README.md": "readme\n" });
+  const after = commit({ "README.md": "readme\n" });
   const output = join(root, "output");
   execFileSync(process.execPath, [scriptPath], {
     cwd,
     env: {
       ...process.env,
       GITHUB_EVENT_NAME: "push",
-      GITHUB_EVENT_PATH: eventPath({ before }),
+      GITHUB_EVENT_PATH: eventPath({ before, after }),
       GITHUB_OUTPUT: output,
     },
     stdio: "ignore",
@@ -193,7 +300,16 @@ test("ci.yml gates only the macOS jobs, under their literal names, and fails ope
     assert.equal(job.needs, "macos-scope");
     assert.equal(job.if, "${{ !cancelled() && needs.macos-scope.outputs.macos != 'false' }}");
   }
+  assert.deepEqual(
+    macosJobs.map((job) => job.name),
+    MACOS_CHECKS,
+  );
   assert.equal(jobs["macos-scope"].outputs.macos, "${{ steps.scope.outputs.macos }}");
+  assert.deepEqual(jobs["macos-scope"].permissions, {
+    contents: "read",
+    "pull-requests": "read",
+    checks: "read",
+  });
 
   assert.deepEqual(jobs["validation-macos"].steps, jobs.validation.steps);
   for (const shard of [1, 2]) {
