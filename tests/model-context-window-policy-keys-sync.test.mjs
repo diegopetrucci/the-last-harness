@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
-import { globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 import ts from "typescript";
 
+import {
+  primaryRestatements,
+  visitSource,
+  writePrimaryScanFixture,
+} from "./support/primary-source-scan.mjs";
 import { makeTempDir } from "./test-fixture-helpers.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
@@ -16,13 +21,9 @@ const KEY_EXPORTS = Object.freeze([
   "MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY_NAME",
 ]);
 
-function sourceFile(path, source) {
-  return ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
-}
-
 function symbolForStringLiterals(path, source) {
   const keys = [];
-  function visit(node) {
+  visitSource(path, source, (node) => {
     if (
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
@@ -34,36 +35,19 @@ function symbolForStringLiterals(path, source) {
     ) {
       keys.push(node.arguments[0].text);
     }
-    ts.forEachChild(node, visit);
-  }
-  visit(sourceFile(path, source));
+  });
   return keys;
 }
 
 function keyRestatements(root) {
   const names = KEY_EXPORTS.map((name) => shared[name]);
-  const hits = [];
-  const patterns = [
-    "extensions/the-last-harness.ts",
-    "extensions/the-last-harness/**/*.ts",
-    "tests/the-last-harness-context-cap.test.mjs",
-  ];
-
-  for (const pattern of patterns) {
-    for (const path of globSync(pattern, { cwd: root })) {
-      if (path.endsWith(".d.ts")) continue;
-      const source = readFileSync(join(root, path), "utf8");
-      if (!names.some((name) => source.includes(name))) continue;
-      function visit(node) {
-        if (ts.isStringLiteralLike(node) && names.includes(node.text)) {
-          hits.push(`${path} restates ${node.text}`);
-        }
-        ts.forEachChild(node, visit);
-      }
-      visit(sourceFile(path, source));
-    }
-  }
-  return hits;
+  return primaryRestatements(
+    root,
+    (node) => {
+      if (ts.isStringLiteralLike(node) && names.includes(node.text)) return node.text;
+    },
+    ["tests/the-last-harness-context-cap.test.mjs"],
+  );
 }
 
 test("context-cap policy keys stay aligned with the subagent model-info handoff", () => {
@@ -100,19 +84,21 @@ test("primary consumers import shared context-window policy key names instead of
   );
 });
 
-test("policy-key guard finds new nested primary literals and skips generated files and fixtures", (t) => {
+test("policy-key guard covers primary TS and MJS files but skips generated files and fixtures", (t) => {
   const root = makeTempDir("tlh-context-policy-key-guard-", t);
-  const dir = join(root, "extensions", "the-last-harness", "nested");
-  mkdirSync(dir, { recursive: true });
   const keyName = shared.MODEL_CONTEXT_WINDOW_POLICY_KEY_NAME;
   const source = `const key = Symbol.for("${keyName}");\n`;
-  writeFileSync(join(dir, "consumer.ts"), source);
-  writeFileSync(join(dir, "consumer.js"), source);
-  writeFileSync(join(dir, "other.ts"), `// "${keyName}"\nconst name = "${keyName}-other";`);
-  mkdirSync(join(root, "tests"));
-  writeFileSync(join(root, "tests", "fixture.ts"), source);
+  const targets = writePrimaryScanFixture(root, source);
+  writeFileSync(
+    join(root, "extensions", "the-last-harness", "other.ts"),
+    `// "${keyName}"\nconst name = "${keyName}-other";`,
+  );
 
-  assert.deepEqual(keyRestatements(root), [
-    `${join("extensions", "the-last-harness", "nested", "consumer.ts")} restates ${keyName}`,
-  ]);
+  const contextTest = join("tests", "the-last-harness-context-cap.test.mjs");
+  writeFileSync(join(root, contextTest), source);
+  targets.push(contextTest);
+  assert.deepEqual(
+    keyRestatements(root).sort(),
+    targets.map((path) => `${path} restates ${keyName}`).sort(),
+  );
 });

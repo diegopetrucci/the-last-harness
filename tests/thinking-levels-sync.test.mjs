@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
-import { globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 import ts from "typescript";
 
+import {
+  primaryRestatements,
+  visitSource,
+  writePrimaryScanFixture,
+} from "./support/primary-source-scan.mjs";
 import { makeTempDir } from "./test-fixture-helpers.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
@@ -13,13 +18,9 @@ const shared = await jiti.import("../extensions/shared/thinking-levels.ts");
 const constants = await jiti.import("../extensions/the-last-harness/constants.ts");
 const modelInfo = await jiti.import("../extensions/subagents/src/shared/model-info.ts");
 
-function sourceFile(path, source) {
-  return ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
-}
-
 function thinkingLevelUnionMembers(path, source) {
   const members = [];
-  function visit(node) {
+  visitSource(path, source, (node) => {
     if (
       ts.isTypeAliasDeclaration(node) &&
       node.name.text === "ThinkingLevel" &&
@@ -31,40 +32,22 @@ function thinkingLevelUnionMembers(path, source) {
         }
       }
     }
-    ts.forEachChild(node, visit);
-  }
-  visit(sourceFile(path, source));
+  });
   return members;
 }
 
 function restatedThinkingLevelArrays(root) {
   const levels = [...shared.THINKING_LEVELS];
-  const hits = [];
-  const patterns = ["extensions/the-last-harness.ts", "extensions/the-last-harness/**/*.ts"];
-
-  for (const pattern of patterns) {
-    for (const path of globSync(pattern, { cwd: root })) {
-      if (path.endsWith(".d.ts")) continue;
-      const source = readFileSync(join(root, path), "utf8");
-      if (!levels.every((level) => source.includes(`"${level}"`))) continue;
-      function visit(node) {
-        if (ts.isArrayLiteralExpression(node)) {
-          const values = node.elements
-            .filter((element) => ts.isStringLiteralLike(element))
-            .map((element) => element.text);
-          if (
-            values.length === levels.length &&
-            values.every((value, index) => value === levels[index])
-          ) {
-            hits.push(`${path} restates THINKING_LEVELS`);
-          }
-        }
-        ts.forEachChild(node, visit);
-      }
-      visit(sourceFile(path, source));
+  return primaryRestatements(root, (node) => {
+    if (!ts.isArrayLiteralExpression(node)) return;
+    const values = node.elements.filter(ts.isStringLiteralLike).map((element) => element.text);
+    if (
+      values.length === levels.length &&
+      values.every((value, index) => value === levels[index])
+    ) {
+      return "THINKING_LEVELS";
     }
-  }
-  return hits;
+  });
 }
 
 test("primary and subagent runtimes share the same thinking levels", () => {
@@ -88,21 +71,20 @@ test("primary consumers import shared thinking levels instead of restating them"
   );
 });
 
-test("thinking-level guard finds new nested primary arrays and skips generated files and fixtures", (t) => {
+test("thinking-level guard covers TS and MJS arrays regardless of quoting", (t) => {
   const root = makeTempDir("tlh-thinking-levels-guard-", t);
-  const dir = join(root, "extensions", "the-last-harness", "nested");
-  mkdirSync(dir, { recursive: true });
   const source = `const levels = ${JSON.stringify([...shared.THINKING_LEVELS])};\n`;
-  writeFileSync(join(dir, "consumer.ts"), source);
-  writeFileSync(join(dir, "consumer.js"), source);
+  const targets = writePrimaryScanFixture(root, source);
   writeFileSync(
-    join(dir, "other.ts"),
+    join(root, "extensions", "the-last-harness", "other.ts"),
     `// ${JSON.stringify([...shared.THINKING_LEVELS])}\nconst levels = ["off", "minimal"];\n`,
   );
-  mkdirSync(join(root, "tests"));
-  writeFileSync(join(root, "tests", "fixture.ts"), source);
 
-  assert.deepEqual(restatedThinkingLevelArrays(root), [
-    `${join("extensions", "the-last-harness", "nested", "consumer.ts")} restates THINKING_LEVELS`,
-  ]);
+  const singleQuoted = join("extensions", "the-last-harness.ts");
+  writeFileSync(join(root, singleQuoted), source.replaceAll('"', "'"));
+  targets.push(singleQuoted);
+  assert.deepEqual(
+    restatedThinkingLevelArrays(root).sort(),
+    targets.map((path) => `${path} restates THINKING_LEVELS`).sort(),
+  );
 });
