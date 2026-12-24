@@ -1,5 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
+import { SUBAGENT_CHILD_ENV } from "../shared/subagent-child-env.js";
 import {
   readTlhStartupState,
   tlhStartupStatePath,
@@ -26,7 +27,7 @@ export function maybeNotifyLegacyThemeNotice(
       reason !== "startup" ||
       ctx.mode !== "tui" ||
       !ctx.hasUI ||
-      process.env.PI_SUBAGENT_CHILD === "1" ||
+      process.env[SUBAGENT_CHILD_ENV] === "1" ||
       !tlhStartupStatePath()
     ) {
       return;

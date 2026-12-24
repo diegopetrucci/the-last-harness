@@ -4,6 +4,11 @@ import type {
   ModelRegistry,
 } from "@earendil-works/pi-coding-agent";
 
+import {
+  SUBAGENT_CHILD_AGENT_ENV,
+  SUBAGENT_CHILD_ENV,
+  SUBAGENT_PROJECT_AGENT_GUIDANCE_ENV,
+} from "../shared/subagent-child-env.js";
 import { formatCompactTokenCount, formatHomePath, isPlainObject } from "./common.js";
 import {
   assertTlhSettingsObject,
@@ -15,9 +20,6 @@ import type { TlhSettings } from "./types.js";
 
 const DEFAULT_CONTEXT_CAP_TOKENS = 400_000;
 const CANONICAL_DEVELOPER_CONTEXT_CAP_TOKENS = 272_000;
-const SUBAGENT_CHILD_ENV = "PI_SUBAGENT_CHILD";
-const SUBAGENT_CHILD_AGENT_ENV = "PI_SUBAGENT_CHILD_AGENT";
-const SUBAGENT_PROJECT_AGENT_GUIDANCE_ENV = "PI_SUBAGENT_PROJECT_AGENT_GUIDANCE";
 
 // Keep these key literals aligned with subagents/src/shared/model-info.ts. The
 // eager context-cap extension cannot import that native-loader module without

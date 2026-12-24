@@ -59,6 +59,7 @@ extensions/shared/project-agent-guidance.js linguist-generated=true
 extensions/shared/project-agent-provenance.js linguist-generated=true
 extensions/shared/project-agent-worktree.js linguist-generated=true
 extensions/shared/subagent-child-boundary.js linguist-generated=true
+extensions/shared/subagent-child-env.js linguist-generated=true
 extensions/shared/quiet-glimpse.js linguist-generated=true
 extensions/shared/subagent-temp-root.js linguist-generated=true
 extensions/shared/subagent-restore-contract.js linguist-generated=true

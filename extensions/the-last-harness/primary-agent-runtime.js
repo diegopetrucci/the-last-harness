@@ -19,6 +19,7 @@ import { getUnfilteredAvailableModels } from "./model-visibility.js";
 import { beginTlhModelSelectionPersistenceSession, claimTlhModelSelectionDefaults, endTlhModelSelectionPersistenceSession, installTlhModelSelectionPersistenceOverride, isTlhPersistedModelSelection, updateTlhModelSelectionPersistenceContext, } from "./model-selection-scope.js";
 import { getAvailableThinkingLevels, isThinkingLevel, setExtensionThinkingLevel, } from "./thinking.js";
 import { blockForcedSystemPrompt, setStructuredChildPromptRuntime, } from "../shared/subagent-child-boundary.js";
+import { SUBAGENT_CHILD_AGENT_ENV } from "../shared/subagent-child-env.js";
 import { buildChildSubagentSystemPrompt, buildTlhSystemPrompt, loadPrimaryAgents, loadSubagentMetadata, } from "./prompts.js";
 import { activateTlhTicketRuntime, activateTlhTicketSessionScope } from "./tickets.js";
 import { isMeaningfulPrimaryOverride, recordOverrideBaseline } from "./model-effort-reconcile.js";
@@ -43,7 +44,7 @@ function registerChildSubagentRuntime(pi, buildChildPrompt, env, noDeveloperPoli
         blockForcedSystemPrompt(event.systemPromptOptions);
         const settings = getTlhGlobalSettings(ctx.cwd);
         const commitAttributionState = resolveTlhCommitAttribution(settings.tlh?.attribution);
-        const childAgentName = env.PI_SUBAGENT_CHILD_AGENT;
+        const childAgentName = env[SUBAGENT_CHILD_AGENT_ENV];
         const additions = [
             buildChildPrompt(),
             buildChildExperimentalPrompt(childAgentName, settings.tlh?.experimental),
