@@ -4,6 +4,10 @@ import type {
   ModelRegistry,
 } from "@earendil-works/pi-coding-agent";
 
+import {
+  MODEL_CONTEXT_WINDOW_POLICY_KEY_NAME,
+  MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY_NAME,
+} from "../shared/model-context-window-policy-keys.js";
 import { formatCompactTokenCount, formatHomePath, isPlainObject } from "./common.js";
 import {
   assertTlhSettingsObject,
@@ -19,12 +23,9 @@ const SUBAGENT_CHILD_ENV = "PI_SUBAGENT_CHILD";
 const SUBAGENT_CHILD_AGENT_ENV = "PI_SUBAGENT_CHILD_AGENT";
 const SUBAGENT_PROJECT_AGENT_GUIDANCE_ENV = "PI_SUBAGENT_PROJECT_AGENT_GUIDANCE";
 
-// Keep these key literals aligned with subagents/src/shared/model-info.ts. The
-// eager context-cap extension cannot import that native-loader module without
-// violating the lazy-import boundary, so the global symbols are the handoff.
-const MODEL_CONTEXT_WINDOW_POLICY_KEY = Symbol.for("the-last-harness.model-context-window-policy");
+const MODEL_CONTEXT_WINDOW_POLICY_KEY = Symbol.for(MODEL_CONTEXT_WINDOW_POLICY_KEY_NAME);
 const MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY = Symbol.for(
-  "the-last-harness.model-context-window-policy-state",
+  MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY_NAME,
 );
 
 interface ModelContextWindowPolicy {
