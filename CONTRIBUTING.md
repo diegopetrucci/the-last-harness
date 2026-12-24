@@ -89,6 +89,8 @@ The `Install this branch` command above applies to pin PRs too. Subagents are fi
 
 CI is defined in `.github/workflows/ci.yml`; required status checks are configured in GitHub repository rulesets, not here.
 
+For pushes to `main` and pull requests targeting it, CI skips the macOS jobs only when every changed path is under `docs/`, `release-notes/` or `.gnosis/`, or is a root-level `*.md` file; `scripts/ci-macos-scope.mjs` owns that rule and runs macOS whenever it cannot tell.
+
 ## Releases
 
 Follow [docs/releasing.md](docs/releasing.md).

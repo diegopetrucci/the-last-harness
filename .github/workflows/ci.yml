@@ -47,6 +47,30 @@ jobs:
           mkdir -p "${HOME}"
           node scripts/run-ci-validation.mjs --lanes=lint
 
+  # Decides whether the macOS jobs run; see scripts/ci-macos-scope.mjs.
+  macos-scope:
+    name: macOS scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.scope.outputs.macos }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          # The diff needs the pull request's base, or the previous main commit.
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.1'
+
+      - name: Check whether macOS jobs are needed
+        id: scope
+        run: node scripts/ci-macos-scope.mjs
+
   validation:
     name: Non-test validation (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -55,7 +79,45 @@ jobs:
       matrix:
         os:
           - ubuntu-latest
-          - macos-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          # check-changelog-release-only needs origin/main for its merge-base.
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.1'
+          cache: 'npm'
+
+      - name: Restore node_modules cache
+        id: cache-node-modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-24.22.1-${{ hashFiles('package-lock.json', 'package.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: Run non-test validation checks
+        env:
+          HOME: ${{ runner.temp }}/tlh-home
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "${HOME}"
+          node scripts/run-ci-validation.mjs --exclude=lint
+
+  validation-macos:
+    name: Non-test validation (macos-latest)
+    needs: macos-scope
+    # Fail open: a skipped required check passes, so only an explicit 'false' skips.
+    if: ${{ !cancelled() && needs.macos-scope.outputs.macos != 'false' }}
+    runs-on: macos-latest
 
     steps:
       - name: Check out repository
@@ -98,7 +160,6 @@ jobs:
       matrix:
         os:
           - ubuntu-latest
-          - macos-latest
         shard:
           - 1
           - 2
@@ -131,3 +192,77 @@ jobs:
         run: |
           mkdir -p "${HOME}"
           node scripts/run-ci-test-shard.mjs ${{ matrix.shard }}/2
+
+  tests-macos-shard-1:
+    name: Tests (macos-latest, shard 1/2)
+    needs: macos-scope
+    # Fail open: a skipped required check passes, so only an explicit 'false' skips.
+    if: ${{ !cancelled() && needs.macos-scope.outputs.macos != 'false' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.1'
+          cache: 'npm'
+
+      - name: Restore node_modules cache
+        id: cache-node-modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-24.22.1-${{ hashFiles('package-lock.json', 'package.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: Run test shard
+        env:
+          HOME: ${{ runner.temp }}/tlh-home
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "${HOME}"
+          node scripts/run-ci-test-shard.mjs 1/2
+
+  tests-macos-shard-2:
+    name: Tests (macos-latest, shard 2/2)
+    needs: macos-scope
+    # Fail open: a skipped required check passes, so only an explicit 'false' skips.
+    if: ${{ !cancelled() && needs.macos-scope.outputs.macos != 'false' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.1'
+          cache: 'npm'
+
+      - name: Restore node_modules cache
+        id: cache-node-modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-24.22.1-${{ hashFiles('package-lock.json', 'package.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: Run test shard
+        env:
+          HOME: ${{ runner.temp }}/tlh-home
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "${HOME}"
+          node scripts/run-ci-test-shard.mjs 2/2

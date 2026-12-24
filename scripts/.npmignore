@@ -9,6 +9,7 @@ installer-smoke/stage1.sh
 installer-smoke/static-and-manifest.sh
 installer-smoke/uninstall-runtime.sh
 check-doc-drift.mjs
+ci-macos-scope.mjs
 check-doc-links.mjs
 check-lazy-import-boundaries.mjs
 check-package-contents.mjs
