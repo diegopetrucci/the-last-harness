@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 import ts from "typescript";
 
+import { primaryRestatements, writePrimaryScanFixture } from "./support/primary-source-scan.mjs";
 import { makeTempDir } from "./test-fixture-helpers.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
@@ -42,32 +43,11 @@ test("primary and subagent runtimes share the same child-session env names", () 
 
 function envRestatements(root) {
   const names = ENV_EXPORTS.map((name) => shared[name]);
-  const hits = [];
-  const patterns = [
-    "extensions/the-last-harness.ts",
-    "extensions/the-last-harness-subagent-safety.mjs",
-    "extensions/the-last-harness/**/*.ts",
-  ];
-
-  for (const pattern of patterns) {
-    for (const path of globSync(pattern, { cwd: root })) {
-      if (path.endsWith(".d.ts")) continue;
-      const source = readFileSync(join(root, path), "utf8");
-      if (!names.some((name) => source.includes(name))) continue;
-      const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
-      function visit(node) {
-        if (ts.isStringLiteralLike(node) && names.includes(node.text)) {
-          hits.push(`${path} restates ${node.text}`);
-        }
-        if (ts.isIdentifier(node) && names.includes(node.text)) {
-          hits.push(`${path} restates ${node.text}`);
-        }
-        ts.forEachChild(node, visit);
-      }
-      visit(file);
+  return primaryRestatements(root, (node) => {
+    if ((ts.isStringLiteralLike(node) || ts.isIdentifier(node)) && names.includes(node.text)) {
+      return node.text;
     }
-  }
-  return hits;
+  });
 }
 
 test("primary consumers import shared child-session env names instead of restating them", () => {
@@ -81,19 +61,18 @@ test("primary consumers import shared child-session env names instead of restati
   );
 });
 
-test("env-name guard finds new nested primary literals and skips generated files and fixtures", (t) => {
+test("env-name guard covers primary TS and MJS files but skips generated files and fixtures", (t) => {
   const root = makeTempDir("tlh-child-env-guard-", t);
-  const dir = join(root, "extensions", "the-last-harness", "nested");
-  mkdirSync(dir, { recursive: true });
   const envName = shared.SUBAGENT_CHILD_ENV;
   const source = `const flag = process.env.${envName};\n`;
-  writeFileSync(join(dir, "consumer.ts"), source);
-  writeFileSync(join(dir, "consumer.js"), source);
-  writeFileSync(join(dir, "other.ts"), `// "${envName}"\nconst name = "${envName}-other";`);
-  mkdirSync(join(root, "tests"));
-  writeFileSync(join(root, "tests", "fixture.ts"), source);
+  const targets = writePrimaryScanFixture(root, source);
+  writeFileSync(
+    join(root, "extensions", "the-last-harness", "other.ts"),
+    `// "${envName}"\nconst name = "${envName}-other";`,
+  );
 
-  assert.deepEqual(envRestatements(root), [
-    `${join("extensions", "the-last-harness", "nested", "consumer.ts")} restates ${envName}`,
-  ]);
+  assert.deepEqual(
+    envRestatements(root).sort(),
+    targets.map((path) => `${path} restates ${envName}`).sort(),
+  );
 });
