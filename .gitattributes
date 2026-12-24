@@ -55,6 +55,7 @@ extensions/annotate-git-diff/prompt.js linguist-generated=true
 extensions/annotate-git-diff/types.js linguist-generated=true
 extensions/annotate-git-diff/ui.js linguist-generated=true
 extensions/annotate-git-diff/watch.js linguist-generated=true
+extensions/shared/model-context-window-policy-keys.js linguist-generated=true
 extensions/shared/project-agent-guidance.js linguist-generated=true
 extensions/shared/project-agent-provenance.js linguist-generated=true
 extensions/shared/project-agent-worktree.js linguist-generated=true
