@@ -4,9 +4,30 @@ All notable changes to The Last Harness will be documented in this file.
 
 ## Unreleased
 
+## [0.54.0] - 2026-12-24
+
+### Removed
+
+- Removed the experimental `session-mirror-observer` iPhone companion mirroring and its `/session-mirror-observer` command; it was off by default ([#999](https://github.com/diegopetrucci/the-last-harness/pull/999)).
+
 ### Changed
 
-- The [Rex setup guide](docs/integrations.md#restored-pane-is-blank) now explains when to remove the Powerlevel10k workaround. Rex Server 1.0.1 restored TLH sessions on macOS with the theme enabled ([#967](https://github.com/diegopetrucci/the-last-harness/issues/967)).
+- The [Rex setup guide](docs/integrations.md#restored-pane-is-blank) now explains when to remove the Powerlevel10k workaround. Rex Server 1.0.1 restored TLH sessions on macOS with the theme enabled ([#987](https://github.com/diegopetrucci/the-last-harness/pull/987), [#967](https://github.com/diegopetrucci/the-last-harness/issues/967)).
+- Bumped bundled `pi-mcp-adapter` 5.5.0 → 5.6.2: servers can only open `http`/`https` links, one-shot runs no longer hang with kept-alive bearer-command servers, config values accept `${VAR:-default}`, tool names over the provider limit are shortened to 64 characters (update settings that use the full name), unknown `mcp` actions return an error, and Node 26 before 26.15.1 cannot reach HTTP MCP servers.
+- Bumped bundled `pi-web-access` 0.29.5 → 0.29.6: short rate limits are retried, complete short static pages are accepted, single-query `get_search_content` needs no selector, and `fetchContent.preferMarkdown` and `fetchContent.userAgent` are available (both off by default).
+- The architect and developer prompts now cover in-progress reverts and `git am`, and the architect prompt no longer tells developers not to run `--continue` ([#988](https://github.com/diegopetrucci/the-last-harness/pull/988)).
+- TLH starts a little faster than 0.53.1.
+
+### Fixed
+
+- The annotate view renders tab-indented lines literally instead of as headings, quotes or rules ([#998](https://github.com/diegopetrucci/the-last-harness/pull/998)).
+
+### Internal
+
+- Derived tests from canonical sources instead of hardcoded copies: Pi and MCP pins, packaged model defaults, installer Node minimums, and primary subagent event names ([#989](https://github.com/diegopetrucci/the-last-harness/pull/989), [#990](https://github.com/diegopetrucci/the-last-harness/pull/990), [#991](https://github.com/diegopetrucci/the-last-harness/pull/991), [#992](https://github.com/diegopetrucci/the-last-harness/pull/992), [#995](https://github.com/diegopetrucci/the-last-harness/pull/995)).
+- Added checks that discover new consumers of packaged model defaults and subagent events, scan tests for hardcoded default-extension pins, and enforce the installer Node minimum in workflow cache keys ([#994](https://github.com/diegopetrucci/the-last-harness/pull/994), [#996](https://github.com/diegopetrucci/the-last-harness/pull/996), [#997](https://github.com/diegopetrucci/the-last-harness/pull/997)).
+- Replaced contributor prose with checks and pruned unused agent text ([#993](https://github.com/diegopetrucci/the-last-harness/pull/993)).
+- Context-window policy key names, thinking levels and child-session environment names now each come from one shared module ([#1002](https://github.com/diegopetrucci/the-last-harness/pull/1002), [#1003](https://github.com/diegopetrucci/the-last-harness/pull/1003), [#1004](https://github.com/diegopetrucci/the-last-harness/pull/1004)).
 
 ## [0.53.1] - 2026-12-22
 
