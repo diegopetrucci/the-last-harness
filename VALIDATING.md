@@ -109,7 +109,7 @@ Both `npm test` and `npm run test:verbose` run through `scripts/run-test-tmpdir-
 
 ## TypeScript scope
 
-For runtime TypeScript changes under `scripts/` or `extensions/`, edit the TypeScript sources, not the generated mirrors (see [local-development.md](docs/local-development.md#develop-the-first-party-subagent-runtime)). Use `npm run typecheck:runtime` for the focused typecheck, `npm run check:runtime` to confirm generated outputs are fresh without mutating the worktree, and `npm run build` only to refresh them.
+For runtime TypeScript changes under `scripts/` or `extensions/`, edit the TypeScript sources, not the generated mirrors (see [local-development.md](docs/local-development.md#develop-the-first-party-subagent-runtime)). Use `npm run typecheck:runtime` for the focused typecheck, `npm run check:runtime` to confirm generated outputs are fresh without mutating the worktree, and `npm run build` only to refresh them. `check:runtime` passes `--noCheck` to `tsc`, so it no longer reports type errors (syntax errors still fail it); `typecheck:runtime` owns them, and `build` keeps its full check.
 
 `npm run check:lazy-import-boundaries` (in `npm run validate`) exists because Pi's extension loader injects the `@earendil-works/pi-coding-agent` alias only inside the jiti-loaded graph, so a dynamic `import()` into native ESM fails with `ERR_MODULE_NOT_FOUND`. Before adding a `SHARED_MODULE_ALLOWLIST` entry, verify the module is stateless: modules with mutable singleton state must not be shared across the two graphs.
 
