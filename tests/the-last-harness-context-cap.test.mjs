@@ -10,6 +10,8 @@ import { createDeferred, createIsolatedProfileFixture, withEnv } from "./test-fi
 
 const jiti = createJiti(import.meta.url);
 const { registerContextCap } = await jiti.import("../extensions/the-last-harness/context-cap.ts");
+const { MODEL_CONTEXT_WINDOW_POLICY_KEY_NAME, MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY_NAME } =
+  await jiti.import("../extensions/shared/model-context-window-policy-keys.ts");
 
 // Production uses the eager TLH extension through Jiti and the subagent runtime
 // through a separate native ESM loader graph. Keep these imports native so this
@@ -32,9 +34,9 @@ const CANONICAL_DEVELOPER_ENV = {
   PI_SUBAGENT_CHILD_AGENT: "developer",
   PI_SUBAGENT_PROJECT_AGENT_GUIDANCE: "1",
 };
-const MODEL_CONTEXT_WINDOW_POLICY_KEY = Symbol.for("the-last-harness.model-context-window-policy");
+const MODEL_CONTEXT_WINDOW_POLICY_KEY = Symbol.for(MODEL_CONTEXT_WINDOW_POLICY_KEY_NAME);
 const MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY = Symbol.for(
-  "the-last-harness.model-context-window-policy-state",
+  MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY_NAME,
 );
 
 function createPiHarness() {

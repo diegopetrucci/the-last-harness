@@ -1,5 +1,7 @@
 import type { ThinkingLevel } from "./types.js";
 
+export { THINKING_LEVELS } from "../shared/thinking-levels.js";
+
 export const TLH_NAME = "tlh";
 export const TLH_PACKAGE_NAME = "The Last Harness";
 export const TLH_REPO = "diegopetrucci/the-last-harness";
@@ -56,15 +58,6 @@ export const GNOSIS_VALIDATION_TIMEOUT_MS = 5000;
 
 export const REX_SESSION_START_TIMEOUT_MS = 2000;
 
-export const THINKING_LEVELS: ThinkingLevel[] = [
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-];
 export const THINKING_LEVEL_DESCRIPTIONS: Record<ThinkingLevel, string> = {
   off: "No extra reasoning effort",
   minimal: "Smallest reasoning budget",

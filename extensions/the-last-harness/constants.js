@@ -1,4 +1,5 @@
 // Generated from extensions/the-last-harness/constants.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+export { THINKING_LEVELS } from "../shared/thinking-levels.js";
 export const TLH_NAME = "tlh";
 export const TLH_PACKAGE_NAME = "The Last Harness";
 export const TLH_REPO = "diegopetrucci/the-last-harness";
@@ -45,15 +46,6 @@ You are running inside a delegated TLH child subagent session.
 `;
 export const GNOSIS_VALIDATION_TIMEOUT_MS = 5000;
 export const REX_SESSION_START_TIMEOUT_MS = 2000;
-export const THINKING_LEVELS = [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-];
 export const THINKING_LEVEL_DESCRIPTIONS = {
     off: "No extra reasoning effort",
     minimal: "Smallest reasoning budget",

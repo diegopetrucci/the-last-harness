@@ -1,12 +1,13 @@
 // Generated from extensions/the-last-harness/context-cap.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { MODEL_CONTEXT_WINDOW_POLICY_KEY_NAME, MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY_NAME, } from "../shared/model-context-window-policy-keys.js";
 import { SUBAGENT_CHILD_AGENT_ENV, SUBAGENT_CHILD_ENV, SUBAGENT_PROJECT_AGENT_GUIDANCE_ENV, } from "../shared/subagent-child-env.js";
 import { formatCompactTokenCount, formatHomePath, isPlainObject } from "./common.js";
 import { assertTlhSettingsObject, getTlhGlobalSettings, parseTlhSettingsContent, } from "./primary-agent-runtime-settings.js";
 import { withLockedTlhSettingsWrite } from "./profile-state.js";
 const DEFAULT_CONTEXT_CAP_TOKENS = 400_000;
 const CANONICAL_DEVELOPER_CONTEXT_CAP_TOKENS = 272_000;
-const MODEL_CONTEXT_WINDOW_POLICY_KEY = Symbol.for("the-last-harness.model-context-window-policy");
-const MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY = Symbol.for("the-last-harness.model-context-window-policy-state");
+const MODEL_CONTEXT_WINDOW_POLICY_KEY = Symbol.for(MODEL_CONTEXT_WINDOW_POLICY_KEY_NAME);
+const MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY = Symbol.for(MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY_NAME);
 const TOGGLE_CONTEXT_CAP_COMMAND_HELP = "Usage: /toggle-context-cap";
 const originalContextWindows = new WeakMap();
 const ownedModelPolicies = new WeakMap();
