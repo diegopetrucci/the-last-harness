@@ -62,6 +62,7 @@ extensions/shared/subagent-child-boundary.js linguist-generated=true
 extensions/shared/quiet-glimpse.js linguist-generated=true
 extensions/shared/subagent-temp-root.js linguist-generated=true
 extensions/shared/subagent-restore-contract.js linguist-generated=true
+extensions/shared/thinking-levels.js linguist-generated=true
 extensions/shared/tlh-effective-activity.js linguist-generated=true
 extensions/shared/tmux-passthrough.js linguist-generated=true
 extensions/the-last-harness/activity-reporters.js linguist-generated=true
