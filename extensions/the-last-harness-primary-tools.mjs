@@ -41,6 +41,35 @@ export function filterAvailableTools(toolNames, availableToolNames) {
   return toolNames.filter((toolName) => available.has(toolName));
 }
 
+const MCP_NAMESPACE_PREFIX = "mcp__";
+// Pi's resource tools have no namespace and are registered `direct` when any resource server is.
+const MCP_RESOURCE_TOOL_NAMES = new Set([
+  "list_mcp_resources",
+  "list_mcp_resource_templates",
+  "read_mcp_resource",
+]);
+
+/**
+ * Pi activates `direct`-exposure MCP tools when they register, but a primary allowlist replaces the
+ * active set. When the primary may use `codemode`, keep those tools active so it can call them
+ * directly as well. Other exposures stay reachable only through codemode.
+ */
+export function withDirectMcpTools(toolNames, allTools) {
+  if (!toolNames.includes("codemode")) {
+    return toolNames;
+  }
+  const directMcpTools = allTools
+    .filter(
+      (tool) =>
+        tool.exposure === "direct" &&
+        (MCP_RESOURCE_TOOL_NAMES.has(tool.name) ||
+          (typeof tool.namespace?.name === "string" &&
+            tool.namespace.name.startsWith(MCP_NAMESPACE_PREFIX))),
+    )
+    .map((tool) => tool.name);
+  return mergeMissingTools(toolNames, directMcpTools);
+}
+
 export function createPrimaryToolState() {
   let prePrimaryActiveTools;
   let appliedPrimaryTools;

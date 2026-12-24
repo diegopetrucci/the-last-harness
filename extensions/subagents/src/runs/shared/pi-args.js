@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isExtensionToolPath } from "../../agents/identity.js";
+import { isExtensionToolPath, normalizeLegacyMcpTools } from "../../agents/identity.js";
 import { TEMP_ROOT_DIR } from "../../shared/types.js";
 import { splitKnownThinkingSuffix } from "../../shared/model-info.js";
 const TASK_ARG_LIMIT = 8000;
@@ -57,6 +57,12 @@ export function retiredNestedLaunchError(value) {
         ? RETIRED_NESTED_ORCHESTRATION_ERROR
         : undefined;
 }
+const CHILD_MCP_TOOL_ENTRIES = [
+    "mcp__*",
+    "list_mcp_resources",
+    "list_mcp_resource_templates",
+    "read_mcp_resource",
+];
 function canonicalChildExtensionPath(extensionPath, cwd) {
     const resolvedPath = path.resolve(cwd, extensionPath);
     try {
@@ -78,10 +84,8 @@ function resolveToolPolicy(tools, requireReadTool = false) {
         return { namedToolNames: [], toolExtensionPaths: [], hasOnlyExtensionPaths: false };
     }
     const declaredTools = Array.isArray(tools)
-        ? tools
-            .filter((tool) => typeof tool === "string")
-            .map((tool) => tool.trim())
-            .filter((tool) => tool && !tool.startsWith("mcp:"))
+        ? normalizeLegacyMcpTools(tools.filter((tool) => typeof tool === "string"))
+            .filter((tool) => !tool.startsWith("mcp__"))
         : [];
     const toolExtensionPaths = [...new Set(declaredTools.filter(isExtensionToolPath))];
     const namedToolNames = [...new Set(declaredTools.filter((tool) => !isExtensionToolPath(tool)))];
@@ -165,6 +169,9 @@ function buildPiArgsInternal(input, onTempDirCreated) {
             }
             if (requiresContactSupervisor && !allowedToolNames.includes(CONTACT_SUPERVISOR_TOOL_NAME)) {
                 allowedToolNames.push(CONTACT_SUPERVISOR_TOOL_NAME);
+            }
+            if (allowedToolNames.includes("codemode")) {
+                allowedToolNames.push(...CHILD_MCP_TOOL_ENTRIES);
             }
             if (allowedToolNames.length > 0) {
                 args.push("--tools", allowedToolNames.join(","));
@@ -254,7 +261,6 @@ function buildPiArgsInternal(input, onTempDirCreated) {
     if (input.childIndex !== undefined) {
         env[SUBAGENT_CHILD_INDEX_ENV] = String(input.childIndex);
     }
-    env.MCP_DIRECT_TOOLS = "__none__";
     if (input.steerInboxDir) {
         env[SUBAGENT_STEER_INBOX_ENV] = input.steerInboxDir;
     }

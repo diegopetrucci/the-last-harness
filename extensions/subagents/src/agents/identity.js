@@ -37,3 +37,15 @@ export function frontmatterNameForConfig(config) {
     }
     return config.name;
 }
+export function normalizeLegacyMcpTools(tools) {
+    const normalized = [];
+    for (const raw of tools) {
+        const tool = raw.trim();
+        if (!tool || tool.startsWith("mcp:"))
+            continue;
+        const mapped = tool === "mcp" ? "codemode" : tool;
+        if (!normalized.includes(mapped))
+            normalized.push(mapped);
+    }
+    return normalized;
+}

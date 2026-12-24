@@ -90,8 +90,8 @@ test("analyzeSessionEntries summarizes exact assistant usage, estimated tool att
   assert.equal(analysis.tools.totalResults, 3);
   assert.equal(analysis.tools.totalErrors, 0);
   assert.equal(analysis.tools.mcpCalls, 1);
-  assert.equal(analysis.tools.mcpProxyCalls, 1);
-  assert.equal(analysis.tools.mcpDirectCalls, 0);
+  assert.equal(analysis.tools.mcpDirectCalls, 1);
+  assert.equal(analysis.tools.mcpCodemodeCalls, 0);
   assert.equal(analysis.tools.bySource.length, 3);
   assert.equal(
     analysis.tools.byTool.find((tool) => tool.toolName === "bash")?.source.kind,
@@ -102,8 +102,8 @@ test("analyzeSessionEntries summarizes exact assistant usage, estimated tool att
     "extension",
   );
   assert.equal(
-    analysis.tools.byTool.find((tool) => tool.toolName === "mcp")?.source.kind,
-    "mcp-proxy",
+    analysis.tools.byTool.find((tool) => tool.toolName === "mcp__exa__search")?.source.kind,
+    "mcp",
   );
 
   assert.equal(analysis.subagents.runCount, 1);
@@ -479,12 +479,18 @@ test("subagents.byAgent excludes runs missing usage and does not affect total", 
   assert.equal(byAgentInputTotal, analysis.subagents.usage.inputTokens);
 });
 
-test("direct MCP tools count toward estimated MCP attribution when the current tool catalog identifies them", () => {
+test("native MCP tools count toward estimated MCP attribution", () => {
   const entries = [
     assistantEntry("a1", null, "2026-06-15T14:00:00Z", {
       stopReason: "tool_use",
       content: [
-        { type: "toolCall", id: "call-exa-1", name: "exa_search", arguments: { query: "secret" } },
+        {
+          type: "toolCall",
+          id: "call-exa-1",
+          name: "mcp__exa__search",
+          arguments: { query: "secret" },
+        },
+        { type: "toolCall", id: "call-res-1", name: "read_mcp_resource", arguments: { uri: "x" } },
       ],
       usage: usage({ input: 20, output: 5, cost: 0.05 }),
     }),
@@ -492,11 +498,66 @@ test("direct MCP tools count toward estimated MCP attribution when the current t
 
   const analysis = analyzeSessionEntries(entries, { toolCatalog });
 
-  assert.equal(analysis.tools.totalCalls, 1);
-  assert.equal(analysis.tools.mcpCalls, 1);
-  assert.equal(analysis.tools.mcpDirectCalls, 1);
-  assert.equal(analysis.tools.byTool[0]?.source.kind, "mcp-direct");
-  assert.equal(analysis.tools.bySource[0]?.source.kind, "mcp-direct");
+  assert.equal(analysis.tools.totalCalls, 2);
+  assert.equal(analysis.tools.mcpCalls, 2);
+  assert.equal(analysis.tools.mcpDirectCalls, 2);
+  assert.equal(analysis.tools.mcpCodemodeCalls, 0);
+  assert.equal(analysis.tools.codemodeCalls, 0);
+  assert.ok(analysis.tools.byTool.every((tool) => tool.source.kind === "mcp" && tool.mcp));
+  assert.equal(analysis.tools.bySource.length, 1);
+});
+
+test("MCP calls nested in codemode are counted once and apart from model-issued MCP calls", () => {
+  // Pi 1.11 shapes: the model issues `codemode` (and one direct MCP call); the script's
+  // nested calls live only on the codemode result as `nestedCalls.calls` with ids
+  // `<callerId>/<n>`, flat even when a nested tool made further calls.
+  const codemodeResult = toolResultEntry(
+    "tr1",
+    "a1",
+    "2026-06-15T14:00:01Z",
+    "codemode",
+    {},
+    false,
+    "script output",
+  );
+  codemodeResult.message.toolCallId = "call-code-1";
+  codemodeResult.message.nestedCalls = {
+    complete: true,
+    calls: [
+      { id: "call-code-1/1", name: "mcp__exa__search", status: "ok" },
+      { id: "call-code-1/2", name: "mcp__exa__search", status: "error" },
+      { id: "call-code-1/2", name: "mcp__exa__search", status: "error" },
+      { id: "call-code-1/3", name: "read_mcp_resource", status: "ok" },
+      { id: "call-code-1/4", name: "bash", status: "ok" },
+      { id: "call-code-1/5", name: "codemode", status: "ok" },
+    ],
+  };
+  const entries = [
+    assistantEntry("a1", null, "2026-06-15T14:00:00Z", {
+      stopReason: "tool_use",
+      content: [
+        { type: "toolCall", id: "call-code-1", name: "codemode", arguments: { code: "x" } },
+        { type: "toolCall", id: "call-exa-9", name: "mcp__exa__search", arguments: {} },
+      ],
+      usage: usage({ input: 20, output: 5, cost: 0.05 }),
+    }),
+    codemodeResult,
+  ];
+
+  const { tools } = analyzeSessionEntries(entries, { toolCatalog });
+
+  assert.equal(tools.codemodeCalls, 1);
+  assert.equal(tools.mcpDirectCalls, 1, "only the model-issued MCP call");
+  assert.equal(tools.mcpCodemodeCalls, 3, "nested MCP calls, deduplicated by id, non-MCP skipped");
+  assert.equal(tools.mcpCalls, 4);
+  assert.deepEqual(tools.mcpCodemodeByTool, [
+    { toolName: "mcp__exa__search", count: 2 },
+    { toolName: "read_mcp_resource", count: 1 },
+  ]);
+  // Nested calls are not tool-call blocks, so totalCalls stays model-issued only.
+  assert.equal(tools.totalCalls, 2);
+  assert.equal(tools.byTool.find((tool) => tool.toolName === "codemode")?.source.kind, "codemode");
+  assert.equal(tools.mcpApproxTokens, tools.byTool.find((t) => t.mcp)?.approxTokens);
 });
 
 test("discovery traversal tolerates cycles and processes the exact depth without reading its children", () => {

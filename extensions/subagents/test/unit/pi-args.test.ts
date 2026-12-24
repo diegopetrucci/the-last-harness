@@ -675,51 +675,64 @@ describe("buildPiArgs system prompt mode wiring", () => {
     assert.equal(args[args.indexOf("--tools") + 1], "bash,contact_supervisor");
   });
 
-  it("retains generic MCP while filtering direct MCP selections", () => {
-    const { args, env } = buildPiArgs({
+  it("appends TLH-owned MCP entries for codemode children and strips hand-picked mcp__ entries", () => {
+    const ambient = process.env.MCP_DIRECT_TOOLS;
+    delete process.env.MCP_DIRECT_TOOLS;
+    let built;
+    try {
+      built = buildPiArgs({
+        baseArgs: ["-p"],
+        task: "hello",
+        sessionEnabled: false,
+        inheritProjectContext: false,
+        inheritSkills: false,
+        supervisorBridge: false,
+        tools: ["bash", "codemode", "mcp__server__lookup", "mcp__other"],
+      });
+    } finally {
+      if (ambient !== undefined) process.env.MCP_DIRECT_TOOLS = ambient;
+    }
+    const { args, env } = built;
+
+    assert.equal(
+      args[args.indexOf("--tools") + 1],
+      "bash,codemode,mcp__*,list_mcp_resources,list_mcp_resource_templates,read_mcp_resource",
+    );
+    assert.equal(args.includes("--no-tools"), false);
+    assert.equal(args.join(" ").includes("mcp__server"), false);
+    assert.equal("MCP_DIRECT_TOOLS" in env, false);
+  });
+
+  it("treats a legacy mcp tool entry as codemode and drops mcp: entries", () => {
+    const { args } = buildPiArgs({
       baseArgs: ["-p"],
       task: "hello",
       sessionEnabled: false,
       inheritProjectContext: false,
       inheritSkills: false,
       supervisorBridge: false,
-      tools: ["bash", "mcp", "mcp:server/lookup"],
+      tools: ["bash", "mcp", "mcp:server/tool"],
     });
 
-    assert.equal(args[args.indexOf("--tools") + 1], "bash,mcp");
-    assert.equal(args.includes("--no-tools"), false);
-    assert.equal(args.includes("mcp:server/lookup"), false);
-    assert.equal(env.MCP_DIRECT_TOOLS, "__none__");
+    assert.equal(
+      args[args.indexOf("--tools") + 1],
+      "bash,codemode,mcp__*,list_mcp_resources,list_mcp_resource_templates,read_mcp_resource",
+    );
   });
 
-  it("keeps the generic MCP gateway for MCP-only declarations while direct tools stay filtered", () => {
-    const { args, env } = buildPiArgs({
+  it("adds no MCP entries to children without codemode and strips their mcp__ entries", () => {
+    const { args } = buildPiArgs({
       baseArgs: ["-p"],
       task: "hello",
       sessionEnabled: false,
       inheritProjectContext: false,
       inheritSkills: false,
       supervisorBridge: false,
-      tools: ["mcp", "mcp:server/lookup"],
+      tools: ["bash", "mcp__server__lookup", "mcp__*"],
     });
 
-    assert.equal(args[args.indexOf("--tools") + 1], "mcp");
-    assert.equal(args.includes("--no-tools"), false);
-    assert.equal(args.includes("mcp:server/lookup"), false);
-    assert.equal(env.MCP_DIRECT_TOOLS, "__none__");
-  });
-
-  it("always sets MCP_DIRECT_TOOLS=__none__ sentinel for @diegopetrucci/pi-mcp-adapter", () => {
-    // The adapter's init.ts checks envDirect !== "__none__" before bootstrapping direct MCP tools.
-    // An unset MCP_DIRECT_TOOLS means "bootstrap everything configured", which would widen every child's tool surface.
-    const { env } = buildPiArgs({
-      baseArgs: ["-p"],
-      task: "hello",
-      sessionEnabled: false,
-      inheritProjectContext: false,
-      inheritSkills: false,
-    });
-    assert.equal(env.MCP_DIRECT_TOOLS, "__none__");
+    assert.equal(args[args.indexOf("--tools") + 1], "bash");
+    assert.equal(args.join(" ").includes("mcp__"), false);
   });
 
   it("loads subagent-only extension paths only through child process extension args", () => {
@@ -848,8 +861,8 @@ describe("buildPiArgs explicit child tool-policy wiring", () => {
     assert.ok(args.includes("--exclude-tools"));
   });
 
-  it("retains native supervision for explicit empty and MCP-only policies", () => {
-    for (const tools of [null, [], ["mcp:server/lookup"]] as Array<string[] | null>) {
+  it("retains native supervision for explicit empty policies", () => {
+    for (const tools of [null, []] as Array<string[] | null>) {
       const { args } = buildPiArgs({
         baseArgs: ["-p"],
         task: "hello",

@@ -1,6 +1,6 @@
 import type { ExtensionContext, SessionEntry, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { computeMedian, pairToolCalls } from "./tool-pairing.js";
-import { getMcpToolKind } from "./mcp-tools.js";
+import { getMcpToolKind, isNativeMcpCall } from "./mcp-tools.js";
 
 // Cache-miss detection ported from pi-coding-agent@0.80.6 core/cache-stats.
 // See ../../docs/upstream-sync-inventory.md for sync/review guidance.
@@ -92,7 +92,7 @@ export type TlhSanitizedReference = {
 type TlhToolSourceEstimate = {
   key: string;
   label: string;
-  kind: "built-in" | "extension" | "mcp-proxy" | "mcp-direct" | "unknown";
+  kind: "built-in" | "extension" | "mcp" | "codemode" | "unknown";
   source?: string;
   scope?: string;
   origin?: string;
@@ -202,7 +202,7 @@ export type TlhUsageTimelineTurn = {
   };
 };
 
-type TlhToolCatalogEntry = Pick<ToolInfo, "name" | "sourceInfo">;
+type TlhToolCatalogEntry = Pick<ToolInfo, "name" | "sourceInfo" | "namespace">;
 
 /**
  * Structural interface for a model price source.
@@ -336,9 +336,16 @@ export type TlhSessionUsageAnalysis = {
     totalCalls: number;
     totalResults: number;
     totalErrors: number;
+    /** Native MCP calls: model-issued plus codemode-nested (disjoint, so no call counts twice). */
     mcpCalls: number;
-    mcpProxyCalls: number;
+    /** MCP calls the model issued itself (a `tool_call` block in an assistant message). */
     mcpDirectCalls: number;
+    /** MCP calls made from codemode scripts, read from the codemode result's `nestedCalls`. */
+    mcpCodemodeCalls: number;
+    /** Nested MCP calls by tool name. */
+    mcpCodemodeByTool: Array<{ toolName: string; count: number }>;
+    /** Model-issued `codemode` calls. */
+    codemodeCalls: number;
     /** Estimated tokens across all MCP tool calls and results combined. */
     mcpApproxTokens: number;
     /** Estimated tokens across all tool calls and results combined. */
@@ -439,8 +446,10 @@ export function analyzeSessionEntries(
   let currentTurn: MutableTurn | undefined;
   let totalToolResults = 0;
   let totalToolErrors = 0;
-  let mcpProxyCalls = 0;
   let mcpDirectCalls = 0;
+  let codemodeCalls = 0;
+  const nestedMcpCallIds = new Set<string>();
+  const nestedMcpByTool = new Map<string, number>();
 
   // Cache-miss detection is kept separate so the session aggregation below only coordinates it.
   const cacheMissAnalyzer = createCacheMissAnalyzer(priceSource);
@@ -589,7 +598,7 @@ export function analyzeSessionEntries(
             resultCount: 0,
             errorCount: 0,
             approxTokens: 0,
-            mcp: source.kind === "mcp-proxy" || source.kind === "mcp-direct",
+            mcp: source.kind === "mcp",
             source,
           };
           existing.callCount += 1;
@@ -610,13 +619,11 @@ export function analyzeSessionEntries(
 
           turn.toolCalls.total += 1;
           turn.toolCallCounts.set(block.name, (turn.toolCallCounts.get(block.name) ?? 0) + 1);
-          if (source.kind === "mcp-proxy" || source.kind === "mcp-direct") {
+          if (source.kind === "mcp") {
             turn.toolCalls.mcp += 1;
-            if (source.kind === "mcp-proxy") {
-              mcpProxyCalls += 1;
-            } else {
-              mcpDirectCalls += 1;
-            }
+            mcpDirectCalls += 1;
+          } else if (source.kind === "codemode") {
+            codemodeCalls += 1;
           }
         }
       }
@@ -646,7 +653,7 @@ export function analyzeSessionEntries(
         resultCount: 0,
         errorCount: 0,
         approxTokens: 0,
-        mcp: source.kind === "mcp-proxy" || source.kind === "mcp-direct",
+        mcp: source.kind === "mcp",
         source,
       };
       existing.resultCount += 1;
@@ -659,6 +666,21 @@ export function analyzeSessionEntries(
       const resultSourceBucket = toolSourceUsage.get(source.key);
       if (resultSourceBucket) {
         resultSourceBucket.approxTokens += resultApproxTokens;
+      }
+    }
+
+    // Pi 1.11 records calls a codemode script made on the model-issued result as
+    // `nestedCalls.calls`; they are not messages, so they never reach the assistant
+    // tool-call loop above and each id is counted here exactly once.
+    const nestedCalls = (message as { nestedCalls?: { calls?: unknown } }).nestedCalls?.calls;
+    for (const call of Array.isArray(nestedCalls) ? nestedCalls : []) {
+      const { id, name } = (call ?? {}) as { id?: unknown; name?: unknown };
+      if (typeof name !== "string" || typeof id !== "string" || nestedMcpCallIds.has(id)) {
+        continue;
+      }
+      if (isNativeMcpCall(getMcpToolKind(name, toolCatalogByName.get(name)))) {
+        nestedMcpCallIds.add(id);
+        nestedMcpByTool.set(name, (nestedMcpByTool.get(name) ?? 0) + 1);
       }
     }
 
@@ -767,9 +789,13 @@ export function analyzeSessionEntries(
       totalCalls: [...toolUsage.values()].reduce((sum, tool) => sum + tool.callCount, 0),
       totalResults: totalToolResults,
       totalErrors: totalToolErrors,
-      mcpCalls: mcpProxyCalls + mcpDirectCalls,
-      mcpProxyCalls,
+      mcpCalls: mcpDirectCalls + nestedMcpCallIds.size,
       mcpDirectCalls,
+      mcpCodemodeCalls: nestedMcpCallIds.size,
+      mcpCodemodeByTool: [...nestedMcpByTool.entries()]
+        .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+        .map(([toolName, count]) => ({ toolName, count })),
+      codemodeCalls,
       byTool: [...toolUsage.values()].sort(
         (left, right) =>
           right.approxTokens - left.approxTokens ||
@@ -1275,36 +1301,12 @@ function estimateToolSource(
 ): TlhToolSourceEstimate {
   const mcpKind = getMcpToolKind(toolName, catalogEntry);
 
-  if (mcpKind === "proxy") {
-    return {
-      key: catalogEntry?.sourceInfo?.source
-        ? `mcp-proxy:${catalogEntry.sourceInfo.source}`
-        : "mcp-proxy",
-      label: catalogEntry?.sourceInfo?.source
-        ? `MCP proxy (${catalogEntry.sourceInfo.source})`
-        : "MCP proxy",
-      kind: "mcp-proxy",
-      source: catalogEntry?.sourceInfo?.source,
-      scope: catalogEntry?.sourceInfo?.scope,
-      origin: catalogEntry?.sourceInfo?.origin,
-      estimated: true,
-    };
+  if (mcpKind === "codemode") {
+    return { key: "codemode", label: "Codemode", kind: "codemode", estimated: true };
   }
 
-  if (mcpKind === "direct") {
-    return {
-      key: catalogEntry?.sourceInfo?.source
-        ? `mcp-direct:${catalogEntry.sourceInfo.source}`
-        : `mcp-direct:${toolName}`,
-      label: catalogEntry?.sourceInfo?.source
-        ? `MCP direct (${catalogEntry.sourceInfo.source})`
-        : `MCP direct (${toolName})`,
-      kind: "mcp-direct",
-      source: catalogEntry?.sourceInfo?.source,
-      scope: catalogEntry?.sourceInfo?.scope,
-      origin: catalogEntry?.sourceInfo?.origin,
-      estimated: true,
-    };
+  if (mcpKind !== undefined) {
+    return { key: "mcp", label: "MCP (native)", kind: "mcp", estimated: true };
   }
 
   if (BUILT_IN_TOOL_NAMES.has(toolName)) {

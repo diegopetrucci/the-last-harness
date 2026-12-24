@@ -129,6 +129,27 @@ const BASE_SUPPORT_FILES = Object.freeze([
         installName: "",
     },
     {
+        variable: "NATIVE_MCP_CONVERT_LIB",
+        requirement: REQUIRED,
+        relativePath: "scripts/lib/native-mcp-convert.mjs",
+        tempPath: "lib/native-mcp-convert.mjs",
+        installName: "",
+    },
+    {
+        variable: "NATIVE_MCP_CUTOVER_LIB",
+        requirement: REQUIRED,
+        relativePath: "scripts/lib/native-mcp-cutover.mjs",
+        tempPath: "lib/native-mcp-cutover.mjs",
+        installName: "",
+    },
+    {
+        variable: "NATIVE_MCP_PROJECT_LIB",
+        requirement: REQUIRED,
+        relativePath: "scripts/lib/native-mcp-project.mjs",
+        tempPath: "lib/native-mcp-project.mjs",
+        installName: "",
+    },
+    {
         variable: "DEFAULT_EXTENSIONS_LIB",
         requirement: REQUIRED,
         relativePath: "scripts/lib/default-extensions.mjs",
@@ -140,20 +161,6 @@ const BASE_SUPPORT_FILES = Object.freeze([
         requirement: REQUIRED,
         relativePath: "scripts/lib/mcp-adapter-cutover.mjs",
         tempPath: "lib/mcp-adapter-cutover.mjs",
-        installName: "",
-    },
-    {
-        variable: "MCP_ADAPTER_MIGRATION_LIB",
-        requirement: REQUIRED,
-        relativePath: "scripts/lib/mcp-adapter-migration.mjs",
-        tempPath: "lib/mcp-adapter-migration.mjs",
-        installName: "",
-    },
-    {
-        variable: "MCP_ADAPTER_REPAIR_LIB",
-        requirement: REQUIRED,
-        relativePath: "scripts/lib/mcp-adapter-repair.mjs",
-        tempPath: "lib/mcp-adapter-repair.mjs",
         installName: "",
     },
     {

@@ -3,10 +3,10 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readDefaultExtensions } from "../../scripts/lib/default-extensions.mjs";
-import { MCP_ADAPTER_CUTOVER_EXTENSION_ID } from "../../scripts/lib/mcp-adapter-cutover.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const MCP_ADAPTER_PACKAGE = "@diegopetrucci/pi-mcp-adapter";
+const PROJECT_MCP_JSON_PACKAGE = "@diegopetrucci/pi-project-mcp-json";
+const PROJECT_MCP_JSON_EXTENSION_ID = "project-mcp-json";
 const EXACT_VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 function readInstallShPinnedPiVersion() {
@@ -18,23 +18,23 @@ function readInstallShPinnedPiVersion() {
   return match[1];
 }
 
-function readBundledMcporterSource() {
-  const mcporter = readDefaultExtensions(join(repoRoot, "config", "default-extensions.json")).find(
-    (entry) => entry.id === MCP_ADAPTER_CUTOVER_EXTENSION_ID,
+function readBundledProjectMcpJsonSource() {
+  const entry = readDefaultExtensions(join(repoRoot, "config", "default-extensions.json")).find(
+    (item) => item.id === PROJECT_MCP_JSON_EXTENSION_ID,
   );
-  if (!mcporter) {
-    throw new Error("config/default-extensions.json is missing the mcporter entry");
+  if (!entry) {
+    throw new Error("config/default-extensions.json is missing the project-mcp-json entry");
   }
-  const prefix = `npm:${MCP_ADAPTER_PACKAGE}@`;
+  const prefix = `npm:${PROJECT_MCP_JSON_PACKAGE}@`;
   if (
-    !mcporter.source.startsWith(prefix) ||
-    !EXACT_VERSION_RE.test(mcporter.source.slice(prefix.length))
+    !entry.source.startsWith(prefix) ||
+    !EXACT_VERSION_RE.test(entry.source.slice(prefix.length))
   ) {
     throw new Error(
-      `bundled mcporter source must be an exact npm pin, found ${JSON.stringify(mcporter.source)}`,
+      `bundled project-mcp-json source must be an exact npm pin, found ${JSON.stringify(entry.source)}`,
     );
   }
-  return mcporter.source;
+  return entry.source;
 }
 
 export function escapeRegExp(value) {
@@ -50,11 +50,10 @@ export function nextPatchVersion(version) {
 }
 
 export const TLH_PINNED_PI_VERSION = readInstallShPinnedPiVersion();
-export const bundledMcporterSource = readBundledMcporterSource();
-export const bundledMcporterIdentity = `npm:${MCP_ADAPTER_PACKAGE}`;
-export const bundledMcporterVersion = bundledMcporterSource.slice(
-  `${bundledMcporterIdentity}@`.length,
+export const bundledProjectMcpJsonSource = readBundledProjectMcpJsonSource();
+export const bundledProjectMcpJsonIdentity = `npm:${PROJECT_MCP_JSON_PACKAGE}`;
+export const bundledProjectMcpJsonVersion = bundledProjectMcpJsonSource.slice(
+  `${bundledProjectMcpJsonIdentity}@`.length,
 );
-export const bundledMcporterNewerVersion = nextPatchVersion(bundledMcporterVersion);
-export const bundledMcporterVersionPattern = escapeRegExp(bundledMcporterVersion);
+export const bundledProjectMcpJsonVersionPattern = escapeRegExp(bundledProjectMcpJsonVersion);
 export const TLH_PINNED_PI_VERSION_PATTERN = escapeRegExp(TLH_PINNED_PI_VERSION);

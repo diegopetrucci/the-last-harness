@@ -1,5 +1,5 @@
 import type { ToolInfo } from "@earendil-works/pi-coding-agent";
-import { getMcpToolKind } from "./mcp-tools.js";
+import { getMcpToolKind, isNativeMcpCall } from "./mcp-tools.js";
 import type {
   StartupPromptResourceMetadata,
   TlhLaunchContextAllocation,
@@ -118,7 +118,7 @@ function consumeToolGuidelinesPartitioned(
   let nonMcpChars = 0;
   const seen = new Set<string>();
   for (const tool of tools) {
-    const isMcp = getMcpToolKind(tool.name, tool) !== undefined;
+    const isMcp = isNativeMcpCall(getMcpToolKind(tool.name, tool));
     for (const guideline of tool.promptGuidelines ?? []) {
       const normalized = guideline.trim();
       if (!normalized || seen.has(normalized)) {
@@ -177,9 +177,11 @@ export function estimateTlhLaunchContextAllocation(
 
   const tracker = new PromptContributionTracker(options.baseSystemPrompt);
   const activeTools = activeToolsForEstimate(options.activeToolNames, options.allTools);
-  const mcpActiveTools = activeTools.filter(
-    (tool) => getMcpToolKind(tool.name, tool) !== undefined,
+  const mcpActiveTools = activeTools.filter((tool) =>
+    isNativeMcpCall(getMcpToolKind(tool.name, tool)),
   );
+  // The `codemode` tool is not an MCP call: like /tokens (which sources it separately from
+  // native MCP), its definition counts in the tools bucket.
   const agentsClaudeChars = consumeContextMetadata(tracker, options.promptMetadata);
   const skillsChars = options.activeToolNames.includes("read")
     ? consumeSkillMetadata(tracker, options.promptMetadata)

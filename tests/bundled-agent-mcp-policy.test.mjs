@@ -75,7 +75,7 @@ const EXPECTED_AGENT_TOOLS = {
     "bash",
     "subagent",
     "subagent_supervisor",
-    "mcp",
+    "codemode",
     "name_session",
   ],
   rush: [
@@ -88,7 +88,7 @@ const EXPECTED_AGENT_TOOLS = {
     "bash",
     "subagent",
     "subagent_supervisor",
-    "mcp",
+    "codemode",
   ],
   product: [
     "read",
@@ -100,17 +100,36 @@ const EXPECTED_AGENT_TOOLS = {
     "edit",
     "subagent",
     "subagent_supervisor",
-    "mcp",
+    "codemode",
   ],
-  "bug-hunter": ["read", "grep", "find", "ls", "bash", "subagent", "subagent_supervisor", "mcp"],
-  developer: ["read", "write", "edit", "grep", "find", "ls", "bash", "contact_supervisor", "mcp"],
-  "code-reviewer": ["read", "grep", "find", "ls", "bash", "contact_supervisor", "mcp"],
-  contrarian: ["read", "grep", "find", "ls", "bash", "contact_supervisor", "mcp"],
-  "diff-summarizer": ["read", "grep", "find", "ls", "bash", "contact_supervisor", "mcp"],
-  librarian: ["read", "grep", "find", "ls", "bash", "contact_supervisor", "mcp"],
-  oracle: ["read", "grep", "find", "ls", "contact_supervisor", "bash", "mcp"],
-  "repo-scout": ["read", "grep", "find", "ls", "bash", "contact_supervisor", "mcp"],
-  "test-runner": ["bash", "mcp"],
+  "bug-hunter": [
+    "read",
+    "grep",
+    "find",
+    "ls",
+    "bash",
+    "subagent",
+    "subagent_supervisor",
+    "codemode",
+  ],
+  developer: [
+    "read",
+    "write",
+    "edit",
+    "grep",
+    "find",
+    "ls",
+    "bash",
+    "contact_supervisor",
+    "codemode",
+  ],
+  "code-reviewer": ["read", "grep", "find", "ls", "bash", "contact_supervisor", "codemode"],
+  contrarian: ["read", "grep", "find", "ls", "bash", "contact_supervisor", "codemode"],
+  "diff-summarizer": ["read", "grep", "find", "ls", "bash", "contact_supervisor", "codemode"],
+  librarian: ["read", "grep", "find", "ls", "bash", "contact_supervisor", "codemode"],
+  oracle: ["read", "grep", "find", "ls", "contact_supervisor", "bash", "codemode"],
+  "repo-scout": ["read", "grep", "find", "ls", "bash", "contact_supervisor", "codemode"],
+  "test-runner": ["bash", "codemode"],
   "web-scout": [
     "web_search",
     "fetch_content",
@@ -120,11 +139,11 @@ const EXPECTED_AGENT_TOOLS = {
     "find",
     "ls",
     "contact_supervisor",
-    "mcp",
+    "codemode",
   ],
 };
 
-test("all packaged agents declare the generic MCP gateway without dropping tools", () => {
+test("all packaged agents declare the native MCP codemode tool without dropping tools", () => {
   const primaryDefinitions = readPrimaryDefinitions();
   const minorDefinitions = readBundledDefinitions();
   const definitions = [...primaryDefinitions, ...minorDefinitions];
@@ -150,9 +169,11 @@ test("all packaged agents declare the generic MCP gateway without dropping tools
     const definition = byName.get(name);
     assert.ok(definition, `${name} must be present in the packaged agent inventory`);
     assert.deepEqual(declaredTools(definition), expectedTools, `${name} must preserve its tools`);
-    assert.ok(expectedTools.includes("mcp"), `${name} must declare the generic MCP gateway`);
+    assert.ok(expectedTools.includes("codemode"), `${name} must declare codemode`);
     assert.equal(
-      expectedTools.some((tool) => tool.startsWith("mcp:")),
+      expectedTools.some(
+        (tool) => tool === "mcp" || tool.startsWith("mcp:") || tool.startsWith("mcp__"),
+      ),
       false,
       `${name} must not declare direct MCP tools`,
     );
@@ -161,7 +182,7 @@ test("all packaged agents declare the generic MCP gateway without dropping tools
   for (const name of [...PRIMARY_AGENT_NAMES, "developer"]) {
     assert.match(
       byName.get(name)?.body ?? "",
-      /generic `mcp` gateway[\s\S]*authorized (?:task|ticket) scope/,
+      /native MCP through `codemode`[\s\S]*authorized (?:task|ticket) scope/,
       `${name} must keep MCP use within its authorized scope`,
     );
   }
@@ -172,7 +193,7 @@ test("all packaged agents declare the generic MCP gateway without dropping tools
     const body = byName.get(name)?.body ?? "";
     assert.match(
       body,
-      /prompt restrictions, not gateway enforcement/,
+      /prompt restrictions, not MCP enforcement/,
       `${name}: prompt-only MCP policy`,
     );
     assert.match(body, /Avoid mutations/, `${name}: mutation restriction`);
@@ -187,13 +208,29 @@ test("all packaged agents declare the generic MCP gateway without dropping tools
   assert.match(
     testRunnerBody,
     /including tools that change server-side state/,
-    "test-runner must retain unrestricted generic MCP access",
+    "test-runner must retain unrestricted codemode MCP access",
   );
   assert.match(
     testRunnerBody,
     /exact ordered (?:validation|shell\/MCP) steps/,
     "test-runner must retain exact assigned validation steps",
   );
+  assert.match(
+    testRunnerBody,
+    /exact `codemode` script that checks `isError`/,
+    "test-runner MCP steps are exact codemode scripts that fail on isError",
+  );
+  for (const definition of definitions) {
+    assert.doesNotMatch(
+      definition.body,
+      /generic `mcp` gateway|adapter-shaped/,
+      `${definition.name} must not describe the removed adapter gateway`,
+    );
+    if (["developer", "test-runner", ...PRIMARY_AGENT_NAMES].includes(definition.name)) continue;
+    assert.match(definition.body, /`codemode`[\s\S]*`isError`/, `${definition.name}: isError`);
+  }
+  const architectBody = byName.get("architect")?.body ?? "";
+  assert.match(architectBody, /exact `codemode` script that checks `isError`/);
 });
 
 test("only the architect can name the current session", () => {

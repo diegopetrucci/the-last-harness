@@ -5,12 +5,10 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { ANTHROPIC_AUTH_EXTENSION_ID, MCPORTER_EXTENSION_ID, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, defaultExtensionPackageFilterDisables, disabledDefaultExtensionIds as disabledIdsFromSettings, managedDefaultExtensionPackageIdentities, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
-import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, } from "./lib/tlh-install-utils.mjs";
-import { evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
-import { parseMcpMigrationArgs, runMcpAdapterMigration } from "./lib/mcp-adapter-migration.mjs";
+import { ANTHROPIC_AUTH_EXTENSION_ID, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, defaultExtensionPackageFilterDisables, disabledDefaultExtensionIds as disabledIdsFromSettings, managedDefaultExtensionPackageIdentities, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
+import { applyProjectConversion, formatProjectPlan, planProjectConversion, } from "./lib/native-mcp-project.mjs";
+import { assertNotInNormalPiConfig, assignOptionValue, readOptionValue, backupPathWithTimestamp, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, } from "./lib/tlh-install-utils.mjs";
 import { commitSettings, SettingsConflictError, SettingsWriteError, settingsSnapshotText, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
-const BUILTIN_MCP_EXCLUSION = "-builtin:mcp";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const RETIRED_DEFAULT_PACKAGE_IDENTITIES = new Set(RETIRED_TLH_DEFAULT_PACKAGE_SOURCES.map(packageIdentity).filter((value) => Boolean(value)));
@@ -23,15 +21,21 @@ Commands:
   list                 Show bundled default extensions and current status
   disable <id>         Disable a non-critical bundled default extension persistently
   enable <id>          Re-enable a bundled default extension persistently
+  migrate-mcp          Convert a project's adapter MCP config into native .pi/mcp.json (preview by default)
   sources              Print enabled default package sources (installer internal)
   critical-sources     Print enabled critical default package sources (installer internal)
-  migrate-mcp          Preview MCP config migration; use --apply with explicit acknowledgement to write
 
 Options:
   --settings <path>    Settings file to update (default: ~/.the-last-harness/agent/settings.json, or PI_CODING_AGENT_DIR/settings.json)
   --defaults <path>    Default extension manifest (default: config/default-extensions.json next to this script)
-  migrate-mcp options: --project DIR (repeatable), --apply,
-                       --acknowledge-unverified-mcp-configs
+
+migrate-mcp options:
+  --project <dir>      Project to convert (required, repeatable). Previews unless --apply is given.
+  --apply              Write <dir>/.pi/mcp.json after backing it up. Root .mcp.json and
+                       .pi/mcp-adapter.json are never modified.
+  --adapter-format <v5|pre-v5>
+                       Adapter generation the project used (default: from the native MCP cutover
+                       record in settings; if unknown, only a notice is printed).
   -h, --help           Show this help
 `;
 }
@@ -41,12 +45,32 @@ function parseArgs(argv) {
         defaultExtensionsPath: undefined,
         command: undefined,
         commandArgs: [],
+        projects: [],
+        apply: false,
         help: false,
     };
     for (let index = 0; index < argv.length; index += 1) {
         const arg = argv[index];
         if (arg === "-h" || arg === "--help") {
             args.help = true;
+            continue;
+        }
+        if (arg === "--apply") {
+            args.apply = true;
+            continue;
+        }
+        if (arg === "--acknowledge-unverified-mcp-configs") {
+            throw new Error("--acknowledge-unverified-mcp-configs was removed; `migrate-mcp` is project-only and previews by default: use `tlh defaults migrate-mcp --project DIR [--apply]`.");
+        }
+        const project = readOptionValue(argv, index, "--project");
+        if (project) {
+            args.projects.push(project.value);
+            index = project.nextIndex;
+            continue;
+        }
+        const formatIndex = assignOptionValue(args, "adapterFormat", argv, index, "--adapter-format");
+        if (formatIndex !== undefined) {
+            index = formatIndex;
             continue;
         }
         const settingsIndex = assignOptionValue(args, "settingsPath", argv, index, "--settings");
@@ -63,10 +87,6 @@ function parseArgs(argv) {
             continue;
         }
         if (arg.startsWith("-")) {
-            if (args.command === "migrate-mcp") {
-                args.commandArgs.push(arg);
-                continue;
-            }
             throw new Error(`Unknown option: ${arg}`);
         }
         if (!args.command) {
@@ -362,22 +382,8 @@ function planMutation(args, settings, settingsPath, defaultExtensions) {
     }
     if (!id || args.commandArgs.length !== 1)
         throw new Error("Usage: tlh defaults enable <id>");
-    const enabledExtension = findDefaultExtension(defaultExtensions, id);
-    const mcpDecision = enabledExtension?.id === MCP_ADAPTER_CUTOVER_EXTENSION_ID
-        ? mcpCutoverDecision(settings, settingsPath, defaultExtensions, {
-            includeDisabledMarker: false,
-        })
-        : undefined;
-    const notice = mcpDecision ? mcpAdapterCutoverNotice(mcpDecision) : undefined;
-    if (notice)
-        errLines.push(notice);
-    if (mcpDecision?.action === "opted-out" && mcpDecision?.freeze === true) {
-        errLines.push("Warning: mcporter remains disabled by a package filter on its package entry in the" +
-            " isolated settings; the user-owned entry was left unchanged." +
-            " To load the adapter, edit or remove the package filter on the mcporter package entry.");
-    }
-    const warningChanged = commandEnable(settings, defaultExtensions, id, mcpDecision);
-    syncDefaultExtensionProvenance(settings, defaultExtensions, mcpDecision);
+    const warningChanged = commandEnable(settings, defaultExtensions, id);
+    syncDefaultExtensionProvenance(settings, defaultExtensions);
     const changed = before !== JSON.stringify(settings);
     return {
         changed,
@@ -448,14 +454,10 @@ function commandList(settings, defaultExtensions) {
     console.log("");
     console.log("Use 'tlh defaults disable <id>' for non-critical defaults, or 'tlh defaults enable <id>'.");
 }
-function commandSources(settings, defaultExtensions, { criticalOnly = false, mcpDecision, } = {}) {
+function commandSources(settings, defaultExtensions, { criticalOnly = false } = {}) {
     for (const extension of defaultExtensions) {
         if (criticalOnly && extension.critical !== true)
             continue;
-        if (extension.id === MCP_ADAPTER_CUTOVER_EXTENSION_ID &&
-            mcpAdapterMigrationFrozen(extension, mcpDecision)) {
-            continue;
-        }
         if (extension.critical === true) {
             if (!isDefaultSourceDeferred(settings, extension))
                 console.log(extension.source);
@@ -465,58 +467,6 @@ function commandSources(settings, defaultExtensions, { criticalOnly = false, mcp
             !isDefaultSourceDeferred(settings, extension)) {
             console.log(extension.source);
         }
-    }
-}
-function isBuiltinMcpExclusionManaged(settings) {
-    return settings.tlh?.builtinMcpExclusionManaged === true;
-}
-function markBuiltinMcpExclusionManaged(settings) {
-    settings.tlh ??= {};
-    settings.tlh.builtinMcpExclusionManaged = true;
-}
-function clearBuiltinMcpExclusionManaged(settings) {
-    if (!settings.tlh || !Object.hasOwn(settings.tlh, "builtinMcpExclusionManaged")) {
-        return false;
-    }
-    delete settings.tlh.builtinMcpExclusionManaged;
-    return true;
-}
-/**
- * Remove only TLH-owned -builtin:mcp entries when mcporter is disabled so
- * Pi's native builtin:mcp can own /mcp without a warning. Unmarked entries
- * are user-owned and must remain untouched.
- */
-function applyBuiltinMcpExclusionOnDisable(settings) {
-    if (!isBuiltinMcpExclusionManaged(settings))
-        return;
-    if (Array.isArray(settings.extensions)) {
-        const filtered = settings.extensions.filter((e) => e !== BUILTIN_MCP_EXCLUSION);
-        if (filtered.length !== settings.extensions.length) {
-            if (filtered.length === 0) {
-                delete settings.extensions;
-            }
-            else {
-                settings.extensions = filtered;
-            }
-        }
-    }
-    clearBuiltinMcpExclusionManaged(settings);
-}
-/**
- * Restore -builtin:mcp to settings.extensions when mcporter is re-enabled so
- * the adapter remains the sole /mcp owner without a replacement warning. A
- * pre-existing unmarked entry is user-owned and is not claimed.
- */
-function applyBuiltinMcpExclusionOnEnable(settings) {
-    if (Array.isArray(settings.extensions)) {
-        if (settings.extensions.includes(BUILTIN_MCP_EXCLUSION))
-            return;
-        settings.extensions = [BUILTIN_MCP_EXCLUSION, ...settings.extensions];
-        markBuiltinMcpExclusionManaged(settings);
-    }
-    else if (settings.extensions === undefined) {
-        settings.extensions = [BUILTIN_MCP_EXCLUSION];
-        markBuiltinMcpExclusionManaged(settings);
     }
 }
 function applyAnthropicWarningOnDisable(settings) {
@@ -551,64 +501,72 @@ function commandDisable(settings, defaultExtensions, id) {
     disabledIds.add(extension.id);
     setDisabledIds(settings, disabledIds, defaultExtensions);
     disablePackage(settings, extension);
-    if (extension.id === MCPORTER_EXTENSION_ID) {
-        applyBuiltinMcpExclusionOnDisable(settings);
-    }
     if (extension.id === ANTHROPIC_AUTH_EXTENSION_ID) {
         return applyAnthropicWarningOnDisable(settings);
     }
     return false;
 }
-function commandEnable(settings, defaultExtensions, id, mcpDecision) {
+function commandEnable(settings, defaultExtensions, id) {
     const extension = assertKnownExtension(defaultExtensions, id);
     const disabledIds = disabledIdsFromSettings(settings, defaultExtensions);
     disabledIds.delete(extension.id);
     setDisabledIds(settings, disabledIds, defaultExtensions);
-    if (!mcpAdapterMigrationFrozen(extension, mcpDecision)) {
-        enablePackage(settings, extension);
-    }
-    if (extension.id === MCPORTER_EXTENSION_ID &&
-        !defaultExtensionPackageFilterDisables(settings, extension)) {
-        applyBuiltinMcpExclusionOnEnable(settings);
-    }
+    enablePackage(settings, extension);
     if (extension.id === ANTHROPIC_AUTH_EXTENSION_ID) {
         return applyAnthropicWarningOnEnable(settings);
     }
     return false;
 }
-function syncDefaultExtensionProvenance(settings, defaultExtensions, mcpDecision) {
+function syncDefaultExtensionProvenance(settings, defaultExtensions) {
     const disabledIds = disabledIdsFromSettings(settings, defaultExtensions);
     const previousManagedIdentities = readDefaultExtensionProvenance(settings).managedPackageIdentities;
     const managedPackageIdentities = managedDefaultExtensionPackageIdentities(settings, defaultExtensions, disabledIds);
     const nextManagedPackageIdentities = withLegacyRetiredDefaultPackageIdentities(settings, managedPackageIdentities);
-    const mcpExtension = defaultExtensions.find((extension) => extension.id === MCP_ADAPTER_CUTOVER_EXTENSION_ID);
     for (const identity of previousManagedIdentities) {
         if (RETIRED_DEFAULT_PACKAGE_IDENTITIES.has(identity)) {
             nextManagedPackageIdentities.add(identity);
         }
     }
-    if (mcpAdapterMigrationFrozen(mcpExtension, mcpDecision)) {
-        const preserved = mcpAdapterManagedIdentityPreservation(mcpExtension, mcpDecision, previousManagedIdentities);
-        for (const identity of mcpAdapterPackageIdentities(mcpExtension)) {
-            nextManagedPackageIdentities.delete(identity);
-            if (preserved.has(identity))
-                nextManagedPackageIdentities.add(identity);
-        }
-    }
     setDefaultExtensionProvenance(settings, nextManagedPackageIdentities);
 }
-function mcpCutoverDecision(settings, settingsPath, defaultExtensions, { includeDisabledMarker }) {
-    const extension = defaultExtensions.find((item) => item.id === MCP_ADAPTER_CUTOVER_EXTENSION_ID);
-    if (!extension)
-        return undefined;
-    const disabledByMarker = disabledIdsFromSettings(settings, defaultExtensions).has(MCP_ADAPTER_CUTOVER_EXTENSION_ID);
-    const disabledByFilter = defaultExtensionPackageFilterDisables(settings, extension);
-    return evaluateMcpAdapterCutover(settings, extension, {
-        agentDir: dirname(settingsPath),
-        homeDir: process.env.HOME || homedir(),
-        optedOut: disabledByFilter || (includeDisabledMarker && disabledByMarker),
-        preserveOptOut: disabledByFilter,
-    });
+function recordedAdapterFormat(settings) {
+    const record = isPlainObject(settings.tlh) ? settings.tlh.nativeMcpCutover : undefined;
+    const format = isPlainObject(record) ? record.adapterFormat : undefined;
+    return format === "v5" || format === "pre-v5" ? format : "unknown"; // "none" and unrecorded: unknown
+}
+function recordedNoAdapter(settings) {
+    const record = isPlainObject(settings.tlh) ? settings.tlh.nativeMcpCutover : undefined;
+    return isPlainObject(record) && record.adapterFormat === "none";
+}
+function commandMigrateMcp(args, settingsPath, settings) {
+    if (args.projects.length === 0) {
+        throw new Error("migrate-mcp requires --project DIR (global MCP config is converted by install/update): tlh defaults migrate-mcp --project DIR [--apply]");
+    }
+    let adapterFormat = recordedAdapterFormat(settings);
+    if (args.adapterFormat !== undefined) {
+        if (args.adapterFormat !== "v5" && args.adapterFormat !== "pre-v5") {
+            throw new Error(`--adapter-format must be v5 or pre-v5 (got: ${args.adapterFormat})`);
+        }
+        adapterFormat = args.adapterFormat;
+    }
+    const agentDir = dirname(settingsPath);
+    // Plan every project first so a refusal aborts before anything is written.
+    const plans = args.projects.map((projectDir) => planProjectConversion({ projectDir, adapterFormat, homeDir: homedir(), agentDir }));
+    for (const plan of plans) {
+        for (const line of formatProjectPlan(plan, {
+            apply: args.apply,
+            noAdapterAtCutover: recordedNoAdapter(settings),
+        }))
+            console.log(line);
+    }
+    if (!args.apply) {
+        if (plans.some((plan) => plan.status === "convert")) {
+            console.log("Preview only; re-run with --apply to write.");
+        }
+        return;
+    }
+    for (const plan of plans)
+        applyProjectConversion(plan);
 }
 function main() {
     const args = parseArgs(process.argv.slice(2));
@@ -619,41 +577,30 @@ function main() {
     const settingsPath = resolve(expandHomePath(args.settingsPath || defaultTlhSettingsPath()) || defaultTlhSettingsPath());
     const defaultExtensionsPath = resolve(expandHomePath(args.defaultExtensionsPath || defaultDefaultExtensionsPath()) ||
         defaultDefaultExtensionsPath());
+    if (args.command !== "migrate-mcp" &&
+        (args.projects.length > 0 || args.apply || args.adapterFormat)) {
+        throw new Error("--project, --apply, and --adapter-format are only valid for migrate-mcp");
+    }
     const mutatesSettings = args.command === "disable" || args.command === "enable";
-    if (mutatesSettings || args.command === "migrate-mcp")
+    if (mutatesSettings)
         assertNotNormalPiSettings(settingsPath);
     const defaultExtensions = readDefaultExtensions(defaultExtensionsPath);
-    if (args.command === "migrate-mcp") {
-        const migrationArgs = parseMcpMigrationArgs(args.commandArgs);
-        const result = runMcpAdapterMigration({
-            ...migrationArgs,
-            settingsPath,
-            defaultExtensionsPath,
-        });
-        console.log(result.output);
-        if (result.exitCode !== 0)
-            process.exitCode = result.exitCode;
-        return;
-    }
     if (mutatesSettings) {
         runMutation(args, settingsPath, defaultExtensions);
         return;
     }
     const settings = loadSettingsAdvisory(settingsPath);
+    if (args.command === "migrate-mcp") {
+        commandMigrateMcp(args, settingsPath, settings);
+        return;
+    }
     if (args.command === "list") {
         commandList(settings, defaultExtensions);
         return;
     }
     if (args.command === "sources" || args.command === "critical-sources") {
-        const mcpDecision = mcpCutoverDecision(settings, settingsPath, defaultExtensions, {
-            includeDisabledMarker: true,
-        });
-        const notice = mcpDecision ? mcpAdapterCutoverNotice(mcpDecision) : undefined;
-        if (notice)
-            console.error(notice);
         commandSources(settings, defaultExtensions, {
             criticalOnly: args.command === "critical-sources",
-            mcpDecision,
         });
         return;
     }

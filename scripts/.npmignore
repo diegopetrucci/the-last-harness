@@ -3,6 +3,7 @@ check-installer-smoke.sh
 installer-smoke/guards.sh
 installer-smoke/helpers.sh
 installer-smoke/install-state-pi.sh
+installer-smoke/native-mcp-cutover.sh
 installer-smoke/release-pinning.sh
 installer-smoke/stage0.sh
 installer-smoke/stage1.sh

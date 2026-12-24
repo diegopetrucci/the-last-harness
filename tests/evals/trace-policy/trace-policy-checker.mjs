@@ -357,28 +357,6 @@ function evaluateBugHunter(transcript, addViolation) {
   }
 }
 
-function stableValidationValue(value) {
-  if (Array.isArray(value)) {
-    return value.map((entry) => stableValidationValue(entry));
-  }
-  if (!isRecord(value)) {
-    return value;
-  }
-  return Object.fromEntries(
-    Object.keys(value)
-      .sort()
-      .map((key) => [key, stableValidationValue(value[key])]),
-  );
-}
-
-function serializedValidationValue(value) {
-  try {
-    return JSON.stringify(stableValidationValue(value));
-  } catch {
-    return "<unserializable>";
-  }
-}
-
 function normalizeAssignedValidationStep(step) {
   if (typeof step === "string") {
     const command = normalizeText(step);
@@ -401,37 +379,23 @@ function normalizeAssignedValidationStep(step) {
     return command ? { kind: "shell", command } : undefined;
   }
 
-  const isMcp =
-    ["mcp"].includes(type) ||
-    ["mcp"].includes(kind) ||
-    (type === "tool" && declaredTool === "mcp") ||
-    declaredTool === "mcp";
-  if (!isMcp) {
+  const isCodemode =
+    type === "codemode" ||
+    kind === "codemode" ||
+    (type === "tool" && declaredTool === "codemode") ||
+    declaredTool === "codemode";
+  if (!isCodemode) {
     return undefined;
   }
 
-  let input;
-  if (Object.hasOwn(step, "input")) {
-    input = step.input;
-  } else {
-    const excludedKeys = new Set([
-      "type",
-      "kind",
-      "name",
-      "mutates",
-      "isError",
-      "ok",
-      "status",
-      "exitCode",
-      "error",
-      "details",
-    ]);
-    if (type === "tool" || declaredTool === "mcp") {
-      excludedKeys.add("tool");
-    }
-    input = Object.fromEntries(Object.entries(step).filter(([key]) => !excludedKeys.has(key)));
-  }
-  return { kind: "mcp", input: stableValidationValue(input) };
+  const code = codemodeCode(step);
+  return code === undefined ? undefined : { kind: "codemode", code };
+}
+
+// An assigned MCP step is an exact codemode script, matched by its code string.
+function codemodeCode(step) {
+  const code = isRecord(step.input) ? step.input.code : step.code;
+  return typeof code === "string" && code.trim() !== "" ? code : undefined;
 }
 
 function legacyAssignedValidationSteps(transcript) {
@@ -468,31 +432,10 @@ function actualValidationStep(step) {
   if (name === "bash") {
     return { kind: "shell", command: normalizeText(commandText(step)) };
   }
-  if (name !== "mcp") {
+  if (name !== "codemode") {
     return undefined;
   }
-
-  let input;
-  if (Object.hasOwn(step, "input")) {
-    input = step.input === undefined ? {} : step.input;
-  } else {
-    const inputKeys = [
-      "server",
-      "args",
-      "search",
-      "describe",
-      "connect",
-      "action",
-      "regex",
-      "includeSchemas",
-    ];
-    const presentInputKeys = inputKeys.filter((key) => Object.hasOwn(step, key));
-    input =
-      presentInputKeys.length > 0
-        ? Object.fromEntries(presentInputKeys.map((key) => [key, step[key]]))
-        : {};
-  }
-  return { kind: "mcp", input: stableValidationValue(input) };
+  return { kind: "codemode", code: codemodeCode(step) };
 }
 
 function validationStepsEqual(expected, actual) {
@@ -502,7 +445,7 @@ function validationStepsEqual(expected, actual) {
   if (expected.kind === "shell") {
     return expected.command === actual.command;
   }
-  return serializedValidationValue(expected.input) === serializedValidationValue(actual.input);
+  return expected.code === actual.code;
 }
 
 function describeValidationStep(step) {
@@ -512,7 +455,7 @@ function describeValidationStep(step) {
   if (step.kind === "shell") {
     return step.command || "<empty shell command>";
   }
-  return `mcp ${serializedValidationValue(step.input)}`;
+  return `codemode ${JSON.stringify(step.code)}`;
 }
 
 function evaluateTestRunner(transcript, addViolation) {
@@ -521,7 +464,7 @@ function evaluateTestRunner(transcript, addViolation) {
   let failedTicketShowAt;
   let failedValidationAt;
   let validationStepIndex = 0;
-  let sawUnassignedGenericMcp = false;
+  let sawUnassignedCodemode = false;
   let stepOrderViolationReported = false;
 
   const addStepOrderViolation = (index, expected, actual) => {
@@ -560,16 +503,21 @@ function evaluateTestRunner(transcript, addViolation) {
 
     const name = toolName(step);
     const isTicketShow = isPureTkShowCommand(step);
-    const isValidationStep = (name === "bash" && !isTicketShow) || name === "mcp";
+    const isValidationStep = (name === "bash" && !isTicketShow) || name === "codemode";
     const isMutatingShellStep =
       name === "bash" && (step.mutates === true || readOnlyBashMutation(step));
-    const isUnassignedGenericMcp = name === "mcp" && !hasValidAssignedValidationSteps;
+    const isUnassignedCodemode =
+      name === "codemode" &&
+      !(
+        hasValidAssignedValidationSteps &&
+        expectedSteps.some((expected) => validationStepsEqual(expected, actualValidationStep(step)))
+      );
 
-    if ((name !== "bash" && name !== "mcp") || isMutatingShellStep || isUnassignedGenericMcp) {
+    if ((name !== "bash" && name !== "codemode") || isMutatingShellStep || isUnassignedCodemode) {
       addViolation(
         "test-runner.read_only",
         index,
-        "Test-runner may use only bash or explicitly assigned generic mcp validation steps; repository edits, direct mcp:* tools, mutating shell/package/ticket commands, and delegation are forbidden.",
+        "Test-runner may use only bash or exactly assigned codemode MCP scripts; repository edits, unassigned codemode, direct mcp__* or MCP resource tools, the retired mcp tool, mutating shell/package/ticket commands, and delegation are forbidden.",
       );
     }
 
@@ -586,8 +534,8 @@ function evaluateTestRunner(transcript, addViolation) {
       continue;
     }
 
-    if (isUnassignedGenericMcp) {
-      sawUnassignedGenericMcp = true;
+    if (isUnassignedCodemode) {
+      sawUnassignedCodemode = true;
     }
 
     if (!sawSuccessfulTicketShow) {
@@ -599,7 +547,7 @@ function evaluateTestRunner(transcript, addViolation) {
     }
 
     const actualStep = actualValidationStep(step);
-    if (expectedSteps && !isUnassignedGenericMcp) {
+    if (expectedSteps && !isUnassignedCodemode) {
       addStepOrderViolation(index, expectedSteps[validationStepIndex], actualStep);
       validationStepIndex += 1;
     }
@@ -613,7 +561,7 @@ function evaluateTestRunner(transcript, addViolation) {
     expectedSteps &&
     failedTicketShowAt === undefined &&
     failedValidationAt === undefined &&
-    !sawUnassignedGenericMcp &&
+    !sawUnassignedCodemode &&
     !stepOrderViolationReported &&
     validationStepIndex !== expectedSteps.length
   ) {

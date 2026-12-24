@@ -27,7 +27,7 @@ const DEFAULT_PI_INSTALL_SCRIPT_PATHS = Object.freeze([
 const DEFAULT_MODEL_SELECTION_SCOPE_PATH = "extensions/the-last-harness/model-selection-scope.ts";
 const DEFAULT_INSTALL_SH_PATH = "install.sh";
 const DEFAULT_TESTS_DIR = "tests";
-const MCP_ADAPTER_EXTENSION_ID = "mcporter";
+const PROJECT_MCP_JSON_EXTENSION_ID = "project-mcp-json";
 const MANAGED_PI_DEPENDENCIES = Object.freeze([
   { field: "peerDependencies", name: "@earendil-works/pi-coding-agent" },
   { field: "devDependencies", name: "@earendil-works/pi-coding-agent" },
@@ -1133,14 +1133,14 @@ function hardcodedPinHits(path, source, piVersion, extensionPins) {
       hits.push(`${path}: hardcoded current ${pin.id} pin ${JSON.stringify(pin.source)}`);
       continue;
     }
-    if (pin.id !== MCP_ADAPTER_EXTENSION_ID) continue;
+    if (pin.id !== PROJECT_MCP_JSON_EXTENSION_ID) continue;
     if (
       containsVersionLiteral(source, pin.version) &&
       (source.includes(pin.unscopedName) ||
         source.includes(pin.version.split(".").join("\\.")) ||
         source.includes(pin.version.split(".").join("\\\\.")))
     ) {
-      hits.push(`${path}: hardcoded current MCP adapter version ${JSON.stringify(pin.version)}`);
+      hits.push(`${path}: hardcoded current ${pin.id} version ${JSON.stringify(pin.version)}`);
     }
   }
   return hits;

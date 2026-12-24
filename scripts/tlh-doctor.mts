@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 
 import {
   disabledDefaultExtensionIds,
-  MCPORTER_EXTENSION_ID,
   packageIdentity,
   readDefaultExtensions,
   type DefaultExtensionEntry,
@@ -23,16 +22,7 @@ import {
   restoreNeededTlhSubagentPrompts,
 } from "./lib/tlh-install-subagents.mjs";
 import { pathWithinOrEqual, realpathForCompare } from "./lib/tlh-install-paths.mjs";
-import {
-  effectiveStartupDecisions,
-  evaluateMcpAdapterCutover,
-  readStartupJson,
-} from "./lib/mcp-adapter-cutover.mjs";
-import {
-  mcpAdapterOffline,
-  mcpAdapterProjectLayerHeld,
-  planMcpAdapterExactPinRepair,
-} from "./lib/mcp-adapter-repair.mjs";
+import { collectNativeMcpFindings } from "./lib/native-mcp-report.mjs";
 import {
   assignOptionValue,
   defaultTlhSettingsPath,
@@ -42,7 +32,7 @@ import {
   resolveTlhAgentDir,
 } from "./lib/tlh-install-utils.mjs";
 
-type CheckLevel = "OK" | "WARN" | "FAIL";
+type CheckLevel = "OK" | "INFO" | "WARN" | "FAIL";
 
 type CheckResult = {
   level: CheckLevel;
@@ -69,8 +59,6 @@ type CommandResult = ReturnType<typeof spawnSync>;
 
 type McpConfigSummary = {
   validCount: number;
-  nativeValidCount: number;
-  adapterValidCount: number;
   invalidCount: number;
 };
 
@@ -184,9 +172,10 @@ function highestLevel(levels: CheckLevel[]): CheckLevel {
 }
 
 function summarizeLevels(results: CheckResult[]): string {
-  const counts = { OK: 0, WARN: 0, FAIL: 0 };
+  const counts = { OK: 0, INFO: 0, WARN: 0, FAIL: 0 };
   for (const result of results) counts[result.level] += 1;
-  return `${counts.OK} OK, ${counts.WARN} WARN, ${counts.FAIL} FAIL`;
+  const info = counts.INFO > 0 ? `, ${counts.INFO} INFO` : "";
+  return `${counts.OK} OK, ${counts.WARN} WARN, ${counts.FAIL} FAIL${info}`;
 }
 
 function summarizeItems(items: string[], maxItems = MAX_DETAIL_ITEMS): string {
@@ -707,34 +696,20 @@ function extensionPresent(
 }
 
 function summarizeMcpConfigs(agentDir: string): McpConfigSummary {
-  const candidates: Array<{ kind: "native" | "adapter"; path: string }> = [
-    { kind: "native", path: join(agentDir, "mcp.json") },
-    { kind: "adapter", path: join(agentDir, "mcp-adapter.json") },
-    { kind: "native", path: join(process.cwd(), ".mcp.json") },
-    { kind: "native", path: join(process.cwd(), ".pi", "mcp.json") },
-    { kind: "adapter", path: join(process.cwd(), ".pi", "mcp-adapter.json") },
-    { kind: "native", path: join(homedir(), ".config", "mcp", "mcp.json") },
+  const candidates = [
+    join(agentDir, "mcp.json"),
+    join(process.cwd(), ".mcp.json"),
+    join(process.cwd(), ".pi", "mcp.json"),
+    join(homedir(), ".config", "mcp", "mcp.json"),
   ];
-  const unique = new Map<string, "native" | "adapter">();
-  for (const candidate of candidates) {
-    const path = resolve(candidate.path);
-    if (!unique.has(path)) unique.set(path, candidate.kind);
-  }
-  const summary: McpConfigSummary = {
-    validCount: 0,
-    nativeValidCount: 0,
-    adapterValidCount: 0,
-    invalidCount: 0,
-  };
-  for (const [candidate, kind] of unique) {
+  const unique = new Set(candidates.map((candidate) => resolve(candidate)));
+  const summary: McpConfigSummary = { validCount: 0, invalidCount: 0 };
+  for (const candidate of unique) {
     if (!existsSync(candidate)) continue;
     try {
       const parsed = readJsonFile<JsonObject>(candidate);
-      const valid = kind === "adapter" ? isPlainObject(parsed) : isPlainObject(parsed.mcpServers);
-      if (valid) {
+      if (isPlainObject(parsed.mcpServers)) {
         summary.validCount += 1;
-        if (kind === "adapter") summary.adapterValidCount += 1;
-        else summary.nativeValidCount += 1;
       } else {
         summary.invalidCount += 1;
       }
@@ -743,174 +718,6 @@ function summarizeMcpConfigs(agentDir: string): McpConfigSummary {
     }
   }
   return summary;
-}
-
-const PI_NATIVE_SERVER_KEYS = new Set([
-  "type",
-  "command",
-  "args",
-  "env",
-  "cwd",
-  "url",
-  "headers",
-  "oauth",
-  "exposure",
-  "toolExposure",
-  "enabled",
-  "timeout",
-  "auth",
-  "description",
-]);
-const PI_NATIVE_POLICY_KEYS = ["exposure", "toolExposure", "enabled", "timeout"] as const;
-const LEGACY_TOP_LEVEL_KEYS = ["settings", "imports", "claudePlugins", "mcp-servers"] as const;
-
-// Read-only diagnosis of a legacy adapter-format project .pi/mcp.json. Reports
-// fixed field names and counts only; never server names, URLs, or contents.
-function diagnoseLegacyProjectMcpConfig(
-  settings: JsonObject,
-  extension: DefaultExtensionEntry | undefined,
-  agentDir: string,
-): { level: CheckLevel; detail: string } | undefined {
-  try {
-    const projectRoot = resolve(process.cwd());
-    const nativePath = join(projectRoot, ".pi", "mcp.json");
-    if (!extension || !existsSync(nativePath)) return undefined;
-    const decisions = effectiveStartupDecisions(
-      settings,
-      readStartupJson(join(projectRoot, ".pi", "settings.json"), "project settings"),
-      extension,
-      agentDir,
-      projectRoot,
-      homedir(),
-    ).filter((decision) => decision.selected.length > 0);
-    if (decisions.length === 0 || decisions.some((decision) => decision.action !== "native")) {
-      return undefined;
-    }
-    const parsed = readJsonFile<unknown>(nativePath);
-    if (!isPlainObject(parsed)) return undefined;
-
-    const fields = LEGACY_TOP_LEVEL_KEYS.filter((key) => key in parsed);
-    let legacyServers = 0;
-    let nativeServers = 0;
-    let sameServerMix = false;
-    let badAuth = "auth" in parsed && !isPlainObject(parsed.auth) ? 1 : 0;
-    const servers = isPlainObject(parsed.mcpServers) ? Object.values(parsed.mcpServers) : [];
-    for (const server of servers) {
-      if (!isPlainObject(server)) continue;
-      const keys = Object.keys(server);
-      const foreign = keys.filter((key) => !PI_NATIVE_SERVER_KEYS.has(key)).length;
-      const serverBadAuth = "auth" in server && !isPlainObject(server.auth);
-      if (serverBadAuth) badAuth += 1;
-      if (foreign > 0 || serverBadAuth) {
-        legacyServers += 1;
-        if (PI_NATIVE_POLICY_KEYS.some((key) => keys.includes(key))) sameServerMix = true;
-      } else {
-        nativeServers += 1;
-      }
-    }
-    if (fields.length === 0 && legacyServers === 0 && badAuth === 0) return undefined;
-
-    const evidence: string[] = [];
-    if (fields.length > 0) evidence.push(`top-level fields: ${fields.join(", ")}`);
-    if (legacyServers > 0) evidence.push(`${legacyServers} server(s) with adapter-only fields`);
-    if (badAuth > 0) evidence.push(`${badAuth} non-object auth value(s)`);
-    const mixed = nativeServers > 0 || sameServerMix;
-    // Fail closed: any entry (dangling symlink, access error) counts as existing; only ENOENT is absent.
-    let targetExists = true;
-    try {
-      lstatSync(join(projectRoot, ".pi", "mcp-adapter.json"));
-    } catch (error) {
-      targetExists = (error as { code?: unknown }).code !== "ENOENT";
-    }
-    const guidance = mixed
-      ? "file mixes Pi-native and adapter-only fields; review it and split adapter-only parts into .pi/mcp-adapter.json (merge manually if that file exists)"
-      : targetExists
-        ? ".pi/mcp-adapter.json already exists; merge manually and do not overwrite it"
-        : "if this is adapter config, consider `mv -n .pi/mcp.json .pi/mcp-adapter.json` after reviewing it";
-    return {
-      level: "WARN",
-      detail: `project .pi/mcp.json may be legacy adapter format on adapter v5+ (diagnosis, not proof; ${evidence.join("; ")}); ${guidance}`,
-    };
-  } catch {
-    return undefined;
-  }
-}
-
-function formatMcpVersion(value: unknown): string | undefined {
-  if (!isPlainObject(value)) return undefined;
-  const major = value.major;
-  const minor = value.minor;
-  const patch = value.patch;
-  if (
-    typeof major !== "number" ||
-    !Number.isSafeInteger(major) ||
-    major < 0 ||
-    typeof minor !== "number" ||
-    !Number.isSafeInteger(minor) ||
-    minor < 0 ||
-    typeof patch !== "number" ||
-    !Number.isSafeInteger(patch) ||
-    patch < 0
-  ) {
-    return undefined;
-  }
-  return `${major}.${minor}.${patch}`;
-}
-
-function summarizeMcpAdapterState(
-  settings: JsonObject,
-  extension: DefaultExtensionEntry | undefined,
-  agentDir: string,
-  enabled: boolean,
-): { level: CheckLevel; detail: string } {
-  if (!enabled) {
-    return { level: "WARN", detail: "state=opted-out; cutover is not evaluated" };
-  }
-  try {
-    const homeDir = homedir();
-    const decision = evaluateMcpAdapterCutover(settings, extension, {
-      agentDir,
-      homeDir,
-    });
-    const selectedVersions = decision.selected.map(
-      (selection) => formatMcpVersion(selection.version) || "unresolved",
-    );
-    const details = [`state=${decision.action}`];
-    if (decision.reason) details.push(`reason=${decision.reason}`);
-    details.push(`selected=${selectedVersions.length > 0 ? selectedVersions.join(",") : "none"}`);
-    const installedVersions = decision.selected.map((selection) =>
-      selection.metadata.kind === "found"
-        ? formatMcpVersion(selection.metadata.version) || "invalid"
-        : selection.metadata.kind,
-    );
-    details.push(
-      `installed=${installedVersions.length > 0 ? installedVersions.join(",") : "none"}`,
-    );
-    const targetVersion = formatMcpVersion(decision.targetVersion);
-    if (targetVersion) details.push(`target=${targetVersion}`);
-    if (decision.action === "hold") details.push("held");
-    // Read-only: reuse the installer's eligibility planner; doctor never repairs.
-    if (
-      extension &&
-      planMcpAdapterExactPinRepair({
-        agentDir,
-        homeDir,
-        settings,
-        extension,
-        projectLayerHeld: mcpAdapterProjectLayerHeld(agentDir, homeDir, extension),
-      }).action === "repair"
-    ) {
-      if (!mcpAdapterOffline(process.env)) {
-        details.push("stale managed install; run `tlh update` to repair");
-      }
-    }
-    return {
-      level: decision.action === "hold" || decision.action === "opted-out" ? "WARN" : "OK",
-      detail: details.join("; "),
-    };
-  } catch {
-    return { level: "WARN", detail: "state=unavailable; version summary unavailable" };
-  }
 }
 
 function readWebSearchSettings(agentDir: string): { hasStoredKey: boolean; invalid: boolean } {
@@ -936,11 +743,8 @@ function addMcpAndWebSearchCheck(
   const defaultExtensions = readDefaultExtensions(defaultExtensionsPath(packageRoot), {
     allowMissing: false,
   });
-  const mcporter = extensionById(defaultExtensions, MCPORTER_EXTENSION_ID);
   const webAccess = extensionById(defaultExtensions, "pi-web-access");
-  const mcpEnabled = extensionEnabled(settings, defaultExtensions, MCPORTER_EXTENSION_ID);
   const webEnabled = extensionEnabled(settings, defaultExtensions, "pi-web-access");
-  const mcpPresent = extensionPresent(settings, mcporter);
   const webPresent = extensionPresent(settings, webAccess);
   const webSettings = readWebSearchSettings(agentDir);
   const mcpConfigs = summarizeMcpConfigs(agentDir);
@@ -948,37 +752,15 @@ function addMcpAndWebSearchCheck(
     typeof process.env.EXA_API_KEY === "string" && process.env.EXA_API_KEY.trim().length > 0;
   const details: string[] = [];
   const levels: CheckLevel[] = [];
-  const adapterState = summarizeMcpAdapterState(settings, mcporter, agentDir, mcpEnabled);
-  recordCheck(results, adapterState.level, "MCP adapter cutover", adapterState.detail);
-  if (mcpEnabled) {
-    const legacyProject = diagnoseLegacyProjectMcpConfig(settings, mcporter, agentDir);
-    if (legacyProject) {
-      recordCheck(results, legacyProject.level, "project MCP config format", legacyProject.detail);
-    }
-  }
-
-  if (mcpEnabled) {
-    if (mcpPresent) {
-      details.push("mcporter enabled");
-    } else {
-      levels.push("WARN");
-      details.push("mcporter not installed in isolated settings");
-    }
-    if (mcpConfigs.validCount > 0) {
-      const adapterDetail =
-        mcpConfigs.adapterValidCount > 0 ? `; ${mcpConfigs.adapterValidCount} adapter-owned` : "";
-      details.push(`MCP config present (${mcpConfigs.validCount}${adapterDetail})`);
-    } else {
-      levels.push("WARN");
-      details.push("no valid MCP config found");
-    }
-    if (mcpConfigs.invalidCount > 0) {
-      levels.push("WARN");
-      details.push(`${mcpConfigs.invalidCount} invalid MCP config file(s)`);
-    }
+  if (mcpConfigs.validCount > 0) {
+    details.push(`MCP config present (${mcpConfigs.validCount})`);
   } else {
     levels.push("WARN");
-    details.push("mcporter opted out");
+    details.push("no valid MCP config found");
+  }
+  if (mcpConfigs.invalidCount > 0) {
+    levels.push("WARN");
+    details.push(`${mcpConfigs.invalidCount} invalid MCP config file(s)`);
   }
 
   if (webEnabled) {
@@ -1004,6 +786,20 @@ function addMcpAndWebSearchCheck(
 
   if (levels.length === 0) levels.push("OK");
   recordCheck(results, highestLevel(levels), "MCP/web-search prerequisites", details.join("; "));
+}
+
+function addNativeMcpCheck(results: CheckResult[], agentDir: string, settings: JsonObject): void {
+  const findings = collectNativeMcpFindings({
+    agentDir,
+    homeDir: homedir(),
+    projectDir: process.cwd(),
+    settings,
+  });
+  if (findings.length === 0) {
+    recordCheck(results, "OK", "native MCP", "no leftover MCP adapter configuration detected");
+    return;
+  }
+  for (const finding of findings) recordCheck(results, finding.level, "native MCP", finding.detail);
 }
 
 function printResults(results: CheckResult[]): void {
@@ -1109,6 +905,7 @@ function repairSettings(
       settingsPath,
       "--default-extensions",
       defaultExtensionsPath(packageRoot),
+      "--no-native-mcp-cutover",
     ],
     { env },
   );
@@ -1220,6 +1017,7 @@ function collectHealthResults(
     addSettingsDriftCheck(results, packageRoot, settingsPath, env);
     addBundledSubagentCheck(results, packageRoot, agentDir);
     addMcpAndWebSearchCheck(results, packageRoot, agentDir, settingsState.settings);
+    addNativeMcpCheck(results, agentDir, settingsState.settings);
   }
 
   if (!agentDirIsProtected) {

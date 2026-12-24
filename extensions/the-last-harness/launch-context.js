@@ -1,5 +1,5 @@
 // Generated from extensions/the-last-harness/launch-context.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { getMcpToolKind } from "./mcp-tools.js";
+import { getMcpToolKind, isNativeMcpCall } from "./mcp-tools.js";
 const CHARS_PER_TOKEN = 4;
 function estimateTokensFromChars(charCount) {
     return charCount > 0 ? Math.ceil(charCount / CHARS_PER_TOKEN) : 0;
@@ -75,7 +75,7 @@ function consumeToolGuidelinesPartitioned(tracker, tools) {
     let nonMcpChars = 0;
     const seen = new Set();
     for (const tool of tools) {
-        const isMcp = getMcpToolKind(tool.name, tool) !== undefined;
+        const isMcp = isNativeMcpCall(getMcpToolKind(tool.name, tool));
         for (const guideline of tool.promptGuidelines ?? []) {
             const normalized = guideline.trim();
             if (!normalized || seen.has(normalized)) {
@@ -121,7 +121,7 @@ export function estimateTlhLaunchContextAllocation(options) {
     }
     const tracker = new PromptContributionTracker(options.baseSystemPrompt);
     const activeTools = activeToolsForEstimate(options.activeToolNames, options.allTools);
-    const mcpActiveTools = activeTools.filter((tool) => getMcpToolKind(tool.name, tool) !== undefined);
+    const mcpActiveTools = activeTools.filter((tool) => isNativeMcpCall(getMcpToolKind(tool.name, tool)));
     const agentsClaudeChars = consumeContextMetadata(tracker, options.promptMetadata);
     const skillsChars = options.activeToolNames.includes("read")
         ? consumeSkillMetadata(tracker, options.promptMetadata)

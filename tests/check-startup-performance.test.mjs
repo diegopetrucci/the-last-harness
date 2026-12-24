@@ -412,15 +412,9 @@ function createManagedWrapperFixture() {
   mkdirSync(packageRoot, { recursive: true });
   writeFileSync(join(agentDir, "settings.json"), "{}\n", "utf8");
 
-  // Populate the fake package root with the real startup guard and its
-  // relative imports so the wrapper's guard check runs as in a real install.
   const pkgScriptsLib = join(packageRoot, "scripts", "lib");
   mkdirSync(pkgScriptsLib, { recursive: true });
-  for (const name of [
-    "mcp-adapter-cutover.mjs",
-    "default-extensions.mjs",
-    "tlh-install-package-source.mjs",
-  ]) {
+  for (const name of ["default-extensions.mjs", "tlh-install-package-source.mjs"]) {
     copyFileSync(join(repoRoot, "scripts", "lib", name), join(pkgScriptsLib, name));
   }
   const pkgConfig = join(packageRoot, "config");

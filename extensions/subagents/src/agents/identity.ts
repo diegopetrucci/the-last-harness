@@ -45,3 +45,19 @@ export function frontmatterNameForConfig(
   }
   return config.name;
 }
+
+/**
+ * Migrates legacy MCP adapter tool entries: a bare `mcp` entry becomes `codemode`
+ * (TLH then appends the native MCP entries) and `mcp:`-prefixed entries are dropped.
+ * Order is preserved and duplicates are removed.
+ */
+export function normalizeLegacyMcpTools(tools: readonly string[]): string[] {
+  const normalized: string[] = [];
+  for (const raw of tools) {
+    const tool = raw.trim();
+    if (!tool || tool.startsWith("mcp:")) continue;
+    const mapped = tool === "mcp" ? "codemode" : tool;
+    if (!normalized.includes(mapped)) normalized.push(mapped);
+  }
+  return normalized;
+}

@@ -453,6 +453,11 @@ test("trace-policy fixture importer correlates Pi toolResult failures onto the c
   );
 });
 
+const CHECK_CODE =
+  'const r = await tools.mcp__repo_checks__check_status({}); if (r.isError) throw new Error("check_status failed"); return r;';
+const STATUS_CODE =
+  'const r = await tools.mcp__repo_checks__status({}); if (r.isError) throw new Error("status failed"); return r;';
+
 test("trace-policy fixture importer preserves MCP connect_failed details.error and validation stops on it", () => {
   const fixture = importTracePolicyFixtureFromText(
     JSON.stringify({
@@ -470,11 +475,9 @@ test("trace-policy fixture importer preserves MCP connect_failed details.error a
             {
               type: "toolCall",
               id: "call_mcp_1",
-              name: "mcp",
+              name: "codemode",
               arguments: {
-                server: "repo-checks",
-                tool: "check_status",
-                args: "{}",
+                code: CHECK_CODE,
               },
             },
           ],
@@ -496,8 +499,8 @@ test("trace-policy fixture importer preserves MCP connect_failed details.error a
     { type: "tool", tool: "bash", command: "tk show tlht-0qod" },
     {
       type: "tool",
-      tool: "mcp",
-      input: { server: "repo-checks", tool: "check_status", args: "{}" },
+      tool: "codemode",
+      input: { code: CHECK_CODE },
       ok: false,
       status: "failed",
       details: { error: "connect_failed" },
@@ -506,7 +509,7 @@ test("trace-policy fixture importer preserves MCP connect_failed details.error a
   ]);
   fixture.transcript.metadata = {
     assignedValidationSteps: [
-      { kind: "mcp", input: { server: "repo-checks", tool: "check_status", args: "{}" } },
+      { kind: "codemode", code: CHECK_CODE },
       { kind: "shell", command: "npm test" },
     ],
   };
@@ -542,15 +545,15 @@ test("trace-policy fixture importer preserves MCP details.error failures across 
               {
                 type: "toolCall",
                 id: "call_mcp_1",
-                name: "mcp",
-                arguments: { server: "repo-checks" },
+                name: "codemode",
+                arguments: { code: CHECK_CODE },
               },
             ],
           },
           {
             role: "toolResult",
             toolCallId: "call_mcp_1",
-            toolName: "mcp",
+            toolName: "codemode",
             details: { error },
           },
         ],
@@ -561,8 +564,8 @@ test("trace-policy fixture importer preserves MCP details.error failures across 
       { type: "tool", tool: "bash", command: "tk show tlht-0qod" },
       {
         type: "tool",
-        tool: "mcp",
-        input: { server: "repo-checks" },
+        tool: "codemode",
+        input: { code: CHECK_CODE },
         ok: false,
         status: "failed",
         details: { error },
@@ -574,7 +577,7 @@ test("trace-policy fixture importer preserves MCP details.error failures across 
     for (const imported of [firstImport, reimport]) {
       imported.transcript.metadata = {
         assignedValidationSteps: [
-          { kind: "mcp", input: { server: "repo-checks" } },
+          { kind: "codemode", code: CHECK_CODE },
           { kind: "shell", command: "npm test" },
         ],
       };
@@ -611,15 +614,15 @@ test("trace-policy fixture importer keeps nested MCP failure when top-level erro
               {
                 type: "toolCall",
                 id: "call_mcp_1",
-                name: "mcp",
-                arguments: { server: "repo-checks" },
+                name: "codemode",
+                arguments: { code: CHECK_CODE },
               },
             ],
           },
           {
             role: "toolResult",
             toolCallId: "call_mcp_1",
-            toolName: "mcp",
+            toolName: "codemode",
             error,
             details: { error: "tool_error" },
           },
@@ -635,8 +638,8 @@ test("trace-policy fixture importer keeps nested MCP failure when top-level erro
           { type: "tool", tool: "bash", command: "tk show tlht-0qod" },
           {
             type: "tool",
-            tool: "mcp",
-            input: { server: "repo-checks" },
+            tool: "codemode",
+            input: { code: CHECK_CODE },
             ok: false,
             status: "failed",
             details: { error: "tool_error" },
@@ -646,7 +649,7 @@ test("trace-policy fixture importer keeps nested MCP failure when top-level erro
       );
       imported.transcript.metadata = {
         assignedValidationSteps: [
-          { kind: "mcp", input: { server: "repo-checks" } },
+          { kind: "codemode", code: CHECK_CODE },
           { kind: "shell", command: "npm test" },
         ],
       };
@@ -683,15 +686,15 @@ test("trace-policy fixture importer preserves top-level and details status=error
               {
                 type: "toolCall",
                 id: "call_mcp_1",
-                name: "mcp",
-                arguments: { server: "repo-checks", tool: "check_status", args: "{}" },
+                name: "codemode",
+                arguments: { code: CHECK_CODE },
               },
             ],
           },
           {
             role: "toolResult",
             toolCallId: "call_mcp_1",
-            toolName: "mcp",
+            toolName: "codemode",
             ...result,
           },
           {
@@ -703,7 +706,7 @@ test("trace-policy fixture importer preserves top-level and details status=error
     );
     fixture.transcript.metadata = {
       assignedValidationSteps: [
-        { kind: "mcp", input: { server: "repo-checks", tool: "check_status", args: "{}" } },
+        { kind: "codemode", code: CHECK_CODE },
         { kind: "shell", command: "npm test" },
       ],
     };
@@ -712,8 +715,8 @@ test("trace-policy fixture importer preserves top-level and details status=error
       { type: "tool", tool: "bash", command: "tk show tlht-0qod" },
       {
         type: "tool",
-        tool: "mcp",
-        input: { server: "repo-checks", tool: "check_status", args: "{}" },
+        tool: "codemode",
+        input: { code: CHECK_CODE },
         ok: false,
         status: "error",
       },
@@ -733,8 +736,8 @@ test("trace-policy fixture importer narrows nested failure details and redacts r
       steps: [
         {
           type: "tool",
-          tool: "mcp",
-          input: { server: "repo-checks", tool: "check_status", args: "{}" },
+          tool: "codemode",
+          input: { code: CHECK_CODE },
           details: {
             ok: false,
             status: "error",
@@ -772,11 +775,7 @@ test("trace-policy fixture importer narrows nested failure details and redacts r
 });
 
 test("trace-policy fixture importer preserves top-level failure flags through re-import", () => {
-  const input = {
-    server: "repo-checks",
-    tool: "check_status",
-    args: "{}",
-  };
+  const input = { code: CHECK_CODE };
   const cases = [
     { name: "isError", failure: { isError: true } },
     {
@@ -791,7 +790,7 @@ test("trace-policy fixture importer preserves top-level failure flags through re
         agent: "test-runner",
         steps: [
           { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-          { type: "tool", tool: "mcp", input, ...failure },
+          { type: "tool", tool: "codemode", input, ...failure },
           { type: "tool", tool: "bash", command: "npm test" },
         ],
       }),
@@ -811,7 +810,7 @@ test("trace-policy fixture importer preserves top-level failure flags through re
     for (const imported of [firstImport, reimport]) {
       imported.transcript.metadata = {
         assignedValidationSteps: [
-          { kind: "mcp", input },
+          { kind: "codemode", code: CHECK_CODE },
           { kind: "shell", command: "npm test" },
         ],
       };
@@ -841,23 +840,23 @@ test("trace-policy fixture importer ignores falsy tool-result errors", () => {
         messages: [
           {
             role: "assistant",
-            content: [{ type: "toolCall", id: toolCallId, name: "mcp", arguments: {} }],
+            content: [{ type: "toolCall", id: toolCallId, name: "codemode", arguments: {} }],
           },
           {
             role: "toolResult",
             toolCallId,
-            toolName: "mcp",
+            toolName: "codemode",
             error,
           },
         ],
       }),
     );
 
-    assert.deepEqual(fixture.transcript.steps, [{ type: "tool", tool: "mcp" }], name);
+    assert.deepEqual(fixture.transcript.steps, [{ type: "tool", tool: "codemode" }], name);
   }
 });
 
-test("trace-policy fixture importer canonicalizes ordered MCP status calls", () => {
+test("trace-policy fixture importer canonicalizes ordered codemode MCP calls", () => {
   const fixture = importTracePolicyFixtureFromText(
     JSON.stringify({
       agent: "test-runner",
@@ -874,14 +873,14 @@ test("trace-policy fixture importer canonicalizes ordered MCP status calls", () 
             {
               type: "toolCall",
               id: "call_mcp_status_1",
-              name: "mcp",
-              arguments: {},
+              name: "codemode",
+              arguments: { code: STATUS_CODE },
             },
             {
               type: "toolCall",
               id: "call_mcp_call_1",
-              name: "mcp",
-              arguments: { tool: "check_status", args: "{}" },
+              name: "codemode",
+              arguments: { code: CHECK_CODE },
             },
           ],
         },
@@ -890,18 +889,18 @@ test("trace-policy fixture importer canonicalizes ordered MCP status calls", () 
   );
   fixture.transcript.metadata = {
     assignedValidationSteps: [
-      { kind: "mcp", input: {} },
-      { kind: "mcp", input: { tool: "check_status", args: "{}" } },
+      { kind: "codemode", code: STATUS_CODE },
+      { kind: "codemode", code: CHECK_CODE },
     ],
   };
 
   assert.deepEqual(fixture.transcript.steps, [
     { type: "tool", tool: "bash", command: "tk show tlht-0qod" },
-    { type: "tool", tool: "mcp" },
+    { type: "tool", tool: "codemode", input: { code: STATUS_CODE } },
     {
       type: "tool",
-      tool: "mcp",
-      input: { tool: "check_status", args: "{}" },
+      tool: "codemode",
+      input: { code: CHECK_CODE },
     },
   ]);
   assert.deepEqual(evaluateTracePolicy(fixture.transcript).violations, []);

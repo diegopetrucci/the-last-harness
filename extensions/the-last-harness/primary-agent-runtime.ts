@@ -17,6 +17,7 @@ import {
 } from "../the-last-harness-primary-agent.mjs";
 import {
   createPrimaryToolState,
+  withDirectMcpTools,
   filterAvailableTools,
 } from "../the-last-harness-primary-tools.mjs";
 import {
@@ -639,8 +640,12 @@ function createTlhPrimaryAgentRuntime(
     warnOnMissing = true,
   ): string[] {
     const desiredTools = primaryToolAllowlist(primary);
-    const allToolNames = new Set(pi.getAllTools().map((tool) => tool.name));
-    const validTools = filterAvailableTools(desiredTools, allToolNames);
+    const allTools = pi.getAllTools();
+    const allToolNames = new Set(allTools.map((tool) => tool.name));
+    const validTools = withDirectMcpTools(
+      filterAvailableTools(desiredTools, allToolNames),
+      allTools,
+    );
     const missingTools = desiredTools.filter((tool) => !allToolNames.has(tool));
     if (warnOnMissing && missingTools.length > 0) {
       warnOnce(

@@ -222,7 +222,7 @@ test("mcp is 0 when no MCP tools are active", () => {
 test("mcp and tools buckets are disjoint and sum to the combined pre-split total", () => {
   // Build a prompt that contains both guideline strings so tracker.consume finds them.
   const nonMcpGuideline = "Non-MCP guideline text";
-  const mcpGuideline = "MCP proxy guideline text";
+  const mcpGuideline = "codemode guideline text";
   const baseSystemPrompt = `Base instructions\n${nonMcpGuideline}\n${mcpGuideline}\nMore content`;
 
   const normalTool = {
@@ -232,8 +232,8 @@ test("mcp and tools buckets are disjoint and sum to the combined pre-split total
     promptGuidelines: [nonMcpGuideline],
   };
   const mcpTool = {
-    name: "mcp",
-    description: "MCP proxy tool",
+    name: "mcp__docs__lookup",
+    description: "codemode tool",
     parameters: { type: "object", properties: { server: { type: "string" } } },
     promptGuidelines: [mcpGuideline],
   };
@@ -250,7 +250,7 @@ test("mcp and tools buckets are disjoint and sum to the combined pre-split total
     baseSystemPrompt,
     launchSystemPrompt: baseSystemPrompt,
     promptMetadata: { contextFiles: [], skills: [] },
-    activeToolNames: ["bash", "mcp"],
+    activeToolNames: ["bash", "mcp__docs__lookup"],
     allTools: [normalTool, mcpTool],
   });
 
@@ -302,8 +302,8 @@ test("tlh bucket is unchanged by the mcp/tools split", () => {
     promptGuidelines: [guideline],
   };
   const mcpTool = {
-    name: "mcp",
-    description: "MCP proxy",
+    name: "mcp__docs__lookup",
+    description: "codemode",
     parameters: { type: "object", properties: {} },
   };
 
@@ -312,7 +312,7 @@ test("tlh bucket is unchanged by the mcp/tools split", () => {
     baseSystemPrompt,
     launchSystemPrompt: `${baseSystemPrompt}${tlhAddition}`,
     promptMetadata: { contextFiles: [], skills: [] },
-    activeToolNames: ["read", "mcp"],
+    activeToolNames: ["read", "mcp__docs__lookup"],
     allTools: [normalTool, mcpTool],
   };
 
@@ -345,8 +345,8 @@ test("guideline shared between mcp and non-mcp tool is claimed exactly once", ()
     promptGuidelines: [sharedGuideline],
   };
   const mcpTool = {
-    name: "mcp",
-    description: "MCP proxy tool",
+    name: "mcp__docs__lookup",
+    description: "codemode tool",
     parameters: { type: "object", properties: { server: { type: "string" } } },
     promptGuidelines: [sharedGuideline],
   };
@@ -363,7 +363,7 @@ test("guideline shared between mcp and non-mcp tool is claimed exactly once", ()
     baseSystemPrompt,
     launchSystemPrompt: baseSystemPrompt,
     promptMetadata: { contextFiles: [], skills: [] },
-    activeToolNames: ["bash", "mcp"],
+    activeToolNames: ["bash", "mcp__docs__lookup"],
     allTools: [normalTool, mcpTool],
   });
 
@@ -410,4 +410,33 @@ test("collapsed launch allocation wraps within narrow terminal widths", () => {
   for (const line of lines) {
     assert.ok(visibleWidth(line) <= width, `line exceeded width ${width}: ${JSON.stringify(line)}`);
   }
+});
+
+test("codemode's definition counts in the tools bucket, not the mcp bucket", () => {
+  const codemodeTool = {
+    name: "codemode",
+    description: "Run MCP scripts",
+    parameters: { type: "object", properties: { code: { type: "string" } } },
+  };
+  const mcpTool = {
+    name: "mcp__docs__lookup",
+    description: "Look up docs",
+    parameters: { type: "object", properties: { query: { type: "string" } } },
+  };
+  const allocate = (activeToolNames) =>
+    estimateTlhLaunchContextAllocation({
+      contextWindow: 100_000,
+      baseSystemPrompt: "Base instructions",
+      launchSystemPrompt: "Base instructions",
+      promptMetadata: { contextFiles: [], skills: [] },
+      activeToolNames,
+      allTools: [codemodeTool, mcpTool],
+    })?.estimatedTokens;
+
+  const codemodeOnly = allocate(["codemode"]);
+  assert.equal(codemodeOnly?.mcp, 0);
+  assert.ok(codemodeOnly.tools > 0);
+
+  const withMcp = allocate(["codemode", "mcp__docs__lookup"]);
+  assert.ok(withMcp.mcp > 0, "native MCP tool definitions count in the mcp bucket");
 });

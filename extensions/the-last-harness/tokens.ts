@@ -217,7 +217,7 @@ export function buildTokensReportHtml(
         renderMetricCard(
           "MCP calls",
           formatInteger(analysis.tools.mcpCalls),
-          `${formatInteger(analysis.tools.mcpProxyCalls)} proxy • ${formatInteger(analysis.tools.mcpDirectCalls)} direct`,
+          `${formatInteger(analysis.tools.mcpDirectCalls)} model-issued • ${formatInteger(analysis.tools.mcpCodemodeCalls)} via codemode (${formatInteger(analysis.tools.codemodeCalls)} codemode calls)`,
         ),
         renderMetricCard(
           "Source precision",

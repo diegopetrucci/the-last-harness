@@ -10,6 +10,8 @@ source "${ROOT_DIR}/scripts/installer-smoke/helpers.sh"
 source "${ROOT_DIR}/scripts/installer-smoke/static-and-manifest.sh"
 # shellcheck source=scripts/installer-smoke/install-state-pi.sh
 source "${ROOT_DIR}/scripts/installer-smoke/install-state-pi.sh"
+# shellcheck source=scripts/installer-smoke/native-mcp-cutover.sh
+source "${ROOT_DIR}/scripts/installer-smoke/native-mcp-cutover.sh"
 # shellcheck source=scripts/installer-smoke/stage1.sh
 source "${ROOT_DIR}/scripts/installer-smoke/stage1.sh"
 # shellcheck source=scripts/installer-smoke/stage0.sh
@@ -53,6 +55,7 @@ run_uninstall_install_lock_smoke
 run_uninstall_install_lock_reclaim_smoke
 run_uninstall_symlinked_runtime_child_smoke
 run_uninstall_layout_missing_leftovers_smoke
+run_native_mcp_cutover_smoke
 run_stage1_dry_run_smoke
 run_stage1_relative_path_canonicalization_smoke
 run_stage1_staged_cwd_isolation_smoke

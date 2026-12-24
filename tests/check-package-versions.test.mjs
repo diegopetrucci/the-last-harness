@@ -5,7 +5,11 @@ import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { after, test } from "node:test";
 
-import { bundledMcporterSource, bundledMcporterVersion } from "./support/bundled-pins.mjs";
+import {
+  bundledProjectMcpJsonSource,
+  bundledProjectMcpJsonVersion,
+  bundledProjectMcpJsonVersionPattern,
+} from "./support/bundled-pins.mjs";
 
 const _tmpDirs = [];
 after(() => {
@@ -1455,25 +1459,25 @@ test("check-package-versions fails when runtime manifest overrides are absent wh
   assert.match(result.stderr, /@earendil-works\/chord/);
 });
 
-test("check-package-versions rejects hardcoded current MCP adapter pins in tests", () => {
+test("check-package-versions rejects hardcoded current project-mcp-json pins in tests", () => {
   const fixture = tempFixture({
     packageVersion: "1.2.3",
-    defaultExtensions: [{ id: "mcporter", source: bundledMcporterSource }],
+    defaultExtensions: [{ id: "project-mcp-json", source: bundledProjectMcpJsonSource }],
   });
   const testsDir = join(dirname(fixture.packagePath), "tests");
   mkdirSync(testsDir, { recursive: true });
   writeFileSync(
-    join(testsDir, "mcp-adapter-cutover.test.mjs"),
-    `const nativeSource = ${JSON.stringify(bundledMcporterSource)};\n`,
+    join(testsDir, "project-mcp-json.test.mjs"),
+    `const nativeSource = ${JSON.stringify(bundledProjectMcpJsonSource)};\n`,
   );
 
   const result = runCheckPackageVersions(fixture, ["--tests-dir", testsDir]);
 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Tests must read current pins/);
-  assert.match(result.stderr, /mcp-adapter-cutover\.test\.mjs/);
+  assert.match(result.stderr, /project-mcp-json\.test\.mjs/);
   assert.match(result.stderr, /tests\/support\/bundled-pins\.mjs/);
-  assert.match(result.stderr, new RegExp(bundledMcporterVersion.replaceAll(".", "\\.")));
+  assert.match(result.stderr, new RegExp(bundledProjectMcpJsonVersion.replaceAll(".", "\\.")));
 });
 
 test("check-package-versions reports a missing --tests-dir", () => {
@@ -1516,26 +1520,26 @@ test("check-package-versions rejects a hardcoded current Pi pin in the installer
   assert.match(result.stderr, /TLH_PINNED_PI_VERSION "9\.8\.7"/);
 });
 
-test("check-package-versions rejects a regex-escaped current MCP adapter version in tests", () => {
+test("check-package-versions rejects a regex-escaped current project-mcp-json version in tests", () => {
   const fixture = tempFixture({
     packageVersion: "1.2.3",
-    defaultExtensions: [{ id: "mcporter", source: bundledMcporterSource }],
+    defaultExtensions: [{ id: "project-mcp-json", source: bundledProjectMcpJsonSource }],
   });
   const testsDir = join(dirname(fixture.packagePath), "tests");
   mkdirSync(testsDir, { recursive: true });
-  const escapedVersion = bundledMcporterVersion.replaceAll(".", "\\.");
+  const escapedVersion = bundledProjectMcpJsonVersion.replaceAll(".", "\\.");
   writeFileSync(
-    join(testsDir, "mcp-adapter-auto-cutover.test.mjs"),
-    `assert.match(output, /MCP adapter moved to v5 \\(${escapedVersion}\\)/);\n`,
+    join(testsDir, "project-mcp-json-escaped.test.mjs"),
+    `assert.match(output, /project-mcp-json loaded \\(${escapedVersion}\\)/);\n`,
   );
 
   const result = runCheckPackageVersions(fixture, ["--tests-dir", testsDir]);
 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Tests must read current pins/);
-  assert.match(result.stderr, /mcp-adapter-auto-cutover\.test\.mjs/);
+  assert.match(result.stderr, /project-mcp-json-escaped\.test\.mjs/);
   assert.match(result.stderr, /tests\/support\/bundled-pins\.mjs/);
-  assert.match(result.stderr, new RegExp(bundledMcporterVersion.replaceAll(".", "\\.")));
+  assert.match(result.stderr, new RegExp(bundledProjectMcpJsonVersion.replaceAll(".", "\\.")));
 });
 
 test("check-package-versions rejects a regex-escaped current Pi pin in tests", () => {
@@ -1556,17 +1560,21 @@ test("check-package-versions rejects a regex-escaped current Pi pin in tests", (
   assert.match(result.stderr, /hardcoded current Pi pin "9\.8\.7"/);
 });
 
-test("check-package-versions rejects a hardcoded current default-extension pin in tests", () => {
+test("check-package-versions reports both a project-mcp-json version and another default-extension pin in one file", () => {
   const quietToolsSource = "npm:@diegopetrucci/pi-quiet-tools@9.9.9";
   const fixture = tempFixture({
     packageVersion: "1.2.3",
-    defaultExtensions: [{ id: "quiet-tools", source: quietToolsSource }],
+    defaultExtensions: [
+      { id: "project-mcp-json", source: bundledProjectMcpJsonSource },
+      { id: "quiet-tools", source: quietToolsSource },
+    ],
   });
   const testsDir = join(dirname(fixture.packagePath), "tests");
   mkdirSync(testsDir, { recursive: true });
   writeFileSync(
     join(testsDir, "default-extensions-cli-settings.test.mjs"),
-    `assert.deepEqual(sources, [${JSON.stringify(quietToolsSource)}]);\n`,
+    `assert.match(output, /project-mcp-json loaded ${bundledProjectMcpJsonVersionPattern}/);\n` +
+      `assert.deepEqual(sources, [${JSON.stringify(quietToolsSource)}]);\n`,
   );
 
   const result = runCheckPackageVersions(fixture, ["--tests-dir", testsDir]);
@@ -1574,22 +1582,23 @@ test("check-package-versions rejects a hardcoded current default-extension pin i
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Tests must read current pins/);
   assert.match(result.stderr, /default-extensions-cli-settings\.test\.mjs/);
-  assert.match(result.stderr, /quiet-tools/);
+  assert.match(result.stderr, /hardcoded current project-mcp-json version/);
+  assert.match(result.stderr, /hardcoded current quiet-tools pin/);
   assert.match(result.stderr, /pi-quiet-tools@9\.9\.9/);
 });
 
-test("check-package-versions accepts tests that omit live Pi and MCP pin literals", () => {
+test("check-package-versions accepts tests that omit live Pi and project-mcp-json pin literals", () => {
   const fixture = tempFixture({
     packageVersion: "1.2.3",
-    defaultExtensions: [{ id: "mcporter", source: bundledMcporterSource }],
+    defaultExtensions: [{ id: "project-mcp-json", source: bundledProjectMcpJsonSource }],
   });
   const testsDir = join(dirname(fixture.packagePath), "tests");
   mkdirSync(testsDir, { recursive: true });
   writeFileSync(
-    join(testsDir, "mcp-adapter-cutover.test.mjs"),
-    'import { bundledMcporterSource, bundledMcporterVersionPattern } from "./support/bundled-pins.mjs";\n' +
-      "void bundledMcporterSource;\n" +
-      "void bundledMcporterVersionPattern;\n",
+    join(testsDir, "project-mcp-json.test.mjs"),
+    'import { bundledProjectMcpJsonSource, bundledProjectMcpJsonVersionPattern } from "./support/bundled-pins.mjs";\n' +
+      "void bundledProjectMcpJsonSource;\n" +
+      "void bundledProjectMcpJsonVersionPattern;\n",
   );
 
   const result = runCheckPackageVersions(fixture, ["--tests-dir", testsDir]);

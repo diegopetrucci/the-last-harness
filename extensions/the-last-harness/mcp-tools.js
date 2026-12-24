@@ -1,30 +1,27 @@
 // Generated from extensions/the-last-harness/mcp-tools.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
-export function hasPersistedDirectMcpResultDetails(toolName, details) {
-    if (!details || typeof details !== "object") {
-        return false;
-    }
-    const candidate = details;
-    if (typeof candidate.server !== "string" ||
-        candidate.server.length === 0 ||
-        typeof candidate.tool !== "string" ||
-        candidate.tool.length === 0) {
-        return false;
-    }
-    const serverPrefix = candidate.server.replaceAll("-", "_");
-    const shortPrefix = candidate.server.replace(/-?mcp$/i, "").replaceAll("-", "_") || "mcp";
-    return new Set([
-        candidate.tool,
-        `${serverPrefix}_${candidate.tool}`,
-        `${shortPrefix}_${candidate.tool}`,
-    ]).has(toolName);
-}
+export const CODEMODE_TOOL_NAME = "codemode";
+const MCP_RESOURCE_TOOL_NAMES = new Set([
+    "list_mcp_resources",
+    "list_mcp_resource_templates",
+    "read_mcp_resource",
+]);
+const NATIVE_MCP_TOOL_NAME = /^mcp__\S+?__\S+$/;
 export function getMcpToolKind(toolName, toolInfo) {
-    if (toolName === "mcp") {
-        return "proxy";
+    if (toolName === CODEMODE_TOOL_NAME) {
+        return "codemode";
     }
-    const source = toolInfo?.sourceInfo?.source;
-    if (typeof source === "string" && /^(npm|git):/.test(source) && /mcp/i.test(source)) {
-        return "direct";
+    if (MCP_RESOURCE_TOOL_NAMES.has(toolName)) {
+        return "resource";
+    }
+    if (NATIVE_MCP_TOOL_NAME.test(toolName)) {
+        return "tool";
+    }
+    const namespace = toolInfo?.namespace?.name;
+    if (typeof namespace === "string" && namespace.startsWith("mcp__")) {
+        return "tool";
     }
     return undefined;
+}
+export function isNativeMcpCall(kind) {
+    return kind === "tool" || kind === "resource";
 }

@@ -5,7 +5,7 @@ TLH packages The Last Harness as an isolated profile for upstream Pi, installed 
 ## Safety Requirements
 
 - Never overwrite or mutate normal Pi config at `~/.pi/agent`. Sole exception: the Herdr.app integration in [docs/install.md](docs/install.md#herdrapp-integration).
-- Keep settings merges conservative: append missing packages, respect `tlh.disabledDefaultExtensions`, preserve isolated user values, back up before writes.
+- Keep settings merges conservative: append missing packages, respect `tlh.disabledDefaultExtensions`, preserve isolated user values, back up before writes; sole exception: the one-time native MCP cutover in [docs/install.md](docs/install.md#native-mcp-cutover).
 - Public installs use GitHub Release assets or explicit version tags, never a `stable` branch.
 - Installer tests use temporary `--agent-dir`/`--bin-dir`; never run a real install into home directories unless asked.
 
