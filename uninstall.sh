@@ -226,35 +226,21 @@ path_within_or_equal() {
   [[ "${path}" == "${root}" || "${path}" == "${root}/"* ]]
 }
 
-# Compare existing filesystem identity instead of folding path case. This keeps
-# .pi and .PI distinct on case-sensitive filesystems while recognizing aliases
-# on case-insensitive filesystems, including a missing suffix after an existing root.
-filesystem_identity() {
-  local path="$1"
-  local identity=""
-
-  identity="$(stat -c '%d:%i' "${path}" 2>/dev/null || true)"
-  if [[ -n "${identity}" ]]; then
-    printf '%s\n' "${identity}"
-    return 0
-  fi
-  identity="$(stat -f '%d:%i' "${path}" 2>/dev/null || true)"
-  if [[ -n "${identity}" ]]; then
-    printf '%s\n' "${identity}"
-    return 0
-  fi
-  return 1
-}
-
+# Compare existing filesystem identity with the builtin -ef instead of folding
+# path case. This keeps .pi and .PI distinct on case-sensitive filesystems while
+# recognizing aliases on case-insensitive filesystems, including a missing suffix
+# after an existing root. -ef follows symlinks, so a symlink root matches only
+# symlink components (its target is not newly protected). -ef misses links to the
+# symlink root itself when it dangles, or when it is relative and hard-linked into
+# another directory, so the links' own inode numbers are compared as well (ls -di;
+# only the digits, since quoting of the file name varies).
 path_within_existing_identity() {
   local root="$1"
   local path="$2"
-  local root_identity=""
   local current="/"
-  local remainder part identity
+  local remainder part current_inode root_inode
 
-  root_identity="$(filesystem_identity "${root}" || true)"
-  [[ -n "${root_identity}" ]] || return 1
+  [[ -e "${root}" || -L "${root}" ]] || return 1
 
   path="$(normalize_path "${path}")"
   remainder="${path#/}"
@@ -276,9 +262,23 @@ path_within_existing_identity() {
     if [[ ! -e "${current}" && ! -L "${current}" ]]; then
       return 1
     fi
-    identity="$(filesystem_identity "${current}" || true)"
-    if [[ -n "${identity}" && "${identity}" == "${root_identity}" ]]; then
-      return 0
+    if [[ ! -L "${root}" ]]; then
+      if [[ "${current}" -ef "${root}" ]]; then
+        return 0
+      fi
+    elif [[ -L "${current}" ]]; then
+      if [[ "${current}" -ef "${root}" ]]; then
+        return 0
+      fi
+      current_inode="$(ls -di "${current}" 2>/dev/null || true)"
+      current_inode="${current_inode#"${current_inode%%[0-9]*}"}"
+      current_inode="${current_inode%%[!0-9]*}"
+      root_inode="$(ls -di "${root}" 2>/dev/null || true)"
+      root_inode="${root_inode#"${root_inode%%[0-9]*}"}"
+      root_inode="${root_inode%%[!0-9]*}"
+      if [[ -n "${current_inode}" && "${current_inode}" == "${root_inode}" ]]; then
+        return 0
+      fi
     fi
   done
 
