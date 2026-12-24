@@ -27,7 +27,6 @@ const DEFAULT_PI_INSTALL_SCRIPT_PATHS = Object.freeze([
 const DEFAULT_MODEL_SELECTION_SCOPE_PATH = "extensions/the-last-harness/model-selection-scope.ts";
 const DEFAULT_INSTALL_SH_PATH = "install.sh";
 const DEFAULT_TESTS_DIR = "tests";
-const PROJECT_MCP_JSON_PACKAGE_NAME = "@diegopetrucci/pi-project-mcp-json";
 const PROJECT_MCP_JSON_EXTENSION_ID = "project-mcp-json";
 const MANAGED_PI_DEPENDENCIES = Object.freeze([
   { field: "peerDependencies", name: "@earendil-works/pi-coding-agent" },
@@ -55,7 +54,7 @@ Options:
   --gnosis-script <path>       Managed Gnosis script to validate (repeatable; defaults: scripts/tlh-gnosis.mts, scripts/tlh-gnosis.mjs, scripts/tlh-install.mjs)
   --pi-install-script <path>   TLH install script to validate PINNED_PI_VERSION in (repeatable; defaults: scripts/tlh-install.mts, scripts/tlh-install.mjs)
   --runtime-manifest-dir <dir> Directory with package.json+package-lock.json for Pi runtime lock validation (default: config/pi-runtime; pass "" to skip)
-  --tests-dir <dir>            Test tree scanned for hardcoded current Pi/MCP pins (default: tests; pass "" to skip)
+  --tests-dir <dir>            Test tree scanned for hardcoded current Pi and default-extension pins (default: tests; pass "" to skip)
   -h, --help                   Show this help
 `;
 }
@@ -1073,18 +1072,33 @@ function listMjsFiles(dir) {
   return files.sort();
 }
 
-function readBundledProjectMcpJsonPin(defaultExtensionsPath) {
+function unscopedPackageName(name) {
+  const separator = name.lastIndexOf("/");
+  return separator === -1 ? name : name.slice(separator + 1);
+}
+
+function readBundledNpmPins(defaultExtensionsPath) {
   let defaultExtensions;
   try {
     defaultExtensions = readDefaultExtensions(defaultExtensionsPath);
   } catch {
-    return undefined;
+    return [];
   }
-  const entry = defaultExtensions.find((item) => item.id === PROJECT_MCP_JSON_EXTENSION_ID);
-  if (!entry) return undefined;
-  const { name, version } = splitNpmPackageSpec(entry.source);
-  if (name !== PROJECT_MCP_JSON_PACKAGE_NAME || !isPinnedExactVersion(version)) return undefined;
-  return { source: entry.source, version };
+
+  const pins = [];
+  for (const entry of defaultExtensions) {
+    if (!entry.source.startsWith("npm:")) continue;
+    const { name, version } = splitNpmPackageSpec(entry.source);
+    if (!name || !isPinnedExactVersion(version)) continue;
+    pins.push({
+      id: entry.id,
+      source: entry.source,
+      name,
+      version,
+      unscopedName: unscopedPackageName(name),
+    });
+  }
+  return pins;
 }
 
 function escapeRegExpLiteral(value) {
@@ -1102,27 +1116,32 @@ function containsVersionLiteral(source, version) {
   });
 }
 
-function hardcodedPinHits(path, source, piVersion, mcpPin) {
+function hardcodedPinHits(path, source, piVersion, extensionPins) {
   const hits = [];
   if (piVersion && source.includes(`TLH_PINNED_PI_VERSION = "${piVersion}"`)) {
     hits.push(`${path}: hardcoded TLH_PINNED_PI_VERSION ${JSON.stringify(piVersion)}`);
   } else if (piVersion && containsVersionLiteral(source, piVersion)) {
     hits.push(`${path}: hardcoded current Pi pin ${JSON.stringify(piVersion)}`);
   }
-  if (!mcpPin) return hits;
-  if (source.includes(mcpPin.source) || source.includes(`pi-project-mcp-json@${mcpPin.version}`)) {
-    hits.push(`${path}: hardcoded current project-mcp-json pin ${JSON.stringify(mcpPin.source)}`);
-    return hits;
-  }
-  if (
-    containsVersionLiteral(source, mcpPin.version) &&
-    (source.includes("pi-project-mcp-json") ||
-      source.includes(mcpPin.version.split(".").join("\\.")) ||
-      source.includes(mcpPin.version.split(".").join("\\\\.")))
-  ) {
-    hits.push(
-      `${path}: hardcoded current project-mcp-json version ${JSON.stringify(mcpPin.version)}`,
-    );
+
+  for (const pin of extensionPins) {
+    if (
+      source.includes(pin.source) ||
+      source.includes(`${pin.name}@${pin.version}`) ||
+      source.includes(`${pin.unscopedName}@${pin.version}`)
+    ) {
+      hits.push(`${path}: hardcoded current ${pin.id} pin ${JSON.stringify(pin.source)}`);
+      continue;
+    }
+    if (pin.id !== PROJECT_MCP_JSON_EXTENSION_ID) continue;
+    if (
+      containsVersionLiteral(source, pin.version) &&
+      (source.includes(pin.unscopedName) ||
+        source.includes(pin.version.split(".").join("\\.")) ||
+        source.includes(pin.version.split(".").join("\\\\.")))
+    ) {
+      hits.push(`${path}: hardcoded current ${pin.id} version ${JSON.stringify(pin.version)}`);
+    }
   }
   return hits;
 }
@@ -1138,15 +1157,15 @@ function validateHardcodedCurrentPins(args, problems) {
 
   const files = listMjsFiles(args.testsDir);
   const piVersion = readManagedPiVersion(args);
-  const mcpPin = readBundledProjectMcpJsonPin(args.defaultExtensionsPath);
+  const extensionPins = readBundledNpmPins(args.defaultExtensionsPath);
   const hits = [];
   for (const path of files) {
-    hits.push(...hardcodedPinHits(path, readTextFile(path), piVersion, mcpPin));
+    hits.push(...hardcodedPinHits(path, readTextFile(path), piVersion, extensionPins));
   }
   if (hits.length === 0) return;
 
   problems.push(
-    "Tests must read current pins from install.sh / config/default-extensions.json via tests/support/bundled-pins.mjs instead of repeating the live version literals:\n" +
+    "Tests must read current pins from install.sh / config/default-extensions.json via tests/support/bundled-pins.mjs or tests/support/default-extensions-fixtures.mjs instead of repeating the live version literals:\n" +
       hits.map((hit) => `  - ${hit}`).join("\n"),
   );
 }

@@ -8,6 +8,7 @@ import { after, test } from "node:test";
 import {
   bundledProjectMcpJsonSource,
   bundledProjectMcpJsonVersion,
+  bundledProjectMcpJsonVersionPattern,
 } from "./support/bundled-pins.mjs";
 
 const _tmpDirs = [];
@@ -1557,6 +1558,33 @@ test("check-package-versions rejects a regex-escaped current Pi pin in tests", (
   assert.match(result.stderr, /Tests must read current pins/);
   assert.match(result.stderr, /install-stage1-runtime\.test\.mjs/);
   assert.match(result.stderr, /hardcoded current Pi pin "9\.8\.7"/);
+});
+
+test("check-package-versions reports both a project-mcp-json version and another default-extension pin in one file", () => {
+  const quietToolsSource = "npm:@diegopetrucci/pi-quiet-tools@9.9.9";
+  const fixture = tempFixture({
+    packageVersion: "1.2.3",
+    defaultExtensions: [
+      { id: "project-mcp-json", source: bundledProjectMcpJsonSource },
+      { id: "quiet-tools", source: quietToolsSource },
+    ],
+  });
+  const testsDir = join(dirname(fixture.packagePath), "tests");
+  mkdirSync(testsDir, { recursive: true });
+  writeFileSync(
+    join(testsDir, "default-extensions-cli-settings.test.mjs"),
+    `assert.match(output, /project-mcp-json loaded ${bundledProjectMcpJsonVersionPattern}/);\n` +
+      `assert.deepEqual(sources, [${JSON.stringify(quietToolsSource)}]);\n`,
+  );
+
+  const result = runCheckPackageVersions(fixture, ["--tests-dir", testsDir]);
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Tests must read current pins/);
+  assert.match(result.stderr, /default-extensions-cli-settings\.test\.mjs/);
+  assert.match(result.stderr, /hardcoded current project-mcp-json version/);
+  assert.match(result.stderr, /hardcoded current quiet-tools pin/);
+  assert.match(result.stderr, /pi-quiet-tools@9\.9\.9/);
 });
 
 test("check-package-versions accepts tests that omit live Pi and project-mcp-json pin literals", () => {
