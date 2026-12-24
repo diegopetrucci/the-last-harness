@@ -34,6 +34,7 @@ run-ci-validation.mjs
 run-test-tmpdir-guard.mjs
 test-concurrency.mjs
 run-validation.mjs
+validate-changed.mjs
 runtime-typescript.mjs
 validation-checks.mjs
 check-changelog-release-only.mjs

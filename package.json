@@ -55,7 +55,8 @@
     "typecheck": "tsc --noEmit",
     "typecheck:subagents-test": "tsc --noEmit --project tsconfig.subagents-test.json",
     "typecheck:runtime": "node scripts/runtime-typescript.mjs typecheck",
-    "validate": "node scripts/run-validation.mjs"
+    "validate": "node scripts/run-validation.mjs",
+    "validate:changed": "node scripts/validate-changed.mjs"
   },
   "files": [
     "agents",
