@@ -1,6 +1,8 @@
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
+import { SUBAGENT_CHILD_ENV } from "../shared/subagent-child-env.js";
+
 /**
  * Model-callable `name_session` tool: labels an unnamed session once and never
  * overwrites an existing label.
@@ -17,8 +19,6 @@ import { Type } from "typebox";
 
 export const NAME_SESSION_TOOL_NAME = "name_session";
 export const NAME_SESSION_TOOL_MAX_LENGTH = 50;
-
-const SUBAGENT_CHILD_ENV = "PI_SUBAGENT_CHILD";
 
 const ESCAPE_CODE_POINT = 0x1b;
 const BELL_CODE_POINT = 0x07;

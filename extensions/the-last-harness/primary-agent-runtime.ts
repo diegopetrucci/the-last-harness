@@ -111,6 +111,7 @@ import {
   blockForcedSystemPrompt,
   setStructuredChildPromptRuntime,
 } from "../shared/subagent-child-boundary.js";
+import { SUBAGENT_CHILD_AGENT_ENV } from "../shared/subagent-child-env.js";
 import type { ProjectAgentGuidanceInventory } from "../shared/project-agent-guidance.js";
 import {
   buildChildSubagentSystemPrompt,
@@ -246,7 +247,7 @@ function registerChildSubagentRuntime(
     blockForcedSystemPrompt(event.systemPromptOptions);
     const settings = getTlhGlobalSettings(ctx.cwd);
     const commitAttributionState = resolveTlhCommitAttribution(settings.tlh?.attribution);
-    const childAgentName = env.PI_SUBAGENT_CHILD_AGENT;
+    const childAgentName = env[SUBAGENT_CHILD_AGENT_ENV];
     const additions = [
       buildChildPrompt(),
       buildChildExperimentalPrompt(childAgentName, settings.tlh?.experimental),

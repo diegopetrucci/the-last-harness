@@ -7,6 +7,7 @@ import {
   setStructuredChildPromptRuntime,
 } from "./shared/subagent-child-boundary.js";
 import { isTlhNoDeveloperSessionActive } from "./the-last-harness/project-agent-access.mjs";
+import { SUBAGENT_CHILD_ENV } from "./shared/subagent-child-env.js";
 
 /**
  * @typedef {object} TlhStartupModeOptions
@@ -28,7 +29,7 @@ export const SAFE_SUBAGENT_ACTIONS = Object.freeze([
   "resume",
   "steer",
 ]);
-export const SUBAGENT_CHILD_ENV = "PI_SUBAGENT_CHILD";
+export { SUBAGENT_CHILD_ENV };
 
 // Provider-aware model policy attaches generated fallback candidates to an
 // in-process dispatch object without exposing them as caller-facing tool

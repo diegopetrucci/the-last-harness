@@ -6,6 +6,7 @@ import type {
   ExtensionContext,
   UIPromptKind,
 } from "@earendil-works/pi-coding-agent";
+import { SUBAGENT_CHILD_ENV } from "../shared/subagent-child-env.js";
 import { resolveTempRootDir } from "../shared/subagent-temp-root.js";
 import { TLH_EFFECTIVE_ACTIVITY_EVENT } from "../shared/tlh-effective-activity.js";
 import {
@@ -18,7 +19,6 @@ import {
   type SubagentAsyncRestoredEvent,
 } from "../shared/subagent-restore-contract.js";
 
-const SUBAGENT_CHILD_ENV = "PI_SUBAGENT_CHILD";
 const RETRY_GRACE_REASON = "primary:retry-grace";
 const DEFAULT_RETRY_GRACE_MS = 1500;
 const COMPLETED_ASYNC_TOMBSTONE_MS = 60_000;

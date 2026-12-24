@@ -1,8 +1,8 @@
 // Generated from extensions/the-last-harness/session-name.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { Type } from "typebox";
+import { SUBAGENT_CHILD_ENV } from "../shared/subagent-child-env.js";
 export const NAME_SESSION_TOOL_NAME = "name_session";
 export const NAME_SESSION_TOOL_MAX_LENGTH = 50;
-const SUBAGENT_CHILD_ENV = "PI_SUBAGENT_CHILD";
 const ESCAPE_CODE_POINT = 0x1b;
 const BELL_CODE_POINT = 0x07;
 const CSI_FINAL_BYTE_MIN = 0x40;
