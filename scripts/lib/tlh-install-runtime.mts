@@ -11,6 +11,7 @@
  */
 import { randomUUID } from "node:crypto";
 import {
+  copyFileSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -26,7 +27,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { hostname as osHostname } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import process from "node:process";
 
 // ---------------------------------------------------------------------------
@@ -51,6 +52,12 @@ export const RUNTIME_INSTALL_LOCK_RECLAIM_NAME = ".tlh-runtime-install.lock.recl
 // Relative symlink target from <staging>/bin/pi → <staging>/node_modules/…/cli.js
 const PI_STAGED_BIN_SYMLINK_TARGET =
   "../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js";
+
+// <chunks> relative to lib/: the bundle chunks dir next to the Pi CLI.
+const PI_CHUNKS_PATH = join(dirname(PI_BIN_SYMLINK_TARGET.slice("../lib/".length)), "chunks");
+// Larger compiled caches are not carried over to a replacement runtime.
+const JITI_CACHE_COPY_LIMIT_BYTES = 50 * 1024 * 1024;
+const JITI_LOCK_ENTRY = "node_modules/@earendil-works/pi-coding-agent/node_modules/jiti";
 
 // ---------------------------------------------------------------------------
 // Interfaces
@@ -115,6 +122,15 @@ export function piBinResolvesToCurrentRuntimeCli(prefix: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Folder under `libDir` where Pi's extension loader (jiti) keeps compiled files.
+ * jiti only uses it when <chunks>/node_modules exists; otherwise it falls back
+ * to $TMPDIR/jiti, which the OS clears.
+ */
+export function jitiCacheDir(libDir: string): string {
+  return join(libDir, PI_CHUNKS_PATH, "node_modules", ".cache", "jiti");
 }
 
 /**
@@ -619,6 +635,91 @@ function findNewestPreviousDir(prefix: string): string | null {
 }
 
 // ---------------------------------------------------------------------------
+// Compiled extension (jiti) cache
+// ---------------------------------------------------------------------------
+
+/**
+ * lstat every part of the path from `libDir` down to its jiti cache folder.
+ * Returns the first missing part, or null when the folder exists.  Throws on a
+ * symlink (dangling included) or non-directory, so nothing is read or written
+ * through a link that leaves the runtime.
+ */
+function findMissingJitiCachePart(libDir: string): string | null {
+  let current = libDir;
+  for (const part of ["", ...jitiCacheDir("").split(sep)]) {
+    current = join(current, part);
+    let st;
+    try {
+      st = lstatSync(current);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return current;
+      throw e;
+    }
+    if (st.isSymbolicLink()) throw new Error(`${current} is a symlink`);
+    if (!st.isDirectory()) throw new Error(`${current} is not a directory`);
+  }
+  return null;
+}
+
+/** Create the jiti cache folder under `libDir` if missing; never creates <chunks>. */
+function createJitiCacheDir(libDir: string): void {
+  const missing = findMissingJitiCachePart(libDir);
+  if (missing === null) return;
+  const chunksDir = join(libDir, PI_CHUNKS_PATH);
+  if (missing.length <= chunksDir.length) throw new Error(`${chunksDir} is missing`);
+  mkdirSync(jitiCacheDir(libDir), { recursive: true });
+}
+
+function readJitiVersion(libDir: string): string | undefined {
+  try {
+    const lock = JSON.parse(readFileSync(join(libDir, "package-lock.json"), "utf8")) as {
+      packages?: Record<string, { version?: unknown }>;
+    };
+    const version = lock.packages?.[JITI_LOCK_ENTRY]?.version;
+    return typeof version === "string" ? version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Copy compiled files from the current runtime's cache into the staged one.
+ * The current lib is only read; non-regular entries are skipped.
+ */
+function copyJitiCache(libDir: string, stagingDir: string, io: RuntimeProvisionIo): void {
+  if (findMissingJitiCachePart(libDir) !== null) return; // no current lib or cache
+  // jiti's cache key carries only its own CACHE_VERSION, which stayed "9" across
+  // releases whose compiler code differs, so compare the package versions.
+  const version = readJitiVersion(libDir);
+  if (version === undefined || version !== readJitiVersion(stagingDir)) {
+    io.verboseLog("Not copying compiled extension files: jiti version differs or is unknown.");
+    return;
+  }
+  const source = jitiCacheDir(libDir);
+  const names = readdirSync(source, { withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name);
+  const totalBytes = names.reduce((sum, name) => sum + lstatSync(join(source, name)).size, 0);
+  if (totalBytes > JITI_CACHE_COPY_LIMIT_BYTES) {
+    io.verboseLog("Not copying compiled extension files: the current cache is over 50 MB.");
+    return;
+  }
+  for (const name of names) {
+    copyFileSync(join(source, name), join(jitiCacheDir(stagingDir), name));
+  }
+}
+
+/** Run a cache step; a failure only warns so it never fails or rolls back the install. */
+function tryJitiCacheStep(io: RuntimeProvisionIo, step: () => void): void {
+  try {
+    step();
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    io.log(`Warning: could not set up the compiled extension cache: ${reason}. Continuing.`);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Main export
 // ---------------------------------------------------------------------------
 
@@ -762,6 +863,14 @@ export function provisionPiRuntime(
       }
       if (versionOk && lockOk && binOk) {
         io.verboseLog(`TLH private Pi runtime is valid: ${piBin}`);
+        // A migrated runtime whose bin/pi points elsewhere is not written to.
+        if (piBinResolvesToCurrentRuntimeCli(prefix)) {
+          if (!dryRun) {
+            tryJitiCacheStep(io, () => createJitiCacheDir(libDir));
+          } else if (!existsSync(jitiCacheDir(libDir))) {
+            io.verboseLog(`[dry-run] Would create ${jitiCacheDir(libDir)}`);
+          }
+        }
         if (!dryRun) {
           // Clean up any stale staging/previous/failed dirs and bin/pi backups left
           // by a previously crashed install so they are not retained indefinitely on
@@ -811,6 +920,7 @@ export function provisionPiRuntime(
       const stagingDir = join(prefix, `${RUNTIME_STAGING_DIR_PREFIX}${process.pid}`);
       io.verboseLog(`[dry-run] Would create staging dir: ${stagingDir}`);
       io.printCommand(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]);
+      io.verboseLog(`[dry-run] Would create ${jitiCacheDir(libDir)}`);
       io.verboseLog(`[dry-run] Would swap ${stagingDir} → ${libDir}`);
       io.printCommand(["ln", "-sf", PI_BIN_SYMLINK_TARGET, join(prefix, "bin", "pi")]);
       return { installed: true };
@@ -877,6 +987,15 @@ export function provisionPiRuntime(
     // Remove the temporary staged bin dir before the swap so it does not end up
     // as <runtime>/lib/bin after the rename.
     rmSync(stagedBinDir, { recursive: true, force: true });
+
+    // ── Compiled extension cache (before the swap) ────────────────────────────
+    // The full path must exist when lib is swapped in: jiti creates the folder
+    // only once per instance, so a running Pi that finds it missing during an
+    // open window fails with ENOENT on the next new file.
+    tryJitiCacheStep(io, () => {
+      createJitiCacheDir(stagingDir);
+      copyJitiCache(libDir, stagingDir, io);
+    });
 
     // ── Swap: lib → previous, staging → lib ──────────────────────────────────
     // Pick a collision-free backup name: a same-pid leftover (pid reuse) may be
