@@ -402,7 +402,7 @@ export function withLifecycleStatusLock(asyncDir, operation, options = {}) {
         release();
     }
 }
-const immutableTerminal = (value) => isTerminalLifecycleState(value) && value !== "paused";
+export const immutableTerminal = (value) => isTerminalLifecycleState(value) && value !== "paused";
 export const lifecycleGeneration = (status) => {
     const generation = status?.lifecycle?.generation;
     return typeof generation === "number" && Number.isSafeInteger(generation) && generation >= 0

@@ -367,11 +367,17 @@ function formatPathList(paths) {
   return paths.map((path) => `  - ${path}`).join("\n");
 }
 
-function compileTargetToTemp(config, target) {
+function compileTargetToTemp(config, target, extraArgs = []) {
   const tempOutDir = mkdtempSync(
     join(config.tempParentDir, `tlh-runtime-typescript-${target.id}-`),
   );
-  const tscStatus = runTsc(config, target, ["--rootDir", ".", "--outDir", tempOutDir]);
+  const tscStatus = runTsc(config, target, [
+    "--rootDir",
+    ".",
+    "--outDir",
+    tempOutDir,
+    ...extraArgs,
+  ]);
   if (tscStatus !== 0) {
     rmSync(tempOutDir, { recursive: true, force: true });
     return { status: tscStatus };
@@ -577,7 +583,8 @@ function checkFreshRuntimeOutputs(config, target, sources) {
     target,
     registryProblems.expectedOutputPaths,
   );
-  const compiledTarget = compileTargetToTemp(config, target);
+  // Freshness only: `typecheck` and `build` own type errors. Syntax errors still fail.
+  const compiledTarget = compileTargetToTemp(config, target, ["--noCheck"]);
   if (compiledTarget.status !== 0) {
     return compiledTarget.status;
   }
