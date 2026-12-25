@@ -530,6 +530,30 @@ describe("bounded child diagnostics", () => {
     assert.ok(Buffer.byteLength(boundChildStderrError("large", false, 4), "utf8") <= 4);
   });
 
+  it("keeps the longest complete stderr suffix that fits after the marker", () => {
+    const marker = " … [stderr error truncated; showing the bounded tail]\n";
+    const text = `${"警告".repeat(100)}😀界é`;
+    for (const [bytes, expected] of [
+      [1, ""],
+      [2, "é"],
+      [4, "é"],
+      [5, "界é"],
+      [8, "界é"],
+      [9, "😀界é"],
+    ] as const) {
+      const limit = Buffer.byteLength(marker) + bytes;
+      assert.equal(boundChildStderrError(text, false, limit), marker + expected);
+    }
+  });
+
+  it("skips leading low surrogates without rewriting malformed stderr inside the tail", () => {
+    const marker = " … [stderr truncated; earlier diagnostic bytes were dropped]\n";
+    const suffix = "a\udc00b\ud800";
+    const tail = `\udc00\udfff${suffix}`;
+    const limit = Buffer.byteLength(marker + tail);
+    assert.equal(boundChildStderrError("x".repeat(100) + tail, true, limit), marker + suffix);
+  });
+
   it("formats raw stdout overflow as a bounded prefix with a visible marker", () => {
     const prefix = createBoundedBytePrefix(8);
     prefix.push("startup ");
