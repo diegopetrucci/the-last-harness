@@ -19,12 +19,14 @@ import {
   readdirSync,
   realpathSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
   statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
+  type Stats,
 } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
@@ -562,16 +564,28 @@ function isTlhOnlyLib(libDir: string): { ok: true } | { ok: false; foreignEntrie
   return { ok: true };
 }
 
+function statCreatedPiLink(piBin: string): Stats {
+  try {
+    return lstatSync(piBin);
+  } catch (error) {
+    // Retry a transient read once. Never infer ownership from the link target alone.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "EIO" && code !== "EINTR" && code !== "ESTALE") throw error;
+    return lstatSync(piBin);
+  }
+}
+
 /**
  * Best-effort rollback: restore previous lib and previous bin/pi entry;
- * remove the failed new lib.  Called from both the symlink-creation and
- * post-swap-validation failure paths so there is one clear transaction path.
- *
- * @param prevPiBin  Path where the old bin/pi was renamed aside before the
- *   swap (RUNTIME_PREVIOUS_DIR_PREFIX + pid + "-bin-pi" inside piBinDir).
- *   Empty string when there was no previous bin/pi to preserve.
+ * remove the failed new lib. Return any bin/pi backup left for manual recovery.
  */
-function rollbackSwap(libDir: string, previousDir: string, piBin: string, prevPiBin: string): void {
+function rollbackSwap(
+  libDir: string,
+  previousDir: string,
+  piBin: string,
+  prevPiBin: string | null,
+  createdPiBin: Stats | undefined,
+): string | null {
   // ── Restore lib ──────────────────────────────────────────────────────────
   if (!existsSync(previousDir)) {
     // Fresh install — no previous lib to restore; just remove the new lib.
@@ -588,13 +602,25 @@ function rollbackSwap(libDir: string, previousDir: string, piBin: string, prevPi
     }
   }
   // ── Restore bin/pi ───────────────────────────────────────────────────────
-  // Restore the exact previous entry (regular file or symlink) from the
-  // rename-aside backup; remove the new symlink if present.
+  // A failed rename leaves the original in place. If another entry appeared
+  // during setup or validation, keep the backup for manual recovery.
   try {
-    if (pathExistsOrIsSymlink(piBin)) unlinkSync(piBin);
-    if (prevPiBin && pathExistsOrIsSymlink(prevPiBin)) renameSync(prevPiBin, piBin);
+    const current = lstatSync(piBin, { throwIfNoEntry: false });
+    if (current) {
+      if (
+        !createdPiBin ||
+        !current.isSymbolicLink() ||
+        current.dev !== createdPiBin.dev ||
+        current.ino !== createdPiBin.ino ||
+        readlinkSync(piBin) !== PI_BIN_SYMLINK_TARGET
+      )
+        return prevPiBin;
+      unlinkSync(piBin);
+    }
+    if (prevPiBin) renameSync(prevPiBin, piBin);
+    return null;
   } catch {
-    // best-effort
+    return prevPiBin;
   }
 }
 
@@ -622,9 +648,9 @@ function findNewestPreviousDir(prefix: string): string | null {
   for (const e of prevEntries) {
     const p = join(prefix, e);
     try {
-      const mt = lstatSync(p).mtimeMs;
-      if (mt > newestMtime) {
-        newestMtime = mt;
+      const entry = lstatSync(p);
+      if (entry.isDirectory() && entry.mtimeMs > newestMtime) {
+        newestMtime = entry.mtimeMs;
         newestPath = p;
       }
     } catch {
@@ -1039,25 +1065,30 @@ export function provisionPiRuntime(
     // stale-cleanup and uninstall patterns already cover it.
     // mkdirSync, rename-aside, and symlinkSync are all inside the rollback-
     // protected block so any failure there also triggers lib restore.
-    const prevPiBinName = `${previousName}-bin-pi`;
-    const prevPiBin = join(piBinDir, prevPiBinName);
+    let prevPiBin: string | null = null;
+    let createdPiBin: Stats | undefined;
     try {
       mkdirSync(piBinDir, { recursive: true });
       if (pathExistsOrIsSymlink(piBin)) {
-        renameSync(piBin, prevPiBin);
+        const backup = join(piBinDir, `${previousName}-bin-pi`);
+        renameSync(piBin, backup);
+        prevPiBin = backup;
       }
       symlinkSync(PI_BIN_SYMLINK_TARGET, piBin);
-    } catch (binSetupError) {
-      rollbackSwap(libDir, previousDir, piBin, prevPiBin);
-      throw binSetupError;
-    }
-
-    // ── Post-swap validation ──────────────────────────────────────────────────
-    try {
+      createdPiBin = statCreatedPiLink(piBin);
       io.checkVersion(piBin, `freshly installed TLH private runtime at ${piBin}`);
-    } catch (postValidationError) {
-      rollbackSwap(libDir, previousDir, piBin, prevPiBin);
-      throw postValidationError;
+    } catch (error) {
+      const retained = rollbackSwap(libDir, previousDir, piBin, prevPiBin, createdPiBin);
+      if (retained) {
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new Error(
+          `${reason}. The previous bin/pi remains at ${retained} for manual recovery.`,
+          {
+            cause: error,
+          },
+        );
+      }
+      throw error;
     }
 
     // ── Remove backups now that the new runtime is validated ────────────────────
@@ -1066,7 +1097,7 @@ export function provisionPiRuntime(
       rmSync(previousDir, { recursive: true, force: true });
     }
     // Remove bin/pi backup only after post-swap validation succeeds.
-    if (pathExistsOrIsSymlink(prevPiBin)) {
+    if (prevPiBin) {
       try {
         unlinkSync(prevPiBin);
       } catch {
