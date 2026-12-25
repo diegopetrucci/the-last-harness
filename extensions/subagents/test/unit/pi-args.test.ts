@@ -339,40 +339,33 @@ describe("buildPiArgs model wiring", () => {
 });
 
 describe("buildPiArgs system prompt mode wiring", () => {
-  it("uses --append-system-prompt by default", () => {
-    const result = buildPiArgs({
-      baseArgs: ["-p"],
-      task: "hello",
-      sessionEnabled: false,
-      systemPrompt: "You are a worker",
-      inheritProjectContext: false,
-      inheritSkills: false,
+  for (const [mode, prompt, flag] of [
+    [undefined, "You are a worker", "--append-system-prompt"],
+    ["replace", "You are a worker", "--system-prompt"],
+    ["replace", "", "--system-prompt"],
+  ] as const) {
+    it(`uses ${flag} with ${prompt ? "the supplied" : "an empty"} prompt`, () => {
+      const { args, tempDir } = buildPiArgs({
+        baseArgs: ["-p"],
+        task: "hello",
+        sessionEnabled: false,
+        systemPrompt: prompt,
+        systemPromptMode: mode,
+        inheritProjectContext: false,
+        inheritSkills: false,
+      });
+      try {
+        assert.deepEqual(
+          args.filter((arg) => arg.endsWith("system-prompt")),
+          [flag],
+        );
+        const file = args[args.indexOf(flag) + 1];
+        assert.equal(fs.readFileSync(file, "utf8"), prompt);
+      } finally {
+        cleanupTempDir(tempDir);
+      }
     });
-    try {
-      assert.ok(result.args.includes("--append-system-prompt"));
-      assert.ok(!result.args.includes("--system-prompt"));
-    } finally {
-      cleanupTempDir(result.tempDir);
-    }
-  });
-
-  it("uses --system-prompt when systemPromptMode=replace", () => {
-    const result = buildPiArgs({
-      baseArgs: ["-p"],
-      task: "hello",
-      sessionEnabled: false,
-      systemPrompt: "You are a worker",
-      systemPromptMode: "replace",
-      inheritProjectContext: false,
-      inheritSkills: false,
-    });
-    try {
-      assert.ok(result.args.includes("--system-prompt"));
-      assert.ok(!result.args.includes("--append-system-prompt"));
-    } finally {
-      cleanupTempDir(result.tempDir);
-    }
-  });
+  }
 
   it("injects the subagent prompt runtime extension and env flags", () => {
     const { args, env } = buildPiArgs({
@@ -765,23 +758,6 @@ describe("buildPiArgs system prompt mode wiring", () => {
     const extensionArgs = args.filter((_arg, index) => args[index - 1] === "--extension");
     // Only the prompt-runtime extension is added.
     assert.ok(extensionArgs.some((arg) => arg.includes("subagent-prompt-runtime")));
-  });
-
-  it("emits an empty prompt file when replace mode is used with an empty prompt", () => {
-    const result = buildPiArgs({
-      baseArgs: ["-p"],
-      task: "hello",
-      sessionEnabled: false,
-      systemPrompt: "",
-      systemPromptMode: "replace",
-      inheritProjectContext: false,
-      inheritSkills: false,
-    });
-    try {
-      assert.ok(result.args.includes("--system-prompt"));
-    } finally {
-      cleanupTempDir(result.tempDir);
-    }
   });
 });
 

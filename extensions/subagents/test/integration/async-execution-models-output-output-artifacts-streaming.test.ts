@@ -437,6 +437,25 @@ describe("async execution output and event streaming", () => {
     assert.equal(fs.existsSync(path.join(tempDir, "context.md")), false);
   });
 
+  it("keeps a long task separate from the system prompt of an agent named task", async () => {
+    mockPi.onCall({ output: "done" });
+    const id = `long-task-${Date.now().toString(36)}`;
+    const run = executeAsyncSingle(id, {
+      agent: "task",
+      task: "x".repeat(8001),
+      agentConfig: makeAgent("task", { systemPrompt: "Keep these instructions" }),
+      ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: "session-1" },
+      artifactConfig: DISABLED_ARTIFACT_CONFIG,
+      shareEnabled: false,
+      sessionRoot: path.join(tempDir, "sessions"),
+    });
+    assert.equal(run.details.asyncId, id);
+    const call = await waitForMockPiCall(mockPi, 0);
+    await waitForAsyncResultFile(id);
+    assert.match(call.args.at(-1) ?? "", /^@/);
+    assert.match(call.systemPrompts[0]?.text ?? "", /Keep these instructions/);
+  });
+
   it("background single runs make output overrides authoritative in the child system prompt", async () => {
     mockPi.onCall({ output: "async override report" });
     const id = `async-output-override-system-prompt-${Date.now().toString(36)}`;

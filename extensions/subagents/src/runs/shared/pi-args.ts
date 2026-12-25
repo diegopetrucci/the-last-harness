@@ -103,7 +103,6 @@ interface BuildPiArgsInput {
   supervisorBridge?: boolean;
   systemPrompt?: string | null;
   cwd?: string;
-  promptFileStem?: string;
   runId?: string;
   childAgentName?: string;
   /** True only when the parent selected the canonical installer-managed TLH prompt. */
@@ -320,8 +319,7 @@ function buildPiArgsInternal(
   if (input.systemPrompt !== undefined && input.systemPrompt !== null) {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-"));
     onTempDirCreated(tempDir);
-    const stem = (input.promptFileStem ?? "prompt").replace(/[^\w.-]/g, "_");
-    const promptPath = path.join(tempDir, `${stem}.md`);
+    const promptPath = path.join(tempDir, "prompt.md");
     fs.writeFileSync(promptPath, input.systemPrompt, { mode: 0o600 });
     args.push(
       input.systemPromptMode === "replace" ? "--system-prompt" : "--append-system-prompt",
