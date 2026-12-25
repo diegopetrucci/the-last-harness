@@ -534,7 +534,7 @@ export function withLifecycleStatusLock<T>(
   }
 }
 
-const immutableTerminal = (value: unknown): boolean =>
+export const immutableTerminal = (value: unknown): boolean =>
   isTerminalLifecycleState(value) && value !== "paused";
 
 export const lifecycleGeneration = (status: AsyncStatus | null | undefined): number => {
