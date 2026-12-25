@@ -556,7 +556,6 @@ describe("async stale-run reconciliation", () => {
         runId: "run-stale-health-result",
         mode: "parallel",
         state: "running",
-        pid: 12345,
         startedAt: 1000,
         lastUpdate: 1000,
         currentStep: 1,
@@ -597,6 +596,7 @@ describe("async stale-run reconciliation", () => {
               agent: "worker",
               success: false,
               output: "",
+              error: "worker stopped before completion",
               activityState: "needs_attention",
               idleEpisodeId: "attempt-a~idle~1",
               compaction: { reason: "manual" },
@@ -622,6 +622,7 @@ describe("async stale-run reconciliation", () => {
       assert.equal(repaired.status?.steps?.[0]?.status, "complete");
       assert.equal(repaired.status?.steps?.[0]?.activityState, "needs_attention");
       assert.equal(repaired.status?.steps?.[1]?.status, "failed");
+      assert.equal(repaired.status?.steps?.[1]?.error, "worker stopped before completion");
       assert.equal(repaired.status?.steps?.[1]?.activityState, "needs_attention");
       assert.deepEqual(repaired.status?.steps?.[1]?.compaction, { reason: "threshold" });
       assert.equal(fs.readFileSync(resultPath, "utf-8"), resultContent);

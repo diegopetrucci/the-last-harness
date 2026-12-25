@@ -104,6 +104,17 @@ export function createPiHarness() {
   };
 }
 
+export function createProviderAuthHealthHarness(store, clock) {
+  const pi = createPiHarness();
+  registerTlhPrimaryAgentRuntime(pi, {
+    env: {},
+    subagentMetadata: [],
+    getProviderAuthHealthStore: () => store,
+    ...(clock && { now: clock.now }),
+  });
+  return pi;
+}
+
 export function createToolCallContext(branchEntries = [], notifications, overrides = {}) {
   return {
     cwd: process.cwd(),
