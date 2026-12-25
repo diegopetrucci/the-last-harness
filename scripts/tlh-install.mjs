@@ -12,7 +12,7 @@ import { packageIdentity, readDefaultExtensions } from "./lib/default-extensions
 import { mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
 import { assertSafeSettingsTarget, copySafeProfileFile, ensureSafeProfileDir, isSymlink, validateInstallerTargets, } from "./lib/tlh-install-paths.mjs";
 import { LEGACY_MANAGED_PROFILE_ARTIFACTS, cleanupLegacyManagedProfileArtifacts as cleanupLegacyManagedProfileArtifactsImpl, cleanupOldSettingsBackups as cleanupOldSettingsBackupsImpl, backupExistingSettingsBeforePiInstall as backupExistingSettingsBeforePiInstallImpl, reclaimRetiredExtensionResidues as reclaimRetiredExtensionResiduesImpl, pruneAndPrewarmRuntimeCompileCache as pruneRuntimeCache, } from "./lib/tlh-install-profile-cleanup.mjs";
-import { mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, } from "./lib/tlh-install-npm.mjs";
+import { installChangedNpmDefaultPins, mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, } from "./lib/tlh-install-npm.mjs";
 import { MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, nodeVersionMeetsMinimum, outputLines, readConfiguredNpmCommand, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
 import { TLH_SUBAGENT_PROMPTS, captureManagedRetiredSubagentPackages, captureRetiredSubagentNpmCommand, cleanupManagedRetiredSubagentPackages, copyTlhSubagentPrompts, defaultExtensionsRequireCriticalInstall as defaultExtensionsFileRequiresCriticalInstall, findTlhSubagentsDir as findTlhSubagentsDirFromSources, formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, missingTlhSubagentPrompts, } from "./lib/tlh-install-subagents.mjs";
 import { applyMcpAdapterAutoCutover, captureMcpAdapterAutoCutover, repairMcpAdapterExactPin, } from "./lib/mcp-adapter-repair.mjs";
@@ -1190,7 +1190,9 @@ function installDefaultExtensions(config, batched = false) {
         warn(`${failures} bundled default extension package(s) failed to update`);
     for (const source of safeCriticalSources)
         installCriticalDefaultExtension(config, source, batched);
-    if (failures === 0)
+    const pinsInstalled = mcpAdapterHeld ||
+        installChangedNpmDefaultPins(config, safeNonCriticalSources, npmPreinstallIo(config));
+    if (failures === 0 && pinsInstalled)
         verboseLog(config, "Bundled default extensions installed.");
 }
 function autoCutoverMcpAdapter(config, pre) {
@@ -1212,6 +1214,7 @@ function npmPreinstallIo(config) {
         log: (message) => log(config, message),
         verboseLog: (message) => verboseLog(config, message),
         warn,
+        installExact: (source) => runIsolatedPi(config, [absolutePiCmd(config), "install", source]),
         runCommand: (commandArgs) => runCommand(config, commandArgs),
         inheritedCommandEnv: () => inheritedCommandEnv(config),
     };

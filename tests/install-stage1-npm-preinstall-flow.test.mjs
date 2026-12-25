@@ -13,11 +13,13 @@ import {
 } from "./install-stage1-core-test-helpers.mjs";
 import { makeTempDir, readPiLog } from "./install-stage1-test-helpers.mjs";
 
-const QUIET_TOOLS = JSON.parse(
+const DEFAULT_EXTENSIONS = JSON.parse(
   readFileSync(new URL("../config/default-extensions.json", import.meta.url), "utf8"),
-)
-  .find((entry) => entry.id === "quiet-tools")
-  .source.replace(/^npm:/, "");
+);
+const QUIET_TOOLS = DEFAULT_EXTENSIONS.find((entry) => entry.id === "quiet-tools").source.replace(
+  /^npm:/,
+  "",
+);
 
 // Flow-level regression for the runInstallFlow ordering: the batched npm pre-install must run
 // before installDefaultExtensions, because the first `pi install` creates the npm root and
@@ -94,13 +96,10 @@ test("stage-1 install flow batches pinned npm defaults before any per-package qu
     "batch includes at least one other pinned npm default",
   );
 
-  const perPackageQuietToolsInstalls = readPiLog(piLog).filter((line) =>
-    /\|install npm:.*quiet-tools/.test(line),
-  );
   assert.deepEqual(
-    perPackageQuietToolsInstalls,
+    readPiLog(piLog).filter((line) => line.includes("|install npm:")),
     [],
-    "no per-package quiet-tools pi install after a successful batch",
+    "no per-package pi install after a successful batch",
   );
 });
 
@@ -140,4 +139,55 @@ test("stage-1 install flow still runs the critical quiet-tools pi install when t
     1,
     "critical quiet-tools pi install still runs on reruns",
   );
+});
+
+test("stage-1 update flow installs the default pins that the release changed", (t) => {
+  const { root, homeDir, agentDir, binDir, fakebin, piLog, npmLog } = setupFlow(t);
+  const changed = DEFAULT_EXTENSIONS.filter(
+    (entry) => !entry.critical && entry.id !== "mcporter" && entry.source.startsWith("npm:"),
+  ).slice(0, 2);
+  const previous = DEFAULT_EXTENSIONS.map(({ source }) => {
+    const identity = source.slice(0, source.lastIndexOf("@"));
+    const version = changed.some((entry) => entry.source === source)
+      ? "0.0.1"
+      : source.slice(identity.length + 1);
+    return { identity, version };
+  });
+  for (const { identity, version } of previous) {
+    const packageDir = join(agentDir, "npm", "node_modules", identity.slice("npm:".length));
+    mkdirSync(packageDir, { recursive: true });
+    writeFileSync(join(packageDir, "package.json"), JSON.stringify({ version }));
+  }
+  writeFileSync(
+    join(agentDir, "settings.json"),
+    JSON.stringify({
+      packages: previous.map(({ identity, version }) => `${identity}@${version}`),
+      tlh: {
+        defaultExtensionProvenance: {
+          managedPackageIdentities: previous.map(({ identity }) => identity),
+        },
+      },
+    }),
+  );
+
+  const result = runInstaller(
+    ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-wrapper"],
+    scrubInstallerEnv({
+      HOME: homeDir,
+      PATH: `${fakebin}:${process.env.PATH || ""}`,
+      TLH_PACKAGE_SOURCE: join(root, "package-source"),
+      TLH_SKIP_GNOSIS_INSTALL: "1",
+    }),
+  );
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+
+  assert.deepEqual(
+    readPiLog(piLog)
+      .map((line) => line.split("|")[2])
+      .filter((command) => command.startsWith("install npm:")),
+    [`npm:${QUIET_TOOLS}`, ...changed.map((entry) => entry.source)].map(
+      (source) => `install ${source}`,
+    ),
+  );
+  assert.doesNotMatch(readFileSync(npmLog, "utf8"), /^install /m, "no batched npm install");
 });

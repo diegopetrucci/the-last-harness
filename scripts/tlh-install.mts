@@ -45,6 +45,7 @@ import {
 } from "./lib/tlh-install-profile-cleanup.mjs";
 import type { ProfileCleanupConfig, ProfileCleanupIo } from "./lib/tlh-install-profile-cleanup.mjs";
 import {
+  installChangedNpmDefaultPins,
   mcpAdapterCutoverHeldForInstall,
   pinnedNpmInstallPresent,
   preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl,
@@ -1630,8 +1631,11 @@ function installDefaultExtensions(config: InstallConfig, batched = false): void 
   if (failures !== 0) warn(`${failures} bundled default extension package(s) failed to update`);
   for (const source of safeCriticalSources)
     installCriticalDefaultExtension(config, source, batched);
+  const pinsInstalled =
+    mcpAdapterHeld ||
+    installChangedNpmDefaultPins(config, safeNonCriticalSources, npmPreinstallIo(config));
 
-  if (failures === 0) verboseLog(config, "Bundled default extensions installed.");
+  if (failures === 0 && pinsInstalled) verboseLog(config, "Bundled default extensions installed.");
 }
 
 function autoCutoverMcpAdapter(
@@ -1658,6 +1662,7 @@ function npmPreinstallIo(config: InstallConfig): NpmPreinstallIo {
     log: (message) => log(config, message),
     verboseLog: (message) => verboseLog(config, message),
     warn,
+    installExact: (source) => runIsolatedPi(config, [absolutePiCmd(config), "install", source]),
     runCommand: (commandArgs) => runCommand(config, commandArgs),
     inheritedCommandEnv: () => inheritedCommandEnv(config),
   };
