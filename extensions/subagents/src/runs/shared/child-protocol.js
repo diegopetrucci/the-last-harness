@@ -208,20 +208,22 @@ function sliceUtf8Prefix(value, maxBytes) {
 function sliceUtf8Suffix(value, maxBytes) {
     if (maxBytes <= 0)
         return "";
-    if (Buffer.byteLength(value, "utf8") <= maxBytes)
-        return value;
-    let start = Math.max(0, value.length - maxBytes);
+    let start = Math.max(0, value.length - Math.floor(maxBytes));
+    const candidate = value.slice(start);
+    if (Buffer.byteLength(candidate, "utf8") <= maxBytes)
+        return candidate;
+    let end = value.length;
+    while (start < end) {
+        const middle = Math.floor((start + end) / 2);
+        if (Buffer.byteLength(value.slice(middle), "utf8") > maxBytes)
+            start = middle + 1;
+        else
+            end = middle;
+    }
     while (start < value.length &&
         value.charCodeAt(start) >= 0xdc00 &&
         value.charCodeAt(start) <= 0xdfff)
         start++;
-    while (Buffer.byteLength(value.slice(start), "utf8") > maxBytes) {
-        start++;
-        while (start < value.length &&
-            value.charCodeAt(start) >= 0xdc00 &&
-            value.charCodeAt(start) <= 0xdfff)
-            start++;
-    }
     return value.slice(start);
 }
 export function boundChildError(value, maxBytes = MAX_CHILD_ERROR_BYTES) {
