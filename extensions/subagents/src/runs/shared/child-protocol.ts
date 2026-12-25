@@ -352,23 +352,23 @@ function sliceUtf8Prefix(value: string, maxBytes: number): string {
 
 function sliceUtf8Suffix(value: string, maxBytes: number): string {
   if (maxBytes <= 0) return "";
-  if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
-  let start = Math.max(0, value.length - maxBytes);
+  let start = Math.max(0, value.length - Math.floor(maxBytes));
+  const candidate = value.slice(start);
+  if (Buffer.byteLength(candidate, "utf8") <= maxBytes) return candidate;
+
+  // Find the earliest suffix that fits, then skip any leading low surrogates.
+  let end = value.length;
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2);
+    if (Buffer.byteLength(value.slice(middle), "utf8") > maxBytes) start = middle + 1;
+    else end = middle;
+  }
   while (
     start < value.length &&
     value.charCodeAt(start) >= 0xdc00 &&
     value.charCodeAt(start) <= 0xdfff
   )
     start++;
-  while (Buffer.byteLength(value.slice(start), "utf8") > maxBytes) {
-    start++;
-    while (
-      start < value.length &&
-      value.charCodeAt(start) >= 0xdc00 &&
-      value.charCodeAt(start) <= 0xdfff
-    )
-      start++;
-  }
   return value.slice(start);
 }
 
