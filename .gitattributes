@@ -179,6 +179,7 @@ extensions/subagents/src/runs/background/awaited-run-registry.js linguist-genera
 extensions/subagents/src/runs/background/cancellation-projection.js linguist-generated=true
 extensions/subagents/src/runs/background/completion-dedupe.js linguist-generated=true
 extensions/subagents/src/runs/background/control-channel.js linguist-generated=true
+extensions/subagents/src/runs/background/finished-runs.js linguist-generated=true
 extensions/subagents/src/runs/background/status-transcript.js linguist-generated=true
 extensions/subagents/src/runs/background/notify.js linguist-generated=true
 extensions/subagents/src/runs/background/pi-streaming.js linguist-generated=true

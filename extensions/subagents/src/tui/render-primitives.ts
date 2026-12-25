@@ -56,6 +56,7 @@ export function fitInlineActivity(
 }
 
 const RUNNING_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+export const RUNNING_FRAME_PATTERN = new RegExp(RUNNING_FRAMES.join("|"));
 const STATIC_RUNNING_GLYPH = "●";
 
 type ProgressSeedSource = Partial<
