@@ -106,27 +106,42 @@ export function getTlhModelVisibilityConfig() {
 function escapeRegExp(text) {
     return text.replace(/[|\\{}()[\]^$+*?.]/g, "\\$&");
 }
-function matchesGlobPattern(value, pattern) {
-    const regex = new RegExp(`^${escapeRegExp(pattern).replace(/\\\*/g, ".*").replace(/\\\?/g, ".")}$`, "i");
-    return regex.test(value);
+function modelCandidates(model) {
+    const id = model.id.toLowerCase();
+    return { id, full: `${model.provider.toLowerCase()}/${id}` };
 }
-function modelCandidates(model, pattern) {
-    const full = `${model.provider}/${model.id}`;
-    return pattern.includes("/") ? [full] : [model.id, full];
+function compileModelPatterns(patterns) {
+    const ids = new Set();
+    const references = new Set();
+    const globs = [];
+    for (const raw of patterns) {
+        const pattern = raw.trim().toLowerCase();
+        if (!pattern) {
+            continue;
+        }
+        const matchId = !pattern.includes("/");
+        if (pattern.includes("*") || pattern.includes("?")) {
+            const regex = new RegExp(`^${escapeRegExp(pattern).replace(/\\\*/g, ".*").replace(/\\\?/g, ".")}$`, "i");
+            globs.push({ regex, matchId });
+        }
+        else {
+            (matchId ? ids : references).add(pattern);
+        }
+    }
+    return ({ id, full }) => ids.has(id) ||
+        references.has(full) ||
+        globs.some(({ regex, matchId }) => (matchId && regex.test(id)) || regex.test(full));
 }
 export function matchesTlhModelVisibilityPattern(model, pattern) {
-    const normalizedPattern = pattern.trim().toLowerCase();
-    if (!normalizedPattern) {
-        return false;
-    }
-    const candidates = modelCandidates(model, normalizedPattern).map((value) => value.toLowerCase());
-    if (normalizedPattern.includes("*") || normalizedPattern.includes("?")) {
-        return candidates.some((candidate) => matchesGlobPattern(candidate, normalizedPattern));
-    }
-    return candidates.some((candidate) => candidate === normalizedPattern);
+    return compileModelPatterns([pattern])(modelCandidates(model));
 }
-function matchesAnyPattern(model, patterns) {
-    return patterns.some((pattern) => matchesTlhModelVisibilityPattern(model, pattern));
+function createHiddenModelMatcher(config) {
+    const visible = compileModelPatterns(config.visible);
+    const hidden = compileModelPatterns([...TLH_HIDDEN_MODEL_DEFAULTS, ...config.hidden]);
+    return (model) => {
+        const candidates = modelCandidates(model);
+        return !visible(candidates) && hidden(candidates);
+    };
 }
 function findExactModelReferenceMatch(modelReference, availableModels) {
     const trimmedReference = modelReference.trim();
@@ -165,19 +180,14 @@ function isCanonicalModelReference(modelReference) {
     return slashIndex > 0 && slashIndex < trimmedReference.length - 1;
 }
 export function isTlhModelHidden(model, config = getTlhModelVisibilityConfig()) {
-    if (config.disabled) {
-        return false;
-    }
-    if (matchesAnyPattern(model, config.visible)) {
-        return false;
-    }
-    return (matchesAnyPattern(model, TLH_HIDDEN_MODEL_DEFAULTS) || matchesAnyPattern(model, config.hidden));
+    return !config.disabled && createHiddenModelMatcher(config)(model);
 }
 function filterTlhVisibleModels(models, config = getTlhModelVisibilityConfig()) {
     if (config.disabled) {
         return [...models];
     }
-    return models.filter((model) => !isTlhModelHidden(model, config));
+    const isHidden = createHiddenModelMatcher(config);
+    return models.filter((model) => !isHidden(model));
 }
 export function installTlhModelVisibilityFilter() {
     const modelRuntimePrototype = ModelRuntime.prototype;
