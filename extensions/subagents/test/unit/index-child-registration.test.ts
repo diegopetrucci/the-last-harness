@@ -13,6 +13,40 @@ function parentToolEnv(): NodeJS.ProcessEnv {
 }
 
 describe("subagent extension child mode", () => {
+  it("rejects developer execution when the registered host supplies malformed noDeveloper evidence", () => {
+    const script = String.raw`
+      import assert from "node:assert/strict";
+      import path from "node:path";
+      import registerSubagentExtension from "./src/extension/index.ts";
+      import { makeExtensionAPI, makeMinimalCtx } from "./test/support/helpers.ts";
+      import { setTlhProjectAgentAccessProvider } from "../the-last-harness/project-agent-access.mjs";
+
+      const root = process.env.PI_SUBAGENTS_TEMP_ROOT;
+      process.env.PI_CODING_AGENT_DIR = path.join(root, "empty-profile");
+      let subagent;
+      registerSubagentExtension(makeExtensionAPI({
+        registerTool(tool) { if (tool.name === "subagent") subagent = tool; },
+      }));
+      assert.ok(subagent);
+      const ctx = makeMinimalCtx(root);
+      for (const noDeveloper of ["invalid", true, false]) {
+        setTlhProjectAgentAccessProvider(() => ({ architect: true, noDeveloper }));
+        const result = await subagent.execute(
+          "policy-check", { agent: "developer", task: "check" }, new AbortController().signal, undefined, ctx,
+        );
+        assert.equal(result.isError, true);
+        assert.match(result.content[0].text, noDeveloper === false
+          ? /Unknown agent: developer/
+          : /bundled developer subagent is unavailable while the host no-developer policy is active/);
+      }
+    `;
+    execFileSync(
+      process.execPath,
+      ["--import", "./test/support/register-loader.mjs", "--input-type=module", "--eval", script],
+      { cwd: projectRoot, env: parentToolEnv(), stdio: "pipe" },
+    );
+  });
+
   it("does not mutate Pi tool expansion before direct subagent tool execution", () => {
     const script = String.raw`
 			import registerSubagentExtension from "./src/extension/index.ts";

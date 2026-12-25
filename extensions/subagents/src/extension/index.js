@@ -70,18 +70,17 @@ function expandTilde(p) {
     return p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p;
 }
 function ensureAccessibleDir(dirPath) {
-    fs.mkdirSync(dirPath, { recursive: true });
+    const created = fs.mkdirSync(dirPath, { recursive: true });
+    const mode = fs.constants.R_OK | fs.constants.W_OK;
     try {
-        fs.accessSync(dirPath, fs.constants.R_OK | fs.constants.W_OK);
+        fs.accessSync(dirPath, mode);
     }
-    catch {
-        try {
-            fs.rmSync(dirPath, { recursive: true, force: true });
-        }
-        catch {
-        }
-        fs.mkdirSync(dirPath, { recursive: true });
-        fs.accessSync(dirPath, fs.constants.R_OK | fs.constants.W_OK);
+    catch (error) {
+        if (process.platform !== "win32" || created !== dirPath)
+            throw error;
+        fs.rmdirSync(dirPath);
+        fs.mkdirSync(dirPath);
+        fs.accessSync(dirPath, mode);
     }
 }
 export function scheduleDetachedRuntimeCleanup(deps = {}) {
@@ -461,7 +460,7 @@ export default function registerSubagentExtension(pi) {
         expandTilde,
         discoverAgents,
         telemetryProvenance,
-        getProjectAgentAccess: (request) => normalizeProjectAgentAccess(getTlhProjectAgentAccess(request)),
+        getProjectAgentAccess: getTlhProjectAgentAccess,
     });
     pi.registerMessageRenderer(SLASH_TEXT_RESULT_TYPE, (message, _options, _theme) => {
         const content = typeof message.content === "string"
