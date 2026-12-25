@@ -1,7 +1,3 @@
-/**
- * TypeBox schemas for subagent tool parameters
- */
-
 import { Type } from "typebox";
 
 function keepTopLevelParameterDescriptions<T>(schema: T): T {
