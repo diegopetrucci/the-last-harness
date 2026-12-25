@@ -144,6 +144,35 @@ test("tlh defaults list does not take the settings lock", (t) => {
   assert.equal(existsSync(lockDir(fx)), false);
 });
 
+test(
+  "tlh tickets stops after repeated conflicts without rerunning tk or backing up stale bytes",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const fx = fixture(t);
+    const tk = join(fx.root, "tk");
+    writeFileSync(tk, '#!/bin/sh\necho help >> "$HOME/calls"\necho "Usage: tk ticket"\n', {
+      mode: 0o755,
+    });
+    const result = run(
+      fx,
+      fx.injected.ticketsScript,
+      ["enable", "--agent-dir", fx.agentDir, "--install-path", tk, "--settings", fx.settingsPath],
+      "always",
+    );
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /settings changed.*retry/i);
+    assert.doesNotMatch(result.stdout, /enabled/i);
+    assert.equal(readFileSync(join(fx.root, "calls"), "utf8"), "help\n");
+    // One snapshot for command selection and three attempts to commit the result.
+    assert.deepEqual(JSON.parse(readFileSync(fx.settingsPath, "utf8")), {
+      userValue: "keep",
+      piSave: 4,
+    });
+    assert.equal(backups(fx).length, 0);
+    assert.equal(existsSync(lockDir(fx)), false);
+  },
+);
+
 test("merge-settings recomputes the winning plan after a concurrent opt-out", (t) => {
   const fx = fixture(t);
   const result = run(fx, fx.injected.mergeScript, mergeArgs(fx), "optout");

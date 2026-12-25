@@ -1,3 +1,4 @@
+import { linkSync } from "node:fs";
 import test from "node:test";
 import {
   assert,
@@ -16,7 +17,7 @@ import {
   writeSwapParentBeforeMkdirPreload,
   writeSwapSettingsBackupParentBeforeOpenPreload,
   writeSwapSettingsParentBeforeRealpathPreload,
-  writeSwapTargetParentBeforeOpenPreload,
+  writeSwapSettingsParentBeforeStageWritePreload,
 } from "./test-helpers.mjs";
 
 test(
@@ -63,7 +64,7 @@ writeFileSync(process.env.TLH_TEST_SYMLINK_PATH_RECORD, oldTempPath);
 );
 
 test(
-  "settings direct write refuses parent swap before open without touching external sentinels",
+  "settings stage write refuses parent swap without touching external sentinels",
   {
     skip: process.platform === "win32",
   },
@@ -72,28 +73,28 @@ test(
     const settings = join(fixture.agent, "settings.json");
     const externalSettings = join(fixture.external, "settings.json");
     const externalTk = join(fixture.external, "tk");
-    const preload = writeSwapTargetParentBeforeOpenPreload(fixture);
+    const preload = writeSwapSettingsParentBeforeStageWritePreload(fixture);
     writeFileSync(externalSettings, "original settings sentinel");
     writeFileSync(externalTk, "original tk sentinel");
 
     const result = runTickets(ticketEnableArgs(fixture, settings), {
       env: {
         HOME: fixture.home,
-        TLH_TEST_SWAP_OPEN_PATH: settings,
+        TLH_TEST_SETTINGS_PARENT: fixture.agent,
         TLH_TEST_EXTERNAL: fixture.external,
       },
       nodeArgs: ["--import", preload],
     });
 
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /outside the intended directory|already exists|EEXIST/i);
+    assert.match(result.stderr, /settings lock was lost or replaced/i);
     assert.equal(readFileSync(externalSettings, "utf8"), "original settings sentinel");
     assert.equal(readFileSync(externalTk, "utf8"), "original tk sentinel");
   },
 );
 
 test(
-  "settings direct write removes empty file created by parent swap to normal Pi",
+  "settings stage write leaves normal Pi untouched on a parent swap",
   {
     skip: process.platform === "win32",
   },
@@ -103,24 +104,21 @@ test(
     const normalPiAgent = join(fixture.home, ".pi", "agent");
     const normalSettings = join(normalPiAgent, "settings.json");
     const normalTk = join(normalPiAgent, "tk");
-    const preload = writeSwapTargetParentBeforeOpenPreload(fixture);
+    const preload = writeSwapSettingsParentBeforeStageWritePreload(fixture);
     mkdirSync(normalPiAgent, { recursive: true });
     writeFileSync(normalTk, "normal Pi tk sentinel");
 
     const result = runTickets(ticketEnableArgs(fixture, settings), {
       env: {
         HOME: fixture.home,
-        TLH_TEST_SWAP_OPEN_PATH: settings,
+        TLH_TEST_SETTINGS_PARENT: fixture.agent,
         TLH_TEST_EXTERNAL: normalPiAgent,
       },
       nodeArgs: ["--import", preload],
     });
 
     assert.notEqual(result.status, 0);
-    assert.match(
-      result.stderr,
-      /normal Pi config|outside the intended directory|symlinked settings directory/i,
-    );
+    assert.match(result.stderr, /settings lock was lost or replaced/i);
     assert.equal(existsSync(normalSettings), false);
     assert.equal(readFileSync(normalTk, "utf8"), "normal Pi tk sentinel");
     assert.deepEqual(readdirSync(normalPiAgent), ["tk"]);
@@ -151,7 +149,8 @@ test(
     });
 
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /outside the intended directory/i);
+    assert.match(result.stderr, /settings lock was lost or replaced/i);
+    assert.ok(readdirSync(fixture.external).some((entry) => entry.endsWith(".witness")));
     assert.equal(readFileSync(externalSettings, "utf8"), "original settings sentinel");
     assert.equal(readFileSync(externalTk, "utf8"), "original tk sentinel");
     for (const entry of readdirSync(fixture.external)) {
@@ -302,5 +301,154 @@ test(
     );
     assert.equal(backups.length, 1);
     assert.equal(statSync(join(fixture.agent, backups[0])).mode & 0o777, 0o640);
+  },
+);
+
+test(
+  "enable leaves read-only settings intact even when the directory is writable",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  () => {
+    const fixture = tempFixture();
+    const settings = join(fixture.agent, "settings.json");
+    writeFileSync(settings, "{}\n", { mode: 0o444 });
+    const result = runTickets(ticketEnableArgs(fixture, settings), { env: { HOME: fixture.home } });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /EACCES|permission denied/i);
+    assert.equal(readFileSync(settings, "utf8"), "{}\n");
+    assert.deepEqual(readdirSync(fixture.agent), ["settings.json"]);
+  },
+);
+
+test("enable repairs malformed ticket fields without reporting a concurrent edit", () => {
+  const fixture = tempFixture();
+  const settings = join(fixture.agent, "settings.json");
+  writeFileSync(
+    settings,
+    JSON.stringify({ tlh: { tickets: { enabled: {}, installedSha256: [] } } }),
+  );
+  const result = runTickets(ticketEnableArgs(fixture, settings), { env: { HOME: fixture.home } });
+  assert.equal(result.status, 0, result.stderr);
+  const { tickets } = JSON.parse(readFileSync(settings, "utf8")).tlh;
+  assert.equal(tickets.enabled, true);
+  assert.equal(tickets.installedSha256, undefined);
+});
+
+function saveDuringTkHelp(command, replacement) {
+  const fixture = tempFixture();
+  const settings = join(fixture.agent, "settings.json");
+  const tk = join(fixture.external, "tk");
+  const tickets = { enabled: false, installPath: tk, installPathSource: "user" };
+  const initial = { editor: "old", tlh: { tickets } };
+  const incoming = "\uFEFF" + JSON.stringify(replacement(initial)) + "\n";
+  writeFileSync(settings, JSON.stringify(initial));
+  writeFileSync(join(fixture.home, "incoming"), incoming);
+  writeFileSync(
+    tk,
+    `#!/bin/sh
+set -eu
+test "$1" = help
+echo help >> "$HOME/calls"
+mkdir "$TLH_TEST_SETTINGS.lock"
+cp "$HOME/incoming" "$TLH_TEST_SETTINGS"
+rmdir "$TLH_TEST_SETTINGS.lock"
+echo 'Usage: tk ticket'
+`,
+    { mode: 0o755 },
+  );
+  const result = runTickets(
+    [
+      command,
+      "--settings",
+      settings,
+      "--agent-dir",
+      fixture.agent,
+      "--unsafe-test-ticket-source-url",
+      "disabled",
+      ...(command === "enable" ? ["--install-path", tk] : []),
+    ],
+    { env: { HOME: fixture.home, PATH: "/usr/bin:/bin", TLH_TEST_SETTINGS: settings } },
+  );
+  assert.equal(readFileSync(join(fixture.home, "calls"), "utf8"), "help\n");
+  assert.equal(existsSync(`${settings}.lock`), false);
+  return { fixture, settings, incoming, result };
+}
+
+for (const command of ["configure-install", "enable"]) {
+  test(
+    `${command} merges and backs up the Pi save that landed during tk help`,
+    { skip: process.platform === "win32" },
+    () => {
+      const { fixture, settings, incoming, result } = saveDuringTkHelp(command, (initial) => ({
+        ...initial,
+        editor: "new",
+        tlh: { tickets: { ...initial.tlh.tickets, custom: "kept" } },
+      }));
+      assert.equal(result.status, 0, result.stderr);
+      const next = JSON.parse(incoming.slice(1));
+      next.tlh.tickets.enabled = true;
+      assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")), next);
+      const backups = readdirSync(fixture.agent).filter((entry) =>
+        entry.startsWith("settings.json.backup-tlh-tickets-"),
+      );
+      assert.equal(backups.length, 1);
+      assert.equal(readFileSync(join(fixture.agent, backups[0]), "utf8"), incoming);
+    },
+  );
+}
+
+test(
+  "configure-install refuses to overwrite a new ticket choice made during tk help",
+  { skip: process.platform === "win32" },
+  () => {
+    const { fixture, settings, incoming, result } = saveDuringTkHelp(
+      "configure-install",
+      (initial) => ({
+        tlh: { tickets: { ...initial.tlh.tickets, installPath: "/new/tk" } },
+      }),
+    );
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /ticket settings changed.*retry/i);
+    assert.equal(readFileSync(settings, "utf8"), incoming);
+    assert.deepEqual(readdirSync(fixture.agent), ["settings.json"]);
+  },
+);
+
+test(
+  "enable refuses hard-linked settings without publishing a backup",
+  { skip: process.platform === "win32" },
+  () => {
+    const fixture = tempFixture();
+    const settings = join(fixture.agent, "settings.json");
+    writeFileSync(settings, "{}\n");
+    linkSync(settings, join(fixture.external, "other"));
+    const result = runTickets(ticketEnableArgs(fixture, settings), { env: { HOME: fixture.home } });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /hard links/);
+    assert.equal(readFileSync(settings, "utf8"), "{}\n");
+    assert.deepEqual(readdirSync(fixture.agent), ["settings.json"]);
+  },
+);
+
+test(
+  "dry runs and status ignore a foreign settings lock, but enable respects it",
+  { skip: process.platform === "win32" },
+  () => {
+    const fixture = tempFixture();
+    const settings = join(fixture.agent, "settings.json");
+    writeFileSync(settings, "{}\n");
+    mkdirSync(`${settings}.lock`);
+    const options = { env: { HOME: fixture.home, PATH: "" } };
+    for (const args of [
+      ["status", "--settings", settings, "--agent-dir", fixture.agent],
+      ticketEnableArgs(fixture, settings, ["--dry-run"]),
+    ]) {
+      const result = runTickets(args, options);
+      assert.equal(result.status, 0, result.stderr);
+    }
+    const result = runTickets(ticketEnableArgs(fixture, settings), options);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /waiting for settings lock/);
+    assert.equal(readFileSync(settings, "utf8"), "{}\n");
+    assert.deepEqual(readdirSync(fixture.agent).sort(), ["settings.json", "settings.json.lock"]);
   },
 );
