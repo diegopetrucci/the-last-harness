@@ -25,12 +25,14 @@ import {
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import {
+  Container,
   Text,
   isKeyRelease,
   matchesKey,
   visibleWidth,
   wrapTextWithAnsi,
   type Component,
+  type TUI,
 } from "@earendil-works/pi-tui";
 import { discoverAgents } from "../agents/agents.ts";
 import { getTlhProjectAgentAccess } from "../../../the-last-harness/project-agent-access.mjs";
@@ -63,6 +65,7 @@ import {
 } from "../shared/subagent-shortcuts.ts";
 import {
   clearLegacyResultAnimationTimer,
+  holdOffscreenSpinners,
   renderWidget,
   renderSubagentResult,
 } from "../tui/render.ts";
@@ -93,6 +96,7 @@ import {
   type SubagentState,
   type SubagentToolResult,
   ASYNC_DIR,
+  FINISHED_RUNS_PATH,
   RESULTS_DIR,
   SLASH_TEXT_RESULT_TYPE,
   TEMP_ROOT_DIR,
@@ -607,6 +611,7 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
   const tempArtifactsDir = getArtifactsDir(null);
   cleanupAllArtifactDirs(artifactConfig.cleanupDays);
   const liveDetailController = createSubagentLiveDetailController();
+  let tui: TUI | undefined;
 
   const state: SubagentState = {
     baseCwd: "",
@@ -679,7 +684,7 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
   globalStore[runtimeCleanupStoreKey] = runtimeCleanup;
 
   const { ensurePoller, handleStarted, handleComplete, resetJobs, restoreActiveJobs } =
-    createAsyncJobTracker(pi, state, ASYNC_DIR);
+    createAsyncJobTracker(pi, state, ASYNC_DIR, { finishedRunsPath: FINISHED_RUNS_PATH });
   const executor = createSubagentExecutor({
     pi,
     state,
@@ -858,20 +863,24 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
         rendererState !== null &&
         typeof context.invalidate === "function" &&
         liveDetailController.registerToolRow(context.toolCallId, rendererState, context.invalidate);
-      if (subagentResultIsRunning(result) && isLiveToolRow) {
+      const isAnimated = subagentResultIsRunning(result) && isLiveToolRow;
+      if (isAnimated) {
         ensureSubagentResultAnimation(context);
       } else {
         clearLegacyResultAnimationTimer(context);
       }
       const frame = (context.state as { frame?: number } | undefined)?.frame ?? 0;
       const expanded = isLiveToolRow ? liveDetailController.isExpanded() : options.expanded;
-      return renderSubagentResult(
+      const card = renderSubagentResult(
         { ...result, ...(context.isError ? { isError: true } : {}) },
         { expanded },
         theme,
         frame,
         Date.now(),
       );
+      return isAnimated && expanded && tui?.mode === "regular"
+        ? holdOffscreenSpinners(card, context.lastComponent, tui)
+        : card;
     },
   });
 
@@ -999,6 +1008,13 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
       state.lastUiContext = ctx;
       cleanupSessionArtifacts(ctx);
       liveDetailController.clearToolRows();
+      if (ctx.hasUI) {
+        // Only UI factories receive the TUI. resetJobs() removes this empty widget before a frame.
+        ctx.ui.setWidget(WIDGET_KEY, (value) => {
+          tui = value;
+          return new Container();
+        });
+      }
       resetJobs(ctx);
       restoreAttempted = true;
       restoreActiveJobs(ctx);

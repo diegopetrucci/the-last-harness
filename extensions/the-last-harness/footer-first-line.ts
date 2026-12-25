@@ -4,9 +4,6 @@ import {
   type PullRequestSnapshot,
 } from "./footer-git.js";
 
-/** Bullet divider used between segments on the TLH footer's first line. */
-const FOOTER_FIRST_LINE_SEPARATOR = " • ";
-
 type TlhFooterFirstLineInput = {
   cwd: string;
   sessionName?: string | null;
@@ -16,9 +13,9 @@ type TlhFooterFirstLineInput = {
 };
 
 /**
- * Pure composer for the TLH footer's first line. Joins cwd, cached git
- * segments (branch + status indicators + PR), and the session name with the
- * existing bullet divider.
+ * Pure composer for the TLH footer's first line. Returns the ordered, unstyled
+ * segments: cwd, cached git segments (branch + status indicators + PR), and the
+ * session name. The footer owns the divider and wrapping.
  *
  * Falls back to `fallbackBranch` (typically `footerData.getGitBranch()`) only
  * when the cached status snapshot is `undefined`, i.e. the git cache has not
@@ -26,7 +23,7 @@ type TlhFooterFirstLineInput = {
  * parenthesized `(branch)` format is intentionally gone — the bullet style is
  * the new canonical look.
  */
-export function composeTlhFooterFirstLine(input: TlhFooterFirstLineInput): string {
+export function composeTlhFooterFirstLine(input: TlhFooterFirstLineInput): string[] {
   const segments: string[] = [input.cwd];
   if (input.status !== undefined) {
     for (const segment of formatTlhGitFooterSegments(input.status, input.pullRequest)) {
@@ -38,5 +35,5 @@ export function composeTlhFooterFirstLine(input: TlhFooterFirstLineInput): strin
   if (input.sessionName) {
     segments.push(input.sessionName);
   }
-  return segments.join(FOOTER_FIRST_LINE_SEPARATOR);
+  return segments;
 }

@@ -647,9 +647,42 @@ function hasWorkingTreeFile(repoRoot: string, path: string): boolean {
   return entry.kind === "file" || entry.kind === "symlink";
 }
 
-function toSnapshotReviewFile(repoRoot: string, path: string): ReviewFile {
+// An empty, "." or ".." part can lead out of the folders a path names, and so can a backslash on
+// Windows. These paths get the full check.
+const UNUSUAL_PATH = /\\|(?:^|\/)\.{0,2}(?:\/|$)/;
+
+// hasWorkingTreeFile for a whole listing: it looks at each folder once, not once per file. Folders
+// can change afterwards, so create one per listing and never use it to decide what may be read.
+function createListingFileCheck(repoRoot: string): (path: string) => boolean {
+  const repoBase = resolve(repoRoot);
+  const folders = new Map<string, boolean>();
+  const inspect = (path: string) => {
+    try {
+      return lstatSync(`${repoBase}/${path}`);
+    } catch {
+      return null;
+    }
+  };
+  const isFolder = (path: string): boolean => {
+    let known = folders.get(path);
+    if (known === undefined) {
+      known = inspect(path)?.isDirectory() ?? false;
+      folders.set(path, known);
+    }
+    return known;
+  };
+  return (path) => {
+    if (UNUSUAL_PATH.test(path)) return hasWorkingTreeFile(repoRoot, path);
+    for (let end = path.indexOf("/"); end !== -1; end = path.indexOf("/", end + 1)) {
+      if (!isFolder(path.slice(0, end))) return false;
+    }
+    const stat = inspect(path);
+    return stat != null && (stat.isFile() || stat.isSymbolicLink());
+  };
+}
+
+function toSnapshotReviewFile(path: string, workingTreeFile: boolean): ReviewFile {
   const meta = classifyFilePath(path);
-  const workingTreeFile = hasWorkingTreeFile(repoRoot, path);
   return {
     id: buildSnapshotFileId(path, workingTreeFile),
     path,
@@ -671,10 +704,11 @@ function getAllReviewFiles(
   const branchFilesByPath = new Map(branchFiles.map((file) => [file.path, file]));
   const seenPaths = new Set<string>();
   const allFiles: ReviewFile[] = [];
+  const isOnDisk = createListingFileCheck(repoRoot);
 
   for (const path of repositoryPaths) {
     seenPaths.add(path);
-    allFiles.push(branchFilesByPath.get(path) ?? toSnapshotReviewFile(repoRoot, path));
+    allFiles.push(branchFilesByPath.get(path) ?? toSnapshotReviewFile(path, isOnDisk(path)));
   }
 
   for (const file of branchFiles) {

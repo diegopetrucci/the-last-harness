@@ -4,6 +4,7 @@ import {
   type ExtensionAPI,
   type ExtensionContext,
   type ReadonlyFooterDataProvider,
+  type SessionManager,
   type Theme,
   type ToolInfo,
 } from "@earendil-works/pi-coding-agent";
@@ -25,10 +26,17 @@ const ESTIMATED_IMAGE_CHARS = 4800;
 const MCP_STATUS_PREFIX = /^MCP:\s/i;
 const FAST_STATUS_KEY = "fast";
 const NO_PROVIDER_WARNING_TEXT = "\u26a0 no provider \u2014 run /login";
+const VIRTUAL_MODEL_API = "pi-virtual";
 
 type McpFooterContextEstimateCache = {
   key: string;
   suffix: string | undefined;
+};
+
+type FooterSessionStatsCache = {
+  key: string | undefined;
+  totals: ReturnType<typeof collectUsageTotals>;
+  contextUsage: ReturnType<ExtensionContext["getContextUsage"]>;
 };
 
 function formatCost(cost: number): string {
@@ -68,6 +76,38 @@ function collectUsageTotals(ctx: ExtensionContext) {
     totals.cost += Number((usage as { cost?: { total?: unknown } }).cost?.total) || 0;
   }
   return totals;
+}
+
+/**
+ * Both stats walk the whole session and the footer renders on every frame, so they are reused until
+ * one of their inputs changes. Every append moves the leaf; the entry count covers an append followed
+ * by a move back to the same leaf. The context cap changes contextWindow in place, so the model object
+ * is not enough. A virtual model is measured against the model it last routed to, which ctx does not
+ * expose, so its stats are never reused.
+ */
+function buildSessionStatsCacheKey(
+  ctx: ExtensionContext,
+  model: ExtensionContext["model"],
+): string | undefined {
+  const sessionManager: ExtensionContext["sessionManager"] &
+    Partial<Pick<SessionManager, "getEntryCount">> = ctx.sessionManager;
+  const entryCount = sessionManager.getEntryCount?.();
+  if (entryCount === undefined || model?.api === VIRTUAL_MODEL_API) {
+    return undefined;
+  }
+  return `${sessionManager.getSessionId()}::${sessionManager.getLeafId()}::${entryCount}::${model?.contextWindow}`;
+}
+
+function getSessionStats(
+  ctx: ExtensionContext,
+  model: ExtensionContext["model"],
+  cache: FooterSessionStatsCache | undefined,
+): FooterSessionStatsCache {
+  const key = buildSessionStatsCacheKey(ctx, model);
+  if (cache && key !== undefined && cache.key === key) {
+    return cache;
+  }
+  return { key, totals: collectUsageTotals(ctx), contextUsage: ctx.getContextUsage() };
 }
 
 function safeJsonLength(value: unknown): number {
@@ -237,6 +277,34 @@ function formatNoProviderWarningLine(width: number, theme: Theme): string {
 type TlhFooterUsageOptions = TlhFooterSubscriptionUsageOptions;
 
 /**
+ * Greedily pack already-styled segments into rows no wider than `width`.
+ * A segment that does not fit moves whole to the next row; only a segment wider
+ * than `width` is truncated. Each segment must carry its own styling so colours
+ * cannot bleed across rows.
+ */
+function wrapFooterSegments(
+  segments: readonly string[],
+  separator: string,
+  width: number,
+  theme: Theme,
+): string[] {
+  const rows: string[] = [];
+  let row = "";
+  for (const segment of segments) {
+    if (visibleWidth(segment) === 0) continue;
+    const joined = row ? `${row}${separator}${segment}` : segment;
+    if (visibleWidth(joined) <= width) {
+      row = joined;
+      continue;
+    }
+    if (row) rows.push(row);
+    row = truncateToWidth(segment, width, theme.fg("dim", "..."));
+  }
+  if (row) rows.push(row);
+  return rows;
+}
+
+/**
  * Choose the widest reauth warning text that fits within `width` visible columns.
  * Progressive degradation avoids truncating provider names into unreadable fragments:
  *   1. "\u26a0 reauth: anthropic, openai-codex" — full names
@@ -284,12 +352,12 @@ type TlhMainTrackFooterState = {
   behindCount?: number;
 };
 
-function formatTlhInstallNoticeLine(
+function formatTlhInstallNoticeRows(
   notice: TlhInstallNotice,
   width: number,
   theme: Theme,
   mainTrackBehindCount?: number,
-): string {
+): string[] {
   const label = formatTlhInstallNoticeTrackLabel(notice);
   const isMainRef = notice.kind === "ref" && label === "main";
   const hasMainTrackCommitSha =
@@ -300,22 +368,24 @@ function formatTlhInstallNoticeLine(
     isMainRef && typeof notice.commitSubject === "string"
       ? sanitizeCommitSubject(notice.commitSubject)
       : "";
-  const commitSubjectSuffix = commitSubject
-    ? `${theme.fg("dim", " • ")}${theme.fg("dim", commitSubject)}`
-    : "";
-  const behindSuffix =
+  const segments = [`${theme.fg("dim", "TLH ")}${theme.fg("warning", label)}`];
+  if (commitSubject) {
+    segments.push(theme.fg("dim", commitSubject));
+  }
+  if (
     hasMainTrackCommitSha &&
     typeof mainTrackBehindCount === "number" &&
     Number.isSafeInteger(mainTrackBehindCount) &&
     mainTrackBehindCount > 0
-      ? `${theme.fg("dim", " • ")}${theme.fg(
-          "dim",
-          `${mainTrackBehindCount} commit${mainTrackBehindCount === 1 ? "" : "s"} behind origin/main`,
-        )}`
-      : "";
-  const warningStr =
-    `${theme.fg("dim", "TLH ")}${theme.fg("warning", label)}` + commitSubjectSuffix + behindSuffix;
-  return truncateToWidth(warningStr, width, theme.fg("dim", "..."));
+  ) {
+    segments.push(
+      theme.fg(
+        "dim",
+        `${mainTrackBehindCount} commit${mainTrackBehindCount === 1 ? "" : "s"} behind origin/main`,
+      ),
+    );
+  }
+  return wrapFooterSegments(segments, theme.fg("dim", " • "), width, theme);
 }
 
 export function createTlhFooter(
@@ -331,28 +401,35 @@ export function createTlhFooter(
   mainTrackFooterState?: TlhMainTrackFooterState,
 ) {
   let mcpContextEstimateCache: McpFooterContextEstimateCache | undefined;
+  let sessionStatsCache: FooterSessionStatsCache | undefined;
   return {
     render(width: number): string[] {
       const model = ctx.model;
-      const totals = collectUsageTotals(ctx);
-      const contextUsage = ctx.getContextUsage();
+      sessionStatsCache = getSessionStats(ctx, model, sessionStatsCache);
+      const { totals, contextUsage } = sessionStatsCache;
       const contextWindow = contextUsage?.contextWindow ?? model?.contextWindow ?? 0;
       const contextPercentValue = contextUsage?.percent ?? 0;
       const contextPercent = contextUsage?.percent !== null ? contextPercentValue.toFixed(1) : "?";
 
-      // Line 1: cwd • branch • git-status • PR • sessionName (unchanged)
-      const pwd = composeTlhFooterFirstLine({
+      // Line 1: cwd • branch • git-status • PR • sessionName
+      const pwdSegments = composeTlhFooterFirstLine({
         cwd: formatHomePath(ctx.sessionManager.getCwd()),
         sessionName: ctx.sessionManager.getSessionName(),
         status: gitCache?.getStatusSnapshot(),
         pullRequest: gitCache?.getPullRequestSnapshot(),
         fallbackBranch: footerData?.getGitBranch?.(),
       });
-      const pwdLine = truncateToWidth(theme.fg("dim", pwd), width, theme.fg("dim", "..."));
+      const dimSep = theme.fg("dim", " • ");
+      const pwdRows = wrapFooterSegments(
+        pwdSegments.map((segment) => theme.fg("dim", segment)),
+        dimSep,
+        width,
+        theme,
+      );
       const extensionStatuses = footerData?.getExtensionStatuses?.();
       const hasFastStatus = extensionStatuses?.has(FAST_STATUS_KEY) ?? false;
 
-      // Line 2 (single flowing left-justified line):
+      // Line 2 (flowing left-justified segments):
       //   agent: <primaryName> • <model|no-model> [• thinking] • context% [• fast]
       // Each segment is explicitly themed to avoid ANSI foreground-reset bleed from nested
       // theme.fg() calls. Non-default agent names are highlighted with the accent color.
@@ -360,19 +437,18 @@ export function createTlhFooter(
       const modelPart: string = modelOrNoModel;
 
       const primaryName = getPrimaryName();
-      const dimSep = theme.fg("dim", " • ");
       const nameSegment =
         primaryName === DEFAULT_PRIMARY_AGENT
           ? theme.fg("dim", primaryName)
           : theme.fg("accent", primaryName);
 
-      let agentLine2Str =
-        theme.fg("dim", "agent: ") + nameSegment + dimSep + theme.fg("dim", modelPart);
+      const agentSegments = [theme.fg("dim", "agent: ") + nameSegment, theme.fg("dim", modelPart)];
 
       if (model?.reasoning) {
         const thinkingLevel = getCurrentThinkingLevel(pi);
-        agentLine2Str +=
-          dimSep + theme.fg("dim", thinkingLevel === "off" ? "thinking off" : thinkingLevel);
+        agentSegments.push(
+          theme.fg("dim", thinkingLevel === "off" ? "thinking off" : thinkingLevel),
+        );
       }
 
       const contextPercentDisplay =
@@ -387,20 +463,13 @@ export function createTlhFooter(
       } else {
         contextPercentStr = theme.fg("dim", contextPercentDisplay);
       }
-      agentLine2Str += dimSep + contextPercentStr;
+      agentSegments.push(contextPercentStr);
+      if (hasFastStatus) {
+        agentSegments.push(theme.fg("dim", FAST_STATUS_KEY));
+      }
+      const agentRows = wrapFooterSegments(agentSegments, dimSep, width, theme);
 
-      const fastLine2Suffix = hasFastStatus ? dimSep + theme.fg("dim", FAST_STATUS_KEY) : "";
-      const fastLine2SuffixWidth = visibleWidth(fastLine2Suffix);
-      const agentLine2 =
-        fastLine2SuffixWidth <= width
-          ? `${truncateToWidth(
-              agentLine2Str,
-              width - fastLine2SuffixWidth,
-              theme.fg("dim", "..."),
-            )}${fastLine2Suffix}`
-          : truncateToWidth(agentLine2Str + fastLine2Suffix, width, theme.fg("dim", "..."));
-
-      // Line 3 (optional): [<cost> · ]<subscription usage segment>
+      // Line 3 (optional): [<cost> · ]<subscription usage segments>
       // Omitted entirely when both parts are absent.
       const subscriptionUsageState = getTlhSubscriptionUsageFooterState(ctx, model, usageOptions);
       const costStr =
@@ -409,10 +478,9 @@ export function createTlhFooter(
           : undefined;
       const line3Parts: string[] = [];
       if (costStr) line3Parts.push(costStr);
-      if (subscriptionUsageState.segment) line3Parts.push(subscriptionUsageState.segment);
-      const line3 = line3Parts.length > 0 ? line3Parts.join(" · ") : undefined;
+      line3Parts.push(...(subscriptionUsageState.segments ?? []));
 
-      const lines: string[] = [pwdLine, agentLine2];
+      const lines: string[] = [...pwdRows, ...agentRows];
 
       // Read the upstream cached count on every render so the warning dismisses after login.
       // This is intentionally limited to footer data; it does not inspect credentials or probe.
@@ -446,9 +514,14 @@ export function createTlhFooter(
           mcpContextEstimateCache,
         );
       }
-      if (line3 !== undefined) {
-        lines.push(truncateToWidth(theme.fg("dim", line3), width, theme.fg("dim", "...")));
-      }
+      lines.push(
+        ...wrapFooterSegments(
+          line3Parts.map((part) => theme.fg("dim", part)),
+          theme.fg("dim", " · "),
+          width,
+          theme,
+        ),
+      );
 
       // Hint line (conditional on pending editor text during an active turn)
       const editorText = ctx.ui.getEditorText();
@@ -471,22 +544,20 @@ export function createTlhFooter(
         const visibleStatuses = Array.from(extensionStatuses.entries())
           .filter(([key]) => key !== FAST_STATUS_KEY)
           .sort(([a], [b]) => a.localeCompare(b));
-        const statusLine = visibleStatuses
+        const statusSegments = visibleStatuses
           .map(([, text]) =>
             appendMcpContextEstimate(sanitizeStatusText(text), mcpContextEstimateCache?.suffix),
           )
           .filter(Boolean)
-          .join(" ");
-        if (statusLine) {
-          lines.push(truncateToWidth(theme.fg("dim", statusLine), width, theme.fg("dim", "...")));
-        }
+          .map((status) => theme.fg("dim", status));
+        lines.push(...wrapFooterSegments(statusSegments, theme.fg("dim", " "), width, theme));
       }
 
-      // Install notice line (last line): shown when running from a non-release track.
+      // Install notice rows (always last): shown when running from a non-release track.
       // render() reads only in-memory session state — no file I/O.
       if (installNotice) {
         lines.push(
-          formatTlhInstallNoticeLine(
+          ...formatTlhInstallNoticeRows(
             installNotice,
             width,
             theme,

@@ -388,10 +388,35 @@ test("runtime TypeScript check cleans temporary outputs when TypeScript compilat
   try {
     const checkResult = runRuntimeTypescript("check", fixture);
     assert.notEqual(checkResult.status, 0);
+    assert.match(checkResult.stdout, /error TS1109/);
     assert.doesNotMatch(
       `${checkResult.stdout}\n${checkResult.stderr}`,
       /Generated runtime outputs are not fresh/,
     );
+    assertNoTemporaryCheckOutputs(fixture.tempDir);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("runtime TypeScript type errors fail typecheck and build but are left to them by check", () => {
+  const fixture = createScriptsFixture("export const answer: number = 42;\n");
+
+  try {
+    const initialBuild = runRuntimeTypescript("build", fixture);
+    assert.equal(initialBuild.status, 0, initialBuild.stderr || initialBuild.stdout);
+
+    // Emits the same JavaScript as before, so only the type differs.
+    writeFileSync(fixture.sourcePath, "export const answer: string = 42;\n");
+
+    for (const mode of ["typecheck", "build"]) {
+      const result = runRuntimeTypescript(mode, fixture);
+      assert.notEqual(result.status, 0, `${mode} should fail on a type error`);
+      assert.match(result.stdout, /error TS2322/);
+    }
+
+    const checkResult = runRuntimeTypescript("check", fixture);
+    assert.equal(checkResult.status, 0, checkResult.stderr || checkResult.stdout);
     assertNoTemporaryCheckOutputs(fixture.tempDir);
   } finally {
     fixture.cleanup();

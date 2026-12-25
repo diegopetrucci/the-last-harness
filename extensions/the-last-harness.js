@@ -299,7 +299,7 @@ export default function theLastHarness(pi) {
                     text = getTlhSubscriptionUsageFooterState(ctx, ctx.model, {
                         subscriptionUsage: subscriptionUsageService,
                         shouldShowWeekly: getCachedTlhUsageWeeklyVisibility,
-                    }).segment;
+                    }).segments?.join(" · ");
                 }
                 catch {
                     return;

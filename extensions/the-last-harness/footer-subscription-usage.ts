@@ -20,7 +20,7 @@ export type TlhFooterSubscriptionUsageOptions = {
 
 type TlhSubscriptionUsageFooterState = {
   suppressCost: boolean;
-  segment?: string;
+  segments?: string[];
 };
 
 function finiteNumber(value: number | undefined): number | undefined {
@@ -161,10 +161,10 @@ function formatUsageWindow(
   return countdown ? `${base}, resets in ${countdown}` : base;
 }
 
-export function formatTlhSubscriptionUsageFooterSegment(
+export function formatTlhSubscriptionUsageFooterSegments(
   snapshot: TlhSubscriptionUsageSnapshot | undefined,
   options: { showWeekly?: boolean; nowMs?: number } = {},
-): string | undefined {
+): string[] | undefined {
   if (!snapshot || !TLH_SUBSCRIPTION_USAGE_PROVIDERS.has(snapshot.provider)) {
     return undefined;
   }
@@ -192,7 +192,7 @@ export function formatTlhSubscriptionUsageFooterSegment(
       segments.push(weeklySegment);
     }
   }
-  return segments.join(" · ");
+  return segments;
 }
 
 function isSubscriptionUsageEligible(
@@ -297,8 +297,8 @@ export function getTlhSubscriptionUsageFooterState(
     ? subscriptionUsageSnapshot(ctx, provider, options.subscriptionUsage)
     : undefined;
   const weeklyVisibilityPreference = getWeeklyVisibilityPreference(options.shouldShowWeekly);
-  const segment = subscriptionEligible
-    ? formatTlhSubscriptionUsageFooterSegment(snapshot, {
+  const segments = subscriptionEligible
+    ? formatTlhSubscriptionUsageFooterSegments(snapshot, {
         showWeekly: weeklyVisibilityPreference ?? shouldAutoShowWeeklyUsage(snapshot),
         nowMs: options.nowMs,
       })
@@ -306,6 +306,6 @@ export function getTlhSubscriptionUsageFooterState(
 
   return {
     suppressCost: subscriptionEligible || usingOAuth,
-    ...(segment ? { segment } : {}),
+    ...(segments ? { segments } : {}),
   };
 }
