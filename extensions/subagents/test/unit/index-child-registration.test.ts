@@ -23,18 +23,23 @@ describe("subagent extension child mode", () => {
 
       const root = process.env.PI_SUBAGENTS_TEMP_ROOT;
       process.env.PI_CODING_AGENT_DIR = path.join(root, "empty-profile");
-      let subagent;
-      registerSubagentExtension(makeExtensionAPI({
+      let subagent, onToolResult;
+      registerSubagentExtension({
+        ...makeExtensionAPI(),
         registerTool(tool) { if (tool.name === "subagent") subagent = tool; },
-      }));
+        on(name, handler) { if (name === "tool_result") onToolResult = handler; },
+      });
       assert.ok(subagent);
       const ctx = makeMinimalCtx(root);
+      const input = { agent: "developer", task: "check" };
       for (const noDeveloper of ["invalid", true, false]) {
         setTlhProjectAgentAccessProvider(() => ({ architect: true, noDeveloper }));
-        const result = await subagent.execute(
-          "policy-check", { agent: "developer", task: "check" }, new AbortController().signal, undefined, ctx,
-        );
-        assert.equal(result.isError, true);
+        const toolCallId = "policy-check";
+        const result = await subagent.execute(toolCallId, input, new AbortController().signal, undefined, ctx);
+        const patch = await onToolResult({
+          ...result, type: "tool_result", toolName: "subagent", toolCallId, input,
+        }, ctx);
+        assert.equal(patch?.isError ?? result.isError, true);
         assert.match(result.content[0].text, noDeveloper === false
           ? /Unknown agent: developer/
           : /bundled developer subagent is unavailable while the host no-developer policy is active/);
