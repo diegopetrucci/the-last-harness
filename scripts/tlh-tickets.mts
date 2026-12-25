@@ -26,15 +26,23 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import process from "node:process";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   backupPathWithTimestamp,
   defaultTlhSettingsPath,
   expandHomePath,
-  readJsonFile,
+  invalidJsonMessage,
   readOptionValue,
   resolveTlhAgentDir,
 } from "./lib/tlh-install-utils.mjs";
+import {
+  commitSettings,
+  SettingsConflictError,
+  settingsSnapshotText,
+  snapshotSettings,
+  type SettingsSnapshot,
+} from "./lib/tlh-settings-cas.mjs";
 
 const VALIDATION_TIMEOUT_MS = 5000;
 const DOWNLOAD_TIMEOUT_MS = 30_000;
@@ -43,6 +51,7 @@ const DEFAULT_TICKET_SOURCE_URL = `https://github.com/wedow/ticket/archive/refs/
 const DEFAULT_TICKET_SHA256 = "5d4c82ed1c5cb4a2aeb63b47c3c8931738c3287e555f43bf831d3d323687db0f";
 const DEFAULT_TICKET_ARCHIVE_ENTRY = `ticket-${DEFAULT_TICKET_VERSION}/ticket`;
 const NEW_SETTINGS_FILE_MODE = 0o600;
+const MAX_CONFLICT_RETRIES = 2;
 const SAFE_HELPER_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter);
 
 type JsonObject = Record<string, unknown>;
@@ -113,6 +122,12 @@ interface SettingsWritePlan {
   intendedSettingsDir: string;
 }
 
+interface LoadedSettings {
+  settings: Settings;
+  text: string | undefined;
+  snapshot: SettingsSnapshot | undefined;
+}
+
 interface CreatedDirectory {
   path: string;
   stats: Stats;
@@ -122,8 +137,6 @@ interface DirectWriteOptions {
   mode: number;
   intendedRoot: string;
   label: string;
-  exclusive?: boolean;
-  replace?: boolean;
   validateParent?: () => void;
 }
 
@@ -291,13 +304,24 @@ function ensureMutableSettings(
   settings.tlh.tickets ??= {};
 }
 
-function loadSettings(settingsPath: string): { settings: Settings; previousRaw: string } {
-  const previousRaw = existsSync(settingsPath)
-    ? readFileSync(settingsPath, "utf8").replace(/^\uFEFF/, "")
-    : "";
-  const settings = readJsonFile(settingsPath, { missingValue: {} });
+function loadSettings(settingsPath: string, forWrite: boolean): LoadedSettings {
+  // Advisory reads (including dry runs) must not create even a transient lock.
+  const snapshot = forWrite ? snapshotSettings(settingsPath) : undefined;
+  const text = snapshot
+    ? settingsSnapshotText(snapshot)
+    : existsSync(settingsPath)
+      ? readFileSync(settingsPath, "utf8").replace(/^\uFEFF/, "")
+      : undefined;
+  let settings: unknown = {};
+  if (text?.trim()) {
+    try {
+      settings = JSON.parse(text);
+    } catch (error) {
+      throw new Error(invalidJsonMessage(settingsPath, text, error));
+    }
+  }
   validateSettings(settings);
-  return { settings, previousRaw };
+  return { settings, text, snapshot };
 }
 
 function legacyTicketsState(settings: Settings): TicketsStateValue {
@@ -1011,14 +1035,7 @@ function cleanupCreatedEmptyFile(fd: number, path: string): boolean {
 function writeDirectValidated(
   path: string,
   content: FileContent,
-  {
-    mode,
-    intendedRoot,
-    label,
-    exclusive = false,
-    replace = false,
-    validateParent,
-  }: DirectWriteOptions,
+  { mode, intendedRoot, label, validateParent }: DirectWriteOptions,
 ): void {
   let fd: number | undefined;
   let createdByUs = false;
@@ -1036,9 +1053,6 @@ function writeDirectValidated(
           `Refusing to write ${label} because the path is not a regular file: ${path}`,
         );
       }
-      if (exclusive) {
-        throw new Error(`Refusing to write ${label} because the path already exists: ${path}`);
-      }
       fd = openSync(path, constants.O_RDWR | noFollowFlag, mode);
     } else {
       fd = openSync(
@@ -1051,7 +1065,7 @@ function writeDirectValidated(
     if (validateParent) validateParent();
     validateOpenedFileForDirectWrite(fd, path, intendedRoot, label);
     validationComplete = true;
-    if (replace) ftruncateSync(fd, 0);
+    ftruncateSync(fd, 0);
     writeFileSync(fd, content);
     fchmodSync(fd, mode);
   } catch (error) {
@@ -1078,7 +1092,6 @@ function writeManagedTkTarget(args: CliArgs, agentDir: string, content: FileCont
     mode: 0o755,
     intendedRoot: plan.intendedTargetParent,
     label: "managed tk command",
-    replace: true,
     validateParent: () => {
       assertManagedTkAgentRootSafe(plan);
       assertManagedTkTargetParentSafe(plan);
@@ -1268,17 +1281,6 @@ async function commandInstallManaged(args: CliArgs, agentDir: string): Promise<v
   console.log(installedPath);
 }
 
-function settingsFileMode(settingsPath: string): number {
-  const stats = lstatIfExists(settingsPath);
-  if (stats?.isFile() && !stats.isSymbolicLink()) return stats.mode & 0o777;
-  return NEW_SETTINGS_FILE_MODE;
-}
-
-function shouldBackupSettings(settingsPath: string): boolean {
-  const stats = lstatIfExists(settingsPath);
-  return Boolean(stats?.isFile() && !stats.isSymbolicLink());
-}
-
 function settingsWritePlan(settingsPath: string): SettingsWritePlan {
   assertNotNormalPiSettings(settingsPath);
   const settingsDir = dirname(settingsPath);
@@ -1320,60 +1322,52 @@ function assertSettingsDirSafe({
   }
 }
 
-function writeSettingsBackup(
-  settingsPath: string,
-  previousRaw: string,
-  mode: number,
-  plan: SettingsWritePlan,
-): string {
-  const backupPath = backupPathFor(settingsPath);
-  writeDirectValidated(backupPath, previousRaw, {
-    mode,
-    intendedRoot: plan.intendedSettingsDir,
-    label: "settings backup",
-    exclusive: true,
-    validateParent: () => assertSettingsDirSafe(plan),
-  });
-  return backupPath;
-}
-
-function writeSettingsDirect(
-  settingsPath: string,
-  formatted: string,
-  mode: number,
-  plan: SettingsWritePlan,
-): void {
-  writeDirectValidated(settingsPath, formatted, {
-    mode,
-    intendedRoot: plan.intendedSettingsDir,
-    label: "settings",
-    replace: true,
-    validateParent: () => assertSettingsDirSafe(plan),
-  });
-}
-
 function writeSettings(
-  settingsPath: string,
-  value: Settings,
-  previousRaw: string,
-  { dryRun }: { dryRun: boolean },
+  plan: SettingsWritePlan,
+  initial: LoadedSettings,
+  update: (tickets: TicketsConfig) => void,
 ): WriteResult {
-  const formatted = `${JSON.stringify(value, null, 2)}\n`;
-  if (formatted === previousRaw) return "unchanged";
-  if (dryRun) return "dry-run";
+  const { settingsPath } = plan;
+  const selected = initial.settings.tlh?.tickets;
+  // Validation and installation can take seconds. Retry only the settings edit, never tk.
+  for (let attempt = 0; ; attempt++) {
+    assertSettingsDirSafe(plan);
+    const { settings, snapshot, text } = initial.snapshot
+      ? loadSettings(settingsPath, true)
+      : initial;
+    const current = settings.tlh?.tickets;
+    if (
+      ["enabled", "installPath", "installPathSource", "installedSha256"].some(
+        (key) => !isDeepStrictEqual(current?.[key], selected?.[key]),
+      ) ||
+      (initial.snapshot?.state === "present" && snapshot?.state === "absent")
+    ) {
+      throw new Error(
+        `Ticket settings changed during tk setup. Retry with the new settings: ${settingsPath}`,
+      );
+    }
 
-  const plan = settingsWritePlan(settingsPath);
-  ensureDirectorySafely(plan.settingsDir, plan.intendedSettingsDir, "settings directory");
-  assertSettingsDirSafe(plan);
-  const mode = settingsFileMode(settingsPath);
+    ensureMutableSettings(settings);
+    update(settings.tlh.tickets);
+    const formatted = `${JSON.stringify(settings, null, 2)}\n`;
+    if (formatted === text) return "unchanged";
+    if (!snapshot) return "dry-run";
 
-  let backupPath;
-  if (shouldBackupSettings(settingsPath)) {
-    backupPath = writeSettingsBackup(settingsPath, previousRaw, mode, plan);
+    ensureDirectorySafely(plan.settingsDir, plan.intendedSettingsDir, "settings directory");
+    assertSettingsDirSafe(plan);
+    try {
+      const result = commitSettings(settingsPath, snapshot, formatted, {
+        backup: backupPathFor(settingsPath),
+        createMode: NEW_SETTINGS_FILE_MODE,
+        requireWritableSingleLink: true,
+        label: "settings",
+      });
+      return result.backupPath ?? "written";
+    } catch (error) {
+      if (error instanceof SettingsConflictError && attempt < MAX_CONFLICT_RETRIES) continue;
+      throw error;
+    }
   }
-
-  writeSettingsDirect(settingsPath, formatted, mode, plan);
-  return backupPath || "written";
 }
 
 function logWriteResult(args: CliArgs, writeResult: WriteResult): void {
@@ -1386,26 +1380,21 @@ function logWriteResult(args: CliArgs, writeResult: WriteResult): void {
 
 function setTicketsEnabled(
   args: CliArgs,
-  settingsPath: string,
-  settings: Settings,
-  previousRaw: string,
+  plan: SettingsWritePlan,
+  initial: LoadedSettings,
   installPath: string | undefined,
   installedSha256?: string,
   userChosenPath = false,
 ): void {
-  assertNotNormalPiSettings(settingsPath);
-  ensureMutableSettings(settings);
-  settings.tlh.tickets.enabled = true;
-  const normalized = normalizedInstallPath(installPath);
-  if (normalized) settings.tlh.tickets.installPath = normalized;
-  if (userChosenPath) settings.tlh.tickets.installPathSource = "user";
-  else delete settings.tlh.tickets.installPathSource;
-  if (typeof installedSha256 === "string" && installedSha256.trim()) {
-    settings.tlh.tickets.installedSha256 = installedSha256.trim().toLowerCase();
-  } else if (settings.tlh.tickets.installedSha256 !== undefined) {
-    delete settings.tlh.tickets.installedSha256;
-  }
-  const writeResult = writeSettings(settingsPath, settings, previousRaw, { dryRun: args.dryRun });
+  const writeResult = writeSettings(plan, initial, (tickets) => {
+    tickets.enabled = true;
+    const normalized = normalizedInstallPath(installPath);
+    if (normalized) tickets.installPath = normalized;
+    if (userChosenPath) tickets.installPathSource = "user";
+    else delete tickets.installPathSource;
+    if (installedSha256?.trim()) tickets.installedSha256 = installedSha256.trim().toLowerCase();
+    else delete tickets.installedSha256;
+  });
   detailLog(
     args,
     `${args.dryRun ? "Would enable" : "Enabled"} tk integration for the tlh profile.`,
@@ -1445,13 +1434,11 @@ function validTkForEnable(args: CliArgs, settings: Settings, agentDir: string): 
 
 async function commandConfigureInstall(
   args: CliArgs,
-  settingsPath: string,
-  settings: Settings,
-  previousRaw: string,
+  plan: SettingsWritePlan,
+  initial: LoadedSettings,
   agentDir: string,
 ): Promise<void> {
-  assertNotNormalPiSettings(settingsPath);
-
+  const { settings } = initial;
   const currentState = legacyTicketsState(settings);
   if (currentState === "disabled") {
     detailLog(args, "Re-enabling existing tk opt-out because ticket integration is required.");
@@ -1469,7 +1456,7 @@ async function commandConfigureInstall(
   if (settings.tlh?.tickets?.installPathSource === "user" && configured && !configuredIsManaged) {
     if (hasTkCommandName(configured) && validateTkCommand(configured, agentDir)) {
       detailLog(args, `Keeping user-chosen tk: ${configured}`);
-      setTicketsEnabled(args, settingsPath, settings, previousRaw, configured, undefined, true);
+      setTicketsEnabled(args, plan, initial, configured, undefined, true);
       log(args, `Ticket CLI integration: enabled (${configured})`);
       return;
     }
@@ -1486,14 +1473,7 @@ async function commandConfigureInstall(
     validateTkCommand(managedTarget, agentDir)
   ) {
     detailLog(args, `Managed tk pin is current: ${managedTarget}`);
-    setTicketsEnabled(
-      args,
-      settingsPath,
-      settings,
-      previousRaw,
-      managedTarget,
-      args.ticketSourceSha256,
-    );
+    setTicketsEnabled(args, plan, initial, managedTarget, args.ticketSourceSha256);
     log(args, `Ticket CLI integration: enabled (${managedTarget})`);
     return;
   }
@@ -1501,14 +1481,7 @@ async function commandConfigureInstall(
   detailLog(args, "Ensuring pinned managed tk is installed.");
   const managedPath = await installManagedTk(args, agentDir);
   if (managedPath) {
-    setTicketsEnabled(
-      args,
-      settingsPath,
-      settings,
-      previousRaw,
-      managedPath,
-      args.ticketSourceSha256,
-    );
+    setTicketsEnabled(args, plan, initial, managedPath, args.ticketSourceSha256);
     log(args, `Ticket CLI integration: enabled (${managedPath})`);
     return;
   }
@@ -1521,7 +1494,7 @@ async function commandConfigureInstall(
       samePathForCompare(validPath, managedTarget) && managedPinIsFresh
         ? args.ticketSourceSha256
         : undefined;
-    setTicketsEnabled(args, settingsPath, settings, previousRaw, validPath, sha);
+    setTicketsEnabled(args, plan, initial, validPath, sha);
     log(args, `Ticket CLI integration: enabled (${validPath})`);
     return;
   }
@@ -1547,20 +1520,18 @@ function commandStatus(args: CliArgs, settings: Settings, agentDir: string): voi
 
 function commandEnable(
   args: CliArgs,
-  settingsPath: string,
-  settings: Settings,
-  previousRaw: string,
+  plan: SettingsWritePlan,
+  initial: LoadedSettings,
   agentDir: string,
 ): void {
-  assertNotNormalPiSettings(settingsPath);
-  const validPath = validTkForEnable(args, settings, agentDir);
+  const validPath = validTkForEnable(args, initial.settings, agentDir);
   if (!validPath) {
     throw new Error("Refusing to enable tk integration because no valid tk command was found");
   }
   const requested = args.installPath || args.commandArgs[0];
   const userChosen =
     Boolean(requested) && !samePathForCompare(validPath, managedTkTargetPath(args, agentDir));
-  setTicketsEnabled(args, settingsPath, settings, previousRaw, validPath, undefined, userChosen);
+  setTicketsEnabled(args, plan, initial, validPath, undefined, userChosen);
   log(args, `${args.dryRun ? "Would enable" : "Enabled"} tk integration for the tlh profile.`);
 }
 
@@ -1585,22 +1556,23 @@ async function main(): Promise<void> {
   if (args.command === "disable") {
     throw new Error("disable is no longer supported because tk ticket integration is required");
   }
-  const { settings, previousRaw } = loadSettings(settingsPath);
-
+  if (args.command === "configure-install" || args.command === "enable") {
+    const plan = settingsWritePlan(settingsPath);
+    const initial = loadSettings(settingsPath, !args.dryRun);
+    if (args.command === "configure-install") {
+      await commandConfigureInstall(args, plan, initial, agentDir);
+    } else {
+      commandEnable(args, plan, initial, agentDir);
+    }
+    return;
+  }
+  const { settings } = loadSettings(settingsPath, false);
   if (args.command === "status") {
     commandStatus(args, settings, agentDir);
     return;
   }
   if (args.command === "install-managed") {
     await commandInstallManaged(args, agentDir);
-    return;
-  }
-  if (args.command === "configure-install") {
-    await commandConfigureInstall(args, settingsPath, settings, previousRaw, agentDir);
-    return;
-  }
-  if (args.command === "enable") {
-    commandEnable(args, settingsPath, settings, previousRaw, agentDir);
     return;
   }
   throw new Error(`Unknown command: ${args.command}`);

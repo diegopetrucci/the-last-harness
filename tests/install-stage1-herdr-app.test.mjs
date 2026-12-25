@@ -16,7 +16,10 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { backupHerdrPrograms } from "../scripts/lib/tlh-install-herdr-app.mjs";
+import {
+  backupHerdrPrograms,
+  configureHerdrPrograms,
+} from "../scripts/lib/tlh-install-herdr-app.mjs";
 
 import {
   TLH_PINNED_PI_VERSION,
@@ -166,6 +169,57 @@ test("herdr: preserves other entries and top-level keys and backs up before the 
   const backups = herdrBackupFiles(fixture.appHomePath);
   assert.equal(backups.length, 1);
   assert.equal(readFileSync(join(fixture.appHomePath, backups[0]), "utf8"), seeded);
+});
+
+for (const [phase, original] of [
+  ["icon copy", '{"programs":{"editor":{"name":"Old"}}}'],
+  ["icon copy", undefined],
+  ["backup", '{"programs":{"editor":{"name":"Old"}}}'],
+]) {
+  test(`herdr: preserves a concurrent ${original ? "edit" : "creation"} during ${phase}`, (t) => {
+    const fixture = setupHerdrInstall(t, { createAppHome: true, programsJson: original });
+    const programsPath = join(fixture.appHomePath, "programs.json");
+    const edited = '{"programs":{"editor":{"name":"New"}}}';
+    const warnings = [];
+    configureHerdrPrograms(
+      {
+        env: fixture.env,
+        homeDir: fixture.homeDir,
+        noWrapper: true,
+        wrapperPath: join(fixture.binDir, "tlh"),
+        settingsPath: join(fixture.agentDir, "settings.json"),
+        dryRun: false,
+        ref: "main",
+        iconSourcePath: ICON_SOURCE,
+      },
+      {
+        log() {},
+        detail(message) {
+          const trigger = phase === "icon copy" ? "Copied the TLH icon" : "Backed up Herdr.app";
+          if (message.startsWith(trigger)) writeFileSync(programsPath, edited, { mode: 0o600 });
+        },
+        warn: (message) => warnings.push(message),
+      },
+    );
+    assert.equal(readFileSync(programsPath, "utf8"), edited);
+    assert.match(warnings.join("\n"), /programs\.json changed/);
+    const backups = herdrBackupFiles(fixture.appHomePath);
+    assert.equal(backups.length, phase === "backup" ? 1 : 0);
+    if (backups.length)
+      assert.equal(readFileSync(join(fixture.appHomePath, backups[0]), "utf8"), original);
+    assert.deepEqual(herdrTempFiles(fixture.appHomePath), []);
+  });
+}
+
+test("herdr: reordering the TLH entry's keys does not trigger a rewrite or backup", (t) => {
+  const programsJson = '{"programs":{"tlh":{"tint":false,"icon":"tlh/tlh.svg","name":"TLH"}}}';
+  const fixture = setupHerdrInstall(t, { programsJson });
+  mkdirSync(join(fixture.appHomePath, "tlh"));
+  writeFileSync(join(fixture.appHomePath, "tlh", "tlh.svg"), readFileSync(ICON_SOURCE));
+
+  assertInstalled(fixture.run());
+  assert.equal(readFileSync(join(fixture.appHomePath, "programs.json"), "utf8"), programsJson);
+  assert.deepEqual(herdrBackupFiles(fixture.appHomePath), []);
 });
 
 test("herdr: rerun is a no-op and a user-edited or deleted programs.tlh is restored", (t) => {

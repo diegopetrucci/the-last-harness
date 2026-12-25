@@ -1263,22 +1263,13 @@ function runRepairMode(
     return 1;
   }
 
+  const configureArgs = ["configure-install", "--agent-dir", agentDir, "--settings", settingsPath];
   const actions: RepairAction[] = [
     repairSubagentAttentionConfig(agentDir),
     repairSettings(packageRoot, agentDir, settingsPath, env),
     repairBundledSubagentPrompts(packageRoot, agentDir),
-    repairManagedHelper(
-      "managed gn install",
-      gnosisScript(packageRoot),
-      ["configure-install", "--agent-dir", agentDir],
-      env,
-    ),
-    repairManagedHelper(
-      "managed tk install",
-      ticketsScript(packageRoot),
-      ["configure-install", "--agent-dir", agentDir, "--settings", settingsPath],
-      env,
-    ),
+    repairManagedHelper("managed gn install", gnosisScript(packageRoot), configureArgs, env),
+    repairManagedHelper("managed tk install", ticketsScript(packageRoot), configureArgs, env),
     repairAction(
       "WARN",
       "private runtime",

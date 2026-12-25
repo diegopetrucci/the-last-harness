@@ -206,7 +206,7 @@ const args = process.argv.slice(2);
 const command = args[0];
 const agentDir = args[args.indexOf("--agent-dir") + 1];
 const marker = ${JSON.stringify(join(root, "gnosis-helper.log"))};
-appendFileSync(marker, command + "\\n");
+appendFileSync(marker, JSON.stringify(args) + "\\n");
 if (command === "configure-install") {
   await delay(${JSON.stringify(gnosisDelayMs)});
   mkdirSync(join(agentDir, "bin"), { recursive: true });
@@ -1525,6 +1525,40 @@ test("tlh doctor --repair allows managed helper repairs to run longer than diagn
   assert.match(readFileSync(join(fixture.root, "gnosis-helper.log"), "utf8"), /configure-install/);
   assert.match(output, /OK\s+managed gn install:/);
   assert.doesNotMatch(output, /ETIMEDOUT|timed out|spawnSync .*timeout/i);
+});
+
+test("tlh doctor --repair passes the selected settings path to Gnosis and preserves default settings", (t) => {
+  const fixture = configureHealthyFixture(t);
+  const packageRoot = createFakeDoctorPackageRoot(fixture.root);
+  const defaultSettings = join(fixture.agentDir, "settings.json");
+  const customSettings = join(fixture.agentDir, "custom settings.json");
+  const original = '{"theme":"preserve"}\n';
+  writeFileSync(defaultSettings, original);
+  writeFileSync(customSettings, "{}\n");
+
+  const result = runDoctor(
+    [
+      "--repair",
+      "--agent-dir",
+      fixture.agentDir,
+      "--settings",
+      customSettings,
+      "--package-root",
+      packageRoot,
+    ],
+    { env: { HOME: fixture.home, PATH: `${fixture.fakebin}:${process.env.PATH}` } },
+  );
+
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  const calls = readFileSync(join(fixture.root, "gnosis-helper.log"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    calls.find(([command]) => command === "configure-install"),
+    ["configure-install", "--agent-dir", fixture.agentDir, "--settings", customSettings],
+  );
+  assert.equal(readFileSync(defaultSettings, "utf8"), original);
 });
 
 test("tlh doctor --repair refuses settings paths outside the isolated profile before reading or invoking helpers", (t) => {

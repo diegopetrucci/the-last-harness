@@ -335,7 +335,7 @@ function withLock(lockPath, bound, timing, fn, outcomeOnReleaseFailure = () => "
     return result;
 }
 /** lstat first (never open a FIFO/device), then a nonblocking nofollow open validated by fstat. */
-function readTarget(target, label) {
+function readTarget(target, label, requireWritableSingleLink = false) {
     const pathStats = lstatOrUndefined(target);
     if (pathStats === undefined)
         return { path: target, state: "absent" };
@@ -345,7 +345,7 @@ function readTarget(target, label) {
         throw new Error(`refusing to read non-regular ${label} source: ${target}`);
     let fd;
     try {
-        fd = openSync(target, constants.O_RDONLY |
+        fd = openSync(target, (requireWritableSingleLink ? constants.O_RDWR : constants.O_RDONLY) |
             (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0) |
             (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0));
     }
@@ -363,6 +363,9 @@ function readTarget(target, label) {
             throw new Error(`refusing to read non-regular ${label} source: ${target}`);
         if (!sameFile(stats, pathStats)) {
             throw new Error(`refusing to read changed ${label} during read: ${target}`);
+        }
+        if (requireWritableSingleLink && stats.nlink !== 1) {
+            throw new Error(`refusing to write ${label} with ${stats.nlink} hard links: ${target}`);
         }
         return {
             path: target,
@@ -445,6 +448,8 @@ function publishBackup(basePath, content, mode, assertLive) {
             (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0), mode);
         created = true;
         try {
+            // The parent could have been redirected during open. Check before writing any bytes.
+            assertLive();
             fchmodSync(fd, mode);
             let offset = 0;
             while (offset < content.length)
@@ -513,7 +518,7 @@ function commitSettingsUnchecked(target, snapshot, content, options) {
     try {
         withLock(`${opPath}.lock`, bound, timing, (lock) => {
             try {
-                const current = readTarget(opPath, label);
+                const current = readTarget(opPath, label, options.requireWritableSingleLink);
                 if (!sameState(current, snapshot))
                     throw new SettingsConflictError(path);
                 if (options.expectedIdentity !== undefined &&
@@ -532,7 +537,7 @@ function commitSettingsUnchecked(target, snapshot, content, options) {
                 }
                 let stagedIdentity;
                 writeSafeProfileFile({ agentDir: parent }, basename(path), content, label, {
-                    ...(current.state === "present" ? { mode: current.mode } : {}),
+                    mode: current.state === "present" ? current.mode : options.createMode,
                     homeDir,
                     // Before any staging file or directory is created.
                     beforeStage: () => assertLockLive(lock),
