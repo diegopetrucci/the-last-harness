@@ -32,6 +32,7 @@ export function fitInlineActivity(prefix, activity, theme, maxWidth) {
     return wrapDisplayLine(`${prefix}${separator}${theme.fg("dim", activity)}`, maxWidth);
 }
 const RUNNING_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+export const RUNNING_FRAME_PATTERN = new RegExp(RUNNING_FRAMES.join("|"));
 const STATIC_RUNNING_GLYPH = "●";
 export function runningSeed(...values) {
     let seed;

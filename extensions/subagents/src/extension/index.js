@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { CONFIG_DIR_NAME, defineTool, getAgentDir, keyText, } from "@earendil-works/pi-coding-agent";
-import { Text, isKeyRelease, matchesKey, visibleWidth, wrapTextWithAnsi, } from "@earendil-works/pi-tui";
+import { Container, Text, isKeyRelease, matchesKey, visibleWidth, wrapTextWithAnsi, } from "@earendil-works/pi-tui";
 import { discoverAgents } from "../agents/agents.js";
 import { getTlhProjectAgentAccess } from "../../../the-last-harness/project-agent-access.mjs";
 import { cleanupAllArtifactDirs, cleanupOldArtifacts, getArtifactsDir, resolveArtifactConfig, } from "../shared/artifacts.js";
@@ -15,7 +15,7 @@ import { externalSubagentCoexistenceWarning, findConfiguredExternalSubagentPacka
 import { CLEANUP_MARKER_FRESH_WINDOW_MS, CLEANUP_MARKER_LEASE_OFFSET_MS, RUNTIME_CLEANUP_MARKER_NAME, } from "./runtime-cleanup-constants.js";
 import { resolveRunnerModulePath, resolveRunnerNodeCommand, } from "../runs/background/async-execution.js";
 import { createSubagentLiveDetailController, SUBAGENT_LIVE_DETAIL_SHORTCUT, SUBAGENT_PAUSE_ALL_SHORTCUT, } from "../shared/subagent-shortcuts.js";
-import { clearLegacyResultAnimationTimer, renderWidget, renderSubagentResult, } from "../tui/render.js";
+import { clearLegacyResultAnimationTimer, holdOffscreenSpinners, renderWidget, renderSubagentResult, } from "../tui/render.js";
 import { SubagentParams } from "./schemas.js";
 import { createSubagentExecutor, normalizeProjectAgentAccess, } from "./subagent-executor.js";
 import { createAsyncJobTracker } from "../runs/background/async-job-tracker.js";
@@ -30,7 +30,7 @@ import { loadConfig } from "./config.js";
 import { warnRetiredExecutionPolicy } from "../agents/execution-ceiling.js";
 import { captureSubagentTelemetryProvenance } from "./telemetry-provenance.js";
 import { COMPACT_SUBAGENT_TOOL_DESCRIPTION } from "./tool-description.js";
-import { ASYNC_DIR, RESULTS_DIR, SLASH_TEXT_RESULT_TYPE, TEMP_ROOT_DIR, SUBAGENT_ASYNC_COMPLETE_EVENT, SUBAGENT_ASYNC_RESTORED_EVENT, SUBAGENT_ASYNC_STARTED_EVENT, SUBAGENT_CONTROL_EVENT, WIDGET_KEY, } from "../shared/types.js";
+import { ASYNC_DIR, FINISHED_RUNS_PATH, RESULTS_DIR, SLASH_TEXT_RESULT_TYPE, TEMP_ROOT_DIR, SUBAGENT_ASYNC_COMPLETE_EVENT, SUBAGENT_ASYNC_RESTORED_EVENT, SUBAGENT_ASYNC_STARTED_EVENT, SUBAGENT_CONTROL_EVENT, WIDGET_KEY, } from "../shared/types.js";
 import { formatSubagentControlNotice, handleSubagentControlNotice, SUBAGENT_CONTROL_MESSAGE_TYPE, } from "./control-notices.js";
 import { registerCacheWarmingDecision } from "./cache-warming-decision.js";
 import { announceBundledSubagentRestoreProvider } from "../../../shared/subagent-restore-contract.js";
@@ -389,6 +389,7 @@ export default function registerSubagentExtension(pi) {
     const tempArtifactsDir = getArtifactsDir(null);
     cleanupAllArtifactDirs(artifactConfig.cleanupDays);
     const liveDetailController = createSubagentLiveDetailController();
+    let tui;
     const state = {
         baseCwd: "",
         currentSessionId: null,
@@ -449,7 +450,7 @@ export default function registerSubagentExtension(pi) {
         }
     };
     globalStore[runtimeCleanupStoreKey] = runtimeCleanup;
-    const { ensurePoller, handleStarted, handleComplete, resetJobs, restoreActiveJobs } = createAsyncJobTracker(pi, state, ASYNC_DIR);
+    const { ensurePoller, handleStarted, handleComplete, resetJobs, restoreActiveJobs } = createAsyncJobTracker(pi, state, ASYNC_DIR, { finishedRunsPath: FINISHED_RUNS_PATH });
     const executor = createSubagentExecutor({
         pi,
         state,
@@ -585,7 +586,8 @@ export default function registerSubagentExtension(pi) {
                 rendererState !== null &&
                 typeof context.invalidate === "function" &&
                 liveDetailController.registerToolRow(context.toolCallId, rendererState, context.invalidate);
-            if (subagentResultIsRunning(result) && isLiveToolRow) {
+            const isAnimated = subagentResultIsRunning(result) && isLiveToolRow;
+            if (isAnimated) {
                 ensureSubagentResultAnimation(context);
             }
             else {
@@ -593,7 +595,10 @@ export default function registerSubagentExtension(pi) {
             }
             const frame = context.state?.frame ?? 0;
             const expanded = isLiveToolRow ? liveDetailController.isExpanded() : options.expanded;
-            return renderSubagentResult({ ...result, ...(context.isError ? { isError: true } : {}) }, { expanded }, theme, frame, Date.now());
+            const card = renderSubagentResult({ ...result, ...(context.isError ? { isError: true } : {}) }, { expanded }, theme, frame, Date.now());
+            return isAnimated && expanded && tui?.mode === "regular"
+                ? holdOffscreenSpinners(card, context.lastComponent, tui)
+                : card;
         },
     });
     pi.registerTool(tool);
@@ -704,6 +709,12 @@ export default function registerSubagentExtension(pi) {
             state.lastUiContext = ctx;
             cleanupSessionArtifacts(ctx);
             liveDetailController.clearToolRows();
+            if (ctx.hasUI) {
+                ctx.ui.setWidget(WIDGET_KEY, (value) => {
+                    tui = value;
+                    return new Container();
+                });
+            }
             resetJobs(ctx);
             restoreAttempted = true;
             restoreActiveJobs(ctx);

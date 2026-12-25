@@ -4,6 +4,7 @@ import {
   type ExtensionAPI,
   type ExtensionContext,
   type ReadonlyFooterDataProvider,
+  type SessionManager,
   type Theme,
   type ToolInfo,
 } from "@earendil-works/pi-coding-agent";
@@ -25,10 +26,17 @@ const ESTIMATED_IMAGE_CHARS = 4800;
 const MCP_STATUS_PREFIX = /^MCP:\s/i;
 const FAST_STATUS_KEY = "fast";
 const NO_PROVIDER_WARNING_TEXT = "\u26a0 no provider \u2014 run /login";
+const VIRTUAL_MODEL_API = "pi-virtual";
 
 type McpFooterContextEstimateCache = {
   key: string;
   suffix: string | undefined;
+};
+
+type FooterSessionStatsCache = {
+  key: string | undefined;
+  totals: ReturnType<typeof collectUsageTotals>;
+  contextUsage: ReturnType<ExtensionContext["getContextUsage"]>;
 };
 
 function formatCost(cost: number): string {
@@ -68,6 +76,38 @@ function collectUsageTotals(ctx: ExtensionContext) {
     totals.cost += Number((usage as { cost?: { total?: unknown } }).cost?.total) || 0;
   }
   return totals;
+}
+
+/**
+ * Both stats walk the whole session and the footer renders on every frame, so they are reused until
+ * one of their inputs changes. Every append moves the leaf; the entry count covers an append followed
+ * by a move back to the same leaf. The context cap changes contextWindow in place, so the model object
+ * is not enough. A virtual model is measured against the model it last routed to, which ctx does not
+ * expose, so its stats are never reused.
+ */
+function buildSessionStatsCacheKey(
+  ctx: ExtensionContext,
+  model: ExtensionContext["model"],
+): string | undefined {
+  const sessionManager: ExtensionContext["sessionManager"] &
+    Partial<Pick<SessionManager, "getEntryCount">> = ctx.sessionManager;
+  const entryCount = sessionManager.getEntryCount?.();
+  if (entryCount === undefined || model?.api === VIRTUAL_MODEL_API) {
+    return undefined;
+  }
+  return `${sessionManager.getSessionId()}::${sessionManager.getLeafId()}::${entryCount}::${model?.contextWindow}`;
+}
+
+function getSessionStats(
+  ctx: ExtensionContext,
+  model: ExtensionContext["model"],
+  cache: FooterSessionStatsCache | undefined,
+): FooterSessionStatsCache {
+  const key = buildSessionStatsCacheKey(ctx, model);
+  if (cache && key !== undefined && cache.key === key) {
+    return cache;
+  }
+  return { key, totals: collectUsageTotals(ctx), contextUsage: ctx.getContextUsage() };
 }
 
 function safeJsonLength(value: unknown): number {
@@ -331,11 +371,12 @@ export function createTlhFooter(
   mainTrackFooterState?: TlhMainTrackFooterState,
 ) {
   let mcpContextEstimateCache: McpFooterContextEstimateCache | undefined;
+  let sessionStatsCache: FooterSessionStatsCache | undefined;
   return {
     render(width: number): string[] {
       const model = ctx.model;
-      const totals = collectUsageTotals(ctx);
-      const contextUsage = ctx.getContextUsage();
+      sessionStatsCache = getSessionStats(ctx, model, sessionStatsCache);
+      const { totals, contextUsage } = sessionStatsCache;
       const contextWindow = contextUsage?.contextWindow ?? model?.contextWindow ?? 0;
       const contextPercentValue = contextUsage?.percent ?? 0;
       const contextPercent = contextUsage?.percent !== null ? contextPercentValue.toFixed(1) : "?";

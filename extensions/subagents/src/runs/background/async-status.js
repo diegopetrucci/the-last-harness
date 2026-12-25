@@ -10,7 +10,8 @@ import { readStatus } from "../../shared/utils.js";
 import { reconcileAsyncRun } from "./stale-run-reconciler.js";
 import { formatUnreadableStatus, isAsyncStatusReadError, MAX_UNREADABLE_STATUS_REPORTS, } from "./async-status-boundary.js";
 import { isProtectedPausedLifecycle, protectedLifecycleText } from "../shared/lifecycle-privacy.js";
-import { isCompletedLifecycleStepState } from "../shared/lifecycle-state.js";
+import { immutableTerminal, isCompletedLifecycleStepState } from "../shared/lifecycle-state.js";
+import { openFinishedRuns } from "./finished-runs.js";
 import { safeTerminalDocument, safeTerminalText } from "../../shared/display-text.js";
 import { normalizeSubagentRunTelemetry } from "../../shared/telemetry.js";
 function getErrorMessage(error) {
@@ -201,9 +202,11 @@ function sortRuns(runs) {
         return bTime - aTime;
     });
 }
-function listAsyncRunEntries(asyncDirRoot) {
+function listAsyncRunEntries(asyncDirRoot, skip) {
     try {
-        return fs.readdirSync(asyncDirRoot).filter((entry) => isAsyncRunDir(asyncDirRoot, entry));
+        return fs
+            .readdirSync(asyncDirRoot)
+            .filter((entry) => !skip?.(entry) && isAsyncRunDir(asyncDirRoot, entry));
     }
     catch (error) {
         if (isNotFoundError(error))
@@ -240,6 +243,8 @@ function buildRunCollector(asyncDirRoot, options = {}, validationOrder = "strict
                 return;
             if (validationOrder === "restore_scan")
                 validatePersistedAsyncStatus(asyncDir, status);
+            if (immutableTerminal(status.state))
+                options.onFinished?.(entry);
             if (allowedStates && !allowedStates.has(status.state))
                 return;
             if (options.sessionId && status.sessionId !== options.sessionId)
@@ -271,7 +276,10 @@ export function listAsyncRuns(asyncDirRoot, options = {}) {
     return finalizeRunList(collector.runs, options.limit);
 }
 export function scanAsyncRunsForRestore(asyncDirRoot, options = {}) {
-    const entries = listAsyncRunEntries(asyncDirRoot);
+    const finishedRuns = options.finishedRunsPath && options.states && !options.states.some(immutableTerminal)
+        ? openFinishedRuns(options.finishedRunsPath, asyncDirRoot, options.now?.() ?? Date.now())
+        : undefined;
+    const entries = listAsyncRunEntries(asyncDirRoot, finishedRuns?.isUnchanged);
     const issues = [];
     const unsafeIssues = [];
     const collector = buildRunCollector(asyncDirRoot, {
@@ -284,9 +292,11 @@ export function scanAsyncRunsForRestore(asyncDirRoot, options = {}) {
             unsafeIssues.push(issue);
             options.onUnsafe?.(issue);
         },
+        onFinished: finishedRuns?.remember,
     });
     for (const entry of entries)
         collector.collectEntry(entry);
+    finishedRuns?.save();
     return { runs: finalizeRunList(collector.runs, options.limit), issues, unsafeIssues };
 }
 function formatActivityFacts(input) {

@@ -12,6 +12,7 @@ const ESTIMATED_IMAGE_CHARS = 4800;
 const MCP_STATUS_PREFIX = /^MCP:\s/i;
 const FAST_STATUS_KEY = "fast";
 const NO_PROVIDER_WARNING_TEXT = "\u26a0 no provider \u2014 run /login";
+const VIRTUAL_MODEL_API = "pi-virtual";
 function formatCost(cost) {
     return cost < 0.001 ? "<$0.001" : `$${cost.toFixed(3)}`;
 }
@@ -41,6 +42,21 @@ function collectUsageTotals(ctx) {
         totals.cost += Number(usage.cost?.total) || 0;
     }
     return totals;
+}
+function buildSessionStatsCacheKey(ctx, model) {
+    const sessionManager = ctx.sessionManager;
+    const entryCount = sessionManager.getEntryCount?.();
+    if (entryCount === undefined || model?.api === VIRTUAL_MODEL_API) {
+        return undefined;
+    }
+    return `${sessionManager.getSessionId()}::${sessionManager.getLeafId()}::${entryCount}::${model?.contextWindow}`;
+}
+function getSessionStats(ctx, model, cache) {
+    const key = buildSessionStatsCacheKey(ctx, model);
+    if (cache && key !== undefined && cache.key === key) {
+        return cache;
+    }
+    return { key, totals: collectUsageTotals(ctx), contextUsage: ctx.getContextUsage() };
 }
 function safeJsonLength(value) {
     if (value == null) {
@@ -220,11 +236,12 @@ function formatTlhInstallNoticeLine(notice, width, theme, mainTrackBehindCount) 
 }
 export function createTlhFooter(pi, ctx, theme, getPrimaryName, footerData, usageOptions = {}, gitCache, installNotice, providerAuthHealth, mainTrackFooterState) {
     let mcpContextEstimateCache;
+    let sessionStatsCache;
     return {
         render(width) {
             const model = ctx.model;
-            const totals = collectUsageTotals(ctx);
-            const contextUsage = ctx.getContextUsage();
+            sessionStatsCache = getSessionStats(ctx, model, sessionStatsCache);
+            const { totals, contextUsage } = sessionStatsCache;
             const contextWindow = contextUsage?.contextWindow ?? model?.contextWindow ?? 0;
             const contextPercentValue = contextUsage?.percent ?? 0;
             const contextPercent = contextUsage?.percent !== null ? contextPercentValue.toFixed(1) : "?";
