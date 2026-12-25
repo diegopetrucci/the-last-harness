@@ -152,6 +152,27 @@ function stripBareTerminalControls(text: string): string {
   return sanitized;
 }
 
+function collapsedArgumentPrefix(
+  args: string,
+  firstWidth: number,
+  continuationWidth: number,
+): string {
+  // Check the whole leaf first: even a trailing NUL can make it binary. Let
+  // the normal sanitizer and wrapper handle controls and Unicode graphemes.
+  const width = Math.max(1, firstWidth, continuationWidth);
+  const cells = (COLLAPSED_COMMAND_PREVIEW_ROWS + 1) * width;
+  if (args.length <= cells || /[^\t\r\n -~]/.test(args)) return args;
+
+  // Printable ASCII counts one cell apiece. Ignore whitespace that wrapping
+  // may drop, and keep an extra row so cutting a word cannot change whether
+  // it fits on any visible row, even with different continuation widths.
+  let visible = 0;
+  for (let i = 0; i < args.length; i++) {
+    if (args.charCodeAt(i) > 0x20 && ++visible > cells) return args.slice(0, i + 1);
+  }
+  return args;
+}
+
 function wrapCommandPreview(text: string, firstWidth: number, continuationWidth: number): string[] {
   const firstLines = wrapDisplayLine(text, Math.max(1, firstWidth));
   if (firstLines.length <= 1) return firstLines;
@@ -198,9 +219,10 @@ export function formatCurrentToolLines(
 ): string[] | undefined {
   if (!progress.currentTool) return undefined;
   const currentTool = safeTerminalText(progress.currentTool);
+  const args = progress.currentToolArgs ?? "";
   const toolArgsPreview = expanded
-    ? safeTerminalDocumentLeaf(progress.currentToolArgs ?? "")
-    : safeTerminalText(progress.currentToolArgs ?? "");
+    ? safeTerminalDocumentLeaf(args)
+    : safeTerminalText(collapsedArgumentPrefix(args, firstWidth, continuationWidth));
   const durationSuffix =
     progress.currentToolStartedAt !== undefined && snapshotNow !== undefined
       ? ` | ${formatDuration(Math.max(0, snapshotNow - progress.currentToolStartedAt))}`
