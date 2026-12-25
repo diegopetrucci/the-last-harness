@@ -83,7 +83,7 @@ TLH treats Anthropic, OpenAI Codex, and xAI as first-class direct providers. Bun
 
 The footer refreshes local Git status on a short timer. Eligible non-default branches refresh GitHub pull-request metadata on a slower interval (both owned by `extensions/the-last-harness/footer-git-cache.ts`); the next refresh after a branch or directory change bypasses that interval. Default branches are skipped, and local upstream tracking is not required. Cached PR data remains visible while a transient lookup fails and is retried on the same cadence.
 
-On narrow terminals, long footer lines wrap between segments, and only a segment wider than the terminal is truncated.
+On narrow terminals, long footer lines wrap between segments, and only a segment wider than the terminal is truncated. Warnings and the steer/queue hint stay on one row.
 
 ### Bundled skills
 
