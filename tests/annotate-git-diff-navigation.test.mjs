@@ -3,46 +3,22 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
+import { FakeElement, sidebarRows } from "./annotate-git-diff-test-helpers.mjs";
+
 const navigationSource = readFileSync(
   new URL("../extensions/annotate-git-diff/web/review-navigation.js", import.meta.url),
   "utf8",
 );
 
-class FakeElement {
-  constructor() {
-    this.children = [];
-    this.dataset = {};
-    this.listeners = new Map();
-    this.style = {};
-    this._innerHTML = "";
-  }
-
-  set innerHTML(value) {
-    this._innerHTML = value;
-    this.children = [];
-  }
-
-  get innerHTML() {
-    return this._innerHTML;
-  }
-
-  appendChild(child) {
-    this.children.push(child);
-    return child;
-  }
-
-  addEventListener(type, listener) {
-    this.listeners.set(type, listener);
-  }
-
-  dispatch(type, event = {}) {
-    this.listeners.get(type)?.(event);
-  }
-}
-
 function createNavigationHarness() {
   const context = vm.createContext({});
-  context.document = { createElement: () => new FakeElement() };
+  const created = [];
+  context.document = {
+    createElement: (tagName) => {
+      created.push(tagName);
+      return new FakeElement(tagName);
+    },
+  };
   vm.runInContext(navigationSource, context, { filename: "review-navigation.js" });
 
   const files = [
@@ -147,7 +123,13 @@ function createNavigationHarness() {
     },
   });
 
-  return { navigation, reviewData, state, elements, calls };
+  const countNewRows = (action) => {
+    created.length = 0;
+    action();
+    return created.filter((tagName) => tagName === "button").length;
+  };
+
+  return { navigation, reviewData, state, elements, calls, countNewRows };
 }
 
 test("review navigation preserves fuzzy filtering and tree/search presentation", () => {
@@ -160,14 +142,15 @@ test("review navigation preserves fuzzy filtering and tree/search presentation",
     ["src-api"],
   );
   navigation.renderTree();
-  assert.equal(elements.fileTreeEl.children.length, 1);
-  assert.match(elements.fileTreeEl.children[0].innerHTML, /client\.js/);
+  assert.equal(sidebarRows(elements.fileTreeEl).length, 1);
+  assert.match(sidebarRows(elements.fileTreeEl)[0].innerHTML, /client\.js/);
 
   state.fileFilter = "";
   navigation.renderTree();
-  assert.ok(elements.fileTreeEl.children.length >= 4);
-  assert.ok(elements.fileTreeEl.children.some((child) => child.innerHTML.includes("folder")));
-  assert.ok(elements.fileTreeEl.children.some((child) => child.innerHTML.includes("guide.md")));
+  const rows = sidebarRows(elements.fileTreeEl);
+  assert.ok(rows.length >= 4);
+  assert.ok(rows.some((row) => row.innerHTML.includes("folder")));
+  assert.ok(rows.some((row) => row.innerHTML.includes("guide.md")));
 });
 
 test("review navigation owns scope and commit selection while delegating loading/editor coordination", () => {
@@ -196,4 +179,43 @@ test("review navigation owns scope and commit selection while delegating loading
   assert.equal(calls[6][0], "render-all");
   assert.equal(calls[6][1].restoreFileScroll, false);
   assert.deepEqual(calls[7], ["load-file", "commit:c2:src-app", "commits"]);
+});
+
+test("review navigation rebuilds rows only when the listed files change", () => {
+  const { navigation, reviewData, state, elements, countNewRows } = createNavigationHarness();
+  assert.equal(countNewRows(navigation.renderTree), 4);
+  const mounted = sidebarRows(elements.fileTreeEl);
+
+  const updates = {
+    "open another file": () => (state.activeFileId = "src-api"),
+    "mark a file as viewed": () => (state.reviewedFiles["src-api"] = true),
+    "add a comment": () => state.comments.push({ fileId: "src-app", scope: "branch" }),
+    "add an overall note": () => (state.overallComment = "note"),
+    "detect local changes": () => (state.localChangesDetected = true),
+    "type only spaces in the filter": () => (state.fileFilter = "  "),
+  };
+  for (const [name, update] of Object.entries(updates)) {
+    update();
+    assert.equal(countNewRows(navigation.renderTree), 0, name);
+    assert.ok(
+      sidebarRows(elements.fileTreeEl).every((row, index) => row === mounted[index]),
+      `${name} keeps the mounted rows`,
+    );
+  }
+
+  const listChanges = [
+    ["collapse a folder", () => (state.collapsedDirs.src = true), 1],
+    ["expand it again", () => (state.collapsedDirs.src = false), 4],
+    ["filter", () => (state.fileFilter = "app"), 1],
+    ["clear the filter", () => (state.fileFilter = ""), 4],
+    ["show all files", () => (state.currentScope = "all"), 6],
+    ["show the first commit", () => (state.currentScope = "commits"), 2],
+    ["show the second commit", () => (state.selectedCommitSha = "c2"), 2],
+    ["go back to the branch", () => (state.currentScope = "branch"), 4],
+    ["refresh", () => (reviewData.files = [...reviewData.files]), 4],
+  ];
+  for (const [name, change, expected] of listChanges) {
+    change();
+    assert.equal(countNewRows(navigation.renderTree), expected, name);
+  }
 });
