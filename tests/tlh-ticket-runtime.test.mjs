@@ -7,18 +7,27 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { createJiti } from "jiti";
 
+import { withEnv } from "./test-fixture-helpers.mjs";
+import {
+  createToolCallContext,
+  registerRuntimeHarness,
+} from "./the-last-harness-primary-agent-runtime-test-helpers.mjs";
+
 const jiti = createJiti(import.meta.url);
-const { activateTlhTicketRuntime, activateTlhTicketSessionScope } = await jiti.import(
-  "../extensions/the-last-harness/tickets.ts",
-);
+const { activateTlhTicketRuntime, activateTlhTicketSessionScope, findValidTlhTicketCommand } =
+  await jiti.import("../extensions/the-last-harness/tickets.ts");
 
 function resetTicketRuntimeTestState() {
   delete process.env.TICKETS_DIR;
@@ -62,6 +71,28 @@ esac
 `,
   );
   chmodSync(path, 0o755);
+}
+
+function countedTkSource(log, exitCode = 0) {
+  return `#!/bin/sh
+echo run >> ${JSON.stringify(log)}
+echo "Usage: tk <command> [args]"
+echo "ticket system"
+exit ${exitCode}
+`;
+}
+
+// Renamed into place so each version has its own inode, whatever the timestamp resolution.
+function writeCountedTk(path, log, exitCode = 0) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(`${path}.new`, countedTkSource(log, exitCode));
+  chmodSync(`${path}.new`, 0o755);
+  renameSync(`${path}.new`, path);
+  return path;
+}
+
+function tkRuns(log) {
+  return existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).length : 0;
 }
 
 function writeFakeGit(path, logPath, repoRoots) {
@@ -492,5 +523,305 @@ test(
     } finally {
       process.env.PATH = originalPath;
     }
+  },
+);
+
+test(
+  "ticket runtime runs an unchanged tk once and keeps moving its directory to the front of PATH",
+  { skip: process.platform === "win32" },
+  () => {
+    const fixture = tempFixture();
+    const log = join(fixture.dir, "tk.log");
+    const managedTk = writeCountedTk(join(fixture.agent, "bin", "tk"), log);
+    const managedFirst = [dirname(managedTk), fixture.external].join(delimiter);
+    const managedLast = [fixture.external, dirname(managedTk)].join(delimiter);
+
+    withPath(managedFirst, () => {
+      for (let prompt = 0; prompt < 5; prompt += 1) {
+        assert.equal(activateTlhTicketRuntime({}, fixture.agent), managedTk);
+        assert.equal(process.env.PATH, managedFirst);
+      }
+      assert.equal(tkRuns(log), 1);
+
+      for (let prompt = 0; prompt < 3; prompt += 1) {
+        process.env.PATH = managedLast;
+        assert.equal(activateTlhTicketRuntime({}, fixture.agent), managedTk);
+        assert.equal(process.env.PATH, managedFirst);
+      }
+      assert.equal(tkRuns(log), 2);
+    });
+  },
+);
+
+test(
+  "before_agent_start does not run an unchanged tk again on later prompts",
+  { skip: process.platform === "win32" },
+  async () => {
+    const fixture = tempFixture();
+    const log = join(fixture.dir, "tk.log");
+    const managedTk = writeCountedTk(join(fixture.agent, "bin", "tk"), log);
+    const env = {
+      HOME: fixture.dir,
+      PI_CODING_AGENT_DIR: fixture.agent,
+      PATH: [dirname(managedTk), process.env.PATH].join(delimiter),
+    };
+
+    await withEnv(env, async () => {
+      const { beforeAgentStart } = registerRuntimeHarness();
+      const ctx = createToolCallContext([], undefined, { cwd: fixture.external });
+      for (let prompt = 0; prompt < 3; prompt += 1) {
+        await beforeAgentStart({ systemPrompt: "base prompt" }, ctx);
+      }
+      assert.equal(tkRuns(log), 1);
+    });
+  },
+);
+
+test(
+  "ticket runtime notices every change to a tk file it already accepted",
+  { skip: process.platform === "win32" },
+  () => {
+    const fixture = tempFixture();
+    const log = join(fixture.dir, "tk.log");
+    const tk = join(fixture.agent, "bin", "tk");
+    const broken = writeCountedTk(join(fixture.dir, "broken", "tk"), log, 1);
+    const working = writeCountedTk(join(fixture.dir, "working", "tk"), log);
+    const mtime = new Date(1_700_000_000_000);
+    const install = () => {
+      writeCountedTk(tk, log);
+      utimesSync(tk, mtime, mtime);
+    };
+    const changes = [
+      [
+        "rewritten in place with the same size and mtime",
+        install,
+        () => {
+          const before = statSync(tk, { bigint: true });
+          let after;
+          do {
+            writeFileSync(tk, countedTkSource(log, 1));
+            utimesSync(tk, mtime, mtime);
+            after = statSync(tk, { bigint: true });
+          } while (after.ctimeNs === before.ctimeNs);
+          for (const field of ["ino", "size", "mode", "mtimeNs"]) {
+            assert.equal(after[field], before[field], field);
+          }
+        },
+      ],
+      ["replaced by a rename", install, () => writeCountedTk(tk, log, 1)],
+      ["no longer executable", install, () => chmodSync(tk, 0o644)],
+      ["deleted", install, () => rmSync(tk)],
+      [
+        "symlink retargeted",
+        () => symlinkSync(working, tk),
+        () => {
+          rmSync(tk);
+          symlinkSync(broken, tk);
+        },
+      ],
+    ];
+
+    withPath("", () => {
+      for (const [change, setUp, apply] of changes) {
+        rmSync(tk, { force: true });
+        setUp();
+        assert.equal(activateTlhTicketRuntime({}, fixture.agent), tk, `before: ${change}`);
+        assert.equal(activateTlhTicketRuntime({}, fixture.agent), tk, `unchanged: ${change}`);
+        apply();
+        assert.equal(activateTlhTicketRuntime({}, fixture.agent), undefined, change);
+      }
+      rmSync(tk);
+      install();
+      assert.equal(activateTlhTicketRuntime({}, fixture.agent), tk, "reinstalled");
+    });
+  },
+);
+
+test(
+  "ticket runtime notices a tk replaced while it was being checked",
+  { skip: process.platform === "win32" },
+  () => {
+    const fixture = tempFixture();
+    const log = join(fixture.dir, "tk.log");
+    const tk = writeCountedTk(join(fixture.agent, "bin", "tk"), log);
+    const next = writeCountedTk(join(fixture.dir, "next", "tk"), log, 1);
+    writeFileSync(
+      tk,
+      countedTkSource(log).replace("exit 0", `/bin/mv ${JSON.stringify(next)} "$0"\nexit 0`),
+    );
+
+    withPath(dirname(tk), () => {
+      assert.equal(activateTlhTicketRuntime({}, fixture.agent), tk);
+      assert.equal(activateTlhTicketRuntime({}, fixture.agent), undefined);
+    });
+  },
+);
+
+test(
+  "ticket runtime follows installPath and agent dir changes",
+  { skip: process.platform === "win32" },
+  () => {
+    const fixture = tempFixture();
+    const log = join(fixture.dir, "tk.log");
+    const [first, second, managed, otherManaged] = [
+      join(fixture.dir, "first", "tk"),
+      join(fixture.dir, "second", "tk"),
+      join(fixture.agent, "bin", "tk"),
+      join(fixture.dir, "other-agent", "bin", "tk"),
+    ].map((path) => writeCountedTk(path, log));
+    const activate = (installPath, agentDir = fixture.agent) =>
+      activateTlhTicketRuntime({ tlh: { tickets: { installPath } } }, agentDir);
+
+    withPath("", () => {
+      assert.equal(activate(first), first);
+      assert.equal(activate(first), first);
+      assert.equal(activate(second), second);
+      assert.equal(activate(undefined), managed);
+      assert.equal(activate(undefined, dirname(dirname(otherManaged))), otherManaged);
+      assert.deepEqual(pathEntries().slice(0, 4), [
+        dirname(otherManaged),
+        dirname(managed),
+        dirname(second),
+        dirname(first),
+      ]);
+    });
+  },
+);
+
+test(
+  "ticket runtime rechecks a PATH tk when PATH or an earlier directory changes",
+  { skip: process.platform === "win32" },
+  () => {
+    const fixture = tempFixture();
+    const log = join(fixture.dir, "tk.log");
+    const early = join(fixture.dir, "early", "tk");
+    const late = writeCountedTk(join(fixture.dir, "late", "tk"), log);
+    mkdirSync(dirname(early));
+    const activate = () => activateTlhTicketRuntime({}, fixture.agent);
+
+    withPath([dirname(early), dirname(late)].join(delimiter), () => {
+      for (let prompt = 0; prompt < 3; prompt += 1) assert.equal(activate(), "tk");
+      assert.equal(tkRuns(log), 1);
+
+      for (const block of [() => writeCountedTk(early, log, 1), () => symlinkSync(early, early)]) {
+        block();
+        assert.equal(activate(), undefined, "a failing tk now comes first");
+        rmSync(early);
+        assert.equal(activate(), "tk", "the first one is gone again");
+      }
+
+      process.env.PATH = dirname(early);
+      assert.equal(activate(), undefined, "PATH no longer has a tk");
+      process.env.PATH = dirname(late);
+      assert.equal(activate(), "tk", "PATH has one again");
+
+      rmSync(late);
+      assert.equal(activate(), undefined, "tk was deleted");
+    });
+  },
+);
+
+test(
+  "ticket runtime tracks the PATH tk that runs, not an earlier one that cannot start",
+  { skip: process.platform === "win32" },
+  () => {
+    const fixture = tempFixture();
+    const log = join(fixture.dir, "tk.log");
+    const managedTk = join(fixture.agent, "bin", "tk");
+    const pathTk = join(fixture.external, "tk");
+    const cannotStart = {
+      "missing interpreter"() {
+        writeCountedTk(managedTk, log);
+        writeFileSync(managedTk, countedTkSource(log).replace("/bin/sh", "/nonexistent/sh"));
+      },
+      "not executable"() {
+        chmodSync(writeCountedTk(managedTk, log), 0o644);
+      },
+      directory() {
+        mkdirSync(managedTk, { recursive: true });
+      },
+    };
+    const path = [fixture.dir, dirname(managedTk), fixture.external].join(delimiter);
+
+    withPath(path, () => {
+      for (const [reason, block] of Object.entries(cannotStart)) {
+        rmSync(managedTk, { recursive: true, force: true });
+        block();
+        writeCountedTk(pathTk, log);
+        for (let prompt = 0; prompt < 2; prompt += 1) {
+          assert.equal(activateTlhTicketRuntime({}, fixture.agent), "tk", reason);
+          assert.equal(process.env.PATH, path, reason);
+        }
+        writeCountedTk(pathTk, log, 1);
+        assert.equal(activateTlhTicketRuntime({}, fixture.agent), undefined, reason);
+      }
+    });
+  },
+);
+
+test(
+  "ticket runtime rechecks tk when PATH stops providing its interpreter",
+  { skip: process.platform === "win32" },
+  () => {
+    const fixture = tempFixture();
+    const log = join(fixture.dir, "tk.log");
+    const managedTk = writeCountedTk(join(fixture.agent, "bin", "tk"), log);
+    writeFileSync(managedTk, countedTkSource(log).replace("/bin/sh", "/usr/bin/env tlh-test-sh"));
+    symlinkSync("/bin/sh", join(fixture.external, "tlh-test-sh"));
+
+    withPath(fixture.external, () => {
+      assert.equal(activateTlhTicketRuntime({}, fixture.agent), managedTk);
+      process.env.PATH = fixture.dir;
+      assert.equal(activateTlhTicketRuntime({}, fixture.agent), undefined);
+    });
+  },
+);
+
+test(
+  "ticket runtime never remembers a failed check",
+  { skip: process.platform === "win32" },
+  () => {
+    const fixture = tempFixture();
+    const brokenLog = join(fixture.dir, "broken.log");
+    const pathLog = join(fixture.dir, "path.log");
+    const managedTk = join(fixture.agent, "bin", "tk");
+
+    withPath(fixture.external, () => {
+      assert.equal(activateTlhTicketRuntime({}, fixture.agent), undefined, "nothing installed");
+      writeCountedTk(join(fixture.external, "tk"), pathLog);
+      assert.equal(activateTlhTicketRuntime({}, fixture.agent), "tk", "installed mid-session");
+
+      writeCountedTk(managedTk, brokenLog, 1);
+      for (let prompt = 0; prompt < 3; prompt += 1) {
+        assert.equal(activateTlhTicketRuntime({}, fixture.agent), "tk");
+        assert.equal(process.env.PATH, fixture.external);
+      }
+      assert.equal(tkRuns(brokenLog), 3);
+      assert.equal(tkRuns(pathLog), 1);
+
+      writeCountedTk(managedTk, brokenLog);
+      assert.equal(activateTlhTicketRuntime({}, fixture.agent), managedTk, "repaired");
+    });
+  },
+);
+
+test(
+  "finding a tk outside the prompt path always runs it",
+  { skip: process.platform === "win32" },
+  () => {
+    const fixture = tempFixture();
+    const log = join(fixture.dir, "tk.log");
+    const managedTk = writeCountedTk(join(fixture.agent, "bin", "tk"), log);
+
+    withPath("", () => {
+      activateTlhTicketRuntime({}, fixture.agent);
+      const runs = tkRuns(log);
+      const path = process.env.PATH;
+      for (let call = 1; call <= 3; call += 1) {
+        assert.equal(findValidTlhTicketCommand({}, fixture.agent), managedTk);
+        assert.equal(tkRuns(log), runs + call);
+      }
+      assert.equal(process.env.PATH, path);
+    });
   },
 );
