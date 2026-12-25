@@ -7,7 +7,7 @@
 // its checks on the head, so the head must also contain the pushed commit's first
 // parent and the PR's base must never have changed.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -148,10 +148,16 @@ export function needsMacos({ eventName, eventPath, cwd = process.cwd(), api = gh
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const output = `macos=${needsMacos({
-    eventName: process.env.GITHUB_EVENT_NAME,
-    eventPath: process.env.GITHUB_EVENT_PATH,
-  })}\n`;
-  process.stdout.write(output);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, output);
+  // TEMPORARY EXPERIMENT, never merge: replay #1006's push with the CI token, then force the skip.
+  const after = "3eda784c";
+  const cwd = process.cwd();
+  const event = {
+    before: git(cwd, "rev-parse", `${after}^1`).trim(),
+    after: git(cwd, "rev-parse", after).trim(),
+    repository: { full_name: process.env.GITHUB_REPOSITORY },
+  };
+  const eventPath = resolve(process.env.RUNNER_TEMP ?? "/tmp", "probe-event.json");
+  writeFileSync(eventPath, JSON.stringify(event));
+  console.log(`probe: macos=${needsMacos({ eventName: "push", eventPath })} (expected false)`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "macos=false\n");
 }
