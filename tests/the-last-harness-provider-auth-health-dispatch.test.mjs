@@ -22,10 +22,7 @@ import {
   subagentEvent,
 } from "./the-last-harness-provider-auth-health-test-helpers.mjs";
 import { cleanupTempDir, createIsolatedProfileFixture, withEnv } from "./test-fixture-helpers.mjs";
-import {
-  registerTlhPrimaryAgentRuntime,
-  createPiHarness,
-} from "./the-last-harness-primary-agent-runtime-test-helpers.mjs";
+import { createProviderAuthHealthHarness } from "./the-last-harness-primary-agent-runtime-test-helpers.mjs";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -138,13 +135,7 @@ test("auth failure at dispatch records reauth-required in store", async (t) => {
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall, "tool_call handler must be registered");
@@ -191,13 +182,7 @@ test("healthy provider is not probed again on subsequent dispatch", async (t) =>
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall);
@@ -242,13 +227,7 @@ test("throttle prevents re-probing a failed provider before backoff expires (60 
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall);
@@ -294,13 +273,7 @@ test("throttle allows re-probe after 60 s backoff window expires", async (t) => 
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall);
@@ -350,13 +323,7 @@ test("successful re-probe after failure clears reauth-required status", async (t
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall);
@@ -411,13 +378,7 @@ test("turn_end re-probes reauth-required providers when outside backoff window",
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     const turnEnd = pi.events.find((e) => e.name === "turn_end")?.handler;
@@ -458,13 +419,7 @@ test("turn_end does NOT probe healthy providers", async (t) => {
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     const turnEnd = pi.events.find((e) => e.name === "turn_end")?.handler;
@@ -508,13 +463,7 @@ test("dispatch returns undefined and leaves model unchanged after preflight fail
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall);
@@ -553,13 +502,7 @@ test("parallel dispatch with same provider in multiple tasks only probes once", 
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall);
@@ -608,13 +551,7 @@ test("transient on first dispatch then reauth on second dispatch (after backoff)
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall);
@@ -659,13 +596,7 @@ test("transient within backoff window is NOT re-probed at dispatch", async (t) =
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall);
@@ -713,13 +644,7 @@ test("unknown status is retried after backoff, not permanently silenced", async 
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall);
@@ -764,13 +689,7 @@ test("turn_end clears transient-unavailable provider after backoff, not just rea
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     const turnEnd = pi.events.find((e) => e.name === "turn_end")?.handler;
@@ -847,13 +766,7 @@ test("tool_call returns before an unresolved getProviderAuth probe settles", asy
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall, "tool_call handler must be registered");
@@ -900,13 +813,7 @@ test("blocked tool call performs zero credential calls", async (t) => {
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall, "tool_call handler must be registered");
@@ -956,13 +863,7 @@ test("backoff escalates 60s → 120s → 300s and resets to no-throttle after su
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall, "tool_call handler must be registered");
@@ -1036,7 +937,12 @@ test("backoff escalates 60s → 120s → 300s and resets to no-throttle after su
     clock.advance(59_999);
     await toolCall(event, ctx);
     await new Promise((r) => setImmediate(r));
-    assert.equal(probeCallCount, 5, "after reset, first re-failure must set 60 s backoff again");
+    assert.equal(probeCallCount, 5, "after reset, probe must be suppressed within 60 s");
+
+    clock.advance(2);
+    await toolCall(event, ctx);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(probeCallCount, 6, "after reset, probe must resume after 60 s");
   });
 
   cleanupTempDir(fixture);
@@ -1066,13 +972,7 @@ test("preflight resolving after session_shutdown does not notify or mutate throt
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     const shutdown = pi.events.filter((e) => e.name === "session_shutdown");
     assert.ok(toolCall, "tool_call handler must be registered");
@@ -1117,13 +1017,7 @@ test("stale healthy preflight after run-level reauth observation keeps throttle 
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall, "tool_call handler must be registered");
 
