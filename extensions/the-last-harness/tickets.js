@@ -1,5 +1,6 @@
 // Generated from extensions/the-last-harness/tickets.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { spawnSync } from "node:child_process";
+import { statSync } from "node:fs";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { expandHomePath } from "./common.js";
 const TK_VALIDATION_TIMEOUT_MS = 5000;
@@ -46,6 +47,35 @@ function validateTlhTicketCommand(command) {
     const output = `${result.stdout || ""}\n${result.stderr || ""}`;
     return /Usage:\s+tk\b/.test(output) && /ticket/i.test(output);
 }
+function ticketFileState(file) {
+    try {
+        const stats = statSync(file, { bigint: true, throwIfNoEntry: false });
+        if (!stats)
+            return undefined;
+        const { dev, ino, mode, size, mtimeNs, ctimeNs } = stats;
+        return [dev, ino, mode, size, mtimeNs, ctimeNs].join(":");
+    }
+    catch (error) {
+        return String(error);
+    }
+}
+function ticketCommandIdentity(command) {
+    const path = process.env.PATH;
+    if (path === undefined)
+        return undefined;
+    const files = command === "tk" ? path.split(delimiter).map((dir) => join(dir, command)) : [command];
+    return [command, path, ...files.map(ticketFileState)].join("\0");
+}
+let lastValidTicketIdentity;
+function validateTlhTicketCommandIfChanged(command) {
+    const identity = ticketCommandIdentity(command);
+    if (identity !== undefined && identity === lastValidTicketIdentity)
+        return true;
+    const valid = validateTlhTicketCommand(command);
+    if (valid)
+        lastValidTicketIdentity = identity;
+    return valid;
+}
 function prependProcessPath(dir) {
     const currentPath = process.env.PATH || "";
     const entries = currentPath
@@ -91,10 +121,13 @@ export function activateTlhTicketSessionScope(cwd) {
     return scopedDir;
 }
 export function findValidTlhTicketCommand(settings, agentDir, options = {}) {
+    const validate = options.reuseValidation
+        ? validateTlhTicketCommandIfChanged
+        : validateTlhTicketCommand;
     for (const candidate of ticketCommandCandidates(settings, agentDir)) {
         if (!hasTkCommandName(candidate))
             continue;
-        if (!validateTlhTicketCommand(candidate))
+        if (!validate(candidate))
             continue;
         if (options.prependPath && candidate !== "tk") {
             prependProcessPath(dirname(candidate));
@@ -107,5 +140,8 @@ export function activateTlhTicketRuntime(settings, agentDir, cwd) {
     if (cwd) {
         activateTlhTicketSessionScope(cwd);
     }
-    return findValidTlhTicketCommand(settings, agentDir, { prependPath: true });
+    return findValidTlhTicketCommand(settings, agentDir, {
+        prependPath: true,
+        reuseValidation: true,
+    });
 }

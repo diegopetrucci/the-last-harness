@@ -7,7 +7,7 @@ import { formatDuration, formatTokens, formatToolCall, formatUsage, shortenPath,
 import { getDisplayItems, getSingleResultOutput } from "../shared/utils.js";
 import { extractSingleOutputInstructionTarget } from "../runs/shared/single-output.js";
 import { safeTerminalDocumentLeaf, safeTerminalText } from "../shared/display-text.js";
-import { buildLiveStatusLine, childLocationLine, compactThinkingPhrase, fitCompactToolStatus, formatCurrentToolLines, getTermWidth, liveDetailHintText, liveDetailKeyText, modelThinkingBadge, progressRunningSeed, runningGlyph, runningSeed, snapshotNowForProgress, statJoin, themeBold, wrapDisplayLine, wrapDisplayLines, } from "./render-primitives.js";
+import { RUNNING_FRAME_PATTERN, buildLiveStatusLine, childLocationLine, compactThinkingPhrase, fitCompactToolStatus, formatCurrentToolLines, getTermWidth, liveDetailHintText, liveDetailKeyText, modelThinkingBadge, progressRunningSeed, runningGlyph, runningSeed, snapshotNowForProgress, statJoin, themeBold, wrapDisplayLine, wrapDisplayLines, } from "./render-primitives.js";
 const AWAITED_DETAIL_INDENT = "    ";
 const MULTI_DETAIL_INDENT = "      ";
 export function clearLegacyResultAnimationTimer(context) {
@@ -16,6 +16,34 @@ export function clearLegacyResultAnimationTimer(context) {
         return;
     clearInterval(timer);
     context.state.subagentResultAnimationTimer = undefined;
+}
+function isMainScreen(tui) {
+    return tui.mode === "regular" && "captureRenderState" in tui;
+}
+export function holdOffscreenSpinners(card, previous, tui) {
+    const hold = {
+        drawnLines: previous?.drawnLines,
+        invalidate: () => card.invalidate(),
+        render: (width) => {
+            const lines = card.render(width);
+            if (!isMainScreen(tui))
+                return lines;
+            const { previousLines, previousViewportTop } = tui.captureRenderState();
+            hold.drawnLines = lines.map((line, row) => {
+                const drawn = hold.drawnLines?.[row];
+                if (drawn === undefined ||
+                    drawn === line ||
+                    drawn.replace(RUNNING_FRAME_PATTERN, "") !== line.replace(RUNNING_FRAME_PATTERN, ""))
+                    return line;
+                let shownAt = previousLines.length - 1;
+                while (shownAt >= 0 && !previousLines[shownAt].includes(drawn))
+                    shownAt -= 1;
+                return shownAt >= 0 && shownAt < previousViewportTop ? drawn : line;
+            });
+            return hold.drawnLines;
+        },
+    };
+    return hold;
 }
 function extractOutputTarget(task) {
     const writeToMatch = task.match(/\[Write to:\s*([^\]\n]+)\]/i);

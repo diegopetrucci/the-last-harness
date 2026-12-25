@@ -459,9 +459,39 @@ function hasWorkingTreeFile(repoRoot, path) {
     const entry = inspectWorkingTreePath(repoRoot, path);
     return entry.kind === "file" || entry.kind === "symlink";
 }
-function toSnapshotReviewFile(repoRoot, path) {
+const UNUSUAL_PATH = /\\|(?:^|\/)\.{0,2}(?:\/|$)/;
+function createListingFileCheck(repoRoot) {
+    const repoBase = resolve(repoRoot);
+    const folders = new Map();
+    const inspect = (path) => {
+        try {
+            return lstatSync(`${repoBase}/${path}`);
+        }
+        catch {
+            return null;
+        }
+    };
+    const isFolder = (path) => {
+        let known = folders.get(path);
+        if (known === undefined) {
+            known = inspect(path)?.isDirectory() ?? false;
+            folders.set(path, known);
+        }
+        return known;
+    };
+    return (path) => {
+        if (UNUSUAL_PATH.test(path))
+            return hasWorkingTreeFile(repoRoot, path);
+        for (let end = path.indexOf("/"); end !== -1; end = path.indexOf("/", end + 1)) {
+            if (!isFolder(path.slice(0, end)))
+                return false;
+        }
+        const stat = inspect(path);
+        return stat != null && (stat.isFile() || stat.isSymbolicLink());
+    };
+}
+function toSnapshotReviewFile(path, workingTreeFile) {
     const meta = classifyFilePath(path);
-    const workingTreeFile = hasWorkingTreeFile(repoRoot, path);
     return {
         id: buildSnapshotFileId(path, workingTreeFile),
         path,
@@ -478,9 +508,10 @@ function getAllReviewFiles(repoRoot, branchChanges, repositoryPaths) {
     const branchFilesByPath = new Map(branchFiles.map((file) => [file.path, file]));
     const seenPaths = new Set();
     const allFiles = [];
+    const isOnDisk = createListingFileCheck(repoRoot);
     for (const path of repositoryPaths) {
         seenPaths.add(path);
-        allFiles.push(branchFilesByPath.get(path) ?? toSnapshotReviewFile(repoRoot, path));
+        allFiles.push(branchFilesByPath.get(path) ?? toSnapshotReviewFile(path, isOnDisk(path)));
     }
     for (const file of branchFiles) {
         if (seenPaths.has(file.path))

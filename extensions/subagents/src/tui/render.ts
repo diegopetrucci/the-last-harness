@@ -2,7 +2,11 @@
  * Stable rendering entry points for subagent widgets and tool results.
  */
 
-export { clearLegacyResultAnimationTimer, renderSubagentResult } from "./render-result.ts";
+export {
+  clearLegacyResultAnimationTimer,
+  holdOffscreenSpinners,
+  renderSubagentResult,
+} from "./render-result.ts";
 export {
   buildWidgetLines,
   renderWidget,
