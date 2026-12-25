@@ -1236,6 +1236,32 @@ test(
 );
 
 test(
+  "unreadable working-tree files show a placeholder instead of empty contents",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  async (t) => {
+    const repo = createSnapshotRepo(t, { "edited.txt": "base\n" });
+    repo.edit("edited.txt", "edit\n");
+    repo.write("unreadable.txt", "secret\n");
+    chmodSync(repo.path("edited.txt"), 0o000);
+    chmodSync(repo.path("unreadable.txt"), 0o000);
+    const api = createSnapshotApi(t);
+    const files = await getCommitFiles(api, repo.root, WORKING_TREE_SHA);
+    assert.deepEqual(describeChanges(files), ["modified edited.txt", "added unreadable.txt"]);
+
+    const [tracked, untracked] = await Promise.all(
+      files.map((file) =>
+        loadReviewFileContents(api, repo.root, file, "commits", WORKING_TREE_SHA),
+      ),
+    );
+    for (const contents of [tracked, untracked]) {
+      assert.equal(contents.modifiedContent, "[working tree file could not be read]\n");
+      assert.equal(contents.modifiedExists, true);
+    }
+    assert.equal(tracked.originalContent, "base\n");
+  },
+);
+
+test(
   "files in a directory without permissions are not listed as deleted",
   { skip: process.platform === "win32" || process.getuid?.() === 0 },
   async (t) => {

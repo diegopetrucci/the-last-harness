@@ -285,6 +285,7 @@ async function getRevisionContent(
 }
 
 const WORKING_TREE_SYMLINK_CONTENT = "[working tree symlink omitted for safety]\n";
+const WORKING_TREE_UNREADABLE_CONTENT = "[working tree file could not be read]\n";
 
 type WorkingTreeEntry =
   | { kind: "file"; absolutePath: string }
@@ -330,8 +331,10 @@ async function getWorkingTreeContent(repoRoot: string, path: string): Promise<st
   if (entry.kind !== "file") return "";
   try {
     return await readFile(entry.absolutePath, "utf8");
-  } catch {
-    return "";
+  } catch (error) {
+    // ENOENT: the file vanished after it was inspected.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    return WORKING_TREE_UNREADABLE_CONTENT;
   }
 }
 
@@ -514,7 +517,9 @@ async function getTrackedBranchReviewChanges(
 
 // Same comparison as the full snapshot below, but it starts from a copy of the real index, so git can
 // trust its stat cache instead of re-hashing every file, and untracked files are registered without
-// being stored. Exits non-zero when it cannot vouch for the result.
+// being stored. Exits non-zero when it cannot vouch for the result. Like git status, it can miss a
+// same-size edit whose old timestamp was put back (when core.trustctime is off, or within the same
+// second as the file's previous change).
 function buildStatCacheSnapshotScript(baseRevision: string | null): string {
   // A stale file-system monitor would hide edits; a split index would add files to the repository.
   const git = "git -c core.fsmonitor=false -c core.splitIndex=false";

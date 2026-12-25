@@ -209,6 +209,7 @@ async function getRevisionContent(pi, repoRoot, revision, path) {
     return result.stdout;
 }
 const WORKING_TREE_SYMLINK_CONTENT = "[working tree symlink omitted for safety]\n";
+const WORKING_TREE_UNREADABLE_CONTENT = "[working tree file could not be read]\n";
 function inspectWorkingTreePath(repoRoot, path) {
     const repoBase = resolve(repoRoot);
     const candidate = resolve(repoBase, path);
@@ -251,8 +252,10 @@ async function getWorkingTreeContent(repoRoot, path) {
     try {
         return await readFile(entry.absolutePath, "utf8");
     }
-    catch {
-        return "";
+    catch (error) {
+        if (error.code === "ENOENT")
+            return "";
+        return WORKING_TREE_UNREADABLE_CONTENT;
     }
 }
 async function getWorkingTreeBytes(repoRoot, path) {
