@@ -93,6 +93,7 @@ import {
   type SubagentState,
   type SubagentToolResult,
   ASYNC_DIR,
+  FINISHED_RUNS_PATH,
   RESULTS_DIR,
   SLASH_TEXT_RESULT_TYPE,
   TEMP_ROOT_DIR,
@@ -679,7 +680,7 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
   globalStore[runtimeCleanupStoreKey] = runtimeCleanup;
 
   const { ensurePoller, handleStarted, handleComplete, resetJobs, restoreActiveJobs } =
-    createAsyncJobTracker(pi, state, ASYNC_DIR);
+    createAsyncJobTracker(pi, state, ASYNC_DIR, { finishedRunsPath: FINISHED_RUNS_PATH });
   const executor = createSubagentExecutor({
     pi,
     state,
