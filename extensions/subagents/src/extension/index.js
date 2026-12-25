@@ -35,29 +35,6 @@ import { formatSubagentControlNotice, handleSubagentControlNotice, SUBAGENT_CONT
 import { registerCacheWarmingDecision } from "./cache-warming-decision.js";
 import { announceBundledSubagentRestoreProvider } from "../../../shared/subagent-restore-contract.js";
 export { loadConfig } from "./config.js";
-export function createSubagentToolResultBridge() {
-    const failedResults = new Map();
-    return {
-        normalize(toolCallId, toolName, result) {
-            const { isError, ...normalized } = result;
-            if (isError === true)
-                failedResults.set(toolCallId, { toolName, details: normalized.details });
-            else
-                failedResults.delete(toolCallId);
-            return normalized;
-        },
-        errorPatch(toolCallId, toolName, details) {
-            const failed = failedResults.get(toolCallId);
-            if (!failed || failed.toolName !== toolName)
-                return undefined;
-            failedResults.delete(toolCallId);
-            return failed.details === details ? { isError: true } : undefined;
-        },
-        clear() {
-            failedResults.clear();
-        },
-    };
-}
 function getSubagentSessionRoot(parentSessionFile) {
     if (parentSessionFile) {
         const baseName = path.basename(parentSessionFile, ".jsonl");
@@ -405,7 +382,6 @@ export default function registerSubagentExtension(pi) {
             clear: () => { },
         },
     };
-    const toolResultBridge = createSubagentToolResultBridge();
     const toggleLiveDetail = (ctx) => {
         handleSubagentLiveDetailShortcut(liveDetailController, ctx, () => renderWidget(ctx, Array.from(state.asyncJobs.values()), liveDetailController));
     };
@@ -441,7 +417,6 @@ export default function registerSubagentExtension(pi) {
         disposeAwaitedRuns();
         removeLiveDetailTerminalInput();
         liveDetailController.clearToolRows();
-        toolResultBridge.clear();
         stopResultWatcher();
         supervisorChannel.dispose();
         if (state.poller) {
@@ -552,9 +527,6 @@ export default function registerSubagentExtension(pi) {
         const content = typeof message.content === "string" ? message.content : undefined;
         return new SubagentControlNoticeComponent({ ...details, noticeText: formatSubagentControlNotice(details, content) }, theme);
     });
-    const executeSubagent = (id, params, signal, onUpdate, ctx) => {
-        return executor.execute(id, params, signal, onUpdate, ctx);
-    };
     const parameters = SubagentParams;
     const tool = defineTool({
         name: "subagent",
@@ -564,8 +536,7 @@ export default function registerSubagentExtension(pi) {
         async execute(id, params, signal, onUpdate, ctx) {
             if (!signal)
                 throw new Error("Subagent tool execution requires an abort signal.");
-            const result = await executeSubagent(id, params, signal, onUpdate, ctx);
-            return toolResultBridge.normalize(id, "subagent", result);
+            return executor.execute(id, params, signal, onUpdate, ctx);
         },
         renderCall(args, theme) {
             if (args.action) {
@@ -662,7 +633,6 @@ export default function registerSubagentExtension(pi) {
     pi.on("tool_result", (event, ctx) => {
         if (event.toolName !== "subagent")
             return;
-        const errorPatch = toolResultBridge.errorPatch(event.toolCallId, event.toolName, event.details);
         if (ctx.hasUI) {
             state.lastUiContext = ctx;
             if (state.asyncJobs.size > 0) {
@@ -670,7 +640,6 @@ export default function registerSubagentExtension(pi) {
                 ensurePoller();
             }
         }
-        return errorPatch;
     });
     const cleanupSessionArtifacts = (ctx) => {
         try {
@@ -696,7 +665,6 @@ export default function registerSubagentExtension(pi) {
     const resetSessionState = (ctx) => {
         let restoreAttempted = false;
         try {
-            toolResultBridge.clear();
             state.baseCwd = ctx.cwd;
             state.currentSessionId = null;
             state.currentSessionId = resolveCurrentSessionId(ctx.sessionManager);
@@ -742,7 +710,6 @@ export default function registerSubagentExtension(pi) {
     pi.on("session_shutdown", () => {
         disposeAwaitedRuns();
         removeLiveDetailTerminalInput();
-        toolResultBridge.clear();
         delete process.env[SUBAGENT_PARENT_SESSION_ENV];
         for (const unsubscribe of eventUnsubscribes) {
             try {
