@@ -1068,3 +1068,152 @@ test("stage-1 falls back to the critical install when the batched npm pre-instal
 
   assertPiCommands(piLog, agentDir, ["install npm:@diegopetrucci/pi-quiet-tools@0.1.14"]);
 });
+
+const loggingPiBody = 'printf \'%s|%s|%s\\n\' "${PI_CODING_AGENT_DIR:-}" "$PWD" "$*" >>"${PI_LOG}"';
+
+function seedInstalledNpmPackages(agentDir, versions) {
+  for (const [name, version] of Object.entries(versions)) {
+    const packageDir = join(agentDir, "npm", "node_modules", name);
+    mkdirSync(packageDir, { recursive: true });
+    writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name, version }));
+  }
+}
+
+test("stage-1 installs each changed default pin once and none that are current", (t) => {
+  const defaults = [
+    { id: "quiet-tools", critical: true, source: "npm:@diegopetrucci/pi-quiet-tools@0.1.14" },
+    { id: "changed", source: "npm:@scope/changed@1.1.0" },
+    { id: "current", source: "npm:current@2.0.0" },
+    { id: "added", source: "npm:added@3.0.0" },
+    { id: "unpinned", source: "npm:unpinned" },
+  ];
+  const { config, agentDir, piLog } = makeDefaultExtensionInstallConfig(t, {
+    defaultExtensions: defaults,
+    settings: { packages: defaults.map((entry) => entry.source) },
+    fakePiBody: [
+      loggingPiBody,
+      'if [[ "$1" == "install" ]]; then',
+      '  spec="${2#npm:}"; package_dir="${PI_CODING_AGENT_DIR}/npm/node_modules/${spec%@*}"',
+      '  mkdir -p "$package_dir"',
+      '  printf \'{"version":"%s"}\' "${spec##*@}" >"$package_dir/package.json"',
+      "fi",
+    ].join("\n"),
+  });
+  seedInstalledNpmPackages(agentDir, {
+    "@diegopetrucci/pi-quiet-tools": "0.1.14",
+    "@scope/changed": "1.0.0",
+    current: "2.0.0",
+  });
+  const settingsBefore = readFileSync(config.settingsPath);
+  const everyUpdate = ["update --extensions", "install npm:@diegopetrucci/pi-quiet-tools@0.1.14"];
+
+  installDefaultExtensions(config);
+
+  assertPiCommands(piLog, agentDir, [
+    ...everyUpdate,
+    "install npm:@scope/changed@1.1.0",
+    "install npm:added@3.0.0",
+  ]);
+  assert.deepEqual(readFileSync(config.settingsPath), settingsBefore);
+
+  rmSync(piLog);
+  installDefaultExtensions(config);
+
+  assertPiCommands(piLog, agentDir, everyUpdate);
+});
+
+test("stage-1 installs a changed default pin only when settings select exactly that source", (t) => {
+  const ids = [
+    "chosen-version",
+    "unpinned",
+    "duplicate",
+    "padded",
+    "removed",
+    "disabled",
+    "filtered-off",
+    "filtered",
+  ];
+  const { config, agentDir, piLog } = makeDefaultExtensionInstallConfig(t, {
+    defaultExtensions: ids.map((id) => ({ id, source: `npm:${id}@2.0.0` })),
+    settings: {
+      npmCommand: ["pnpm"],
+      packages: [
+        "npm:chosen-version@1.0.0",
+        "npm:unpinned",
+        "npm:duplicate@1.0.0",
+        "npm:duplicate@2.0.0",
+        " npm:padded@2.0.0",
+        "npm:disabled@2.0.0",
+        { source: "npm:filtered-off@2.0.0", extensions: [] },
+        { source: "npm:filtered@2.0.0", skills: [] },
+      ],
+      tlh: { disabledDefaultExtensions: ["disabled"] },
+    },
+    fakePiBody: loggingPiBody,
+  });
+  const settingsBefore = readFileSync(config.settingsPath);
+
+  installDefaultExtensions(config);
+
+  assertPiCommands(piLog, agentDir, ["update --extensions", "install npm:filtered@2.0.0"]);
+  assert.deepEqual(readFileSync(config.settingsPath), settingsBefore);
+});
+
+test("stage-1 leaves changed default pins to the next launch when held, offline, or --no-settings", (t) => {
+  const changed = { id: "changed", source: "npm:changed@2.0.0" };
+  const legacyAdapter = "npm:@diegopetrucci/pi-mcp-adapter@2.36.0";
+  const setup = (overrides = {}) =>
+    makeDefaultExtensionInstallConfig(t, {
+      defaultExtensions: [changed],
+      settings: { packages: [changed.source] },
+      fakePiBody: loggingPiBody,
+      ...overrides,
+    });
+
+  const held = setup({
+    defaultExtensions: [
+      {
+        id: "mcporter",
+        source: "npm:@diegopetrucci/pi-mcp-adapter@5.0.0",
+        replaces: [legacyAdapter],
+      },
+      changed,
+    ],
+    settings: { packages: [legacyAdapter, changed.source] },
+  });
+  installDefaultExtensions(held.config);
+  assertPiCommands(held.piLog, held.agentDir, [`update ${changed.source}`]);
+
+  const offline = setup();
+  offline.config.env.PI_OFFLINE = "1";
+  installDefaultExtensions(offline.config);
+  assertPiCommands(offline.piLog, offline.agentDir, ["update --extensions"]);
+
+  const noSettings = setup();
+  noSettings.config.noSettings = true;
+  installDefaultExtensions(noSettings.config);
+  assert.equal(existsSync(noSettings.piLog), false);
+
+  const dryRun = setup({ dryRun: true });
+  const output = captureConsole("log", () => installDefaultExtensions(dryRun.config));
+  assert.match(output, /install npm:changed@2\.0\.0/);
+  assert.equal(existsSync(dryRun.piLog), false);
+});
+
+test("stage-1 stops at the first changed default pin that fails to install and still finishes", (t) => {
+  const defaults = ["first", "second", "third"].map((id) => ({ id, source: `npm:${id}@2.0.0` }));
+  const { config, agentDir, piLog } = makeDefaultExtensionInstallConfig(t, {
+    defaultExtensions: defaults,
+    settings: { packages: defaults.map((entry) => entry.source) },
+    fakePiBody: [loggingPiBody, '[[ "$*" != "install npm:second@2.0.0" ]] || exit 42'].join("\n"),
+  });
+
+  const warnings = captureConsole("error", () => installDefaultExtensions(config));
+
+  assertPiCommands(piLog, agentDir, [
+    "update --extensions",
+    "install npm:first@2.0.0",
+    "install npm:second@2.0.0",
+  ]);
+  assert.match(warnings, /default extension package install failed: npm:second@2\.0\.0/);
+});

@@ -48,9 +48,12 @@ export interface NpmPreinstallIo {
   log(message: string): void;
   verboseLog(message: string): void;
   warn(message: string): void;
+  installExact(source: string): void;
   runCommand(commandArgs: CommandArgs): void;
   inheritedCommandEnv(): NodeJS.ProcessEnv;
 }
+
+type ChangedNpmPinsConfig = Pick<NpmPreinstallConfig, "agentDir" | "env" | "settingsPath">;
 
 export interface McpAdapterInstallConfig {
   agentDir: string;
@@ -199,6 +202,46 @@ export function pinnedNpmInstallPresent(
   io.verboseLog(
     `Skipping pi install for ${source}: pinned version already present in the npm root.`,
   );
+  return true;
+}
+
+/**
+ * True when Pi would install this exact pin at its next launch. `pi install` rewrites the first
+ * settings entry with the same identity unless it already holds the identical source string, so
+ * any other selection (such as a version the user chose) is left alone.
+ */
+function configuredNpmPinNeedsInstall(
+  config: ChangedNpmPinsConfig,
+  source: string,
+  io: Pick<NpmPreinstallIo, "verboseLog">,
+): boolean {
+  if (!npmPinnedSpec(source)) return false;
+  const settings = readSettingsLayerForInstall(config.settingsPath);
+  if (settings.kind !== "settings" || !Array.isArray(settings.value.packages)) return false;
+  const identity = packageIdentity(source);
+  const selected = settings.value.packages.find((entry) => packageIdentity(entry) === identity);
+  return packageSourceOf(selected) === source && !pinnedNpmInstallPresent(config, source, io);
+}
+
+/** Best effort: stops at the first failure and leaves the rest to Pi's install at the next launch. */
+export function installChangedNpmDefaultPins(
+  config: ChangedNpmPinsConfig,
+  sources: readonly string[],
+  io: Pick<NpmPreinstallIo, "verboseLog" | "warn" | "installExact">,
+): boolean {
+  if (truthyEnvironmentValue(config.env.PI_OFFLINE)) return true;
+  for (const source of sources) {
+    if (!configuredNpmPinNeedsInstall(config, source, io)) continue;
+    io.verboseLog(`Installing changed bundled default extension package: ${source}`);
+    try {
+      io.installExact(source);
+    } catch {
+      io.warn(
+        `default extension package install failed: ${source}. Changed default extensions that are not installed yet will be installed at the next launch.`,
+      );
+      return false;
+    }
+  }
   return true;
 }
 
