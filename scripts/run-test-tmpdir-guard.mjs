@@ -398,6 +398,8 @@ async function teardownOwnedTree(owner, initialSignal) {
  * @param {{
  *   dot?: boolean;
  *   testGlob?: string;
+ *   testFiles?: readonly string[];
+ *   skipSubagentSuites?: boolean;
  *   env?: Record<string, string | undefined>;
  *   spawn?: typeof nodeSpawn;
  * }} [opts]
@@ -406,6 +408,8 @@ async function teardownOwnedTree(owner, initialSignal) {
 export async function runWithTmpdirGuard({
   dot = false,
   testGlob = "tests/**/*.test.mjs",
+  testFiles,
+  skipSubagentSuites = false,
   env = process.env,
   spawn = nodeSpawn,
 } = {}) {
@@ -520,14 +524,15 @@ export async function runWithTmpdirGuard({
 
   let exitCode = 0;
   try {
-    // 1. Root Node tests.
-    if (!pendingSignal) {
+    // 1. Root Node tests. An explicit empty list runs none: bare `node --test`
+    // would discover everything.
+    if (!pendingSignal && testFiles?.length !== 0) {
       const reporterArgs = dot ? ["--test-reporter=dot"] : [];
       const result = await runChild(process.execPath, [
         "--test",
         ...reporterArgs,
         ...concurrencyArgs,
-        testGlob,
+        ...(testFiles ?? [testGlob]),
       ]);
       exitCode = result.signal != null ? signalExitCode(result.signal) : result.code;
     }
@@ -535,7 +540,7 @@ export async function runWithTmpdirGuard({
     // 2. Imported subagent suites.  Spawn each npm script separately instead
     // of nesting an npm compound shell, preserving ordering and fail-fast
     // semantics while keeping each suite in its own owned process group.
-    for (const suite of ["unit", "integration", "e2e"]) {
+    for (const suite of skipSubagentSuites ? [] : ["unit", "integration", "e2e"]) {
       if (exitCode !== 0 || pendingSignal || !treeCleanupComplete) break;
       const result = await runChild(npmCommand, ["run", `test:subagents:${suite}`]);
       exitCode = result.signal != null ? signalExitCode(result.signal) : result.code;

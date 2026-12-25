@@ -12,7 +12,7 @@ Use the Node.js version in `engines.node` of `package.json`, from the repository
 
 ## Validation
 
-Run `npm run validate` (what it covers, and diagnostics, are in [VALIDATING.md](VALIDATING.md); installer dry-run examples are in [local development](docs/local-development.md#test-installer-bootstrap-and-wrapper-behavior)).
+Run `npm run validate:changed` (what it covers, and diagnostics, are in [VALIDATING.md](VALIDATING.md); installer dry-run examples are in [local development](docs/local-development.md#test-installer-bootstrap-and-wrapper-behavior)).
 
 For vendored/adapted upstream code and Pi-sensitive compatibility shims, see [docs/upstream-sync-inventory.md](docs/upstream-sync-inventory.md) before editing those areas.
 

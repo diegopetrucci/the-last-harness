@@ -2,13 +2,28 @@
 
 Use this document as the repository reference for final validation.
 
-## Standard full validation
+## Validating changes
 
 Before considering changes ready, run:
 
 ```sh
+npm run validate:changed
+```
+
+It lists the files changed since the merge-base with `origin/main`, plus staged, unstaged and untracked files (both sides of a rename count), then prints which plan it picked and why:
+
+- **Reduced:** every path is docs-only (under `docs/`, `release-notes/` or `.gnosis/`, or a root-level `*.md` file; `agents/`, `prompts/` and `skills/` Markdown is product code) or under `tests/`. It runs the manifest checks except `check-installer-smoke`, `typecheck-runtime`, `check-runtime` and `lint-sh`, then, under the `TMPDIR` leak guard and without the subagent suites, the changed `tests/**/*.test.mjs` files, the tests that import a changed `tests/` helper (transitively) and the tests that name a changed doc. With no relevant test, it skips the test step.
+- **Full:** anything else runs `npm run validate`'s sequence. So do a changed `*.sh` file (`lint:sh` covers them all), git errors, a missing merge-base, no changes, a deleted `tests/` file, a changed helper that no file imports (several are spawned as child processes) and a helper whose users cannot be traced to a test.
+
+Test selection reads source text under `tests/`: a relative import, or a mention of the file name. It misses names built at runtime and tests that scan a directory instead of naming the file; CI runs the full suite on every PR.
+
+## Standard full validation
+
+```sh
 npm run validate
 ```
+
+Release preparation and final-validation tickets use this full command.
 
 **Dependency precondition:** `npm run validate` runs against whatever is in `node_modules`; `check:package-versions` reports missing or stale direct packages with `npm ci` as the remediation (always allowed here, per [AGENTS.md](AGENTS.md)). CI and `.symphony/setup` install from the lockfile.
 
@@ -16,7 +31,7 @@ npm run validate
 
 ## Fast checks for agents
 
-`npm run validate` typically takes about 2-4 minutes locally (observed median ~2 min, p90 ~3.5 min, max ~7 min), so set tool timeouts to at least 600 seconds.
+`npm run validate` takes about 5-9 minutes locally (observed December 2026), and `validate:changed` can fall back to it, so set tool timeouts to at least 600 seconds.
 
 Single root test file (diagnostic only; it bypasses the `TMPDIR` leak guard that `npm test` uses, so it is not validation):
 
