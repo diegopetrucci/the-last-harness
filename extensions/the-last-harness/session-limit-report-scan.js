@@ -1,6 +1,5 @@
 // Generated from extensions/the-last-harness/session-limit-report-scan.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { readdirSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { createReadStream, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 const DEFAULT_WINDOW_DURATION_MS = 5 * 60 * 60 * 1000;
 const SUBAGENT_ARTIFACTS_DIR = "subagent-artifacts";
@@ -102,37 +101,46 @@ function collectIfFresh(filePath, windowStartMs, files, caveats) {
         caveats.push(`Could not stat file ${filePath}: ${message}`);
     }
 }
-export async function parseSessionJsonl(filePath) {
-    let raw;
+export async function parseSessionJsonl(filePath, project = (entry) => entry) {
+    const entries = [];
+    let malformedLineCount = 0;
+    function parseLine(line) {
+        const trimmed = line.trim();
+        if (!trimmed)
+            return;
+        let parsed;
+        try {
+            parsed = JSON.parse(trimmed);
+        }
+        catch {
+            malformedLineCount += 1;
+            return;
+        }
+        if (parsed === null ||
+            typeof parsed !== "object" ||
+            Array.isArray(parsed) ||
+            typeof parsed.type !== "string") {
+            malformedLineCount += 1;
+            return;
+        }
+        const entry = project(parsed);
+        if (entry)
+            entries.push(entry);
+    }
+    let pending = "";
     try {
-        raw = await readFile(filePath, "utf8");
+        for await (const chunk of createReadStream(filePath, { encoding: "utf8" })) {
+            const lines = chunk.split("\n");
+            lines[0] = pending + lines[0];
+            pending = lines.pop() ?? "";
+            for (const line of lines)
+                parseLine(line);
+        }
+        parseLine(pending);
     }
     catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         throw new Error(`Could not read session file ${filePath}: ${message}`, { cause: error });
-    }
-    const entries = [];
-    let malformedLineCount = 0;
-    for (const line of raw.split("\n")) {
-        const trimmed = line.trim();
-        if (trimmed.length === 0) {
-            continue;
-        }
-        try {
-            const parsed = JSON.parse(trimmed);
-            if (parsed !== null &&
-                typeof parsed === "object" &&
-                !Array.isArray(parsed) &&
-                typeof parsed.type === "string") {
-                entries.push(parsed);
-            }
-            else {
-                malformedLineCount += 1;
-            }
-        }
-        catch {
-            malformedLineCount += 1;
-        }
     }
     return { entries, malformedLineCount };
 }

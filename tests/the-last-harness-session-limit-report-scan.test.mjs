@@ -377,6 +377,30 @@ test("parseSessionJsonl: empty lines are not counted as malformed", async () => 
   assert.equal(result.malformedLineCount, 0);
 });
 
+test("parseSessionJsonl: preserves raw entries across UTF-8 chunks and splits only on LF", async () => {
+  const filePath = join(makeTempSessionsRoot(), "session.jsonl");
+  // Split a multibyte character across the 64 KiB read boundary, inside a multi-chunk line.
+  const prefix = '\uFEFF{"type":"custom","data":"';
+  const data =
+    "x".repeat(64 * 1024 - Buffer.byteLength(prefix) - 1) + "🌍" + "y".repeat(128 * 1024);
+  const last = JSON.parse(assistantEntry());
+  writeFileSync(
+    filePath,
+    [
+      prefix + data + '"}',
+      " \t\uFEFF",
+      '{"type":\r"session_info","name":"café"}',
+      sessionHeader() + "\r" + sessionHeader(),
+      JSON.stringify(last),
+    ].join("\r\n"),
+  );
+
+  assert.deepEqual(await parseSessionJsonl(filePath), {
+    entries: [{ type: "custom", data }, { type: "session_info", name: "café" }, last],
+    malformedLineCount: 1,
+  });
+});
+
 test("parseSessionJsonl: throws when file cannot be read", async () => {
   await assert.rejects(
     () => parseSessionJsonl("/nonexistent/path/session.jsonl"),

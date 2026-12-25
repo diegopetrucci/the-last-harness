@@ -1,7 +1,7 @@
 // Generated from extensions/the-last-harness/session-limit-report.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { formatHomePath } from "./common.js";
+import { formatHomePath, isRecord } from "./common.js";
 import { aggregateSessionUsage, } from "./session-limit-report-aggregator.js";
 import { discoverSessionFiles, parseSessionJsonl, resolveSessionLimitWindow, } from "./session-limit-report-scan.js";
 import { escapeHtml, openLocalReport, renderMetricCard, renderSection, renderTable, TOKENS_REPORT_CSS, writeLocalTokensReport, } from "./tokens.js";
@@ -81,10 +81,10 @@ export function createSessionLimitReportCommandHandler(_pi, dependencies = {}) {
             const parseFailureCaveats = [];
             const outcomes = await mapWithConcurrency(files, SESSION_PARSE_CONCURRENCY, async (filePath) => {
                 try {
-                    const parsed = await parseSession(filePath);
+                    const parsed = await parseSession(filePath, slimEntry);
                     return {
                         filePath,
-                        entries: slimEntries(parsed.entries),
+                        entries: parsed.entries,
                         malformedLineCount: parsed.malformedLineCount,
                     };
                 }
@@ -123,42 +123,21 @@ export function createSessionLimitReportCommandHandler(_pi, dependencies = {}) {
         }
     };
 }
-function slimEntries(entries) {
-    const result = [];
-    for (const entry of entries) {
-        if (entry.type === "session" ||
-            entry.type === "session_info" ||
-            entry.type === "model_change") {
-            result.push(entry);
-            continue;
-        }
-        if (entry.type === "message") {
-            const message = entry.message;
-            if (message !== null &&
-                typeof message === "object" &&
-                !Array.isArray(message) &&
-                (message.role === "assistant" ||
-                    message.role === "toolResult")) {
-                const msg = message;
-                result.push({
-                    type: entry.type,
-                    timestamp: entry.timestamp,
-                    message: { role: msg.role, usage: msg.usage, provider: msg.provider, model: msg.model },
-                });
-            }
-            continue;
-        }
-        if (entry.type === "usage" || entry.type === "branch_summary" || entry.type === "compaction") {
-            result.push({
-                type: entry.type,
-                timestamp: entry.timestamp,
-                usage: entry.usage,
-                provider: entry.provider,
-                model: entry.model,
-            });
+function slimEntry(entry) {
+    const { type, timestamp } = entry;
+    if (type === "session" || type === "session_info" || type === "model_change") {
+        return entry;
+    }
+    if (type === "message" && isRecord(entry.message)) {
+        const { role, usage, provider, model } = entry.message;
+        if (role === "assistant" || (role === "toolResult" && usage != null)) {
+            return { type, timestamp, message: { role, usage, provider, model } };
         }
     }
-    return result;
+    if (type === "usage" || type === "branch_summary" || type === "compaction") {
+        return { type, timestamp, usage: entry.usage, provider: entry.provider, model: entry.model };
+    }
+    return undefined;
 }
 export function buildSessionLimitReportHtml(window, result, snapshot, nowMs, options = {}) {
     const generatedAt = options.generatedAt ?? new Date().toISOString();
