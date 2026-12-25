@@ -302,6 +302,47 @@ describe("scheduleDetachedRuntimeCleanup", () => {
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 describe("extension import must not run cleanup synchronously", () => {
+  it("preserves existing results and run state when a startup access check fails", () => {
+    const root = tempDir();
+    const script = String.raw`
+      import assert from "node:assert/strict";
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      import { join } from "node:path";
+      import register from "./src/extension/index.ts";
+      import { ASYNC_DIR, RESULTS_DIR } from "./src/shared/types.ts";
+      const access = fs.accessSync;
+      for (const dir of [RESULTS_DIR, ASYNC_DIR]) {
+        const run = join(dir, "existing");
+        fs.mkdirSync(run, { recursive: true });
+        const status = join(run, "status.json");
+        fs.writeFileSync(status, "{}");
+        const fault = Object.assign(new Error("access failed"), { code: "EIO" });
+        fs.accessSync = (file, mode) => {
+          if (file === dir) throw fault;
+          access(file, mode);
+        };
+        syncBuiltinESMExports();
+        assert.throws(() => register({}), error => error === fault);
+        assert.equal(fs.readFileSync(status, "utf8"), "{}");
+      }
+    `;
+    try {
+      execFileSync(process.execPath, ["--input-type=module", "--eval", script], {
+        cwd: projectRoot,
+        env: {
+          ...process.env,
+          PI_SUBAGENT_CHILD: "",
+          PI_CODING_AGENT_DIR: path.join(root, "agent"),
+          PI_SUBAGENTS_TEMP_ROOT: root,
+        },
+        stdio: "pipe",
+      });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("stale complete run dir survives a full registerSubagentExtension call (fresh marker)", () => {
     // Reproduce the original bug: if index.ts imports runtime-cleanup-runner.ts,
     // its top-level run() call sweeps stale dirs in the parent process.
