@@ -45,9 +45,7 @@ function fixture() {
   const projectPi = join(project, ".pi");
   const home = join(directory, "home");
   for (const path of [agent, projectPi, home]) {
-    rmSync(path, { recursive: true, force: true });
     mkdirSync(path, { recursive: true });
-    writeFileSync(join(path, ".keep"), "", { flag: "w" });
   }
   return {
     directory,
@@ -61,10 +59,6 @@ function fixture() {
     projectLegacy: join(projectPi, "mcp.json"),
     projectNative: join(projectPi, "mcp-adapter.json"),
   };
-}
-
-function removePlaceholder(path) {
-  rmSync(path, { force: true });
 }
 
 function runDefaults(fixtureValue, args) {
@@ -92,6 +86,15 @@ function runDefaults(fixtureValue, args) {
   return result;
 }
 
+function applyProject(value, project = value.project) {
+  return runDefaults(value, [
+    "--project",
+    project,
+    "--apply",
+    "--acknowledge-unverified-mcp-configs",
+  ]);
+}
+
 function writeLegacy(
   path,
   body = '{\n  // legacy JSONC\n  "mcpServers": {\n    "docs": { "command": "node", "args": ["server.js"] }\n  }\n}\n',
@@ -114,9 +117,15 @@ function writeLegacySettings(
   writeFileSync(path, JSON.stringify(settings, null, 2) + "\n");
 }
 
+function writeConcurrentSettings(settingsPath) {
+  writeFileSync(
+    settingsPath,
+    JSON.stringify({ packages: ["npm:helper"], concurrent: true }) + "\n",
+  );
+}
+
 test("preview is the default and does not write configs or settings", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   writeLegacy(value.globalLegacy);
   const before = readFileSync(value.globalLegacy);
@@ -132,7 +141,6 @@ test("preview is the default and does not write configs or settings", () => {
 
 test("apply requires both explicit flags and does not treat force or yes as consent", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   writeLegacy(value.globalLegacy);
   for (const args of [["--apply"], ["--force", "--apply"], ["--yes", "--apply"]]) {
@@ -149,7 +157,6 @@ test("apply requires both explicit flags and does not treat force or yes as cons
 
 test("acknowledged apply copies JSONC bytes and mode, then updates only the owned pin", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   const body =
     '{\n/* preserve this comment */\n"mcpServers": {"docs": {"url": "https://mcp.example.invalid"}}\n}\n';
@@ -175,19 +182,13 @@ test("acknowledged apply copies JSONC bytes and mode, then updates only the owne
 
 test("project selection includes ancestors and keeps native-looking legacy bytes untouched", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   writeLegacy(
     value.projectLegacy,
     '{\n  "mcpServers": {"native-looking": {"command": "node"}}\n}\n',
   );
   const before = readFileSync(value.projectLegacy);
-  const result = runDefaults(value, [
-    "--project",
-    value.project,
-    "--apply",
-    "--acknowledge-unverified-mcp-configs",
-  ]);
+  const result = applyProject(value);
 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(value.projectNative).toString(), before.toString());
@@ -200,7 +201,6 @@ test("v3 and unknown pins remain manual and never activate the legacy file", () 
     "npm:@diegopetrucci/pi-mcp-adapter",
   ]) {
     const value = fixture();
-    removePlaceholder(join(value.agent, ".keep"));
     writeLegacySettings(value.settings, source);
     writeLegacy(value.globalLegacy);
     const result = runDefaults(value, ["--apply", "--acknowledge-unverified-mcp-configs"]);
@@ -230,7 +230,6 @@ test("native-only fields, malformed JSONC, and nonidentical targets refuse the w
   ];
   for (const item of cases) {
     const value = fixture();
-    removePlaceholder(join(value.agent, ".keep"));
     writeLegacySettings(value.settings);
     writeLegacy(value.globalLegacy, item.body);
     const result = runDefaults(value, ["--apply", "--acknowledge-unverified-mcp-configs"]);
@@ -241,7 +240,6 @@ test("native-only fields, malformed JSONC, and nonidentical targets refuse the w
   }
 
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   writeLegacy(value.globalLegacy);
   writeFileSync(value.globalNative, '{"different":true}\n');
@@ -254,20 +252,13 @@ test("native-only fields, malformed JSONC, and nonidentical targets refuse the w
 
 test("unmatched native configs are refused before activation, including unsafe forms", () => {
   const global = fixture();
-  removePlaceholder(join(global.agent, ".keep"));
-  removePlaceholder(join(global.projectPi, ".keep"));
   writeLegacySettings(global.settings);
   writeLegacy(global.projectLegacy, '{"mcpServers":{"project":{"command":"node"}}}\n');
   const projectLegacyBefore = readFileSync(global.projectLegacy);
   const nativeBody = '{"mcpServers":{"already-native":{"url":"native-secret"}}}\n';
   writeFileSync(global.globalNative, nativeBody);
   const beforeSettings = readFileSync(global.settings);
-  let result = runDefaults(global, [
-    "--project",
-    global.project,
-    "--apply",
-    "--acknowledge-unverified-mcp-configs",
-  ]);
+  let result = applyProject(global);
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /native-config-unmatched/);
   assert.equal(existsSync(global.globalLegacy), false);
@@ -279,8 +270,6 @@ test("unmatched native configs are refused before activation, including unsafe f
   assert.doesNotMatch(result.stdout, /native-secret/);
 
   const emptyProject = fixture();
-  removePlaceholder(join(emptyProject.agent, ".keep"));
-  removePlaceholder(join(emptyProject.projectPi, ".keep"));
   writeLegacySettings(emptyProject.settings);
   writeLegacy(emptyProject.globalLegacy);
   const emptyProjectGlobalLegacyBefore = readFileSync(emptyProject.globalLegacy);
@@ -291,12 +280,7 @@ test("unmatched native configs are refused before activation, including unsafe f
   writeFileSync(emptyProject.projectNative, emptyProjectNativeBody);
   const emptyProjectNativeBefore = readFileSync(emptyProject.projectNative);
   const emptyProjectSettingsBefore = readFileSync(emptyProject.settings);
-  result = runDefaults(emptyProject, [
-    "--project",
-    emptyProject.project,
-    "--apply",
-    "--acknowledge-unverified-mcp-configs",
-  ]);
+  result = applyProject(emptyProject);
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /native-config-unmatched/);
   assert.equal(existsSync(emptyProject.globalNative), false);
@@ -307,8 +291,6 @@ test("unmatched native configs are refused before activation, including unsafe f
   assert.doesNotMatch(result.stdout, /empty-project-native-secret/);
 
   const emptyGlobal = fixture();
-  removePlaceholder(join(emptyGlobal.agent, ".keep"));
-  removePlaceholder(join(emptyGlobal.projectPi, ".keep"));
   writeLegacySettings(emptyGlobal.settings);
   writeFileSync(emptyGlobal.globalLegacy, "");
   const emptyGlobalLegacyBefore = readFileSync(emptyGlobal.globalLegacy);
@@ -319,12 +301,7 @@ test("unmatched native configs are refused before activation, including unsafe f
   writeLegacy(emptyGlobal.projectLegacy);
   const emptyGlobalProjectLegacyBefore = readFileSync(emptyGlobal.projectLegacy);
   const emptyGlobalSettingsBefore = readFileSync(emptyGlobal.settings);
-  result = runDefaults(emptyGlobal, [
-    "--project",
-    emptyGlobal.project,
-    "--apply",
-    "--acknowledge-unverified-mcp-configs",
-  ]);
+  result = applyProject(emptyGlobal);
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /native-config-unmatched/);
   assert.deepEqual(readFileSync(emptyGlobal.globalLegacy), emptyGlobalLegacyBefore);
@@ -339,19 +316,12 @@ test("unmatched native configs are refused before activation, including unsafe f
     { body: '{"mcpServers":', reason: /config-malformed/ },
   ]) {
     const value = fixture();
-    removePlaceholder(join(value.agent, ".keep"));
-    removePlaceholder(join(value.projectPi, ".keep"));
     writeLegacySettings(value.settings);
     writeLegacy(value.projectLegacy, '{"mcpServers":{"project":{"command":"node"}}}\n');
     const projectLegacyBefore = readFileSync(value.projectLegacy);
     writeFileSync(value.globalNative, item.body);
     const settingsBefore = readFileSync(value.settings);
-    result = runDefaults(value, [
-      "--project",
-      value.project,
-      "--apply",
-      "--acknowledge-unverified-mcp-configs",
-    ]);
+    result = applyProject(value);
     assert.notEqual(result.status, 0);
     assert.match(result.stdout, item.reason);
     assert.equal(existsSync(value.globalLegacy), false);
@@ -363,20 +333,13 @@ test("unmatched native configs are refused before activation, including unsafe f
   }
 
   const project = fixture();
-  removePlaceholder(join(project.agent, ".keep"));
-  removePlaceholder(join(project.projectPi, ".keep"));
   writeLegacySettings(project.settings);
   writeLegacy(project.globalLegacy);
   const globalLegacyBefore = readFileSync(project.globalLegacy);
   const projectNativeBody = '{"mcpServers":{"project-native":{"url":"project-native-secret"}}}\n';
   writeFileSync(project.projectNative, projectNativeBody);
   const projectSettingsBefore = readFileSync(project.settings);
-  result = runDefaults(project, [
-    "--project",
-    project.project,
-    "--apply",
-    "--acknowledge-unverified-mcp-configs",
-  ]);
+  result = applyProject(project);
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /native-config-unmatched/);
   assert.equal(existsSync(project.globalNative), false);
@@ -386,19 +349,13 @@ test("unmatched native configs are refused before activation, including unsafe f
   assert.doesNotMatch(result.stdout, /project-native-secret/);
 
   const unsafeProject = fixture();
-  removePlaceholder(join(unsafeProject.agent, ".keep"));
   writeLegacySettings(unsafeProject.settings);
   writeLegacy(unsafeProject.globalLegacy);
   const outside = join(unsafeProject.directory, "native-outside.json");
   writeFileSync(outside, '{"token":"project-native-secret"}\n');
   symlinkSync(outside, unsafeProject.projectNative);
   const unsafeProjectSettingsBefore = readFileSync(unsafeProject.settings);
-  result = runDefaults(unsafeProject, [
-    "--project",
-    unsafeProject.project,
-    "--apply",
-    "--acknowledge-unverified-mcp-configs",
-  ]);
+  result = applyProject(unsafeProject);
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /source-aliased|unsafe-path/);
   assert.equal(existsSync(unsafeProject.globalNative), false);
@@ -412,8 +369,6 @@ test("unmatched native configs are refused before activation, including unsafe f
 
 test("planning rereads fail closed when legacy inputs change", () => {
   const global = fixture();
-  removePlaceholder(join(global.agent, ".keep"));
-  removePlaceholder(join(global.projectPi, ".keep"));
   writeLegacySettings(global.settings);
   writeFileSync(global.globalLegacy, "");
   const concurrentGlobalLegacy =
@@ -453,8 +408,6 @@ test("planning rereads fail closed when legacy inputs change", () => {
   assert.doesNotMatch(readFileSync(global.settings, "utf8"), /5\.0\.0/);
 
   const project = fixture();
-  removePlaceholder(join(project.agent, ".keep"));
-  removePlaceholder(join(project.projectPi, ".keep"));
   writeLegacySettings(project.settings);
   writeLegacy(project.globalLegacy);
   const projectGlobalLegacyBefore = readFileSync(project.globalLegacy);
@@ -496,8 +449,6 @@ test("planning rereads fail closed when legacy inputs change", () => {
 
 test("global config created during a later project inspection is refused with no writes", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
-  removePlaceholder(join(value.projectPi, ".keep"));
   writeLegacySettings(value.settings);
   const settingsBefore = readFileSync(value.settings);
   const created = '{"mcpServers":{"late-global":{"command":"node"}}}\n';
@@ -529,7 +480,6 @@ test("global config created during a later project inspection is refused with no
 
 test("foreign UID ownership is refused without changing the fixture", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   writeLegacy(value.globalLegacy);
   const beforeSettings = readFileSync(value.settings);
@@ -562,7 +512,6 @@ test("foreign UID ownership is refused without changing the fixture", () => {
 
 test("symlinked sources and secrets are refused without leaking config content", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   const secret = "super-secret-token";
   const outside = join(value.directory, "outside.json");
@@ -577,23 +526,27 @@ test("symlinked sources and secrets are refused without leaking config content",
 
 test("copy failure rolls back only this run's earlier target", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   writeLegacy(value.globalLegacy);
   writeLegacy(value.projectLegacy, '{"mcpServers":{"project":{"command":"node"}}}\n');
+  let firstCopy;
   const result = runMcpAdapterMigration({
     settingsPath: value.settings,
     defaultExtensionsPath: defaultExtensions,
     projectDirs: [value.project],
     apply: true,
     acknowledgeUnverifiedMcpConfigs: true,
+    homeDir: value.home,
     hooks: {
       beforeCopy: (_sourcePath, _targetPath, index) => {
-        if (index === 1) throw new Error("injected copy failure");
+        if (index !== 1) return;
+        firstCopy = readFileSync(value.globalNative);
+        throw new Error("injected copy failure");
       },
     },
   });
 
+  assert.deepEqual(firstCopy, readFileSync(value.globalLegacy), result.output);
   assert.equal(result.exitCode, 1);
   assert.equal(existsSync(value.globalNative), false);
   assert.equal(existsSync(value.projectNative), false);
@@ -602,7 +555,6 @@ test("copy failure rolls back only this run's earlier target", () => {
 
 test("settings race rolls back owned copies while retaining the concurrent settings edit", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   writeLegacy(value.globalLegacy);
   let result = runMcpAdapterMigration({
@@ -610,14 +562,8 @@ test("settings race rolls back owned copies while retaining the concurrent setti
     defaultExtensionsPath: defaultExtensions,
     apply: true,
     acknowledgeUnverifiedMcpConfigs: true,
-    hooks: {
-      beforeSettings: (settingsPath) => {
-        writeFileSync(
-          settingsPath,
-          JSON.stringify({ packages: ["npm:helper"], concurrent: true }) + "\n",
-        );
-      },
-    },
+    homeDir: value.home,
+    hooks: { beforeSettings: writeConcurrentSettings },
   });
 
   assert.equal(result.exitCode, 1);
@@ -626,7 +572,6 @@ test("settings race rolls back owned copies while retaining the concurrent setti
   assert.doesNotMatch(readFileSync(value.settings, "utf8"), /5\.0\.0/);
 
   const concurrentTarget = fixture();
-  removePlaceholder(join(concurrentTarget.agent, ".keep"));
   writeLegacySettings(concurrentTarget.settings);
   writeLegacy(concurrentTarget.globalLegacy);
   const concurrentTargetSettingsBefore = readFileSync(concurrentTarget.settings);
@@ -657,7 +602,6 @@ test("settings race rolls back owned copies while retaining the concurrent setti
 
 test("a successful rerun is idempotent and does not create a second config copy", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   writeLegacy(value.globalLegacy);
   const first = runDefaults(value, ["--apply", "--acknowledge-unverified-mcp-configs"]);
@@ -688,7 +632,6 @@ test("a successful rerun is idempotent and does not create a second config copy"
 
 test("approved replacement migration records owned canonical provenance and reruns without writes", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings, "npm:pi-mcp-adapter@2.36.0", { managed: false });
   writeLegacy(value.globalLegacy);
   const first = runDefaults(value, ["--apply", "--acknowledge-unverified-mcp-configs"]);
@@ -714,7 +657,6 @@ test("approved replacement migration records owned canonical provenance and reru
 
 test("JSONC URLs, escaped quotes, comments, and trailing commas are copied byte-for-byte", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   const body =
     '{\n  // URL comments are data, not JSONC comments\n  "mcpServers": {\n    "docs": { "url": "https://example.invalid/path//part?q=\\"ok\\"", },\n  },\n}\n';
@@ -745,7 +687,6 @@ test("BOM, nonobjects, native exposure fields, alternate containers, imports, an
   ];
   for (const item of cases) {
     const value = fixture();
-    removePlaceholder(join(value.agent, ".keep"));
     writeLegacySettings(value.settings);
     const beforeSettings = readFileSync(value.settings);
     writeLegacy(value.globalLegacy, item.body);
@@ -764,7 +705,6 @@ test("BOM, nonobjects, native exposure fields, alternate containers, imports, an
 test("apply combined with preview or dry-run is rejected before any write", () => {
   for (const previewFlag of ["--preview", "--dry-run"]) {
     const value = fixture();
-    removePlaceholder(join(value.agent, ".keep"));
     writeLegacySettings(value.settings);
     writeLegacy(value.globalLegacy);
     const result = runDefaults(value, [
@@ -781,7 +721,6 @@ test("apply combined with preview or dry-run is rejected before any write", () =
 
 test("unknown options and planning failures are nonzero and do not echo arguments", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   writeLegacy(value.globalLegacy);
   const sentinel = "unknown-option-secret";
@@ -800,7 +739,6 @@ test("unknown options and planning failures are nonzero and do not echo argument
 
 test("hardlinked sources, symlinked project profiles, dangling targets, and unsafe identical targets refuse", () => {
   const hardlinked = fixture();
-  removePlaceholder(join(hardlinked.agent, ".keep"));
   writeLegacySettings(hardlinked.settings);
   writeLegacy(hardlinked.globalLegacy);
   linkSync(hardlinked.globalLegacy, join(hardlinked.directory, "source-alias.json"));
@@ -810,25 +748,18 @@ test("hardlinked sources, symlinked project profiles, dangling targets, and unsa
   assert.equal(existsSync(hardlinked.globalNative), false);
 
   const symlinkedPi = fixture();
-  removePlaceholder(join(symlinkedPi.agent, ".keep"));
   writeLegacySettings(symlinkedPi.settings);
   const outsidePi = join(symlinkedPi.directory, "outside-pi");
   mkdirSync(outsidePi);
   writeLegacy(join(outsidePi, "mcp.json"));
   rmSync(symlinkedPi.projectPi, { recursive: true, force: true });
   symlinkSync(outsidePi, symlinkedPi.projectPi);
-  result = runDefaults(symlinkedPi, [
-    "--project",
-    symlinkedPi.project,
-    "--apply",
-    "--acknowledge-unverified-mcp-configs",
-  ]);
+  result = applyProject(symlinkedPi);
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /unsafe-path|unsafe-access/);
   assert.equal(existsSync(symlinkedPi.projectNative), false);
 
   const danglingTarget = fixture();
-  removePlaceholder(join(danglingTarget.agent, ".keep"));
   writeLegacySettings(danglingTarget.settings);
   writeLegacy(danglingTarget.globalLegacy);
   symlinkSync(join(danglingTarget.directory, "missing-target"), danglingTarget.globalNative);
@@ -840,7 +771,6 @@ test("hardlinked sources, symlinked project profiles, dangling targets, and unsa
 
 test("unsafe identical targets and group-writable sources or directories are refused", () => {
   const identical = fixture();
-  removePlaceholder(join(identical.agent, ".keep"));
   writeLegacySettings(identical.settings);
   writeLegacy(identical.globalLegacy);
   const body = readFileSync(identical.globalLegacy);
@@ -852,7 +782,6 @@ test("unsafe identical targets and group-writable sources or directories are ref
   assert.match(readFileSync(identical.settings, "utf8"), /2\.36\.0/);
 
   const source = fixture();
-  removePlaceholder(join(source.agent, ".keep"));
   writeLegacySettings(source.settings);
   writeLegacy(source.globalLegacy);
   chmodSync(source.globalLegacy, 0o660);
@@ -862,7 +791,6 @@ test("unsafe identical targets and group-writable sources or directories are ref
   assert.equal(existsSync(source.globalNative), false);
 
   const directory = fixture();
-  removePlaceholder(join(directory.agent, ".keep"));
   writeLegacySettings(directory.settings);
   writeLegacy(directory.globalLegacy);
   chmodSync(directory.agent, 0o777);
@@ -874,16 +802,10 @@ test("unsafe identical targets and group-writable sources or directories are ref
 
 test("global and project source aliases block all writes", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   writeLegacy(value.globalLegacy);
   linkSync(value.globalLegacy, value.projectLegacy);
-  const result = runDefaults(value, [
-    "--project",
-    value.project,
-    "--apply",
-    "--acknowledge-unverified-mcp-configs",
-  ]);
+  const result = applyProject(value);
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /source-aliased/);
   assert.equal(existsSync(value.globalNative), false);
@@ -943,7 +865,6 @@ test("disabled, custom, ambiguous, and native-intent selections refuse for the i
   ];
   for (const variant of settingsVariants) {
     const value = fixture();
-    removePlaceholder(join(value.agent, ".keep"));
     writeFileSync(value.settings, `${JSON.stringify(variant.settings)}\n`);
     const beforeSettings = readFileSync(value.settings);
     writeLegacy(value.globalLegacy);
@@ -957,7 +878,6 @@ test("disabled, custom, ambiguous, and native-intent selections refuse for the i
 
 test("installed native metadata conflicts and unsafe profile layers block migration", () => {
   const conflict = fixture();
-  removePlaceholder(join(conflict.agent, ".keep"));
   writeLegacySettings(conflict.settings);
   writeLegacy(conflict.globalLegacy);
   const metadataDir = join(
@@ -978,18 +898,12 @@ test("installed native metadata conflicts and unsafe profile layers block migrat
   assert.equal(existsSync(conflict.globalNative), false);
 
   const profile = fixture();
-  removePlaceholder(join(profile.agent, ".keep"));
   writeFileSync(
     profile.settings,
     JSON.stringify({ packages: ["npm:@diegopetrucci/pi-mcp-adapter@5.0.0"] }) + "\n",
   );
   writeLegacy(profile.projectLegacy);
-  result = runDefaults(profile, [
-    "--project",
-    profile.project,
-    "--apply",
-    "--acknowledge-unverified-mcp-configs",
-  ]);
+  result = applyProject(profile);
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /unmanaged-adapter-selection/);
   assert.equal(existsSync(profile.projectNative), false);
@@ -997,7 +911,6 @@ test("installed native metadata conflicts and unsafe profile layers block migrat
 
 test("managed provenance and object fields survive while unmarked builtin exclusions remain unmarked", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   const legacy = "npm:@diegopetrucci/pi-mcp-adapter@2.36.0";
   writeFileSync(
     value.settings,
@@ -1028,35 +941,23 @@ test("managed provenance and object fields survive while unmarked builtin exclus
 
 test("distinct profile and project adapter identities, and blocked projects, prevent global or project writes", () => {
   const distinct = fixture();
-  removePlaceholder(join(distinct.agent, ".keep"));
   writeLegacySettings(distinct.settings);
   writeFileSync(
     join(distinct.projectPi, "settings.json"),
     JSON.stringify({ packages: ["npm:pi-mcp-adapter@2.36.0"] }) + "\n",
   );
   writeLegacy(distinct.projectLegacy);
-  let result = runDefaults(distinct, [
-    "--project",
-    distinct.project,
-    "--apply",
-    "--acknowledge-unverified-mcp-configs",
-  ]);
+  let result = applyProject(distinct);
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /adapter-selection-ambiguous/);
   assert.equal(existsSync(distinct.globalNative), false);
   assert.equal(existsSync(distinct.projectNative), false);
 
   const blocked = fixture();
-  removePlaceholder(join(blocked.agent, ".keep"));
   writeLegacySettings(blocked.settings);
   writeLegacy(blocked.globalLegacy);
   writeLegacy(blocked.projectLegacy, '{"mcpServers":{"docs":{"enabled":true}}}');
-  result = runDefaults(blocked, [
-    "--project",
-    blocked.project,
-    "--apply",
-    "--acknowledge-unverified-mcp-configs",
-  ]);
+  result = applyProject(blocked);
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /config-native-field/);
   assert.equal(existsSync(blocked.globalNative), false);
@@ -1072,7 +973,6 @@ test("custom adapter sources cannot coexist with an eligible selection, while un
   const custom = "npm:@custom/pi-mcp-adapter@2.0.0";
 
   const profile = fixture();
-  removePlaceholder(join(profile.agent, ".keep"));
   writeFileSync(
     profile.settings,
     `${JSON.stringify({ packages: [canonical, custom], tlh: provenance })}\n`,
@@ -1084,7 +984,6 @@ test("custom adapter sources cannot coexist with an eligible selection, while un
   assert.equal(existsSync(profile.globalNative), false);
 
   const project = fixture();
-  removePlaceholder(join(project.agent, ".keep"));
   writeLegacySettings(project.settings);
   const projectSettings = join(project.projectPi, "settings.json");
   writeFileSync(
@@ -1093,19 +992,13 @@ test("custom adapter sources cannot coexist with an eligible selection, while un
   );
   writeLegacy(project.globalLegacy);
   writeLegacy(project.projectLegacy);
-  result = runDefaults(project, [
-    "--project",
-    project.project,
-    "--apply",
-    "--acknowledge-unverified-mcp-configs",
-  ]);
+  result = applyProject(project);
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /adapter-selection-ambiguous/);
   assert.equal(existsSync(project.globalNative), false);
   assert.equal(existsSync(project.projectNative), false);
 
   const unrelated = fixture();
-  removePlaceholder(join(unrelated.agent, ".keep"));
   writeFileSync(
     unrelated.settings,
     `${JSON.stringify({ packages: [canonical, "npm:some-mcp-tool@1.0.0"], tlh: provenance })}\n`,
@@ -1118,44 +1011,31 @@ test("custom adapter sources cannot coexist with an eligible selection, while un
 
 test("discovered ancestors are manual-only while explicitly selected ancestors can migrate", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   const ancestor = value.directory;
   const ancestorPi = join(ancestor, ".pi");
   mkdirSync(ancestorPi, { recursive: true });
   writeLegacy(join(ancestorPi, "mcp.json"));
   writeLegacy(value.projectLegacy);
-  let result = runDefaults(value, [
-    "--project",
-    value.project,
-    "--apply",
-    "--acknowledge-unverified-mcp-configs",
-  ]);
+  let result = applyProject(value);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /ancestor-manual-only/);
   assert.equal(existsSync(join(ancestorPi, "mcp-adapter.json")), false);
   assert.equal(existsSync(value.projectNative), true);
 
   const explicit = fixture();
-  removePlaceholder(join(explicit.agent, ".keep"));
   writeLegacySettings(explicit.settings);
   const explicitAncestor = explicit.directory;
   const explicitPi = join(explicitAncestor, ".pi");
   mkdirSync(explicitPi, { recursive: true });
   writeLegacy(join(explicitPi, "mcp.json"));
-  result = runDefaults(explicit, [
-    "--project",
-    explicitAncestor,
-    "--apply",
-    "--acknowledge-unverified-mcp-configs",
-  ]);
+  result = applyProject(explicit, explicitAncestor);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(existsSync(join(explicitPi, "mcp-adapter.json")), true);
 });
 
 test("post-write failures roll back, while concurrent settings or copy edits retain required artifacts", () => {
   const postWrite = fixture();
-  removePlaceholder(join(postWrite.agent, ".keep"));
   writeLegacySettings(postWrite.settings);
   writeLegacy(postWrite.globalLegacy);
   let result = runMcpAdapterMigration({
@@ -1176,7 +1056,6 @@ test("post-write failures roll back, while concurrent settings or copy edits ret
   assert.match(result.output, /rolled back/);
 
   const concurrentSettings = fixture();
-  removePlaceholder(join(concurrentSettings.agent, ".keep"));
   writeLegacySettings(concurrentSettings.settings);
   writeLegacy(concurrentSettings.globalLegacy);
   result = runMcpAdapterMigration({
@@ -1185,14 +1064,7 @@ test("post-write failures roll back, while concurrent settings or copy edits ret
     apply: true,
     acknowledgeUnverifiedMcpConfigs: true,
     homeDir: concurrentSettings.home,
-    hooks: {
-      afterSettings: (settingsPath) => {
-        writeFileSync(
-          settingsPath,
-          JSON.stringify({ packages: ["npm:helper"], concurrent: true }) + "\n",
-        );
-      },
-    },
+    hooks: { afterSettings: writeConcurrentSettings },
   });
   assert.equal(result.exitCode, 1);
   assert.equal(existsSync(concurrentSettings.globalNative), true);
@@ -1200,7 +1072,6 @@ test("post-write failures roll back, while concurrent settings or copy edits ret
   assert.match(result.output, /retained|could not be fully verified/);
 
   const concurrentCopy = fixture();
-  removePlaceholder(join(concurrentCopy.agent, ".keep"));
   writeLegacySettings(concurrentCopy.settings);
   writeLegacy(concurrentCopy.globalLegacy);
   result = runMcpAdapterMigration({
@@ -1220,7 +1091,6 @@ test("post-write failures roll back, while concurrent settings or copy edits ret
 
 test("rollback does not undo a same-bytes atomic replacement made after the rollback snapshot", (t) => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   writeLegacy(value.globalLegacy);
   let armed = false;
@@ -1264,31 +1134,17 @@ test("rollback does not undo a same-bytes atomic replacement made after the roll
 });
 
 test("successful multi-settings commit reaches and verifies both AFTER writes", () => {
-  const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
-  writeLegacySettings(value.settings);
-  const projectSettings = join(value.projectPi, "settings.json");
-  writeLegacySettings(projectSettings);
-  writeLegacy(value.globalLegacy);
-  writeLegacy(value.projectLegacy);
+  const value = twoSettingsFixture();
   const writes = [];
-  const result = runMcpAdapterMigration({
-    settingsPath: value.settings,
-    defaultExtensionsPath: defaultExtensions,
-    projectDirs: [value.project],
-    apply: true,
-    acknowledgeUnverifiedMcpConfigs: true,
-    homeDir: value.home,
-    hooks: {
-      afterSettings: (settingsPath) => {
-        writes.push({ path: settingsPath, bytes: readFileSync(settingsPath) });
-      },
+  const result = applyTwoSettings(value, {
+    afterSettings: (settingsPath) => {
+      writes.push({ path: settingsPath, bytes: readFileSync(settingsPath) });
     },
   });
   assert.equal(result.exitCode, 0, result.output);
   assert.deepEqual(
     writes.map((write) => write.path),
-    [value.settings, projectSettings],
+    [value.settings, value.projectSettings],
   );
   for (const write of writes) {
     assert.match(write.bytes.toString(), bundledMcporterVersionRe);
@@ -1298,31 +1154,18 @@ test("successful multi-settings commit reaches and verifies both AFTER writes", 
   assert.equal(existsSync(value.projectNative), true);
 });
 
-test("two-settings rollback, linked-temp cleanup, and source-change races are conservative", () => {
-  const twoSettings = fixture();
-  removePlaceholder(join(twoSettings.agent, ".keep"));
-  writeLegacySettings(twoSettings.settings);
-  const projectSettings = join(twoSettings.projectPi, "settings.json");
-  writeLegacySettings(projectSettings);
-  writeLegacy(twoSettings.globalLegacy);
-  writeLegacy(twoSettings.projectLegacy);
+test("failure after the second settings write rolls back both settings and copies", () => {
+  const twoSettings = twoSettingsFixture();
+  const { projectSettings } = twoSettings;
   const settingsBefore = readFileSync(twoSettings.settings);
   const projectSettingsBefore = readFileSync(projectSettings);
   const globalLegacyBefore = readFileSync(twoSettings.globalLegacy);
   const projectLegacyBefore = readFileSync(twoSettings.projectLegacy);
   const rollbackWrites = [];
-  let result = runMcpAdapterMigration({
-    settingsPath: twoSettings.settings,
-    defaultExtensionsPath: defaultExtensions,
-    projectDirs: [twoSettings.project],
-    apply: true,
-    acknowledgeUnverifiedMcpConfigs: true,
-    homeDir: twoSettings.home,
-    hooks: {
-      afterSettings: (settingsPath) => {
-        rollbackWrites.push({ path: settingsPath, bytes: readFileSync(settingsPath) });
-        if (settingsPath === projectSettings) throw new Error("second settings failure");
-      },
+  const result = applyTwoSettings(twoSettings, {
+    afterSettings: (settingsPath) => {
+      rollbackWrites.push({ path: settingsPath, bytes: readFileSync(settingsPath) });
+      if (settingsPath === projectSettings) throw new Error("second settings failure");
     },
   });
   assert.equal(result.exitCode, 1);
@@ -1340,12 +1183,14 @@ test("two-settings rollback, linked-temp cleanup, and source-change races are co
   assert.deepEqual(readFileSync(twoSettings.projectLegacy), projectLegacyBefore);
   assert.match(readFileSync(twoSettings.settings, "utf8"), /2\.36\.0/);
   assert.match(readFileSync(projectSettings, "utf8"), /2\.36\.0/);
+});
 
+test("failure after linking the target removes the linked copy", () => {
   const linkFailure = fixture();
-  removePlaceholder(join(linkFailure.agent, ".keep"));
   writeLegacySettings(linkFailure.settings);
   writeLegacy(linkFailure.globalLegacy);
-  result = runMcpAdapterMigration({
+  let linkedCopy;
+  const result = runMcpAdapterMigration({
     settingsPath: linkFailure.settings,
     defaultExtensionsPath: defaultExtensions,
     apply: true,
@@ -1353,34 +1198,45 @@ test("two-settings rollback, linked-temp cleanup, and source-change races are co
     homeDir: linkFailure.home,
     hooks: {
       afterTargetLink: () => {
+        linkedCopy = readFileSync(linkFailure.globalNative);
         throw new Error("link cleanup failure");
       },
     },
   });
+  assert.deepEqual(linkedCopy, readFileSync(linkFailure.globalLegacy), result.output);
   assert.equal(result.exitCode, 1);
   assert.equal(existsSync(linkFailure.globalNative), false);
   assert.match(readFileSync(linkFailure.settings, "utf8"), /2\.36\.0/);
+});
 
+test("a source edit after copying removes the copy and preserves the edit", () => {
   const sourceRace = fixture();
-  removePlaceholder(join(sourceRace.agent, ".keep"));
   writeLegacySettings(sourceRace.settings);
   writeLegacy(sourceRace.globalLegacy);
-  result = runMcpAdapterMigration({
+  const original = readFileSync(sourceRace.globalLegacy, "utf8");
+  let copied;
+  const result = runMcpAdapterMigration({
     settingsPath: sourceRace.settings,
     defaultExtensionsPath: defaultExtensions,
     apply: true,
     acknowledgeUnverifiedMcpConfigs: true,
     homeDir: sourceRace.home,
-    hooks: { afterCopy: (sourcePath) => appendFileSync(sourcePath, "race\n") },
+    hooks: {
+      afterCopy: (sourcePath) => {
+        copied = readFileSync(sourceRace.globalNative, "utf8");
+        appendFileSync(sourcePath, "race\n");
+      },
+    },
   });
+  assert.equal(copied, original, result.output);
   assert.equal(result.exitCode, 1);
+  assert.equal(readFileSync(sourceRace.globalLegacy, "utf8"), original + "race\n");
   assert.equal(existsSync(sourceRace.globalNative), false);
   assert.match(readFileSync(sourceRace.settings, "utf8"), /2\.36\.0/);
 });
 
 test("zero-file managed legacy profile plans the pin transition and rechecks absent configs", () => {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   const base = {
     settingsPath: value.settings,
@@ -1421,7 +1277,6 @@ test("zero-file profile refuses when an empty config is populated before commit"
   const legacy = '{"mcpServers":{"a":{"command":"x","disabled":true,"excludeTools":["t"]}}}\n';
 
   const global = fixture();
-  removePlaceholder(join(global.agent, ".keep"));
   writeLegacySettings(global.settings);
   writeFileSync(global.globalLegacy, "");
   const globalBefore = readFileSync(global.settings);
@@ -1435,8 +1290,6 @@ test("zero-file profile refuses when an empty config is populated before commit"
   assert.equal(existsSync(global.globalNative), false);
 
   const project = fixture();
-  removePlaceholder(join(project.agent, ".keep"));
-  removePlaceholder(join(project.projectPi, ".keep"));
   writeLegacySettings(project.settings);
   writeFileSync(project.projectLegacy, "");
   const projectBefore = readFileSync(project.settings);
@@ -1450,7 +1303,6 @@ test("zero-file profile refuses when an empty config is populated before commit"
   assert.equal(existsSync(project.projectNative), false);
 
   const unchanged = fixture();
-  removePlaceholder(join(unchanged.agent, ".keep"));
   writeLegacySettings(unchanged.settings);
   writeFileSync(unchanged.globalLegacy, "");
   result = runMcpAdapterMigration(base(unchanged));
@@ -1460,7 +1312,6 @@ test("zero-file profile refuses when an empty config is populated before commit"
 
 function twoSettingsFixture() {
   const value = fixture();
-  removePlaceholder(join(value.agent, ".keep"));
   writeLegacySettings(value.settings);
   const projectSettings = join(value.projectPi, "settings.json");
   writeLegacySettings(projectSettings);

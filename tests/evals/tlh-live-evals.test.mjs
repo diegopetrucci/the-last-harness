@@ -20,10 +20,10 @@ import {
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const runnerPath = join(repoRoot, "tests", "evals", "tlh-live-evals.mjs");
 
-function runLiveEval(args = [], env = {}) {
+function runLiveEval(args = []) {
   return spawnSync(process.execPath, [runnerPath, ...args], {
     cwd: repoRoot,
-    env: { ...process.env, ...env },
+    env: { ...process.env, TLH_RUN_LIVE_EVALS: undefined },
     encoding: "utf8",
   });
 }

@@ -50,7 +50,12 @@ export function makeInjectedScripts(root) {
   const scriptsDir = join(root, "injected-scripts");
   mkdirSync(scriptsDir, { recursive: true });
   cpSync(join(repoRoot, "scripts", "lib"), join(scriptsDir, "lib"), { recursive: true });
-  for (const name of ["merge-settings.mjs", "tlh-defaults.mjs", "tlh-gnosis.mjs"]) {
+  for (const name of [
+    "merge-settings.mjs",
+    "tlh-defaults.mjs",
+    "tlh-gnosis.mjs",
+    "tlh-tickets.mjs",
+  ]) {
     cpSync(join(repoRoot, "scripts", name), join(scriptsDir, name));
   }
   writeFileSync(join(scriptsDir, "lib", "tlh-settings-cas.mjs"), wrapperSource);
@@ -58,5 +63,6 @@ export function makeInjectedScripts(root) {
     mergeScript: join(scriptsDir, "merge-settings.mjs"),
     defaultsScript: join(scriptsDir, "tlh-defaults.mjs"),
     gnosisScript: join(scriptsDir, "tlh-gnosis.mjs"),
+    ticketsScript: join(scriptsDir, "tlh-tickets.mjs"),
   };
 }

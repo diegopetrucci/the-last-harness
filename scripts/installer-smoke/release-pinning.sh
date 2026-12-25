@@ -63,14 +63,10 @@ EOF_FAKE_RELEASE_STAGE1
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "TLH_UPDATE_TRACK=latest-release"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   run_scrubbed_installer_env TLH_SKIP_GNOSIS_INSTALL=1 HOME="${home_dir}" TLH_UPDATE_TRACK="pinned-tag" bash "${dist_dir}/install.sh" --agent-dir "${case_dir}/agent" --bin-dir "${case_dir}/bin" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "TLH_UPDATE_TRACK=pinned-tag"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   run_scrubbed_installer_env TLH_SKIP_GNOSIS_INSTALL=1 HOME="${home_dir}" bash "${dist_dir}/install.sh" --agent-dir "${case_dir}/agent" --bin-dir "${case_dir}/bin" --track ref >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "TLH_UPDATE_TRACK=ref"
@@ -111,8 +107,6 @@ run_release_integrity_asset_case() {
     env_args+=("TLH_RAW_BASE=${raw_base_override}")
   fi
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   if run_scrubbed_installer_env "${env_args[@]}" bash "${asset_path}" \
     --agent-dir "${agent_dir}" --bin-dir "${bin_dir}" "$@" >"${stdout_file}" 2>"${stderr_file}"; then
     status=0

@@ -16,10 +16,9 @@ import { discoverAgents } from "../../src/agents/agents.ts";
 import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import { resolveSkillPath, clearSkillCache } from "../../src/agents/skills.ts";
 
-const tmpDir = path.join(os.tmpdir(), "pi-path-resolution-test");
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-path-resolution-test-"));
 const cwdDir = path.join(tmpDir, "cwd");
 
-let realHomeDir: string;
 let fakeHomeDir: string;
 let originalHome: string | undefined;
 let originalUserProfile: string | undefined;
@@ -36,8 +35,6 @@ before(() => {
   process.env.HOME = fakeHomeDir;
   process.env.USERPROFILE = fakeHomeDir;
   delete process.env.PI_CODING_AGENT_DIR;
-
-  realHomeDir = os.homedir();
 });
 
 after(() => {
@@ -79,7 +76,7 @@ describe("Path resolution for skills and removed generic agent sources", () => {
   });
 
   test("should resolve skills in ~/.agents/skills", () => {
-    const userSkillsDir = path.join(realHomeDir, ".agents", "skills");
+    const userSkillsDir = path.join(fakeHomeDir, ".agents", "skills");
     fs.mkdirSync(userSkillsDir, { recursive: true });
     fs.writeFileSync(
       path.join(userSkillsDir, "test-skill-2.md"),
@@ -132,7 +129,7 @@ describe("Path resolution for skills and removed generic agent sources", () => {
   });
 
   test("negative hard-cutover: ignore generic agents in ~/.agents while retaining packaged TLH roles", () => {
-    const userAgentsDir = path.join(realHomeDir, ".agents");
+    const userAgentsDir = path.join(fakeHomeDir, ".agents");
     fs.mkdirSync(userAgentsDir, { recursive: true });
     fs.writeFileSync(
       path.join(userAgentsDir, "test-agent-2.md"),

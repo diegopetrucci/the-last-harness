@@ -884,12 +884,13 @@ function runRepairMode(agentDir, packageRoot, settingsPath, env) {
         console.error(`error: refusing repair for settings path outside isolated TLH profile: ${settingsPath}`);
         return 1;
     }
+    const configureArgs = ["configure-install", "--agent-dir", agentDir, "--settings", settingsPath];
     const actions = [
         repairSubagentAttentionConfig(agentDir),
         repairSettings(packageRoot, agentDir, settingsPath, env),
         repairBundledSubagentPrompts(packageRoot, agentDir),
-        repairManagedHelper("managed gn install", gnosisScript(packageRoot), ["configure-install", "--agent-dir", agentDir], env),
-        repairManagedHelper("managed tk install", ticketsScript(packageRoot), ["configure-install", "--agent-dir", agentDir, "--settings", settingsPath], env),
+        repairManagedHelper("managed gn install", gnosisScript(packageRoot), configureArgs, env),
+        repairManagedHelper("managed tk install", ticketsScript(packageRoot), configureArgs, env),
         repairAction("WARN", "private runtime", "runtime replacement stays manual; run `tlh update` if runtime drift remains"),
         repairAction("WARN", "user-owned prerequisites", "gh auth, EXA keys, and MCP config remain manual"),
     ];

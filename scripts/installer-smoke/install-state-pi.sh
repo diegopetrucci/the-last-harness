@@ -71,21 +71,7 @@ run_install_dry_run_pi_field_smoke() {
   local absent_stderr="${absent_dir}/stderr.log"
   local absent_combined="${absent_dir}/combined.log"
   mkdir -p "${absent_fakebin}" "${absent_dir}/home"
-  cat >"${absent_fakebin}/sh" <<'EOF_ABSENT_SH'
-#!/bin/sh
-exec /bin/sh "$@"
-EOF_ABSENT_SH
-  cat >"${absent_fakebin}/npm" <<'EOF_ABSENT_NPM'
-#!/bin/sh
-printf 'fake npm should not run during dry-run\n' >&2
-exit 98
-EOF_ABSENT_NPM
-  cat >"${absent_fakebin}/git" <<'EOF_ABSENT_GIT'
-#!/bin/sh
-printf 'fake git should not run during dry-run\n' >&2
-exit 98
-EOF_ABSENT_GIT
-  chmod +x "${absent_fakebin}/sh" "${absent_fakebin}/npm" "${absent_fakebin}/git"
+  make_dry_run_tools "${absent_fakebin}"
 
   run_scrubbed_installer_env HOME="${absent_dir}/home" PATH="${absent_fakebin}" TLH_SKIP_GNOSIS_INSTALL=1 "${node_cmd}" scripts/tlh-install.mjs --dry-run --agent-dir "${absent_agent}" --bin-dir "${absent_bin}" >"${absent_stdout}" 2>"${absent_stderr}"
   combine_output "${absent_stdout}" "${absent_stderr}" "${absent_combined}"
@@ -108,21 +94,7 @@ EOF_ABSENT_GIT
   local pinned_pi_version
   pinned_pi_version="$(install_sh_value TLH_PINNED_PI_VERSION)" || exit 1
   mkdir -p "${present_fakebin}" "${present_dir}/home" "${present_runtime_bin}"
-  cat >"${present_fakebin}/sh" <<'EOF_PRESENT_SH'
-#!/bin/sh
-exec /bin/sh "$@"
-EOF_PRESENT_SH
-  cat >"${present_fakebin}/npm" <<'EOF_PRESENT_NPM'
-#!/bin/sh
-printf 'fake npm should not run during dry-run\n' >&2
-exit 98
-EOF_PRESENT_NPM
-  cat >"${present_fakebin}/git" <<'EOF_PRESENT_GIT'
-#!/bin/sh
-printf 'fake git should not run during dry-run\n' >&2
-exit 98
-EOF_PRESENT_GIT
-  chmod +x "${present_fakebin}/sh" "${present_fakebin}/npm" "${present_fakebin}/git"
+  make_dry_run_tools "${present_fakebin}"
   # Write a valid ownership marker for the pre-seeded runtime so the installer's
   # assertRuntimePrefixOwnedOrEmpty gate passes and the reuse path runs.
   # runtimeAbsPath uses pwd -P so macOS /var -> /private/var matches Node.js realpathSync.
@@ -208,21 +180,7 @@ run_install_sh_pi_installed_by_tlh_passthrough_smoke() {
   local status=0
   mkdir -p "${case_dir}" "${fakebin}" "${home_dir}"
 
-  cat >"${fakebin}/sh" <<'EOF_FAKE_PASSTHROUGH_SH'
-#!/bin/sh
-exec /bin/sh "$@"
-EOF_FAKE_PASSTHROUGH_SH
-  cat >"${fakebin}/npm" <<'EOF_FAKE_PASSTHROUGH_NPM'
-#!/bin/sh
-printf 'fake npm should not run during dry-run\n' >&2
-exit 98
-EOF_FAKE_PASSTHROUGH_NPM
-  cat >"${fakebin}/git" <<'EOF_FAKE_PASSTHROUGH_GIT'
-#!/bin/sh
-printf 'fake git should not run during dry-run\n' >&2
-exit 98
-EOF_FAKE_PASSTHROUGH_GIT
-  chmod +x "${fakebin}/sh" "${fakebin}/npm" "${fakebin}/git"
+  make_dry_run_tools "${fakebin}"
   make_fake_present_pi "${fakebin}"
 
   # ── space-separated form: stage-0 accepts, stage-1 validates → exit 0 ─────
@@ -235,8 +193,6 @@ EOF_FAKE_PASSTHROUGH_GIT
   assert_not_contains "${combined_file}" "unknown option"
 
   # ── equals form: stage-0 accepts, stage-1 validates → exit 0 ──────────────
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   run_scrubbed_installer_env HOME="${home_dir}" PATH="${fakebin}:${PATH}" TLH_SKIP_GNOSIS_INSTALL=1 bash install.sh \
     --pi-installed-by-tlh=true \
     --dry-run \
@@ -246,8 +202,6 @@ EOF_FAKE_PASSTHROUGH_GIT
   assert_not_contains "${combined_file}" "unknown option"
 
   # ── invalid boolean: stage-1 validation error (not stage-0 unknown option) ─
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   run_scrubbed_installer_env HOME="${home_dir}" PATH="${fakebin}:${PATH}" TLH_SKIP_GNOSIS_INSTALL=1 bash install.sh \
     --pi-installed-by-tlh maybe \
