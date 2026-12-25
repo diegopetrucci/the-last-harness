@@ -12,9 +12,11 @@ const jiti = createJiti(import.meta.url);
 const { createTlhFooter, formatReauthWarningLine } = await jiti.import(
   "../extensions/the-last-harness/footer.ts",
 );
-const { formatTlhSubscriptionUsageFooterSegment } = await jiti.import(
+const { formatTlhSubscriptionUsageFooterSegments } = await jiti.import(
   "../extensions/the-last-harness/footer-subscription-usage.ts",
 );
+
+const formatUsageText = (...args) => formatTlhSubscriptionUsageFooterSegments(...args)?.join(" · ");
 
 const NOW_MS = Date.parse("2026-05-19T19:00:00Z");
 const WIDTH = 100;
@@ -210,21 +212,15 @@ test("footer formats an exact seven-day OpenAI primary window as weekly without 
     shouldShowWeekly: () => false,
   });
 
-  assert.equal(
-    formatTlhSubscriptionUsageFooterSegment(snapshot, { nowMs: NOW_MS }),
-    "weekly 42% used, resets in 4d 6h",
-  );
+  assert.equal(formatUsageText(snapshot, { nowMs: NOW_MS }), "weekly 42% used, resets in 4d 6h");
   assert.equal(sessionLine, "weekly 42% used");
 });
 
 test("footer includes Anthropic weekly usage only when the preference enables it", () => {
   const snapshot = anthropicSnapshot();
+  assert.equal(formatUsageText(snapshot, { showWeekly: false }), "5h session 42% used");
   assert.equal(
-    formatTlhSubscriptionUsageFooterSegment(snapshot, { showWeekly: false }),
-    "5h session 42% used",
-  );
-  assert.equal(
-    formatTlhSubscriptionUsageFooterSegment(snapshot, { showWeekly: true }),
+    formatUsageText(snapshot, { showWeekly: true }),
     "5h session 42% used · weekly 88.9% used",
   );
 
@@ -321,7 +317,7 @@ test("footer context and subscription usage keep compact token formatting", () =
   };
 
   assert.match(renderAgentLine(ctx, usageOptions), /12\.3%\/10\.0k/);
-  assert.equal(formatTlhSubscriptionUsageFooterSegment(snapshot), "session 1.5k/10.0k used");
+  assert.equal(formatUsageText(snapshot), "session 1.5k/10.0k used");
   assert.match(renderSessionStatsLine(ctx, usageOptions), /session 1\.5k\/10\.0k used/);
 });
 
@@ -521,10 +517,11 @@ test("usage footer stays within narrow terminal widths", () => {
   const width = 24;
   const lines = footer.render(width);
   assert.ok(lines.every((line) => visibleWidth(line) <= width));
-  // Agent line (index 1) is truncated due to the long model name
-  assert.match(lines[1], /\.\.\./);
-  // Session stats line (index 2) starts with the subscription segment
-  assert.match(lines[2], /^5h session 42% used/);
+  // The over-wide model name gets its own truncated row
+  assert.ok(lines.some((line) => /^claude-sonnet.*\.\.\./.test(line)));
+  // The subscription segments start their own rows
+  assert.ok(lines.includes("5h session 42% used"));
+  assert.ok(lines.includes("weekly 88.9% used"));
 });
 
 // ---------------------------------------------------------------------------
@@ -736,40 +733,40 @@ function anthropicSnapshotWithResets({ sessionResetsAt, weeklyResetsAt } = {}) {
 test("reset countdown: session 2h13m future appends ', resets in 2h13m'", () => {
   // 2026-05-19T19:00:00Z + 2h13m = 2026-05-19T21:13:00Z
   const snapshot = anthropicSnapshotWithResets({ sessionResetsAt: "2026-05-19T21:13:00.000Z" });
-  const result = formatTlhSubscriptionUsageFooterSegment(snapshot, { nowMs: NOW_MS });
+  const result = formatUsageText(snapshot, { nowMs: NOW_MS });
   assert.equal(result, "5h session 42% used, resets in 2h13m");
 });
 
 test("reset countdown: session 47m future appends ', resets in 47m'", () => {
   // 2026-05-19T19:00:00Z + 47m = 2026-05-19T19:47:00Z
   const snapshot = anthropicSnapshotWithResets({ sessionResetsAt: "2026-05-19T19:47:00.000Z" });
-  const result = formatTlhSubscriptionUsageFooterSegment(snapshot, { nowMs: NOW_MS });
+  const result = formatUsageText(snapshot, { nowMs: NOW_MS });
   assert.equal(result, "5h session 42% used, resets in 47m");
 });
 
 test("reset countdown: session 30s future appends ', resets in <1m'", () => {
   // 2026-05-19T19:00:00Z + 30s = 2026-05-19T19:00:30Z
   const snapshot = anthropicSnapshotWithResets({ sessionResetsAt: "2026-05-19T19:00:30.000Z" });
-  const result = formatTlhSubscriptionUsageFooterSegment(snapshot, { nowMs: NOW_MS });
+  const result = formatUsageText(snapshot, { nowMs: NOW_MS });
   assert.equal(result, "5h session 42% used, resets in <1m");
 });
 
 test("reset countdown: session resetsAt in the past produces no suffix", () => {
   // 2026-05-19T18:00:00Z is 1h before NOW_MS
   const snapshot = anthropicSnapshotWithResets({ sessionResetsAt: "2026-05-19T18:00:00.000Z" });
-  const result = formatTlhSubscriptionUsageFooterSegment(snapshot, { nowMs: NOW_MS });
+  const result = formatUsageText(snapshot, { nowMs: NOW_MS });
   assert.equal(result, "5h session 42% used");
 });
 
 test("reset countdown: session with no resetsAt produces no suffix", () => {
   const snapshot = anthropicSnapshotWithResets();
-  const result = formatTlhSubscriptionUsageFooterSegment(snapshot, { nowMs: NOW_MS });
+  const result = formatUsageText(snapshot, { nowMs: NOW_MS });
   assert.equal(result, "5h session 42% used");
 });
 
 test("reset countdown: session with unparseable resetsAt produces no suffix", () => {
   const snapshot = anthropicSnapshotWithResets({ sessionResetsAt: "not-a-date" });
-  const result = formatTlhSubscriptionUsageFooterSegment(snapshot, { nowMs: NOW_MS });
+  const result = formatUsageText(snapshot, { nowMs: NOW_MS });
   assert.equal(result, "5h session 42% used");
 });
 
@@ -779,7 +776,7 @@ test("reset countdown: weekly 4d 6h future appends ', resets in 4d 6h'", () => {
     sessionResetsAt: "2026-05-19T21:13:00.000Z",
     weeklyResetsAt: "2026-05-24T01:00:00.000Z",
   });
-  const result = formatTlhSubscriptionUsageFooterSegment(snapshot, {
+  const result = formatUsageText(snapshot, {
     showWeekly: true,
     nowMs: NOW_MS,
   });
@@ -791,7 +788,7 @@ test("reset countdown: weekly <1d (5h) falls back to session-style format '5h0m'
   const snapshot = anthropicSnapshotWithResets({
     weeklyResetsAt: "2026-05-20T00:00:00.000Z",
   });
-  const result = formatTlhSubscriptionUsageFooterSegment(snapshot, {
+  const result = formatUsageText(snapshot, {
     showWeekly: true,
     nowMs: NOW_MS,
   });
@@ -801,21 +798,21 @@ test("reset countdown: weekly <1d (5h) falls back to session-style format '5h0m'
 test("reset countdown: session exactly 60s future appends ', resets in 1m' (boundary <1m→Mm)", () => {
   const resetsAt = new Date(NOW_MS + 60 * 1000).toISOString();
   const snapshot = anthropicSnapshotWithResets({ sessionResetsAt: resetsAt });
-  const result = formatTlhSubscriptionUsageFooterSegment(snapshot, { nowMs: NOW_MS });
+  const result = formatUsageText(snapshot, { nowMs: NOW_MS });
   assert.equal(result, "5h session 42% used, resets in 1m");
 });
 
 test("reset countdown: session exactly 1h future appends ', resets in 1h0m' (boundary Mm→XhYm, trailing 0m)", () => {
   const resetsAt = new Date(NOW_MS + 60 * 60 * 1000).toISOString();
   const snapshot = anthropicSnapshotWithResets({ sessionResetsAt: resetsAt });
-  const result = formatTlhSubscriptionUsageFooterSegment(snapshot, { nowMs: NOW_MS });
+  const result = formatUsageText(snapshot, { nowMs: NOW_MS });
   assert.equal(result, "5h session 42% used, resets in 1h0m");
 });
 
 test("reset countdown: weekly exactly 24h future appends ', resets in 1d 0h' (Xd Yh boundary, remainingHours=0)", () => {
   const weeklyResetsAt = new Date(NOW_MS + 24 * 60 * 60 * 1000).toISOString();
   const snapshot = anthropicSnapshotWithResets({ weeklyResetsAt });
-  const result = formatTlhSubscriptionUsageFooterSegment(snapshot, {
+  const result = formatUsageText(snapshot, {
     showWeekly: true,
     nowMs: NOW_MS,
   });
@@ -825,7 +822,7 @@ test("reset countdown: weekly exactly 24h future appends ', resets in 1d 0h' (Xd
 test("reset countdown: weekly exactly 25h future appends ', resets in 1d 1h' (day count and remainder)", () => {
   const weeklyResetsAt = new Date(NOW_MS + 25 * 60 * 60 * 1000).toISOString();
   const snapshot = anthropicSnapshotWithResets({ weeklyResetsAt });
-  const result = formatTlhSubscriptionUsageFooterSegment(snapshot, {
+  const result = formatUsageText(snapshot, {
     showWeekly: true,
     nowMs: NOW_MS,
   });
@@ -840,7 +837,7 @@ test("reset countdown: session+weekly segment joiner is intact when both have co
     sessionResetsAt: "2026-05-19T21:13:00.000Z",
     weeklyResetsAt: "2026-05-24T01:00:00.000Z",
   });
-  const result = formatTlhSubscriptionUsageFooterSegment(snapshot, {
+  const result = formatUsageText(snapshot, {
     showWeekly: true,
     nowMs: NOW_MS,
   });
@@ -979,20 +976,19 @@ test("fast extension status coexists with MCP and unrelated extension statuses",
   assert.doesNotMatch(lines[2] ?? "", /fast|Fast on/);
 });
 
-test("fast extension status remains visible when line 2 is truncated", () => {
+test("fast extension status moves to the next row when line 2 does not fit", () => {
   const ctx = createCtx({ entries: [] });
   const footerData = {
     getGitBranch: () => undefined,
     getAvailableProviderCount: () => 1,
     getExtensionStatuses: () => new Map([["fast", "Fast on"]]),
   };
-  const width = 60;
-  const line =
-    createTlhFooter(pi, ctx, theme, () => "architect", footerData, {}).render(width)[1] ?? "";
+  const lines = createTlhFooter(pi, ctx, theme, () => "architect", footerData, {}).render(60);
 
-  assert.ok(visibleWidth(line) <= width);
-  assert.match(line, /\.\.\./);
-  assert.match(line, / • fast$/);
+  assert.deepEqual(lines.slice(1), [
+    "agent: architect • claude-sonnet-4-20250514 • 12.3%/400k",
+    "fast",
+  ]);
 });
 
 test("non-context-cap extension statuses are still rendered in the footer", () => {
