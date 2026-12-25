@@ -380,6 +380,15 @@ describe("createBoundedLineReader on oversized turn_end and agent_end lines", ()
     }
   });
 
+  it("resumes at a chunk boundary, skipping empty lines and flushing a partial UTF-8 tail", () => {
+    const dropped = eventLine("turn_end", limitBytes + 1);
+    const tail = Buffer.from("\n\na\n\nb\nlast 😀");
+    assert.deepEqual(read([dropped, tail.subarray(0, -2)]), {
+      lines: ["a", "b", "last �"],
+      limits: [],
+    });
+  });
+
   it("decodes a character split across chunks after a dropped line", () => {
     const output = Buffer.from(`${eventLine("turn_end", limitBytes + 1)}\nsnow 😀\n`);
     for (let split = output.length - 5; split < output.length; split++) {

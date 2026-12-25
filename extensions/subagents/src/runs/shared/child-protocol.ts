@@ -523,8 +523,9 @@ export function createBoundedLineReader(options: {
       if (limitExceeded) return;
       const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
       let start = 0;
-      for (let index = 0; index < bytes.length; index++) {
-        if (bytes[index] !== 0x0a) continue;
+      while (start < bytes.length) {
+        const index = bytes.indexOf(0x0a, start);
+        if (index < 0) break;
         if (!append(bytes.subarray(start, index))) return;
         finishLine();
         start = index + 1;
