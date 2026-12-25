@@ -46,6 +46,9 @@ const STDERR_TAIL_ERROR_TRUNCATION_MARKER =
 const RAW_STDOUT_TRUNCATION_MARKER =
   "[stdout truncated: showing the bounded prefix; later child output was dropped]";
 
+/** Pi events that only repeat messages already sent on their own lines. Pi writes `type` first. */
+const REPEATED_MESSAGES_LINE = /^\{"type":"(?:turn_end|agent_end)"/;
+
 type ChildTerminalReason = "output_limit" | "timed_out" | "interrupted" | "paused";
 
 export interface ChildTerminalReasonLatch {
@@ -436,6 +439,8 @@ function trimBufferToUtf8Suffix(buffer: Buffer, maxBytes: number): Buffer {
  * newline, so UTF-8 sequences split across pipe chunks are decoded together.
  * Once a line exceeds its cap, the reader drops that line and all subsequent
  * input; the caller is responsible for terminating stdout protocol producers.
+ * An oversized stdout line that only repeats earlier messages is the exception:
+ * it is dropped up to its newline without reporting a limit.
  */
 export function createBoundedLineReader(options: {
   stream?: "stdout" | "stderr";
@@ -455,6 +460,7 @@ export function createBoundedLineReader(options: {
   let pending: Buffer[] = [];
   let pendingBytes = 0;
   let limitExceeded = false;
+  let skippingOversizedLine = false;
 
   const boundedDiagnostic = (value: Buffer): Buffer =>
     trimBufferToUtf8Suffix(value, MAX_PROTOCOL_DIAGNOSTIC_BYTES);
@@ -489,12 +495,20 @@ export function createBoundedLineReader(options: {
     }
     pending = [];
     pendingBytes = 0;
+    skippingOversizedLine = false;
   };
 
   const append = (segment: Buffer): boolean => {
-    if (segment.length === 0) return true;
+    if (segment.length === 0 || skippingOversizedLine) return true;
     const observedBytes = pendingBytes + segment.length;
     if (observedBytes > maxPendingLineBytes) {
+      const lineStart = Buffer.concat([...pending, segment], 32).toString("latin1");
+      if (options.stream !== "stderr" && REPEATED_MESSAGES_LINE.test(lineStart)) {
+        pending = [];
+        pendingBytes = 0;
+        skippingOversizedLine = true;
+        return true;
+      }
       const prior = pendingBytes > 0 ? Buffer.concat(pending, pendingBytes) : Buffer.alloc(0);
       failLimit(observedBytes, prior, segment);
       return false;

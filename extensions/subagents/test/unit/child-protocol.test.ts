@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Buffer } from "node:buffer";
+import { setImmediate as nextTask } from "node:timers/promises";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import {
   appendBoundedChildMessage,
   boundChildError,
@@ -17,6 +20,7 @@ import {
   isChildLivenessEnvelope,
   isChildProtocolEvent,
   MAX_CHILD_ERROR_BYTES,
+  MAX_CHILD_PENDING_LINE_BYTES,
   parseChildProtocolInput,
 } from "../../src/runs/shared/child-protocol.ts";
 import type { Message } from "@earendil-works/pi-ai";
@@ -295,6 +299,156 @@ describe("createBoundedLineReader", () => {
     const limit = limits[0]!;
     assert.ok(limit.diagnosticPrefix.length <= 4096);
     assert.ok(limit.diagnosticTail.length <= 4096);
+  });
+});
+
+describe("createBoundedLineReader on oversized turn_end and agent_end lines", () => {
+  const limitBytes = 64;
+  const repeatedTypes = ["turn_end", "agent_end"];
+
+  function eventLine(type: string, bytes: number): string {
+    const start = `{"type":"${type}","messages":["`;
+    const end = `"]}`;
+    return `${start}${"x".repeat(bytes - start.length - end.length)}${end}`;
+  }
+
+  function read(chunks: Array<Buffer | string>, stream: "stdout" | "stderr" = "stdout") {
+    const lines: string[] = [];
+    const limits: ProtocolOutputLimit[] = [];
+    const reader = createBoundedLineReader({
+      stream,
+      maxPendingLineBytes: limitBytes,
+      onLine: (line) => lines.push(line),
+      onLimit: (limit) => limits.push(limit),
+    });
+    for (const chunk of chunks) reader.push(chunk);
+    reader.end();
+    return { lines, limits };
+  }
+
+  function assertFails(line: string, stream: "stdout" | "stderr" = "stdout"): void {
+    const { lines, limits } = read([`before\n${line}\nafter\n`], stream);
+    assert.deepEqual(lines, ["before"], line);
+    assert.equal(limits.length, 1, line);
+    assert.equal(limits[0]?.stream, stream);
+    assert.equal(limits[0]?.observedBytes, Buffer.byteLength(line));
+    assert.equal(limits[0]?.diagnosticPrefix, line);
+  }
+
+  it("drops the line and keeps its neighbours when all three share a chunk", () => {
+    for (const type of repeatedTypes) {
+      const output = `before\n${eventLine(type, limitBytes + 1)}\nafter\n`;
+      assert.deepEqual(read([output]), { lines: ["before", "after"], limits: [] }, type);
+    }
+  });
+
+  it("drops the line when its type prefix is split across chunks", () => {
+    for (const type of repeatedTypes) {
+      const line = eventLine(type, limitBytes + 1);
+      for (let split = 1; split <= `{"type":"${type}"`.length; split++) {
+        const chunks = [line.slice(0, split), line.slice(split), "\nafter\n"];
+        assert.deepEqual(read(chunks), { lines: ["after"], limits: [] }, `${type} at ${split}`);
+      }
+      const bytes = [...Buffer.from(`${line}\nafter\n`)].map((byte) => Buffer.from([byte]));
+      assert.deepEqual(read(bytes), { lines: ["after"], limits: [] }, `${type} byte by byte`);
+    }
+  });
+
+  it("drops the line when its newline arrives in the chunk that crosses the limit", () => {
+    const line = eventLine("turn_end", limitBytes + 1);
+    const chunks = [line.slice(0, limitBytes), `${line.slice(limitBytes)}\nafter\n`];
+    assert.deepEqual(read(chunks), { lines: ["after"], limits: [] });
+  });
+
+  it("delivers a line exactly at the limit and drops one that is a byte over", () => {
+    for (const type of repeatedTypes) {
+      const atLimit = eventLine(type, limitBytes);
+      const over = eventLine(type, limitBytes + 1);
+      assert.deepEqual(read([`${atLimit}\n`]), { lines: [atLimit], limits: [] }, type);
+      assert.deepEqual(read([`${over}\n`]), { lines: [], limits: [] }, type);
+    }
+  });
+
+  it("drops two oversized lines in a row", () => {
+    const turnEnd = eventLine("turn_end", limitBytes * 3);
+    const agentEnd = eventLine("agent_end", limitBytes * 5);
+    for (const chunks of [
+      [`${turnEnd}\n${agentEnd}\nafter\n`],
+      [turnEnd, "\n", agentEnd, "\n", "after\n"],
+    ]) {
+      assert.deepEqual(read(chunks), { lines: ["after"], limits: [] });
+    }
+  });
+
+  it("decodes a character split across chunks after a dropped line", () => {
+    const output = Buffer.from(`${eventLine("turn_end", limitBytes + 1)}\nsnow 😀\n`);
+    for (let split = output.length - 5; split < output.length; split++) {
+      const chunks = [output.subarray(0, split), output.subarray(split)];
+      assert.deepEqual(read(chunks), { lines: ["snow 😀"], limits: [] }, `split at ${split}`);
+    }
+  });
+
+  it("drops an unfinished line without reporting a limit when the stream ends", () => {
+    const unfinished = eventLine("agent_end", limitBytes * 3).slice(0, -3);
+    assert.deepEqual(read(["before\n", unfinished]), { lines: ["before"], limits: [] });
+  });
+
+  it("still fails every other oversized line", () => {
+    for (const type of ["message_end", "tool_execution_end", "tlh_unknown", "turn_end_extra"]) {
+      assertFails(eventLine(type, limitBytes + 1));
+    }
+    const padding = "x".repeat(limitBytes);
+    assertFails(`{"messages":["${padding}"],"type":"turn_end"}`);
+    assertFails(`{"type":"message_end","message":{"type":"turn_end","text":"${padding}"}}`);
+    assertFails(`{"type":"turn_end${padding}"}`);
+    assertFails(padding + padding);
+  });
+
+  it("still fails an oversized message that follows a dropped line", () => {
+    const dropped = eventLine("turn_end", limitBytes + 1);
+    const message = eventLine("message_end", limitBytes + 1);
+    const { lines, limits } = read([`${dropped}\n${message}\nafter\n`]);
+    assert.deepEqual(lines, []);
+    assert.equal(limits.length, 1);
+    assert.equal(limits[0]?.diagnosticPrefix, message);
+  });
+
+  it("still fails an oversized stderr line", () => {
+    for (const type of repeatedTypes) assertFails(eventLine(type, limitBytes + 1), "stderr");
+  });
+
+  it("holds no part of a 100 MB line once it is over the limit", async () => {
+    setFlagsFromString("--expose-gc");
+    const collectGarbage = runInNewContext("gc") as () => void;
+    const mebibyte = 1024 * 1024;
+    const lines: string[] = [];
+    const limits: ProtocolOutputLimit[] = [];
+    const reader = createBoundedLineReader({
+      onLine: (line) => lines.push(line),
+      onLimit: (limit) => limits.push(limit),
+    });
+    const sent: WeakRef<ArrayBufferLike>[] = [];
+    const heldBytes = async (): Promise<number> => {
+      // A WeakRef keeps its target alive until the task that created or read it ends.
+      await nextTask();
+      collectGarbage();
+      return sent.reduce((total, chunk) => total + (chunk.deref()?.byteLength ?? 0), 0);
+    };
+
+    reader.push('{"type":"agent_end","messages":["');
+    for (let count = 1; count <= 100; count++) {
+      const chunk = Buffer.alloc(mebibyte, "x");
+      sent.push(new WeakRef(chunk.buffer));
+      reader.push(chunk);
+      if (count % 10 !== 0 || count * mebibyte < MAX_CHILD_PENDING_LINE_BYTES) continue;
+      const held = await heldBytes();
+      assert.ok(held <= mebibyte, `${held} bytes held after ${count} MiB`);
+    }
+    reader.push("\nafter\n");
+    reader.end();
+
+    assert.deepEqual(lines, ["after"]);
+    assert.deepEqual(limits, []);
   });
 });
 
