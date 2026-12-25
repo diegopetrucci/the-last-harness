@@ -36,6 +36,15 @@ function runCommand(command, args, cwd, options = {}) {
   return result;
 }
 
+function initRepo(dir, quotePath) {
+  runCommand("git", ["init", "-b", "main"], dir);
+  runCommand("git", ["config", "user.name", "TLH Test"], dir);
+  runCommand("git", ["config", "user.email", "tlh@example.com"], dir);
+  runCommand("git", ["config", "commit.gpgsign", "false"], dir);
+  if (quotePath !== undefined)
+    runCommand("git", ["config", "core.quotePath", String(quotePath)], dir);
+}
+
 function createExecApi(env = {}) {
   return {
     exec: async (command, args, options = {}) => {
@@ -148,9 +157,7 @@ test("shouldNormalizeBranchChanges only enables snapshot normalization when need
 
 test("getReviewWindowData includes tracked and untracked minified files in all-files scope", async (t) => {
   const repoRoot = tempFixture(t);
-  runCommand("git", ["init"], repoRoot);
-  runCommand("git", ["config", "user.name", "TLH Test"], repoRoot);
-  runCommand("git", ["config", "user.email", "tlh@example.com"], repoRoot);
+  initRepo(repoRoot);
 
   mkdirSync(join(repoRoot, "assets"), { recursive: true });
   mkdirSync(join(repoRoot, "styles"), { recursive: true });
@@ -273,9 +280,7 @@ test(
 
 test("getCommitFiles returns an empty list for an invalid commit sha", async (t) => {
   const repoRoot = tempFixture(t);
-  runCommand("git", ["init"], repoRoot);
-  runCommand("git", ["config", "user.name", "TLH Test"], repoRoot);
-  runCommand("git", ["config", "user.email", "tlh@example.com"], repoRoot);
+  initRepo(repoRoot);
   writeFileSync(join(repoRoot, "tracked.txt"), "seed\n");
   runCommand("git", ["add", "tracked.txt"], repoRoot);
   runCommand("git", ["commit", "-m", "seed repo"], repoRoot);
@@ -404,9 +409,7 @@ test("loadReviewFileContents does not follow tracked working-tree symlinks for t
   const secretContent = "do-not-read-this-secret\n";
   const secretPath = join(secretRoot, "secret.txt");
 
-  runCommand("git", ["init"], repoRoot);
-  runCommand("git", ["config", "user.name", "TLH Test"], repoRoot);
-  runCommand("git", ["config", "user.email", "tlh@example.com"], repoRoot);
+  initRepo(repoRoot);
   writeFileSync(secretPath, secretContent);
   symlinkSync(secretPath, join(repoRoot, "tracked.txt"));
   runCommand("git", ["add", "tracked.txt"], repoRoot);
@@ -431,9 +434,7 @@ test("loadReviewFileContents does not follow untracked working-tree symlinks for
   const secretRoot = tempFixture(t);
   const secretPath = join(secretRoot, "secret.png");
 
-  runCommand("git", ["init"], repoRoot);
-  runCommand("git", ["config", "user.name", "TLH Test"], repoRoot);
-  runCommand("git", ["config", "user.email", "tlh@example.com"], repoRoot);
+  initRepo(repoRoot);
   writeFileSync(join(repoRoot, "README.md"), "seed\n");
   runCommand("git", ["add", "README.md"], repoRoot);
   runCommand("git", ["commit", "-m", "seed repo"], repoRoot);
@@ -487,9 +488,7 @@ test("loadReviewFileContents does not follow untracked working-tree symlinks for
 
 test("getReviewWindowData issues branch, upstream, and origin HEAD lookups concurrently", async (t) => {
   const repoRoot = tempFixture(t);
-  runCommand("git", ["init"], repoRoot);
-  runCommand("git", ["config", "user.name", "TLH Test"], repoRoot);
-  runCommand("git", ["config", "user.email", "tlh@example.com"], repoRoot);
+  initRepo(repoRoot);
   writeFileSync(join(repoRoot, "a.txt"), "a\n");
   runCommand("git", ["add", "."], repoRoot);
   runCommand("git", ["commit", "-m", "seed"], repoRoot);
@@ -583,14 +582,6 @@ test("loadReviewFileContents loads original and modified sides concurrently for 
 
 // BUG-01 regression: name-status paths must round-trip independently of core.quotePath.
 
-function initRepoWithQuotePath(dir, quotePath) {
-  runCommand("git", ["init", "-b", "main"], dir);
-  runCommand("git", ["config", "user.name", "TLH Test"], dir);
-  runCommand("git", ["config", "user.email", "tlh@example.com"], dir);
-  runCommand("git", ["config", "core.quotePath", String(quotePath)], dir);
-  runCommand("git", ["config", "commit.gpgsign", "false"], dir);
-}
-
 function commitAll(repoRoot, message) {
   runCommand("git", ["add", "."], repoRoot);
   runCommand("git", ["commit", "-m", message], repoRoot);
@@ -613,7 +604,7 @@ function tryCreateFilename(t, repoRoot, filename, contents, label) {
 for (const quotePath of [true, false]) {
   test(`getReviewWindowData resolves café.txt in branch scope (core.quotePath=${quotePath})`, async (t) => {
     const repoRoot = tempFixture(t);
-    initRepoWithQuotePath(repoRoot, quotePath);
+    initRepo(repoRoot, quotePath);
     writeFileSync(join(repoRoot, "café.txt"), "before\n");
     commitAll(repoRoot, "seed café");
     writeFileSync(join(repoRoot, "café.txt"), "after\n");
@@ -639,7 +630,7 @@ for (const quotePath of [true, false]) {
 
   test(`getCommitFiles resolves café.txt in working-tree scope (core.quotePath=${quotePath})`, async (t) => {
     const repoRoot = tempFixture(t);
-    initRepoWithQuotePath(repoRoot, quotePath);
+    initRepo(repoRoot, quotePath);
     writeFileSync(join(repoRoot, "café.txt"), "before\n");
     commitAll(repoRoot, "seed café");
     writeFileSync(join(repoRoot, "café.txt"), "after\n");
@@ -667,7 +658,7 @@ for (const quotePath of [true, false]) {
 
   test(`getCommitFiles resolves café.txt in historical commit scope (core.quotePath=${quotePath})`, async (t) => {
     const repoRoot = tempFixture(t);
-    initRepoWithQuotePath(repoRoot, quotePath);
+    initRepo(repoRoot, quotePath);
     writeFileSync(join(repoRoot, "café.txt"), "before\n");
     commitAll(repoRoot, "seed café");
     writeFileSync(join(repoRoot, "café.txt"), "after\n");
@@ -693,7 +684,7 @@ for (const quotePath of [true, false]) {
 
 test("getCommitFiles preserves exact rename source and destination paths", async (t) => {
   const repoRoot = tempFixture(t);
-  initRepoWithQuotePath(repoRoot, true);
+  initRepo(repoRoot, true);
   writeFileSync(join(repoRoot, "old café.txt"), "rename me\n");
   commitAll(repoRoot, "seed rename");
   runCommand("git", ["mv", "old café.txt", "new café.txt"], repoRoot);
@@ -746,7 +737,7 @@ for (const { label, filename, before, after, workingTree } of [
 ]) {
   test(`name-status round-trips ${label} filenames`, async (t) => {
     const repoRoot = tempFixture(t);
-    initRepoWithQuotePath(repoRoot, true);
+    initRepo(repoRoot, true);
     if (!tryCreateFilename(t, repoRoot, filename, before, label)) return;
     commitAll(repoRoot, `seed ${label}`);
 
@@ -784,9 +775,7 @@ for (const { label, filename, before, after, workingTree } of [
 
 test("getCommitFiles compares merge commits with their first parent", async (t) => {
   const repoRoot = tempFixture(t);
-  runCommand("git", ["init", "-b", "main"], repoRoot);
-  runCommand("git", ["config", "user.name", "TLH Test"], repoRoot);
-  runCommand("git", ["config", "user.email", "tlh@example.com"], repoRoot);
+  initRepo(repoRoot);
 
   writeFileSync(join(repoRoot, "config.txt"), "base\\n");
   runCommand("git", ["add", "."], repoRoot);
@@ -808,7 +797,8 @@ test("getCommitFiles compares merge commits with their first parent", async (t) 
   writeFileSync(join(repoRoot, "config.txt"), "resolved\\n");
   runCommand("git", ["add", "config.txt"], repoRoot);
   runCommand("git", ["commit", "-m", "merge"], repoRoot);
-  const mergeSha = runCommand("git", ["rev-parse", "HEAD"], repoRoot).stdout.trim();
+  const mergeSha = latestCommitSha(repoRoot);
+  assert.equal(runCommand("git", ["rev-parse", "HEAD^2"], repoRoot).stdout.trim(), topicSha);
 
   const pi = createExecApi();
 
