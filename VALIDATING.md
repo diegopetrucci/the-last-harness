@@ -178,9 +178,9 @@ The following carried-forward checks are required release-preparation work for t
 - **Provider-backed subagent flow:** verify a live parent/child subagent turn through the installed release candidate.
 - **Published-ref update convergence:** once the release ref advertises the Pi version pinned in `config/pi-runtime/package.json`, verify update convergence from that published ref.
 
-### Pi 1.11.0 comparison status (reviewed 2026-12-21)
+### Pi 1.12.0 comparison status (reviewed 2026-12-25)
 
-The 1.10.0→1.11.0 package comparison is recorded in [the upstream-sync inventory](docs/upstream-sync-inventory.md#pi-1110-review-evidence), together with the offline isolated packaged-install smoke. It was source inspection, targeted tests, and that smoke: no provider, credential, or live-session checks were run. These checks remain pending:
+The 1.11.0→1.12.0 package comparison is recorded in [the upstream-sync inventory](docs/upstream-sync-inventory.md#pi-1120-review-evidence), together with the offline isolated packaged-install smoke. No provider, credential, or live-session checks were run. The checks below are all carried from the 1.11.0 comparison (reviewed 2026-12-21) and remain pending:
 
 - **`@` file completion:** in a real terminal editor, type `@`, pick a file and then a directory, and confirm the prompt gets the plain path without the `@` and completion continues inside the directory; check that a selected file whose name starts with `!` or a single-segment absolute path (such as `/export`) does not run as a command when it starts the prompt. This exercises the TLH autocomplete wrapper over Pi's new `trigger` handling.
 - **Session name in the footer:** after `name_session` (or `/name`) in a session with many entries, confirm the first footer line shows the new name and a later rename replaces it.
