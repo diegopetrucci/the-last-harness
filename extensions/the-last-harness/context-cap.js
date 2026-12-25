@@ -4,7 +4,7 @@ import { SUBAGENT_CHILD_AGENT_ENV, SUBAGENT_CHILD_ENV, SUBAGENT_PROJECT_AGENT_GU
 import { formatCompactTokenCount, formatHomePath, isPlainObject } from "./common.js";
 import { assertTlhSettingsObject, getTlhGlobalSettings, parseTlhSettingsContent, } from "./primary-agent-runtime-settings.js";
 import { withLockedTlhSettingsWrite } from "./profile-state.js";
-const DEFAULT_CONTEXT_CAP_TOKENS = 400_000;
+export const DEFAULT_CONTEXT_CAP_TOKENS = 400_000;
 const CANONICAL_DEVELOPER_CONTEXT_CAP_TOKENS = 272_000;
 const MODEL_CONTEXT_WINDOW_POLICY_KEY = Symbol.for(MODEL_CONTEXT_WINDOW_POLICY_KEY_NAME);
 const MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY = Symbol.for(MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY_NAME);

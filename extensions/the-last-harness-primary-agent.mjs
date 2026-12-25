@@ -1,12 +1,11 @@
+import { PACKAGED_PRIMARY_AGENT_ROLES } from "./shared/project-agent-provenance.js";
+
 export const DEFAULT_PRIMARY_AGENT = "architect";
 export const PRIMARY_AGENT_SESSION_STATE_ENTRY = "tlh-primary-agent-state";
-export const SELECTABLE_PRIMARY_AGENTS = Object.freeze([
-  "architect",
-  "rush",
-  "product",
-  "bug-hunter",
-]);
-export const PRIMARY_AGENT_CYCLE = Object.freeze(["architect", "rush", "product", "bug-hunter"]);
+/** @type {readonly string[]} */
+export const SELECTABLE_PRIMARY_AGENTS = Object.freeze([...PACKAGED_PRIMARY_AGENT_ROLES]);
+/** @type {readonly string[]} */
+export const PRIMARY_AGENT_CYCLE = SELECTABLE_PRIMARY_AGENTS;
 
 const PRIMARY_AGENT_SELECTIONS = new Set(PRIMARY_AGENT_CYCLE);
 
