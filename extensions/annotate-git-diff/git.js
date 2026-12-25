@@ -209,6 +209,7 @@ async function getRevisionContent(pi, repoRoot, revision, path) {
     return result.stdout;
 }
 const WORKING_TREE_SYMLINK_CONTENT = "[working tree symlink omitted for safety]\n";
+const WORKING_TREE_UNREADABLE_CONTENT = "[working tree file could not be read]\n";
 function inspectWorkingTreePath(repoRoot, path) {
     const repoBase = resolve(repoRoot);
     const candidate = resolve(repoBase, path);
@@ -251,8 +252,10 @@ async function getWorkingTreeContent(repoRoot, path) {
     try {
         return await readFile(entry.absolutePath, "utf8");
     }
-    catch {
-        return "";
+    catch (error) {
+        if (error.code === "ENOENT")
+            return "";
+        return WORKING_TREE_UNREADABLE_CONTENT;
     }
 }
 async function getWorkingTreeBytes(repoRoot, path) {
@@ -404,7 +407,40 @@ async function getTrackedBranchReviewChanges(pi, repoRoot, branchComparisonBase)
         "--",
     ]));
 }
+function buildStatCacheSnapshotScript(baseRevision) {
+    const git = "git -c core.fsmonitor=false -c core.splitIndex=false";
+    const base = baseRevision != null ? shellQuote(baseRevision) : '"$(git hash-object -t tree /dev/null)"';
+    return [
+        "set -euo pipefail",
+        'tmp_dir=$(mktemp -d "/tmp/tlh-annotate-git-diff-index.XXXXXX")',
+        "trap 'rm -rf \"$tmp_dir\"' EXIT",
+        "{ read -r index; read -r objects; read -r sparse; } < <(git rev-parse --git-path index --git-path objects --git-path info/sparse-checkout)",
+        'if [[ -e "$sparse" && "$(git config --bool core.sparseCheckout)" == true ]]; then exit 1; fi',
+        'export GIT_INDEX_FILE="$tmp_dir/index"',
+        'if [[ -e "$index" ]]; then cp -p "$index" "$GIT_INDEX_FILE"; fi',
+        `${git} read-tree -i --reset ${base}`,
+        `kinds=$(${git} ls-files -v -s | LC_ALL=C sed -n -e 's/^[a-zS] .*/flagged/p' -e 's/^. 160000 .*/submodule/p')`,
+        'if [[ "$kinds" == *flagged* ]]; then exit 1; fi',
+        'if [[ "$kinds" == *submodule* ]]; then',
+        `  ${git} add -A -- .`,
+        `  ${git} diff --cached --find-renames -M --name-status -z ${base} --`,
+        "else",
+        `  complaints=$(GIT_OBJECT_DIRECTORY="$tmp_dir" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects" ${git} add -N --no-warn-embedded-repo -- . 2>&1)`,
+        '  if [[ -n "$complaints" ]]; then exit 1; fi',
+        `  ${git} -c diff.autoRefreshIndex=true diff --find-renames -M --name-status -z ${base} --`,
+        "fi",
+    ].join("\n");
+}
+function changesGitAttributes({ oldPath, newPath }) {
+    return [oldPath, newPath].some((path) => path != null && /(^|\/)\.gitattributes$/i.test(path));
+}
 async function getWorkingTreeSnapshotChanges(pi, repoRoot, baseRevision) {
+    const statCacheOutput = await runBashAllowFailure(pi, repoRoot, buildStatCacheSnapshotScript(baseRevision));
+    if (statCacheOutput != null) {
+        const changes = parseNameStatus(statCacheOutput);
+        if (!changes.some(changesGitAttributes))
+            return changes;
+    }
     const scriptLines = [
         "set -euo pipefail",
         'tmp_index=$(mktemp "/tmp/tlh-annotate-git-diff-index.XXXXXX")',
@@ -422,7 +458,7 @@ async function getWorkingTreeSnapshotChanges(pi, repoRoot, baseRevision) {
         ? `git diff --cached --find-renames -M --name-status -z ${shellQuote(baseRevision)} --`
         : "git diff --cached --find-renames -M --name-status -z --root --");
     const output = await runBashAllowFailure(pi, repoRoot, scriptLines.join("\n"));
-    return parseNameStatus(output ?? "");
+    return parseNameStatus(output ?? statCacheOutput ?? "");
 }
 async function getBranchReviewChanges(pi, repoRoot, branchComparisonBase, workingTreeStatus) {
     if (!branchComparisonBase)
