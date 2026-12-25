@@ -15,7 +15,6 @@ import { spawn, type SpawnOptions } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import {
   CONFIG_DIR_NAME,
   defineTool,
@@ -94,7 +93,6 @@ import { COMPACT_SUBAGENT_TOOL_DESCRIPTION } from "./tool-description.ts";
 import {
   type Details,
   type SubagentState,
-  type SubagentToolResult,
   ASYNC_DIR,
   FINISHED_RUNS_PATH,
   RESULTS_DIR,
@@ -116,49 +114,6 @@ import { registerCacheWarmingDecision } from "./cache-warming-decision.ts";
 import { announceBundledSubagentRestoreProvider } from "../../../shared/subagent-restore-contract.ts";
 
 export { loadConfig } from "./config.ts";
-
-type PiToolWithInternalFailure = "subagent";
-
-/**
- * Legacy bridge: through Pi 0.87.1, AgentToolResult had no `isError` field;
- * TLH stripped the internal flag and restored it via the tool_result patch hook.
- * Pi 0.99.x adds an optional `isError` consumed natively by agent-core.
- * The bridge is retained for minimal-change compatibility; no behaviour change
- * is needed because a required boolean is assignable to an optional one.
- */
-export function createSubagentToolResultBridge() {
-  const failedResults = new Map<
-    string,
-    { toolName: PiToolWithInternalFailure; details: unknown }
-  >();
-
-  return {
-    normalize<T>(
-      toolCallId: string,
-      toolName: PiToolWithInternalFailure,
-      result: SubagentToolResult<T>,
-    ): AgentToolResult<T> {
-      const { isError, ...normalized } = result;
-      if (isError === true)
-        failedResults.set(toolCallId, { toolName, details: normalized.details });
-      else failedResults.delete(toolCallId);
-      return normalized;
-    },
-    errorPatch(
-      toolCallId: string,
-      toolName: string,
-      details: unknown,
-    ): { isError: true } | undefined {
-      const failed = failedResults.get(toolCallId);
-      if (!failed || failed.toolName !== toolName) return undefined;
-      failedResults.delete(toolCallId);
-      return failed.details === details ? { isError: true } : undefined;
-    },
-    clear(): void {
-      failedResults.clear();
-    },
-  };
-}
 
 /**
  * Derive subagent session base directory from parent session file.
@@ -621,7 +576,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
       clear: () => {},
     },
   };
-  const toolResultBridge = createSubagentToolResultBridge();
 
   const toggleLiveDetail = (ctx: ExtensionContext): void => {
     handleSubagentLiveDetailShortcut(liveDetailController, ctx, () =>
@@ -666,7 +620,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
     disposeAwaitedRuns();
     removeLiveDetailTerminalInput();
     liveDetailController.clearToolRows();
-    toolResultBridge.clear();
     stopResultWatcher();
     supervisorChannel.dispose();
     if (state.poller) {
@@ -799,16 +752,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
     },
   );
 
-  const executeSubagent = (
-    id: string,
-    params: SubagentParamsLike,
-    signal: AbortSignal,
-    onUpdate: ((result: SubagentToolResult<Details>) => void) | undefined,
-    ctx: ExtensionContext,
-  ) => {
-    return executor.execute(id, params, signal, onUpdate, ctx);
-  };
-
   const parameters = SubagentParams;
   const tool = defineTool<typeof parameters, Details>({
     name: "subagent",
@@ -818,8 +761,7 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 
     async execute(id, params, signal, onUpdate, ctx) {
       if (!signal) throw new Error("Subagent tool execution requires an abort signal.");
-      const result = await executeSubagent(id, params as SubagentParamsLike, signal, onUpdate, ctx);
-      return toolResultBridge.normalize(id, "subagent", result);
+      return executor.execute(id, params as SubagentParamsLike, signal, onUpdate, ctx);
     },
 
     renderCall(args, theme) {
@@ -946,7 +888,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 
   pi.on("tool_result", (event, ctx) => {
     if (event.toolName !== "subagent") return;
-    const errorPatch = toolResultBridge.errorPatch(event.toolCallId, event.toolName, event.details);
     if (ctx.hasUI) {
       state.lastUiContext = ctx;
       if (state.asyncJobs.size > 0) {
@@ -954,7 +895,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
         ensurePoller();
       }
     }
-    return errorPatch;
   });
 
   const cleanupSessionArtifacts = (ctx: ExtensionContext) => {
@@ -981,7 +921,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
   const resetSessionState = (ctx: ExtensionContext) => {
     let restoreAttempted = false;
     try {
-      toolResultBridge.clear();
       state.baseCwd = ctx.cwd;
       // Do not retain a prior session identity if resolving the new one fails.
       state.currentSessionId = null;
@@ -1042,7 +981,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
     // awaited call cannot remain pending or orphan its child process.
     disposeAwaitedRuns();
     removeLiveDetailTerminalInput();
-    toolResultBridge.clear();
     delete process.env[SUBAGENT_PARENT_SESSION_ENV];
     for (const unsubscribe of eventUnsubscribes) {
       try {
