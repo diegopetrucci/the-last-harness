@@ -1,5 +1,6 @@
 // Generated from extensions/annotate-git-diff/watch.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { watch } from "node:fs";
+import { basename } from "node:path";
 const DEFAULT_DEBOUNCE_MS = 2000;
 const ignoredPathSegments = new Set([
     ".cache",
@@ -37,6 +38,9 @@ function isIgnoredWatchPath(path) {
         return true;
     return false;
 }
+function hasIgnoredSegment(path) {
+    return path.split("/").some((segment) => ignoredPathSegments.has(segment));
+}
 export function createRepoChangeWatcher(repoRoot, onChange, options = {}) {
     const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
     let disposed = false;
@@ -59,7 +63,9 @@ export function createRepoChangeWatcher(repoRoot, onChange, options = {}) {
         }, debounceMs);
     };
     try {
-        watcher = watch(repoRoot, { recursive: true }, (_eventType, fileName) => {
+        const repoName = basename(repoRoot);
+        const ignore = (path) => path !== repoName && hasIgnoredSegment(path);
+        watcher = watch(repoRoot, { recursive: true, ignore }, (_eventType, fileName) => {
             scheduleChange(fileName);
         });
         watcher.on("error", (error) => {
