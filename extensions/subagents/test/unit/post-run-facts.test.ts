@@ -29,6 +29,7 @@ function git(cwd: string, ...args: string[]): void {
     env: {
       ...process.env,
       GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: os.devNull,
       GIT_AUTHOR_NAME: "TLH tests",
       GIT_AUTHOR_EMAIL: "tlh-tests@example.invalid",
       GIT_COMMITTER_NAME: "TLH tests",
@@ -60,6 +61,25 @@ function writeStatus(runDir: string, status: Record<string, unknown>): void {
   fs.writeFileSync(path.join(runDir, "status.json"), JSON.stringify(status), "utf8");
 }
 
+function writeRunningStatus(dir: string, cwd: string): void {
+  writeStatus(dir, {
+    cwd,
+    state: "running",
+    startedAt: 100,
+    steps: [{ cwd, status: "running", startedAt: 100 }],
+  });
+}
+
+function writeStaleStatus(dir: string, cwd: string): void {
+  writeStatus(dir, {
+    cwd,
+    state: "complete",
+    startedAt: 0,
+    endedAt: 50,
+    steps: [{ cwd, status: "complete", startedAt: 0, endedAt: 50 }],
+  });
+}
+
 afterEach(() => {
   while (tempDirs.length > 0) {
     fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
@@ -73,25 +93,19 @@ describe("post-run git workspace facts", () => {
     fs.writeFileSync(path.join(workspace, "tracked.txt"), "dirty\n", "utf8");
     let snapshot = captureGitWorkspaceSnapshot(workspace);
     assert.equal(snapshot.status, "available");
-    if (snapshot.status === "available") {
-      assert.match(snapshot.statusPorcelainZ, / M tracked\.txt\0/);
-      assert.match(snapshot.worktreeDiffStat, /tracked\.txt/);
-    }
+    assert.match(snapshot.statusPorcelainZ, / M tracked\.txt\0/);
+    assert.match(snapshot.worktreeDiffStat, /tracked\.txt/);
 
     git(workspace, "add", "tracked.txt");
     snapshot = captureGitWorkspaceSnapshot(workspace);
     assert.equal(snapshot.status, "available");
-    if (snapshot.status === "available") {
-      assert.match(snapshot.statusPorcelainZ, /M  tracked\.txt\0/);
-      assert.match(snapshot.indexDiffStat, /tracked\.txt/);
-    }
+    assert.match(snapshot.statusPorcelainZ, /M  tracked\.txt\0/);
+    assert.match(snapshot.indexDiffStat, /tracked\.txt/);
 
     fs.writeFileSync(path.join(workspace, "untracked.txt"), "new\n", "utf8");
     snapshot = captureGitWorkspaceSnapshot(workspace);
     assert.equal(snapshot.status, "available");
-    if (snapshot.status === "available") {
-      assert.match(snapshot.statusPorcelainZ, /\?\? untracked\.txt\0/);
-    }
+    assert.match(snapshot.statusPorcelainZ, /\?\? untracked\.txt\0/);
   });
 
   it("records non-git directories and command failures as unavailable", () => {
@@ -229,32 +243,13 @@ describe("post-run workspace attribution", () => {
     const workspace = makeGitWorkspace();
     const runRoot = tempDir("tlh-post-run-facts-runs-");
     const ownDir = path.join(runRoot, "own");
-    fs.mkdirSync(ownDir);
-    fs.writeFileSync(
-      path.join(ownDir, "status.json"),
-      JSON.stringify({
-        cwd: workspace,
-        state: "running",
-        startedAt: 100,
-        steps: [{ cwd: workspace, status: "running", startedAt: 100 }],
-      }),
-    );
+    writeRunningStatus(ownDir, workspace);
     for (let index = 0; index < 720; index++) {
       fs.mkdirSync(path.join(runRoot, `stale-${index.toString().padStart(4, "0")}`));
     }
     for (let index = 0; index < 10; index++) {
       const staleDir = path.join(runRoot, `tracked-stale-${index}`);
-      fs.mkdirSync(staleDir);
-      fs.writeFileSync(
-        path.join(staleDir, "status.json"),
-        JSON.stringify({
-          cwd: workspace,
-          state: "complete",
-          startedAt: 0,
-          endedAt: 50,
-          steps: [{ cwd: workspace, status: "complete", startedAt: 0, endedAt: 50 }],
-        }),
-      );
+      writeStaleStatus(staleDir, workspace);
     }
 
     assert.equal(
@@ -276,29 +271,10 @@ describe("post-run workspace attribution", () => {
     const workspace = makeGitWorkspace();
     const runRoot = tempDir("tlh-post-run-facts-runs-");
     const ownDir = path.join(runRoot, "own");
-    fs.mkdirSync(ownDir);
-    fs.writeFileSync(
-      path.join(ownDir, "status.json"),
-      JSON.stringify({
-        cwd: workspace,
-        state: "running",
-        startedAt: 100,
-        steps: [{ cwd: workspace, status: "running", startedAt: 100 }],
-      }),
-    );
+    writeRunningStatus(ownDir, workspace);
     for (let index = 0; index < 70; index++) {
       const staleDir = path.join(runRoot, `lexical-${index.toString().padStart(3, "0")}`);
-      fs.mkdirSync(staleDir);
-      fs.writeFileSync(
-        path.join(staleDir, "status.json"),
-        JSON.stringify({
-          cwd: workspace,
-          state: "complete",
-          startedAt: 0,
-          endedAt: 50,
-          steps: [{ cwd: workspace, status: "complete", startedAt: 0, endedAt: 50 }],
-        }),
-      );
+      writeStaleStatus(staleDir, workspace);
     }
     const recentDir = path.join(runRoot, "zz-recent-live-sibling");
     fs.mkdirSync(recentDir);

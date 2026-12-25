@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createEventBus, createMockPi, createTempDir, removeTempDir } from "../support/helpers.ts";
 import type { MockPi } from "../support/helpers.ts";
 import {
@@ -11,6 +12,7 @@ import {
   assertPidExited,
   teardownAsyncTestTempDir,
   trackAsyncLaunchEvents,
+  waitForMarker,
   waitForMockPiCall,
   waitForPidsToExit,
 } from "../support/async-execution-helpers.ts";
@@ -273,11 +275,18 @@ describe("async temp-dir teardown", () => {
     const scratchDir = createTempDir();
     extraTempDirs.push(scratchDir);
     const descendantPidFile = path.join(scratchDir, "descendant.pid");
+    // Removing scratchDir in afterEach also releases the descendant on failure.
+    const descendantScript = `
+      const fs = require("node:fs");
+      setInterval(() => {
+        if (!fs.existsSync(${JSON.stringify(scratchDir)})) process.exit(0);
+      }, 100);
+    `;
     const leaderPid = spawnDetached(
       [
         `const { spawn } = require("node:child_process");`,
         `const fs = require("node:fs");`,
-        `const descendant = spawn(process.execPath, ["-e", "setInterval(() => {}, 1_000)"], {`,
+        `const descendant = spawn(process.execPath, ["-e", ${JSON.stringify(descendantScript)}], {`,
         `  stdio: "ignore",`,
         `});`,
         `fs.writeFileSync(${JSON.stringify(descendantPidFile)}, String(descendant.pid));`,
@@ -299,13 +308,9 @@ describe("async temp-dir teardown", () => {
       await teardownAsyncTestTempDir(tempDir, mockPi);
     } finally {
       process.kill = originalKill;
-      try {
-        process.kill(descendantPid, "SIGKILL");
-      } catch {
-        // Teardown already reaped the group.
-      }
     }
 
+    if (process.platform !== "win32") assertPidExited(descendantPid, "runner descendant");
     assert.deepEqual(
       killAttempts.filter((attempt) => attempt.target === leaderPid),
       [{ target: leaderPid, signal: 0 }],
@@ -314,40 +319,110 @@ describe("async temp-dir teardown", () => {
     assert.equal(fs.existsSync(tempDir), false, "expected the temp dir to be removed");
   });
 
-  it("reaps a mock pi child that registers after teardown's first cleanup scan", async () => {
-    // A child spawned just before its runner was reaped can publish its
-    // ownership record after the first cleanup scan found nothing. Model that:
-    // the child stays alive and only registers once teardown's first scan has
-    // returned, so teardown has to keep scanning to reap it.
-    const childPid = spawnDetached("setInterval(() => {}, 1_000);");
-    const ownerRecordPath = path.join(mockPi.dir, `owner-${childPid}.json`);
-    let childRegistered = false;
+  it("retires a runner observed exiting before teardown, including its empty group", async () => {
+    const pid = spawnDetached("process.exit(0)");
+    emitLaunch([tempDir], { id: `teardown-observed-${randomUUID()}`, pid, cwd: tempDir });
+    await waitForPidsToExit([pid], "finished runner");
+
+    const attempts: number[] = [];
+    const originalKill = process.kill;
+    process.kill = (target, signal) => {
+      if (Math.abs(target) !== pid) return originalKill(target, signal);
+      attempts.push(target);
+      throw Object.assign(new Error("retired"), { code: "ESRCH" });
+    };
+    try {
+      await teardownAsyncTestTempDir(tempDir, mockPi);
+    } finally {
+      process.kill = originalKill;
+    }
+    assert.deepEqual(attempts, []);
+  });
+
+  it("ignores historical mock calls and retires exited owner records across cleanup scans", async () => {
+    const unrelated = spawnFakeRunner();
+    const exited = spawnDetached("process.exit(0)");
+    await waitForPidsToExit([exited], "old mock child");
+    fs.writeFileSync(path.join(mockPi.dir, `call-1-${unrelated}-old.json`), "{}");
+    fs.writeFileSync(
+      path.join(mockPi.dir, `owner-${exited}.json`),
+      JSON.stringify({ pid: exited, state: "ready" }),
+    );
+
+    const attempts: Array<[number, string | number | undefined]> = [];
+    const originalKill = process.kill;
+    process.kill = (target, signal) => {
+      if (target !== unrelated && target !== exited) return originalKill(target, signal);
+      attempts.push([target, signal]);
+      throw Object.assign(new Error("retired"), { code: "ESRCH" });
+    };
+    try {
+      await teardownAsyncTestTempDir(tempDir, mockPi);
+    } finally {
+      process.kill = originalKill;
+    }
+    assert.deepEqual(attempts, [[exited, 0]]);
+    assert.ok(isPidAlive(unrelated));
+  });
+
+  it("preserves emergency expiry evidence even when no child remains", async () => {
+    const marker = path.join(mockPi.dir, "emergency-exit-123.json");
+    fs.writeFileSync(marker, "{}");
+    try {
+      await assert.rejects(mockPi.cleanup(), /descendant emergency expiry observed/);
+      assert.throws(() => mockPi.reset(), /refusing to delete/);
+      assert.ok(fs.existsSync(marker));
+    } finally {
+      fs.rmSync(marker, { force: true });
+      await mockPi.cleanup();
+    }
+  });
+
+  it("reaps a late mock and stubborn descendants before call publication", async () => {
+    mockPi.onCall({
+      spawnStubbornDescendants: true,
+      stubbornDescendantCallMarker: path.join(tempDir, "never-release"),
+      ignoreSigint: true,
+      ignoreSigterm: true,
+    });
+    let leaderPid: number | undefined;
+    let descendants: number[] = [];
     const observedMockPi: MockPi = {
       ...mockPi,
       async cleanup() {
-        const result = await mockPi.cleanup();
-        if (childRegistered) return result;
-        childRegistered = true;
-        assert.equal(
-          fs.existsSync(tempDir),
-          true,
-          "teardown removed the temp dir before the late child registered",
-        );
-        fs.writeFileSync(
-          ownerRecordPath,
-          JSON.stringify({ pid: childPid, state: "ready" }),
-          "utf-8",
-        );
-        return result;
+        await mockPi.cleanup();
+        if (leaderPid !== undefined) return;
+        assert.ok(fs.existsSync(tempDir), "temp dir must survive the first empty scan");
+        const script = fileURLToPath(new URL("../support/mock-pi-script.mjs", import.meta.url));
+        const child = spawn(process.execPath, [script], { stdio: "ignore" });
+        children.push(child);
+        leaderPid = child.pid;
+        assert.ok(leaderPid);
+        const record = path.join(mockPi.dir, `descendants-${leaderPid}.json`);
+        await waitForMarker(record);
+        const { childPid, grandchildPid } = JSON.parse(fs.readFileSync(record, "utf8")) as {
+          childPid: number;
+          grandchildPid: number;
+        };
+        descendants = [childPid, grandchildPid];
+        assert.ok(descendants.every(isPidAlive));
+        assert.equal(mockPi.callCount(), 0);
       },
     };
 
-    await teardownAsyncTestTempDir(tempDir, observedMockPi);
+    const originalKill = process.kill;
+    process.kill = (target, signal) => {
+      assert.equal(signal, 0, "cleanup must only probe recorded mock PIDs");
+      return originalKill(target, signal);
+    };
+    try {
+      await teardownAsyncTestTempDir(tempDir, observedMockPi);
+    } finally {
+      process.kill = originalKill;
+    }
 
-    assert.equal(childRegistered, true, "teardown never ran a cleanup scan");
-    // The ownership record is published only after the first scan, so teardown
-    // returns with the child reaped rather than leaving it to outlive the run.
-    assertPidExited(childPid, "late mock pi child");
+    assertPidExited(leaderPid, "late mock pi child");
+    for (const pid of descendants) assertPidExited(pid, "stubborn descendant");
     assert.equal(fs.existsSync(tempDir), false, "expected the temp dir to be removed");
   });
 });

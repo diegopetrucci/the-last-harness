@@ -23,7 +23,7 @@ export class QuietGlimpseWindowImpl extends EventEmitter {
                 parsed = JSON.parse(line);
             }
             catch {
-                this.emit("error", new Error(`Malformed glimpse protocol line: ${line}`));
+                this.#reportError(new Error(`Malformed glimpse protocol line: ${line}`));
                 return;
             }
             if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
@@ -46,13 +46,13 @@ export class QuietGlimpseWindowImpl extends EventEmitter {
                     break;
             }
         });
-        proc.on("error", (error) => this.emit("error", error));
+        proc.on("error", (error) => this.#reportError(error));
         proc.on("exit", (code, signal) => {
             const stderr = this.#stderr.trim();
             const failed = signal != null || (code != null && code !== 0);
             if (!this.#closed && failed) {
                 const message = stderr || `Glimpse process exited abnormally (code: ${code}, signal: ${signal}).`;
-                this.emit("error", new Error(message));
+                this.#reportError(new Error(message));
             }
             this.#markClosed();
         });
@@ -62,6 +62,10 @@ export class QuietGlimpseWindowImpl extends EventEmitter {
     }
     close() {
         this.#write({ type: "close" });
+    }
+    #reportError(error) {
+        if (this.listenerCount("error") > 0)
+            this.emit("error", error);
     }
     #markClosed() {
         if (this.#closed)
