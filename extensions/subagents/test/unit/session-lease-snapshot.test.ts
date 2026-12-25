@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { runSingleStep } from "../../src/runs/background/single-step-execution.ts";
+import { createActiveRuntimeTracker } from "../../src/runs/shared/active-runtime.ts";
 import { readSessionRecord, type SessionRecord } from "../../src/runs/shared/session-record.ts";
 import { startedMockPiPids } from "../support/async-execution-helpers.ts";
 import {
@@ -55,7 +56,10 @@ describe("runner re-applies the gates against the record it leased", () => {
     sessionFile: string,
     id: string,
     activeRuntimeMs: number,
-    extraCtx: { deadlineAt?: number } = {},
+    extraCtx: Pick<
+      Parameters<typeof runSingleStep>[1],
+      "deadlineAt" | "runtimeTracker" | "onTimeout"
+    > = {},
   ) =>
     runSingleStep(
       makeRunnerStep("worker", "Continue.", {
@@ -79,25 +83,27 @@ describe("runner re-applies the gates against the record it leased", () => {
       () => undefined,
     );
 
-  it("starts from the record's runtime when an earlier runner finished first", async () => {
+  it("starts from the record's runtime when an earlier runner finished first", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
     const { root, sessionFile } = setup("rebase");
-    mockPi.onCall({ output: "A", delay: 300 });
-    mockPi.onCall({ output: "B", delay: 100 });
+    mockPi.onCall({ output: "A" });
+    mockPi.onCall({ output: "B" });
     // Barrier: B is dispatched with the same stale snapshot as A (0ms consumed),
     // but only starts once A has released its lease.
-    const first = await run(root, sessionFile, "runner-a", 0);
+    const runningA = run(root, sessionFile, "runner-a", 0);
+    t.mock.timers.tick(300);
+    const first = await runningA;
     assert.equal(first.exitCode, 0, first.error ?? "");
     const afterA = okRecord(sessionFile);
     assert.equal(afterA.lease, undefined);
-    assert.ok(afterA.activeRuntimeMs >= 250, `A charged ${afterA.activeRuntimeMs}ms`);
+    assert.equal(afterA.activeRuntimeMs, 300);
 
-    const second = await run(root, sessionFile, "runner-b", 0);
+    const runningB = run(root, sessionFile, "runner-b", 0);
+    t.mock.timers.tick(100);
+    const second = await runningB;
     assert.equal(second.exitCode, 0, second.error ?? "");
     const afterB = okRecord(sessionFile);
-    assert.ok(
-      (second.activeRuntimeMs ?? 0) >= afterA.activeRuntimeMs + 80,
-      `B reported ${second.activeRuntimeMs}ms on top of ${afterA.activeRuntimeMs}ms`,
-    );
+    assert.equal(second.activeRuntimeMs, 400);
     assert.equal(
       afterB.activeRuntimeMs,
       second.activeRuntimeMs,
@@ -108,37 +114,46 @@ describe("runner re-applies the gates against the record it leased", () => {
     assert.equal(startedMockPiPids(mockPi).length, 2);
   });
 
-  it("enforces the remaining budget from the rebased runtime", async () => {
-    const { root, sessionFile } = setup("deadline");
-    fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
-    fs.writeFileSync(sessionFile, "", "utf-8");
-    seedSessionRecord(sessionFile, { activeRuntimeMs: BUDGET_MS - 300 });
-    // The child would finish in 1000ms: inside the stale 2600ms allowance but
-    // past the rebased 300ms one, so only the rebased deadline times it out.
-    mockPi.onCall({ output: "too slow", delay: 1000 });
-    const result = await run(root, sessionFile, "runner-deadline", 400);
-    assert.equal(result.timedOut, true, "the 300ms left after rebasing must apply, not 2600ms");
-    assert.ok((result.activeRuntimeMs ?? 0) >= BUDGET_MS - 300 + 250);
-    const record = okRecord(sessionFile);
-    assert.equal(record.retired, true);
-    assert.equal(record.activeRuntimeMs, result.activeRuntimeMs);
-  });
+  for (const [label, runBudget] of [
+    ["enforces the remaining budget from the rebased runtime", undefined],
+    [
+      "enforces the rebased role allowance under a looser deadline registered before the lease",
+      60_000,
+    ],
+  ] as const) {
+    it(label, async (t) => {
+      const { root, sessionFile } = setup("deadline");
+      fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
+      fs.writeFileSync(sessionFile, "", "utf-8");
+      seedSessionRecord(sessionFile, { activeRuntimeMs: BUDGET_MS - 300 });
+      mockPi.onCall({ output: "too late" });
 
-  it("enforces the rebased role allowance under a looser deadline registered before the lease", async () => {
-    const { root, sessionFile } = setup("deadline-preregistered");
-    fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
-    fs.writeFileSync(sessionFile, "", "utf-8");
-    seedSessionRecord(sessionFile, { activeRuntimeMs: BUDGET_MS - 300 });
-    mockPi.onCall({ output: "too slow", delay: 1000 });
-    // The run-level deadline exists before the lease is taken and is far looser
-    // than the role allowance left after rebasing.
-    const result = await run(root, sessionFile, "runner-preregistered", 400, {
-      deadlineAt: Date.now() + 60_000,
+      const start = Date.now();
+      t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: start });
+      const runtimeTracker = createActiveRuntimeTracker({ priorActiveRuntimeMs: 400 });
+      let timedOutAfter: number | undefined;
+      const running = run(root, sessionFile, "runner-deadline", 400, {
+        runtimeTracker,
+        deadlineAt: runBudget === undefined ? undefined : start + runBudget,
+        onTimeout() {
+          timedOutAfter = Date.now() - start;
+          runtimeTracker.freeze();
+          // Child termination and reaping use real timers.
+          t.mock.timers.reset();
+        },
+      });
+      t.mock.timers.tick(299);
+      if (timedOutAfter === undefined) t.mock.timers.tick(1);
+      const result = await running;
+      assert.equal(timedOutAfter, 300);
+      assert.equal(result.timedOut, true);
+      assert.match(result.error ?? "", /timed out after 3000ms/);
+      assert.equal(result.activeRuntimeMs, BUDGET_MS);
+      const record = okRecord(sessionFile);
+      assert.equal(record.retired, true);
+      assert.equal(record.activeRuntimeMs, result.activeRuntimeMs);
     });
-    assert.equal(result.timedOut, true);
-    assert.match(result.error ?? "", /timed out after 3000ms/);
-    assert.equal(okRecord(sessionFile).retired, true);
-  });
+  }
 
   it("refuses without spawning when the record shows the budget exhausted", async () => {
     const { root, sessionFile } = setup("exhausted");
