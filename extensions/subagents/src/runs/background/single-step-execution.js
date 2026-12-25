@@ -323,7 +323,6 @@ function prepareSingleStepAttempt(input) {
             systemPrompt: step.systemPrompt ?? "",
             systemPromptMode: step.systemPromptMode,
             cwd: attemptCwd,
-            promptFileStem: step.agent,
             runId: ctx.id,
             childAgentName: step.agent,
             projectAgentGuidance: step.projectAgentGuidance === true,
