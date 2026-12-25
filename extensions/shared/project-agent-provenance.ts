@@ -2,6 +2,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 export const PACKAGED_PRIMARY_AGENT_ROLES = ["architect", "rush", "product", "bug-hunter"] as const;
+export type PackagedPrimaryAgentRole = (typeof PACKAGED_PRIMARY_AGENT_ROLES)[number];
 
 export const PACKAGED_MINOR_AGENT_ROLES = [
   "developer",
