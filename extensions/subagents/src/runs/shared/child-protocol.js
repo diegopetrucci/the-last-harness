@@ -13,6 +13,7 @@ const STDERR_TRUNCATION_MARKER = "[stderr truncated: showing the bounded tail; e
 const STDERR_ERROR_TRUNCATION_MARKER = " … [stderr error truncated; showing the bounded tail]";
 const STDERR_TAIL_ERROR_TRUNCATION_MARKER = " … [stderr truncated; earlier diagnostic bytes were dropped]";
 const RAW_STDOUT_TRUNCATION_MARKER = "[stdout truncated: showing the bounded prefix; later child output was dropped]";
+const REPEATED_MESSAGES_LINE = /^\{"type":"(?:turn_end|agent_end)"/;
 export function claimChildTerminalReason(latch, reason) {
     if (latch.reason !== undefined)
         return false;
@@ -293,6 +294,7 @@ export function createBoundedLineReader(options) {
     let pending = [];
     let pendingBytes = 0;
     let limitExceeded = false;
+    let skippingOversizedLine = false;
     const boundedDiagnostic = (value) => trimBufferToUtf8Suffix(value, MAX_PROTOCOL_DIAGNOSTIC_BYTES);
     const buildDiagnosticPrefix = (prior, segment) => trimBufferToUtf8Prefix(Buffer.concat([prior, segment]), MAX_PROTOCOL_DIAGNOSTIC_BYTES);
     const buildDiagnosticTail = (prior, segment) => trimBufferToUtf8Suffix(Buffer.concat([boundedDiagnostic(prior), boundedDiagnostic(segment)]), MAX_PROTOCOL_DIAGNOSTIC_BYTES);
@@ -316,12 +318,20 @@ export function createBoundedLineReader(options) {
         }
         pending = [];
         pendingBytes = 0;
+        skippingOversizedLine = false;
     };
     const append = (segment) => {
-        if (segment.length === 0)
+        if (segment.length === 0 || skippingOversizedLine)
             return true;
         const observedBytes = pendingBytes + segment.length;
         if (observedBytes > maxPendingLineBytes) {
+            const lineStart = Buffer.concat([...pending, segment], 32).toString("latin1");
+            if (options.stream !== "stderr" && REPEATED_MESSAGES_LINE.test(lineStart)) {
+                pending = [];
+                pendingBytes = 0;
+                skippingOversizedLine = true;
+                return true;
+            }
             const prior = pendingBytes > 0 ? Buffer.concat(pending, pendingBytes) : Buffer.alloc(0);
             failLimit(observedBytes, prior, segment);
             return false;

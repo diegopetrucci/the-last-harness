@@ -236,6 +236,49 @@ describe("real child process protocol hardening", () => {
     },
   );
 
+  function oversizedEvent(type: "turn_end" | "agent_end"): string {
+    return `{"type":"${type}","messages":["${"x".repeat(MAX_CHILD_PENDING_LINE_BYTES)}"]}`;
+  }
+
+  async function assertAnswerDelivered(name: string, jsonl: unknown[]): Promise<void> {
+    const id = `background-${name}-${Date.now().toString(36)}`;
+    mockPi.onCall({ jsonl });
+    const start = executeAsyncSingle(id, {
+      agent: "worker",
+      task: "Read large files",
+      agentConfig: makeAgent("worker"),
+      ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: "session-1" },
+      artifactConfig: compactArtifactConfig(),
+    });
+    assert.equal(start.isError, undefined);
+    const resultPath = await waitForAsyncResultFile(id, scaleTestTimeout(30_000));
+    const result = JSON.parse(fs.readFileSync(resultPath, "utf8")) as AsyncResultArtifact;
+    const child = result.results[0];
+    assert.equal(child?.error, undefined);
+    assert.equal(child?.protocolOutputLimit, undefined);
+    assert.equal(child?.output, "done");
+    assert.equal(result.state, "complete");
+    assert.equal(result.success, true);
+    assert.equal(mockPi.callCount(), 1);
+  }
+
+  it("keeps running past an oversized turn_end in the middle of a run", async () => {
+    await assertAnswerDelivered("oversized-turn-end", [
+      events.assistantMessage("Reading.", "mock/test-model", "tool_use"),
+      events.toolStart("read", { path: "fixture.png" }),
+      events.toolEnd("read"),
+      oversizedEvent("turn_end"),
+      events.assistantMessage("done"),
+    ]);
+  });
+
+  it("delivers the final answer when an oversized agent_end follows it", async () => {
+    await assertAnswerDelivered("oversized-agent-end", [
+      events.assistantMessage("done"),
+      oversizedEvent("agent_end"),
+    ]);
+  });
+
   it("bounds async stderr tails and reports overflow in the result and event log", async () => {
     const id = `background-stderr-overflow-${Date.now().toString(36)}`;
     const beginning = "BG_STDERR_BEGIN_";
