@@ -130,7 +130,7 @@ Return the deterministic faux child marker exactly.
   assert.equal(runtimeEvidence.packageResolution.scope, "user");
   assert.equal(runtimeEvidence.packageResolution.origin, "package");
   assert.deepEqual(runtimeEvidence.toolCounts, { subagent: 1 });
-  assert.equal(runtimeEvidence.failedSubagentPatched, true);
+  assert.equal(runtimeEvidence.failedSubagentIsError, true);
   assert.equal(runtimeEvidence.childExecution.marker, "PACKED_FAUX_CHILD_MARKER");
   assert.equal(runtimeEvidence.childEnvRestored, true);
 });

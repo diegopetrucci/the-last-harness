@@ -340,10 +340,6 @@ export function createResultWatcher(
     claimCleanupTimers.set(claim.path, { claim, mode, attempts, timer });
   };
 
-  const diagnoseAndRetry = (file: string, operation: string, error: unknown): void => {
-    scheduleResultRetry(file, operation, error);
-  };
-
   const handleResult = (file: string) => {
     if (stopped) return;
     const resultPath = path.resolve(path.join(resultsDir, file));
@@ -376,7 +372,7 @@ export function createResultWatcher(
     try {
       claim = claimResultArtifact(resultPath, fsApi);
     } catch (error) {
-      diagnoseAndRetry(file, "claim", error);
+      scheduleResultRetry(file, "claim", error);
       return;
     }
     if (!claim) {
@@ -387,7 +383,7 @@ export function createResultWatcher(
       try {
         stillExists = fsApi.existsSync(resultPath);
       } catch (error) {
-        diagnoseAndRetry(file, "check", error);
+        scheduleResultRetry(file, "check", error);
         return;
       }
       if (stillExists) scheduleResultRetry(file, "claim");
@@ -400,7 +396,7 @@ export function createResultWatcher(
       try {
         resultExists = fsApi.existsSync(resultPath);
       } catch (error) {
-        diagnoseAndRetry(file, "check", error);
+        scheduleResultRetry(file, "check", error);
         return;
       }
       if (!resultExists) {
@@ -411,7 +407,7 @@ export function createResultWatcher(
       try {
         raw = fsApi.readFileSync(resultPath, "utf-8");
       } catch (error) {
-        diagnoseAndRetry(file, "read", error);
+        scheduleResultRetry(file, "read", error);
         return;
       }
       try {
@@ -431,7 +427,7 @@ export function createResultWatcher(
         const runId = data.runId ?? data.id ?? file.replace(/\.json$/i, "");
         const pausedDecision = resolvePausedArtifactDecision(data);
         if (pausedDecision === "retry") {
-          diagnoseAndRetry(file, "wait for lifecycle decision", undefined);
+          scheduleResultRetry(file, "wait for lifecycle decision");
           return;
         }
         if (pausedDecision === "discard") {
@@ -566,7 +562,7 @@ export function createResultWatcher(
           return;
         }
         if (getErrorCode(error)) {
-          diagnoseAndRetry(file, "process", error);
+          scheduleResultRetry(file, "process", error);
         } else {
           resetResultRetry(resultPath);
           console.error(`Failed to process subagent result file '${resultPath}':`, error);

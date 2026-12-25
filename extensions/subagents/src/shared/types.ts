@@ -4,7 +4,6 @@
 
 import * as path from "node:path";
 import { resolveTempRootDir } from "../../../shared/subagent-temp-root.ts";
-import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Message } from "@earendil-works/pi-ai";
 import type { FSWatcher } from "node:fs";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -25,8 +24,7 @@ export interface MaxOutputConfig {
 
 export type OutputMode = "inline" | "file-only";
 
-/** Internal result shape retained until the Pi 0.83 tool-result hook applies the error flag. */
-export type SubagentToolResult<T> = AgentToolResult<T> & { isError?: boolean };
+export type { AgentToolResult as SubagentToolResult } from "@earendil-works/pi-agent-core";
 
 export interface SavedOutputReference {
   path: string;

@@ -11,16 +11,9 @@ run_uninstall_dry_run_pi_smoke() {
   # ── piInstalledByTlh:true + origin=created marker → rm -rf plan ──────────
   local true_agent="${case_dir}/pi-true/agent"
   local true_runtime="${case_dir}/pi-true/runtime"
-  mkdir -p "${true_agent}/tlh"
   write_tlh_pi_runtime "${true_runtime}"
   write_tlh_runtime_marker "${true_runtime}" created
-  cat >"${true_agent}/tlh/install-state.json" <<'EOF_UNINSTALL_STATE_TRUE'
-{
-  "schemaVersion": 1,
-  "repo": "diegopetrucci/the-last-harness",
-  "piInstalledByTlh": true
-}
-EOF_UNINSTALL_STATE_TRUE
+  write_tlh_install_state "${true_agent}" true
 
   bash uninstall.sh --dry-run --agent-dir "${true_agent}" --bin-dir "${case_dir}/bin-true" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
@@ -29,19 +22,10 @@ EOF_UNINSTALL_STATE_TRUE
   # ── piInstalledByTlh:true + origin=migrated marker → npm uninstall plan ──
   local migrated_agent="${case_dir}/pi-migrated/agent"
   local migrated_runtime="${case_dir}/pi-migrated/runtime"
-  mkdir -p "${migrated_agent}/tlh"
   write_tlh_pi_runtime "${migrated_runtime}"
   write_tlh_runtime_marker "${migrated_runtime}" migrated
-  cat >"${migrated_agent}/tlh/install-state.json" <<'EOF_UNINSTALL_STATE_MIGRATED'
-{
-  "schemaVersion": 1,
-  "repo": "diegopetrucci/the-last-harness",
-  "piInstalledByTlh": true
-}
-EOF_UNINSTALL_STATE_MIGRATED
+  write_tlh_install_state "${migrated_agent}" true
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${migrated_agent}" --bin-dir "${case_dir}/bin-migrated" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would remove migrated TLH pi from shared runtime (npm): npm uninstall -g --ignore-scripts --prefix \"${migrated_runtime}\" @earendil-works/pi-coding-agent"
@@ -50,18 +34,9 @@ EOF_UNINSTALL_STATE_MIGRATED
   # ── piInstalledByTlh:true + unmarked runtime → plan shows skip ────────────
   local unmarked_agent="${case_dir}/pi-unmarked/agent"
   local unmarked_runtime="${case_dir}/pi-unmarked/runtime"
-  mkdir -p "${unmarked_agent}/tlh"
   write_tlh_pi_runtime "${unmarked_runtime}"
-  cat >"${unmarked_agent}/tlh/install-state.json" <<'EOF_UNINSTALL_STATE_UNMARKED'
-{
-  "schemaVersion": 1,
-  "repo": "diegopetrucci/the-last-harness",
-  "piInstalledByTlh": true
-}
-EOF_UNINSTALL_STATE_UNMARKED
+  write_tlh_install_state "${unmarked_agent}" true
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${unmarked_agent}" --bin-dir "${case_dir}/bin-unmarked" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -70,19 +45,10 @@ EOF_UNINSTALL_STATE_UNMARKED
   # ── origin=migrated marker overrides piInstalledByTlh:false → npm uninstall plan ──
   local migrated_false_agent="${case_dir}/pi-migrated-false/agent"
   local migrated_false_runtime="${case_dir}/pi-migrated-false/runtime"
-  mkdir -p "${migrated_false_agent}/tlh"
   write_tlh_pi_runtime "${migrated_false_runtime}"
   write_tlh_runtime_marker "${migrated_false_runtime}" migrated
-  cat >"${migrated_false_agent}/tlh/install-state.json" <<'EOF_UNINSTALL_STATE_MIGRATED_FALSE'
-{
-  "schemaVersion": 1,
-  "repo": "diegopetrucci/the-last-harness",
-  "piInstalledByTlh": false
-}
-EOF_UNINSTALL_STATE_MIGRATED_FALSE
+  write_tlh_install_state "${migrated_false_agent}" false
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${migrated_false_agent}" --bin-dir "${case_dir}/bin-migrated-false" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would remove migrated TLH pi from shared runtime (npm): npm uninstall -g --ignore-scripts --prefix \"${migrated_false_runtime}\" @earendil-works/pi-coding-agent"
@@ -91,17 +57,8 @@ EOF_UNINSTALL_STATE_MIGRATED_FALSE
 
   # ── piInstalledByTlh:false → plan shows skip ──────────────────────────────
   local false_agent="${case_dir}/pi-false/agent"
-  mkdir -p "${false_agent}/tlh"
-  cat >"${false_agent}/tlh/install-state.json" <<'EOF_UNINSTALL_STATE_FALSE'
-{
-  "schemaVersion": 1,
-  "repo": "diegopetrucci/the-last-harness",
-  "piInstalledByTlh": false
-}
-EOF_UNINSTALL_STATE_FALSE
+  write_tlh_install_state "${false_agent}" false
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${false_agent}" --bin-dir "${case_dir}/bin-false" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal (install-state: piInstalledByTlh=false)"
@@ -116,8 +73,6 @@ EOF_UNINSTALL_STATE_FALSE
 }
 EOF_UNINSTALL_STATE_ABSENT
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${absent_agent}" --bin-dir "${case_dir}/bin-absent" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal (install-state absent or piInstalledByTlh field missing)"
@@ -137,17 +92,10 @@ run_uninstall_flag_override_smoke() {
   # runtime but must not conflict.  Runtime removal is planned in both cases.
   local force_agent="${case_dir}/force-include/agent"
   local force_runtime="${case_dir}/force-include/runtime"
-  mkdir -p "${force_agent}/tlh"
   # Seed the TLH pi layout and origin=created marker so the runtime-removal path is eligible.
   write_tlh_pi_runtime "${force_runtime}"
   write_tlh_runtime_marker "${force_runtime}" created
-  cat >"${force_agent}/tlh/install-state.json" <<'EOF_FORCE_STATE'
-{
-  "schemaVersion": 1,
-  "repo": "diegopetrucci/the-last-harness",
-  "piInstalledByTlh": false
-}
-EOF_FORCE_STATE
+  write_tlh_install_state "${force_agent}" false
 
   bash uninstall.sh --dry-run --force-include-pi --agent-dir "${force_agent}" --bin-dir "${case_dir}/bin-force" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
@@ -155,17 +103,8 @@ EOF_FORCE_STATE
 
   # ── --keep-pi overrides piInstalledByTlh=true → skips pi ─────────────────
   local keep_agent="${case_dir}/keep-pi/agent"
-  mkdir -p "${keep_agent}/tlh"
-  cat >"${keep_agent}/tlh/install-state.json" <<'EOF_KEEP_STATE'
-{
-  "schemaVersion": 1,
-  "repo": "diegopetrucci/the-last-harness",
-  "piInstalledByTlh": true
-}
-EOF_KEEP_STATE
+  write_tlh_install_state "${keep_agent}" true
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --dry-run --keep-pi --agent-dir "${keep_agent}" --bin-dir "${case_dir}/bin-keep" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal (--keep-pi flag)"
@@ -173,8 +112,6 @@ EOF_KEEP_STATE
   # ── both flags together → exit 2 with conflict message ───────────────────
   local conflict_agent="${case_dir}/conflict/agent"
   mkdir -p "${conflict_agent}"
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   bash uninstall.sh --dry-run --force-include-pi --keep-pi --agent-dir "${conflict_agent}" --bin-dir "${case_dir}/bin-conflict" >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -277,8 +214,6 @@ run_uninstall_case_alias_guard_smoke() {
     # The same physical alias remains protected without an ownership marker;
     # ownership is never a substitute for the normal Pi path guard.
     rm -f "${marker}"
-    : >"${stdout_file}"
-    : >"${stderr_file}"
     set +e
     HOME="${home_dir}" bash uninstall.sh --dry-run --agent-dir "${aliased_agent}" --bin-dir "${bin_dir}" >"${stdout_file}" 2>"${stderr_file}"
     status=$?
@@ -294,8 +229,6 @@ run_uninstall_case_alias_guard_smoke() {
 
     # Missing suffixes are also protected once an existing aliased root gives
     # us filesystem identity evidence; no lowercasing is needed or attempted.
-    : >"${stdout_file}"
-    : >"${stderr_file}"
     set +e
     HOME="${home_dir}" bash uninstall.sh --dry-run --agent-dir "${aliased_missing}" --bin-dir "${bin_dir}" >"${stdout_file}" 2>"${stderr_file}"
     status=$?
@@ -313,8 +246,6 @@ run_uninstall_case_alias_guard_smoke() {
     # prove that the guard does not blanket-lowercase its path.
     mkdir -p "${home_dir}/.PI/agent"
     write_tlh_install_state "${home_dir}/.PI/agent" true
-    : >"${stdout_file}"
-    : >"${stderr_file}"
     HOME="${home_dir}" bash uninstall.sh --dry-run --agent-dir "${aliased_agent}" --bin-dir "${bin_dir}" >"${stdout_file}" 2>"${stderr_file}"
     combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
     assert_not_contains "${combined_file}" "refusing to operate: --agent-dir is inside normal Pi config root"
@@ -346,8 +277,6 @@ run_uninstall_dangerous_agent_dir_smoke() {
   assert_contains "${combined_file}" "refusing dangerous recursive --agent-dir target: /"
   assert_not_contains "${combined_file}" "would run: rm -rf /"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   HOME="${home_dir}" bash uninstall.sh --dry-run --agent-dir "${home_dir}" --bin-dir "${case_dir}/bin-home" >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -397,16 +326,12 @@ run_uninstall_home_alias_guard_smoke() {
   fi
   assert_contains "${combined_file}" "Isolated profile: ${default_home_alias}/.the-last-harness/agent"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   HOME="${default_home_alias}" bash uninstall.sh --dry-run >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would run: rm -f ${default_wrapper_compare}"
   assert_contains "${combined_file}" "would run: rm -rf ${default_home_alias}/.the-last-harness/agent"
   assert_contains "${combined_file}" "would remove private runtime: rm -rf ${default_home_alias}/.the-last-harness/runtime"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   HOME="${default_home_alias}" bash uninstall.sh >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -437,8 +362,6 @@ run_uninstall_home_alias_guard_smoke() {
   write_managed_wrapper "${ancestor_wrapper}"
   ancestor_wrapper_compare="$(cd "$(dirname "${ancestor_wrapper}")" >/dev/null 2>&1 && pwd -P)/tlh"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   HOME="${ancestor_home_alias}" run_scrubbed_installer_env bash -s -- --dry-run --ref v0.45.0 --track pinned-tag --no-settings --no-wrapper <install.sh >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -450,16 +373,12 @@ run_uninstall_home_alias_guard_smoke() {
   fi
   assert_contains "${combined_file}" "Isolated profile: ${ancestor_home_alias}/.the-last-harness/agent"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   HOME="${ancestor_home_alias}" bash uninstall.sh --dry-run >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would run: rm -f ${ancestor_wrapper_compare}"
   assert_contains "${combined_file}" "would run: rm -rf ${ancestor_home_alias}/.the-last-harness/agent"
   assert_contains "${combined_file}" "would remove private runtime: rm -rf ${ancestor_home_alias}/.the-last-harness/runtime"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   HOME="${ancestor_home_alias}" bash uninstall.sh >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -483,8 +402,6 @@ run_uninstall_home_alias_guard_smoke() {
   write_managed_wrapper "${canonical_bin}/tlh"
   canonical_wrapper_compare="$(cd "${canonical_bin}" >/dev/null 2>&1 && pwd -P)/tlh"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   HOME="${canonical_home}" run_scrubbed_installer_env bash -s -- --dry-run --no-settings --no-wrapper --agent-dir "${canonical_agent}" --bin-dir "${canonical_bin}" <install.sh >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -496,15 +413,11 @@ run_uninstall_home_alias_guard_smoke() {
   fi
   assert_contains "${combined_file}" "Isolated profile: ${canonical_agent}"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   HOME="${canonical_home}" bash uninstall.sh --dry-run --agent-dir "${canonical_agent}" --bin-dir "${canonical_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would run: rm -f ${canonical_wrapper_compare}"
   assert_contains "${combined_file}" "would run: rm -rf ${canonical_agent}"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   HOME="${canonical_home}" bash uninstall.sh --agent-dir "${canonical_agent}" --bin-dir "${canonical_bin}" >"${stdout_file}" 2>"${stderr_file}"
   assert_absent "${canonical_agent}"
   assert_absent "${canonical_bin}/tlh"
@@ -523,8 +436,6 @@ run_uninstall_home_alias_guard_smoke() {
   ln -s "${unrelated_target}" "${unrelated_alias}"
   write_tlh_install_state "${unrelated_target}/profile/agent" false
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   HOME="${unrelated_home}" run_scrubbed_installer_env bash -s -- --dry-run --no-settings --no-wrapper --agent-dir "${unrelated_agent}" --bin-dir "${unrelated_bin}" <install.sh >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -535,8 +446,6 @@ run_uninstall_home_alias_guard_smoke() {
     fail "installer dry-run unexpectedly rejected an unrelated explicit alias"
   fi
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   HOME="${unrelated_home}" bash uninstall.sh --dry-run --agent-dir "${unrelated_agent}" --bin-dir "${unrelated_bin}" >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -558,8 +467,6 @@ run_uninstall_home_alias_guard_smoke() {
   ln -s "${descendant_target}" "${descendant_link}"
   write_tlh_install_state "${descendant_target}/agent" false
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   HOME="${descendant_home}" bash uninstall.sh --dry-run --agent-dir "${descendant_agent}" --bin-dir "${case_dir}/descendant-bin" >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -576,8 +483,6 @@ run_uninstall_home_alias_guard_smoke() {
   local pi_alias="${case_dir}/pi-home-link"
   mkdir -p "${pi_alias_real}"
   ln -s "${pi_alias_real}" "${pi_alias}"
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   HOME="${pi_alias}" bash uninstall.sh --dry-run --agent-dir "${pi_alias}/.pi/agent" --bin-dir "${case_dir}/pi-bin" >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -594,8 +499,6 @@ run_uninstall_home_alias_guard_smoke() {
   local dangerous_home_alias="${case_dir}/dangerous-home-link"
   mkdir -p "${dangerous_real_home}"
   ln -s "${dangerous_real_home}" "${dangerous_home_alias}"
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   HOME="${dangerous_home_alias}" bash uninstall.sh --dry-run --agent-dir "${dangerous_home_alias}" --bin-dir "${case_dir}/dangerous-bin" >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -641,8 +544,6 @@ run_uninstall_symlinked_agent_dir_smoke() {
   mkdir -p "${real_profile_root}"
   ln -s "${real_profile_root}" "${profile_symlink}"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   bash uninstall.sh --dry-run --agent-dir "${profile_symlink}/agent" --bin-dir "${case_dir}/bin-parent-link" >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -728,8 +629,6 @@ run_uninstall_late_failure_cleanup_smoke() {
   assert_present "${partial_runtime}"
   assert_present "${partial_wrapper}"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   HOME="${case_dir}/home" bash uninstall.sh --agent-dir "${partial_agent}" --bin-dir "${partial_bin}" >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -768,8 +667,6 @@ printf 'foreign wrapper\n'
 EOF_FOREIGN_WRAPPER
   chmod +x "${foreign_wrapper}"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   HOME="${case_dir}/home" bash uninstall.sh --dry-run --force-include-pi --agent-dir "${foreign_agent}" --bin-dir "${foreign_bin}" >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -786,8 +683,6 @@ EOF_FOREIGN_WRAPPER
   assert_present "${foreign_runtime_sentinel}"
   assert_present "${foreign_wrapper}"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   HOME="${case_dir}/home" bash uninstall.sh --force-include-pi --agent-dir "${foreign_agent}" --bin-dir "${foreign_bin}" >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -951,13 +846,7 @@ run_uninstall_piped_smoke() {
   local status=0
   assert_safe_uninstall_smoke_paths "${agent_dir}" "${bin_dir}"
   mkdir -p "${agent_dir}/tlh" "${bin_dir}"
-  cat >"${agent_dir}/tlh/install-state.json" <<'EOF_PIPED_UNINSTALL_STATE'
-{
-  "schemaVersion": 1,
-  "repo": "diegopetrucci/the-last-harness",
-  "piInstalledByTlh": false
-}
-EOF_PIPED_UNINSTALL_STATE
+  write_tlh_install_state "${agent_dir}" false
   write_managed_wrapper "${bin_dir}/tlh"
 
   set +e
@@ -1003,8 +892,6 @@ run_uninstall_runtime_ownership_smoke() {
   assert_not_contains "${combined_file}" "would remove private runtime"
 
   # real run: agent dir is removed, but unrelated runtime must survive intact.
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --agent-dir "${unrelated_agent}" --bin-dir "${case_dir}/bin-unrelated" >"${stdout_file}" 2>"${stderr_file}"
   assert_absent "${unrelated_agent}"
   assert_present "${unrelated_runtime}/not-tlh.txt"
@@ -1023,15 +910,11 @@ run_uninstall_runtime_ownership_smoke() {
   write_tlh_runtime_marker "${owned_runtime}" created
 
   # dry-run: plan must show removal.
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${owned_agent}" --bin-dir "${case_dir}/bin-owned" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would remove private runtime: rm -rf ${owned_runtime}"
 
   # real run: TLH runtime must be removed.
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --agent-dir "${owned_agent}" --bin-dir "${case_dir}/bin-owned" >"${stdout_file}" 2>"${stderr_file}"
   assert_absent "${owned_runtime}"
 
@@ -1051,8 +934,6 @@ run_uninstall_runtime_ownership_smoke() {
   printf 'user co-located data — must survive\n' >"${mixed_sentinel}"
 
   # dry-run: plan must show skip, not removal.
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${mixed_agent}" --bin-dir "${case_dir}/bin-mixed" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1060,8 +941,6 @@ run_uninstall_runtime_ownership_smoke() {
   assert_not_contains "${combined_file}" "would remove private runtime"
 
   # real run: agent dir is removed, but runtime dir and sentinel must survive.
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --agent-dir "${mixed_agent}" --bin-dir "${case_dir}/bin-mixed" >"${stdout_file}" 2>"${stderr_file}"
   assert_absent "${mixed_agent}"
   assert_present "${mixed_sentinel}"
@@ -1083,8 +962,6 @@ run_uninstall_runtime_ownership_smoke() {
   printf 'user dotdot-named data — must survive\n' >"${dotdot_sentinel}"
 
   # dry-run: plan must show skip, not removal.
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${dotdot_agent}" --bin-dir "${case_dir}/bin-dotdot" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1092,8 +969,6 @@ run_uninstall_runtime_ownership_smoke() {
   assert_not_contains "${combined_file}" "would remove private runtime"
 
   # real run: agent dir is removed, but runtime dir and '..userdata' sentinel must survive.
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --agent-dir "${dotdot_agent}" --bin-dir "${case_dir}/bin-dotdot" >"${stdout_file}" 2>"${stderr_file}"
   assert_absent "${dotdot_agent}"
   assert_present "${dotdot_sentinel}"
@@ -1132,16 +1007,12 @@ EOF_MIGRATED_NPM
   chmod +x "${migrated_fakebin}/npm"
 
   # dry-run: plan must show the manifest removal alongside the npm uninstall.
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${migrated_agent}" --bin-dir "${case_dir}/bin-migrated" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would remove migrated TLH pi from shared runtime (npm): npm uninstall -g --ignore-scripts --prefix \"${migrated_runtime}\" @earendil-works/pi-coding-agent"
   assert_contains "${combined_file}" "and rm -f ${migrated_runtime}/lib/package.json (TLH runtime manifest)"
   assert_contains "${combined_file}" "and rm -f ${migrated_runtime}/lib/package-lock.json (TLH runtime lock)"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   PATH="${migrated_fakebin}:${PATH}" bash uninstall.sh --agent-dir "${migrated_agent}" --bin-dir "${case_dir}/bin-migrated" >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -1187,8 +1058,6 @@ rm -f "${migrated_foreign_runtime}/bin/pi"
 EOF_MIGRATED_FOREIGN_NPM
   chmod +x "${migrated_foreign_fakebin}/npm"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   PATH="${migrated_foreign_fakebin}:${PATH}" bash uninstall.sh --agent-dir "${migrated_foreign_agent}" --bin-dir "${case_dir}/bin-migrated-foreign" >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -1216,16 +1085,12 @@ EOF_MIGRATED_FOREIGN_NPM
   printf 'crashed staging remnant\n' >"${staging_subdir}/package.json"
 
   # dry-run: plan must show removal (not skip).
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${staging_agent}" --bin-dir "${case_dir}/bin-staging" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would remove private runtime: rm -rf ${staging_runtime}"
   assert_not_contains "${combined_file}" "would skip pi/runtime removal"
 
   # real run: entire runtime dir including staging subdir must be removed.
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --agent-dir "${staging_agent}" --bin-dir "${case_dir}/bin-staging" >"${stdout_file}" 2>"${stderr_file}"
   assert_absent "${staging_runtime}"
 
@@ -1260,8 +1125,6 @@ EOF_MFAKE_NPM
   printf '{\n  "version": "1.0.0",\n  "name": "tlh-pi-runtime",\n  "private": true\n}\n' >"${m_nested_pjson}"
   # Lock has TLH format; it will be removed (verifies independence).
   printf '{\n  "name": "tlh-pi-runtime",\n  "lockfileVersion": 3\n}\n' >"${m_nested_lock}"
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   PATH="${mfakebin}:${PATH}" bash uninstall.sh --agent-dir "${m_nested_agent}" --bin-dir "${case_dir}/bin-m-nested" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_present "${m_nested_pjson}"
@@ -1278,8 +1141,6 @@ EOF_MFAKE_NPM
   write_tlh_runtime_marker "${m_bad_runtime}" migrated
   # Line 1 = '{' but line 2 is invalid/unexpected.
   printf '{\nNOT VALID JSON\n}\n' >"${m_bad_pjson}"
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   PATH="${mfakebin}:${PATH}" bash uninstall.sh --agent-dir "${m_bad_agent}" --bin-dir "${case_dir}/bin-m-bad" >"${stdout_file}" 2>"${stderr_file}"
   assert_present "${m_bad_pjson}"
 
@@ -1297,8 +1158,6 @@ EOF_MFAKE_NPM
   printf '{\n  "name": "tlh-pi-runtime",\n  "version": "1.0.0"\n}\n' >"${m_split_pjson}"
   # Foreign package-lock.json (wrong name on line 2).
   printf '{\n  "name": "some-other-shared-runtime",\n  "lockfileVersion": 3\n}\n' >"${m_split_lock}"
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   PATH="${mfakebin}:${PATH}" bash uninstall.sh --agent-dir "${m_split_agent}" --bin-dir "${case_dir}/bin-m-split" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_absent "${m_split_pjson}"
@@ -1317,13 +1176,7 @@ run_uninstall_sibling_preservation_smoke() {
   local status=0
   assert_safe_uninstall_smoke_paths "${agent_dir}" "${bin_dir}"
   mkdir -p "${agent_dir}/tlh" "${bin_dir}"
-  cat >"${agent_dir}/tlh/install-state.json" <<'EOF_SIBLING_UNINSTALL_STATE'
-{
-  "schemaVersion": 1,
-  "repo": "diegopetrucci/the-last-harness",
-  "piInstalledByTlh": false
-}
-EOF_SIBLING_UNINSTALL_STATE
+  write_tlh_install_state "${agent_dir}" false
   # Sibling file under profile root — must survive uninstall (regression guard).
   printf 'sibling file — must survive uninstall\n' >"${profile_root}/sibling_keep.txt"
   write_managed_wrapper "${bin_dir}/tlh"
@@ -1380,8 +1233,6 @@ run_uninstall_marker_authoritative_smoke() {
   assert_present "${runtime_dir}"
 
   # ── real run: runtime, agent dir, and wrapper are removed ───────────────────
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   bash uninstall.sh --agent-dir "${agent_dir}" --bin-dir "${bin_dir}" >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -1430,7 +1281,6 @@ run_uninstall_malformed_marker_json_smoke() {
   write_tlh_pi_runtime "${garbage_runtime}"
   printf '!!NOT_JSON_AT_ALL!!' >"${garbage_runtime}/.tlh-runtime-owned"
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${garbage_agent}" --bin-dir "${garbage_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1447,7 +1297,6 @@ run_uninstall_malformed_marker_json_smoke() {
   printf '{"schemaVersion":1,"packageName":"@earendil-works/pi-coding-agent","runtimeAbsPath":"%s","origin":"created,"}' \
     "${trailcomma_origin_real}" >"${trailcomma_origin_runtime}/.tlh-runtime-owned"
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${trailcomma_origin_agent}" --bin-dir "${trailcomma_origin_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1465,7 +1314,6 @@ run_uninstall_malformed_marker_json_smoke() {
   printf '{"schemaVersion":1,"packageName":"@earendil-works/pi-coding-agent","runtimeAbsPath":"%s\r","origin":"created"}' \
     "${crlf_real}" >"${crlf_runtime}/.tlh-runtime-owned"
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${crlf_agent}" --bin-dir "${crlf_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1489,7 +1337,6 @@ run_uninstall_malformed_marker_json_smoke() {
 {"schemaVersion":1,"packageName":"@earendil-works/pi-coding-agent\\","runtimeAbsPath":"${escquote_real}","origin":"created"}
 EOF_ESCQUOTE
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${escquote_agent}" --bin-dir "${escquote_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1508,7 +1355,6 @@ EOF_ESCQUOTE
   printf '{"schemaVersion":1,"packageName":{"real":"@earendil-works/pi-coding-agent"},"runtimeAbsPath":"%s","origin":"created"}' \
     "${nested_real}" >"${nested_runtime}/.tlh-runtime-owned"
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${nested_agent}" --bin-dir "${nested_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1527,7 +1373,6 @@ EOF_ESCQUOTE
   printf '{"schemaVersion":1,"packageName":"@earendil-works/pi-coding-agent","runtimeAbsPath":"%s","origin":"created","schemaVersion":2}' \
     "${dupkey_real}" >"${dupkey_runtime}/.tlh-runtime-owned"
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${dupkey_agent}" --bin-dir "${dupkey_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1543,7 +1388,6 @@ EOF_ESCQUOTE
   write_tlh_runtime_marker "${symlinkrt_real_runtime}" created
   ln -s "${symlinkrt_real_runtime}" "${symlinkrt_runtime}"
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${symlinkrt_agent}" --bin-dir "${symlinkrt_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1564,7 +1408,6 @@ EOF_ESCQUOTE
     "${symlinkm_real}" >"${symlinkm_marker_target}"
   ln -s "${symlinkm_marker_target}" "${symlinkm_marker}"
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${symlinkm_agent}" --bin-dir "${symlinkm_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1582,7 +1425,6 @@ EOF_ESCQUOTE
   printf '{"schemaVersion":1,"packageName":"@earendil-works/pi-coding-agent","runtimeAbsPath":"%s","origin":"created",}' \
     "${grammaronly_real}" >"${grammaronly_runtime}/.tlh-runtime-owned"
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${grammaronly_agent}" --bin-dir "${grammaronly_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1628,7 +1470,6 @@ run_uninstall_install_state_parser_smoke() {
 }
 EOF_TC_FALSE
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${trailcomma_false_agent}" --bin-dir "${trailcomma_false_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1645,7 +1486,6 @@ EOF_TC_FALSE
 }
 EOF_WS_FALSE
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${ws_false_agent}" --bin-dir "${ws_false_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1658,7 +1498,6 @@ EOF_WS_FALSE
   mkdir -p "${crlf_true_agent}/tlh"
   printf '{\r\n  "schemaVersion": 1,\r\n  "piInstalledByTlh": true\r\n}\r\n' >"${crlf_true_agent}/tlh/install-state.json"
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   HOME="${home_dir}" bash uninstall.sh --dry-run --agent-dir "${crlf_true_agent}" --bin-dir "${crlf_true_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   # piInstalledByTlh parsed as true → REMOVE_PI=true; no private runtime present
@@ -1680,7 +1519,6 @@ EOF_WS_FALSE
 }
 EOF_TC_TRUE
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   HOME="${home_dir}" bash uninstall.sh --dry-run --agent-dir "${trailcomma_true_agent}" --bin-dir "${trailcomma_true_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1699,7 +1537,6 @@ EOF_TC_TRUE
 }
 EOF_WS_TRUE
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   HOME="${home_dir}" bash uninstall.sh --dry-run --agent-dir "${ws_true_agent}" --bin-dir "${ws_true_bin}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would skip pi/runtime removal"
@@ -1777,7 +1614,6 @@ run_uninstall_special_char_paths_smoke() {
   local space_bindir_wrapper="${space_bin_dir_real}/tlh"
   write_managed_wrapper "${space_bindir_wrapper}"
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${space_bindir_agent}" --bin-dir "${space_bin_dir}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   assert_contains "${combined_file}" "would run: rm -f ${space_bindir_wrapper}"
@@ -1857,7 +1693,6 @@ run_uninstall_special_char_paths_smoke() {
   mkdir -p "${sibling_subdir}"
   printf 'sibling dir content — must survive\n' >"${sibling_subdir}/content.txt"
 
-  : >"${stdout_file}"; : >"${stderr_file}"
   set +e
   bash uninstall.sh --agent-dir "${real_agent}" --bin-dir "${real_bin}" >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -1891,16 +1726,13 @@ run_uninstall_install_lock_smoke() {
   local created_dir="${case_dir}/created"
   local created_agent="${created_dir}/agent"
   local created_runtime="${created_dir}/runtime"
-  mkdir -p "${created_agent}/tlh"
   write_tlh_pi_runtime "${created_runtime}"
   write_tlh_runtime_marker "${created_runtime}" created
   # Seed a leftover install lock dir.
   mkdir -p "${created_runtime}/.tlh-runtime-install.lock"
   printf '{"pid":99999,"hostname":"test-host","startedAt":"2020-01-01T00:00:00.000Z"}' \
     >"${created_runtime}/.tlh-runtime-install.lock/owner.json"
-  cat >"${created_agent}/tlh/install-state.json" <<'EOF_STATE'
-{"schemaVersion":1,"repo":"diegopetrucci/the-last-harness","piInstalledByTlh":true}
-EOF_STATE
+  write_tlh_install_state "${created_agent}" true
 
   bash uninstall.sh --dry-run --agent-dir "${created_agent}" --bin-dir "${case_dir}/bin-created" \
     >"${stdout_file}" 2>"${stderr_file}"
@@ -1910,8 +1742,6 @@ EOF_STATE
   assert_not_contains "${combined_file}" "would skip pi/runtime removal"
 
   # Real run: runtime (including lock) must be removed entirely.
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --agent-dir "${created_agent}" --bin-dir "${case_dir}/bin-created" \
     >"${stdout_file}" 2>"${stderr_file}"
   assert_absent "${created_runtime}"
@@ -1921,18 +1751,13 @@ EOF_STATE
   local migrated_dir="${case_dir}/migrated"
   local migrated_agent="${migrated_dir}/agent"
   local migrated_runtime="${migrated_dir}/runtime"
-  mkdir -p "${migrated_agent}/tlh"
   write_tlh_pi_runtime "${migrated_runtime}"
   write_tlh_runtime_marker "${migrated_runtime}" migrated
   mkdir -p "${migrated_runtime}/.tlh-runtime-install.lock"
   printf '{"pid":99999,"hostname":"test-host","startedAt":"2020-01-01T00:00:00.000Z"}' \
     >"${migrated_runtime}/.tlh-runtime-install.lock/owner.json"
-  cat >"${migrated_agent}/tlh/install-state.json" <<'EOF_STATE'
-{"schemaVersion":1,"repo":"diegopetrucci/the-last-harness","piInstalledByTlh":true}
-EOF_STATE
+  write_tlh_install_state "${migrated_agent}" true
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${migrated_agent}" --bin-dir "${case_dir}/bin-migrated" \
     >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
@@ -1955,7 +1780,6 @@ run_uninstall_install_lock_reclaim_smoke() {
   local created_dir="${case_dir}/created"
   local created_agent="${created_dir}/agent"
   local created_runtime="${created_dir}/runtime"
-  mkdir -p "${created_agent}/tlh"
   write_tlh_pi_runtime "${created_runtime}"
   write_tlh_runtime_marker "${created_runtime}" created
   # Seed a leftover install lock dir AND its reclaim mutex.
@@ -1963,9 +1787,7 @@ run_uninstall_install_lock_reclaim_smoke() {
   printf '{"pid":99999,"hostname":"test-host","startedAt":"2020-01-01T00:00:00.000Z","token":"t1"}' \
     >"${created_runtime}/.tlh-runtime-install.lock/owner.json"
   mkdir -p "${created_runtime}/.tlh-runtime-install.lock.reclaim"
-  cat >"${created_agent}/tlh/install-state.json" <<'EOF_STATE'
-{"schemaVersion":1,"repo":"diegopetrucci/the-last-harness","piInstalledByTlh":true}
-EOF_STATE
+  write_tlh_install_state "${created_agent}" true
 
   bash uninstall.sh --dry-run --agent-dir "${created_agent}" --bin-dir "${case_dir}/bin-created" \
     >"${stdout_file}" 2>"${stderr_file}"
@@ -1975,8 +1797,6 @@ EOF_STATE
   assert_not_contains "${combined_file}" "would skip pi/runtime removal"
 
   # Real run: runtime (including lock and reclaim dir) must be removed entirely.
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --agent-dir "${created_agent}" --bin-dir "${case_dir}/bin-created" \
     >"${stdout_file}" 2>"${stderr_file}"
   assert_absent "${created_runtime}"
@@ -1986,26 +1806,21 @@ EOF_STATE
   local migrated_dir="${case_dir}/migrated"
   local migrated_agent="${migrated_dir}/agent"
   local migrated_runtime="${migrated_dir}/runtime"
-  mkdir -p "${migrated_agent}/tlh"
   write_tlh_pi_runtime "${migrated_runtime}"
   write_tlh_runtime_marker "${migrated_runtime}" migrated
   mkdir -p "${migrated_runtime}/.tlh-runtime-install.lock"
   printf '{"pid":99999,"hostname":"test-host","startedAt":"2020-01-01T00:00:00.000Z","token":"t1"}' \
     >"${migrated_runtime}/.tlh-runtime-install.lock/owner.json"
   mkdir -p "${migrated_runtime}/.tlh-runtime-install.lock.reclaim"
-  cat >"${migrated_agent}/tlh/install-state.json" <<'EOF_STATE'
-{"schemaVersion":1,"repo":"diegopetrucci/the-last-harness","piInstalledByTlh":true}
-EOF_STATE
+  write_tlh_install_state "${migrated_agent}" true
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${migrated_agent}" --bin-dir "${case_dir}/bin-migrated" \
     >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
   # Must plan surgical removal and mention both lock and reclaim dir.
   assert_contains "${combined_file}" "would remove migrated TLH pi from shared runtime"
-  assert_contains "${combined_file}" ".tlh-runtime-install.lock"
-  assert_contains "${combined_file}" ".tlh-runtime-install.lock.reclaim"
+  assert_contains "${combined_file}" ".tlh-runtime-install.lock (TLH install lock)"
+  assert_contains "${combined_file}" ".tlh-runtime-install.lock.reclaim (TLH reclaim mutex)"
   assert_not_contains "${combined_file}" "would remove private runtime: rm -rf ${migrated_runtime}"
 }
 
@@ -2023,7 +1838,6 @@ run_uninstall_symlinked_runtime_child_smoke() {
   local migrated_agent="${case_dir}/migrated/agent"
   local migrated_runtime="${case_dir}/migrated/runtime"
   local migrated_lib_target="${case_dir}/migrated/real-lib"
-  mkdir -p "${migrated_agent}/tlh"
   # Create the real lib directory outside the runtime prefix.
   mkdir -p "${migrated_lib_target}/node_modules/@earendil-works/pi-coding-agent"
   printf 'sentinel-file\n' >"${migrated_lib_target}/sentinel.txt"
@@ -2033,9 +1847,7 @@ run_uninstall_symlinked_runtime_child_smoke() {
   chmod +x "${migrated_runtime}/bin/pi"
   ln -s "${migrated_lib_target}" "${migrated_runtime}/lib"
   write_tlh_runtime_marker "${migrated_runtime}" migrated
-  cat >"${migrated_agent}/tlh/install-state.json" <<'EOF_STATE_MIGRATED'
-{"schemaVersion":1,"repo":"diegopetrucci/the-last-harness","piInstalledByTlh":true}
-EOF_STATE_MIGRATED
+  write_tlh_install_state "${migrated_agent}" true
 
   bash uninstall.sh --dry-run --agent-dir "${migrated_agent}" \
     --bin-dir "${case_dir}/bin-migrated" >"${stdout_file}" 2>"${stderr_file}"
@@ -2053,19 +1865,14 @@ EOF_STATE_MIGRATED
   local created_agent="${case_dir}/created/agent"
   local created_runtime="${case_dir}/created/runtime"
   local created_lib_target="${case_dir}/created/vanished-lib"
-  mkdir -p "${created_agent}/tlh"
   mkdir -p "${created_runtime}/bin"
   printf '#!/bin/sh\n' >"${created_runtime}/bin/pi"
   chmod +x "${created_runtime}/bin/pi"
   # Create lib as a symlink to a path that does not exist (dangling).
   ln -s "${created_lib_target}" "${created_runtime}/lib"
   write_tlh_runtime_marker "${created_runtime}" created
-  cat >"${created_agent}/tlh/install-state.json" <<'EOF_STATE_CREATED'
-{"schemaVersion":1,"repo":"diegopetrucci/the-last-harness","piInstalledByTlh":true}
-EOF_STATE_CREATED
+  write_tlh_install_state "${created_agent}" true
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   bash uninstall.sh --dry-run --agent-dir "${created_agent}" \
     --bin-dir "${case_dir}/bin-created" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
