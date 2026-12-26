@@ -34,11 +34,21 @@ function appendRepairEvent(filePath, payload) {
 const validPid = (value) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 const staleMessage = (pid) => boundChildError(`${STALE_MESSAGE_PREFIX} ${pid} ${STALE_MESSAGE_SUFFIX}`);
 const staleAlivePidMessage = (pid, ageMs) => boundChildError(`Async runner process ${pid} still has a live PID, but status has not updated for ${ageMs}ms. Marked run failed by stale-run reconciliation because PID ownership cannot be verified.`);
+const stoppedActivity = {
+    activityState: undefined,
+    idleEpisodeId: undefined,
+    compaction: undefined,
+    currentTool: undefined,
+    currentToolArgs: undefined,
+    currentToolStartedAt: undefined,
+    currentPath: undefined,
+};
 function failedStatus(status, now, message) {
     const steps = status.steps?.map((step) => statusStepIsTerminal(step.status)
         ? step
         : {
             ...step,
+            ...stoppedActivity,
             status: "failed",
             endedAt: step.endedAt ?? now,
             durationMs: step.durationMs ??
@@ -57,6 +67,7 @@ function failedStatus(status, now, message) {
         : undefined;
     return {
         ...status,
+        ...stoppedActivity,
         state: "failed",
         pid: undefined,
         pause: undefined,
@@ -249,6 +260,7 @@ function repairStatusFromResult(asyncDir, observed, resultPath, now) {
         const childSuccess = child?.success === true;
         return {
             ...step,
+            ...stoppedActivity,
             status: childSuccess ? "complete" : "failed",
             endedAt: step.endedAt ?? now,
             exitCode: childSuccess ? (step.exitCode ?? 0) : (step.exitCode ?? 1),
@@ -271,6 +283,7 @@ function repairStatusFromResult(asyncDir, observed, resultPath, now) {
                     throw STALE_REPAIR_GUARD_FAILED;
                 return {
                     ...current,
+                    ...stoppedActivity,
                     state: isComplete ? "complete" : "failed",
                     pid: undefined,
                     error: isFailed ? (current.error ?? "Async run failed.") : undefined,

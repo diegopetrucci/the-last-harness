@@ -528,13 +528,18 @@ describe("async stale-run reconciliation", () => {
     }
   });
 
-  it("preserves health metadata while failing the active stale step", () => {
+  it("retires live activity when failing the active stale step", () => {
     const root = tempRoot("pi-stale-health-repair-");
     try {
       const asyncDir = path.join(root, "run-stale-health");
       const resultsDir = path.join(root, "results");
       writeStatus(asyncDir, {
         runId: "run-stale-health",
+        activityState: "needs_attention",
+        currentTool: "bash",
+        currentToolStartedAt: 1001,
+        currentPath: "file",
+        toolCount: 3,
         mode: "parallel",
         state: "running",
         pid: 12345,
@@ -571,9 +576,14 @@ describe("async stale-run reconciliation", () => {
       assert.equal(repaired.status?.steps?.[0]?.status, "complete");
       assert.equal(repaired.status?.steps?.[0]?.activityState, "needs_attention");
       assert.equal(repaired.status?.steps?.[1]?.status, "failed");
-      assert.equal(repaired.status?.steps?.[1]?.activityState, "needs_attention");
-      assert.equal(repaired.status?.steps?.[1]?.idleEpisodeId, "attempt-a~idle~1");
-      assert.deepEqual(repaired.status?.steps?.[1]?.compaction, { reason: "overflow" });
+      assert.equal(repaired.status?.steps?.[1]?.activityState, undefined);
+      assert.equal(repaired.status?.steps?.[1]?.idleEpisodeId, undefined);
+      assert.equal(repaired.status?.activityState, undefined);
+      assert.equal(repaired.status?.currentTool, undefined);
+      assert.equal(repaired.status?.currentToolStartedAt, undefined);
+      assert.equal(repaired.status?.currentPath, undefined);
+      assert.equal(repaired.status?.toolCount, 3);
+      assert.equal(repaired.status?.steps?.[1]?.compaction, undefined);
 
       const result = JSON.parse(
         fs.readFileSync(path.join(resultsDir, "run-stale-health.json"), "utf-8"),
@@ -662,8 +672,8 @@ describe("async stale-run reconciliation", () => {
       assert.equal(repaired.status?.steps?.[0]?.activityState, "needs_attention");
       assert.equal(repaired.status?.steps?.[1]?.status, "failed");
       assert.equal(repaired.status?.steps?.[1]?.error, "worker stopped before completion");
-      assert.equal(repaired.status?.steps?.[1]?.activityState, "needs_attention");
-      assert.deepEqual(repaired.status?.steps?.[1]?.compaction, { reason: "threshold" });
+      assert.equal(repaired.status?.steps?.[1]?.activityState, undefined);
+      assert.equal(repaired.status?.steps?.[1]?.compaction, undefined);
       assert.equal(fs.readFileSync(resultPath, "utf-8"), resultContent);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });

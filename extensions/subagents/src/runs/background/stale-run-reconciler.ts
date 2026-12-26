@@ -91,12 +91,24 @@ const staleAlivePidMessage = (pid: number, ageMs: number): string =>
     `Async runner process ${pid} still has a live PID, but status has not updated for ${ageMs}ms. Marked run failed by stale-run reconciliation because PID ownership cannot be verified.`,
   )!;
 
+// Keep historical counters and events, but retire the live episode on rows we stop.
+const stoppedActivity = {
+  activityState: undefined,
+  idleEpisodeId: undefined,
+  compaction: undefined,
+  currentTool: undefined,
+  currentToolArgs: undefined,
+  currentToolStartedAt: undefined,
+  currentPath: undefined,
+};
+
 function failedStatus(status: AsyncStatus, now: number, message: string): AsyncStatus {
   const steps = status.steps?.map((step) =>
     statusStepIsTerminal(step.status)
       ? step
       : {
           ...step,
+          ...stoppedActivity,
           status: "failed" as const,
           endedAt: step.endedAt ?? now,
           durationMs:
@@ -122,6 +134,7 @@ function failedStatus(status: AsyncStatus, now: number, message: string): AsyncS
     : undefined;
   return {
     ...status,
+    ...stoppedActivity,
     state: "failed",
     pid: undefined,
     pause: undefined,
@@ -388,6 +401,7 @@ function repairStatusFromResult(
     const childSuccess = child?.success === true;
     return {
       ...step,
+      ...stoppedActivity,
       status: childSuccess ? ("complete" as const) : ("failed" as const),
       endedAt: step.endedAt ?? now,
       exitCode: childSuccess ? (step.exitCode ?? 0) : (step.exitCode ?? 1),
@@ -418,6 +432,7 @@ function repairStatusFromResult(
         // Build the repaired status from current (generation-validated equal to observed).
         return {
           ...current,
+          ...stoppedActivity,
           state: isComplete ? "complete" : "failed",
           pid: undefined,
           error: isFailed ? (current.error ?? "Async run failed.") : undefined,
