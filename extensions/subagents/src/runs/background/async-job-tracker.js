@@ -452,6 +452,17 @@ export function createAsyncJobTracker(pi, state, asyncDirRoot, options = {}) {
             job.updatedAt = Date.now();
             if (result.asyncDir)
                 job.asyncDir = result.asyncDir;
+            job.runningSteps = 0;
+            if (job.steps?.some((step) => step.status === "running" || step.status === "pausing" || step.status === "pending")) {
+                job.steps = undefined;
+                job.completedSteps = undefined;
+                job.currentStep = undefined;
+            }
+            job.activityState = undefined;
+            job.currentTool = undefined;
+            job.currentToolStartedAt = undefined;
+            job.currentPath = undefined;
+            job.interruptRequestedAt = undefined;
         }
         if (state.lastUiContext) {
             rerenderWidget(state.lastUiContext);

@@ -16,6 +16,35 @@ import {
 } from "../support/async-job-tracker-fixtures.ts";
 
 describe("async job tracker", () => {
+  it("invalidates running rows and live activity synchronously on completion", (t) => {
+    const root = createTempDir("pi-job-event-");
+    const state = createState();
+    const tracker = trackerMod.createAsyncJobTracker(
+      createEventRecorder().pi,
+      state as never,
+      root,
+    );
+    t.after(() => {
+      tracker.resetJobs();
+      removeTempDir(root);
+    });
+    tracker.handleStarted({ id: "done", agents: ["first", "second"] });
+    const job = state.asyncJobs.get("done");
+    Object.assign(job, {
+      runningSteps: 2,
+      steps: [{ status: "running" }, { status: "running" }],
+      activityState: "needs_attention",
+      currentTool: "bash",
+      currentPath: "file",
+    });
+    tracker.handleComplete({ id: "done", state: "complete", success: true });
+    assert.equal(job.runningSteps, 0);
+    assert.equal(job.steps, undefined);
+    assert.equal(job.activityState, undefined);
+    assert.equal(job.currentTool, undefined);
+    assert.equal(job.currentPath, undefined);
+  });
+
   it("removes completed jobs after retention and requests a rerender", async () => {
     const asyncRoot = createTempDir("pi-async-job-tracker-");
     let tracker: ReturnType<AsyncJobTrackerModule["createAsyncJobTracker"]> | undefined;
