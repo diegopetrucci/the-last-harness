@@ -1,4 +1,4 @@
-import { SUBAGENT_ACTIONS } from "../shared/types.ts";
+import { OUTPUT_MODES, SUBAGENT_ACTIONS } from "../shared/types.ts";
 import { Type } from "typebox";
 
 function keepTopLevelParameterDescriptions<T>(schema: T): T {
@@ -36,7 +36,7 @@ const OutputOverride = Type.Unsafe({
 });
 
 const OutputModeOverride = Type.String({
-  enum: ["inline", "file-only"],
+  enum: [...OUTPUT_MODES],
   description:
     "Return saved output inline (default) or only a concise file reference. file-only requires output to be a path.",
 });

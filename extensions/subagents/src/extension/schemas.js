@@ -1,5 +1,5 @@
 // Generated from extensions/subagents/src/extension/schemas.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { SUBAGENT_ACTIONS } from "../shared/types.js";
+import { OUTPUT_MODES, SUBAGENT_ACTIONS } from "../shared/types.js";
 import { Type } from "typebox";
 function keepTopLevelParameterDescriptions(schema) {
     return pruneNestedDescriptions(schema, []);
@@ -33,7 +33,7 @@ const OutputOverride = Type.Unsafe({
     description: "Output filename/path (string), or false to disable file output",
 });
 const OutputModeOverride = Type.String({
-    enum: ["inline", "file-only"],
+    enum: [...OUTPUT_MODES],
     description: "Return saved output inline (default) or only a concise file reference. file-only requires output to be a path.",
 });
 const TaskItem = Type.Object({

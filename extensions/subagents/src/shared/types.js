@@ -2,8 +2,10 @@
 import * as path from "node:path";
 import { resolveTempRootDir } from "../../../shared/subagent-temp-root.js";
 import { MAX_PARALLEL_CONCURRENCY, MAX_TOP_LEVEL_PARALLEL_TASKS } from "./parallel-limits.js";
+export const OUTPUT_MODES = ["inline", "file-only"];
+const PROMPT_VARIANTS = ["normal", "ticket-free"];
 export function isSubagentPromptVariant(value) {
-    return value === "normal" || value === "ticket-free";
+    return PROMPT_VARIANTS.some((variant) => value === variant);
 }
 export function normalizeSubagentPromptVariant(value) {
     return value === "ticket-free" ? "ticket-free" : "normal";
