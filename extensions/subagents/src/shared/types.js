@@ -114,3 +114,7 @@ export function truncateOutput(output, config, artifactPath) {
         artifactPath,
     };
 }
+export const SUPERVISOR_PAUSE_REASONS = ["need_decision", "interview_request"];
+export function isSupervisorPauseReason(reason) {
+    return SUPERVISOR_PAUSE_REASONS.some((value) => value === reason);
+}

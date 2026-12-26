@@ -15,7 +15,12 @@ import {
   SUBAGENT_SUPERVISOR_BRIDGE_ENV,
   SUBAGENT_SUPERVISOR_CHANNEL_DIR_ENV,
 } from "../runs/shared/pi-args.ts";
-import { POLL_INTERVAL_MS, type SubagentState } from "../shared/types.ts";
+import {
+  SUPERVISOR_PAUSE_REASONS,
+  isSupervisorPauseReason,
+  POLL_INTERVAL_MS,
+  type SubagentState,
+} from "../shared/types.ts";
 import { writeAtomicJson } from "../shared/atomic-json.ts";
 import {
   isCompletedLifecycleState,
@@ -34,7 +39,8 @@ const CHANNEL_POLL_MS = Math.min(POLL_INTERVAL_MS, 500);
 const STALE_EMPTY_CHANNEL_AGE_MS = 60 * 1000;
 const STALE_EMPTY_CHANNEL_CLEANUP_INTERVAL_MS = 60 * 1000;
 
-type SupervisorReason = "need_decision" | "interview_request" | "progress_update";
+const SUPERVISOR_REASONS = [...SUPERVISOR_PAUSE_REASONS, "progress_update"] as const;
+type SupervisorReason = (typeof SUPERVISOR_REASONS)[number];
 
 interface SupervisorRequest {
   type: "subagent.supervisor.request";
@@ -88,7 +94,7 @@ type ParentSupervisorToolDetails =
 const ContactSupervisorParamsSchema = Type.Unsafe<ContactSupervisorParams>(
   Type.Object(
     {
-      reason: Type.String({ enum: ["need_decision", "interview_request", "progress_update"] }),
+      reason: Type.String({ enum: [...SUPERVISOR_REASONS] }),
       message: Type.Optional(Type.String()),
       interview: Type.Optional(Type.Unsafe({ type: "object", additionalProperties: true })),
     },
@@ -317,11 +323,7 @@ function parseRequestFile(file: string, channelDir: string): PendingSupervisorRe
     const parsed = JSON.parse(fs.readFileSync(file, "utf-8")) as Partial<SupervisorRequest>;
     if (parsed.type !== "subagent.supervisor.request") return undefined;
     if (typeof parsed.id !== "string" || !parsed.id) return undefined;
-    if (
-      parsed.reason !== "need_decision" &&
-      parsed.reason !== "interview_request" &&
-      parsed.reason !== "progress_update"
-    )
+    if (!isSupervisorPauseReason(parsed.reason) && parsed.reason !== "progress_update")
       return undefined;
     if (typeof parsed.message !== "string" || !parsed.message) return undefined;
     if (

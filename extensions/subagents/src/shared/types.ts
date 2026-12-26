@@ -265,7 +265,7 @@ export interface AsyncCancellationMetadata {
 
 export interface AwaitedSupervisorRequestMetadata {
   tool: "contact_supervisor";
-  reason?: "need_decision" | "interview_request";
+  reason?: SupervisorPauseReason;
   requestId?: string;
   summary?: string;
 }
@@ -1091,4 +1091,10 @@ export function truncateOutput(
     originalLines: lines.length,
     artifactPath,
   };
+}
+
+export const SUPERVISOR_PAUSE_REASONS = ["need_decision", "interview_request"] as const;
+type SupervisorPauseReason = (typeof SUPERVISOR_PAUSE_REASONS)[number];
+export function isSupervisorPauseReason(reason: unknown): reason is SupervisorPauseReason {
+  return SUPERVISOR_PAUSE_REASONS.some((value) => value === reason);
 }
