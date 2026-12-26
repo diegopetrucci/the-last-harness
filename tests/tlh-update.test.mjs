@@ -832,3 +832,28 @@ test("both extension-only entrypoints reject target and installation options", (
     }
   }
 });
+
+test("both update entrypoints reject blank installers and HTTP errors before execution", (t) => {
+  const { dir, agentDir } = createFixture(t);
+  const mock = join(dir, "mock-fetch.mjs");
+  writeFileSync(
+    mock,
+    `globalThis.fetch=async (_url,options)=>{
+ if(!options.signal || !options.headers.Accept.includes("text/x-shellscript")) throw new Error("Missing request policy");
+ return new Response("  ",{status:Number(process.env.RESPONSE_STATUS)});
+ };`,
+  );
+  for (const run of [spawnUpdate, spawnRecovery]) {
+    for (const status of ["200", "404"]) {
+      const result = run(agentDir, ["--track", "ref", "--ref", "main"], {
+        NODE_OPTIONS: '--import="' + mock + '"',
+        RESPONSE_STATUS: status,
+      });
+      assert.notEqual(result.status, 0);
+      assert.match(
+        result.stderr,
+        status === "200" ? /installer was empty/ : /failed to download installer \(404/,
+      );
+    }
+  }
+});
