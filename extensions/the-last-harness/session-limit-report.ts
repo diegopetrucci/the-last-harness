@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "../shared/map-with-concurrency.js";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -48,23 +49,6 @@ type SessionLimitReportDependencies = {
 const SESSION_PARSE_CONCURRENCY = 8;
 
 /** Maps items with at most `limit` calls in flight; results keep input order. */
-async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = Array.from({ length: items.length });
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await fn(items[index] as T);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
-}
-
 /** Canonical file identity; falls back to a lexical resolve when the path cannot be resolved. */
 function canonicalPath(path: string): string {
   try {

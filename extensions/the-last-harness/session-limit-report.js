@@ -1,4 +1,5 @@
 // Generated from extensions/the-last-harness/session-limit-report.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { mapWithConcurrency } from "../shared/map-with-concurrency.js";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { formatHomePath, isRecord } from "./common.js";
@@ -9,18 +10,6 @@ export const SESSION_LIMIT_REPORT_COMMAND_NAME = "what-consumed-my-session-limit
 const COMMAND_HELP = `Usage: /${SESSION_LIMIT_REPORT_COMMAND_NAME}`;
 const REPORT_FILE_NAME = "session-limit-report.html";
 const SESSION_PARSE_CONCURRENCY = 8;
-async function mapWithConcurrency(items, limit, fn) {
-    const results = Array.from({ length: items.length });
-    let next = 0;
-    const worker = async () => {
-        while (next < items.length) {
-            const index = next++;
-            results[index] = await fn(items[index]);
-        }
-    };
-    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-    return results;
-}
 function canonicalPath(path) {
     try {
         return realpathSync(path);

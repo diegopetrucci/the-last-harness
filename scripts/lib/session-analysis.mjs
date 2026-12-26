@@ -12,6 +12,7 @@
  * This module is for out-of-process CLI use only.  Do NOT import it
  * from the extension startup path.
  */
+import { mapWithConcurrency } from "../../extensions/shared/map-with-concurrency.js";
 import { createHash } from "node:crypto";
 import { parseProviderModelReference } from "../../extensions/the-last-harness/model-defaults.js";
 import { createReadStream, realpathSync, statSync } from "node:fs";
@@ -1267,18 +1268,7 @@ function projectionGapCountForMessage(entry, message, projection) {
 /** Maximum session files read concurrently by `tlh sessions`. */
 export const SESSION_FILE_CONCURRENCY = 8;
 /** Maps items with at most `limit` calls in flight; results keep input order. */
-export async function mapWithConcurrency(items, limit, fn) {
-    const results = Array.from({ length: items.length });
-    let next = 0;
-    const worker = async () => {
-        while (next < items.length) {
-            const index = next++;
-            results[index] = await fn(items[index]);
-        }
-    };
-    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-    return results;
-}
+export { mapWithConcurrency };
 /**
  * Scan a single session JSONL file in a streaming, read-only manner.
  *
