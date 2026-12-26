@@ -193,7 +193,7 @@ async function buildSessionRecord(scanResult, coverage, sessionsDir, includePath
         unmatchedToolResults: scanResult.unmatchedToolResultCount,
         fileSizeChangedDuringScan: scanResult.fileSizeChangedDuringScan,
     };
-    const extraction = await extractSubagentCorrelationsWithStatus(scanResult, sessionsDir);
+    const extraction = await extractSubagentCorrelationsWithStatus(scanResult, includePaths ? sessionsDir : undefined);
     recordCorrelationEvidenceFailures(coverage, extraction.failureReasons);
     const correlations = extraction.correlations;
     if (includePaths) {
@@ -255,7 +255,7 @@ function buildProvenance(agentDir, sessionsDir, includePaths, profileSource) {
     return provenance;
 }
 async function buildPerSessionOutput(scanResults, coverage, sessionsDir, agentDir, includePaths, profileSource, publicCorrelationId) {
-    const sessions = await Promise.all(scanResults.map((r) => buildSessionRecord(r, coverage, sessionsDir, includePaths, publicCorrelationId)));
+    const sessions = await mapWithConcurrency(scanResults, SESSION_FILE_CONCURRENCY, (r) => buildSessionRecord(r, coverage, sessionsDir, includePaths, publicCorrelationId));
     return {
         schemaVersion: SCHEMA_VERSION,
         mode: "per-session",

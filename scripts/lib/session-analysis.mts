@@ -1892,8 +1892,7 @@ export async function extractSubagentCorrelationsWithStatus(
   try {
     rescan = await readCorrelationEvidence(scanResult.filePath, pairedSubagentToolCallIds);
   } catch {
-    // The source may have disappeared or become unreadable after the scan.
-    return empty;
+    return { correlations: [], failureReasons: ["rescanReadFailed"] };
   }
   if (rescan.overflow)
     return {
@@ -1908,9 +1907,10 @@ export async function extractSubagentCorrelationsWithStatus(
   const children = rescan.evidence.flatMap(({ toolCallId, details }) =>
     (details.results ?? []).map((r) => ({ toolCallId, details, r })),
   );
+  // Each concurrent parent worker reuses its file slot for one child at a time.
   const correlations = await mapWithConcurrency(
     children,
-    SESSION_FILE_CONCURRENCY,
+    1,
     async ({ toolCallId, details, r }): Promise<SubagentCorrelation> => {
       // Resolve child paths only after canonicalizing them beneath sessionsDir.
       let underSessionsDir = false;
