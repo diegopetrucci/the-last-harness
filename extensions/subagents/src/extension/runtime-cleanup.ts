@@ -1,9 +1,16 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import {
+  parsePersistedAsyncStatus,
+  ROOT_STATES,
+} from "../runs/background/async-status-boundary.ts";
 import { checkPidLiveness } from "../runs/background/stale-run-reconciler.ts";
 import { isResumableSessionCheckpoint } from "../runs/shared/session-admission.ts";
-import { recoverStoppedLifecycleOwnership } from "../runs/shared/lifecycle-state.ts";
-import { readBoundedStatusFile } from "../shared/utils.ts";
+import {
+  normalizeAsyncLifecycleStatus,
+  recoverStoppedLifecycleOwnership,
+} from "../runs/shared/lifecycle-state.ts";
+import { MAX_ASYNC_STATUS_BYTES, readBoundedStatusFile } from "../shared/utils.ts";
 import { ASYNC_DIR, type AsyncStatus } from "../shared/types.ts";
 
 const EMPTY_ASYNC_DIR_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -75,25 +82,35 @@ function listAsyncRunDirs(paths: RuntimeCleanupPaths, strict: boolean): AsyncRun
 }
 
 function readAsyncStatus(asyncDir: string): AsyncStatusReadResult {
-  const result = readBoundedStatusFile(path.join(asyncDir, "status.json"));
+  const statusPath = path.join(asyncDir, "status.json");
+  const result = readBoundedStatusFile(statusPath);
   if (result === null) return { status: null, invalid: false };
   if (result === undefined) return { status: null, invalid: true };
   const { content, stat } = result;
-  let parsed: unknown;
+  // Match readStatus's decoded limit too. Invalid UTF-8 can expand on read.
+  if (Buffer.byteLength(content) > MAX_ASYNC_STATUS_BYTES) return { status: null, invalid: true };
   try {
-    parsed = JSON.parse(content);
+    const parsed: unknown = JSON.parse(content);
+    // Cleanup treats the legacy JSON null sentinel like an absent status.
+    if (parsed === null) return { status: null, invalid: false };
+    // The reader maps unknown states to "failed". Never expire a run on that basis.
+    if (
+      typeof parsed !== "object" ||
+      !("state" in parsed) ||
+      typeof parsed.state !== "string" ||
+      !ROOT_STATES.has(parsed.state)
+    ) {
+      return { status: null, invalid: true };
+    }
+    const status = parsePersistedAsyncStatus(parsed, asyncDir, statusPath);
+    return {
+      status: normalizeAsyncLifecycleStatus(status),
+      statusMtimeMs: stat.mtimeMs,
+      invalid: false,
+    };
   } catch {
-    return { status: null, statusMtimeMs: stat.mtimeMs, invalid: true };
+    return { status: null, invalid: true };
   }
-
-  // null is a sentinel written by some lifecycle transitions; not invalid.
-  if (parsed === null) {
-    return { status: null, statusMtimeMs: stat.mtimeMs, invalid: false };
-  }
-  if (typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { status: null, statusMtimeMs: stat.mtimeMs, invalid: true };
-  }
-  return { status: parsed as AsyncStatus, statusMtimeMs: stat.mtimeMs, invalid: false };
 }
 
 function newestTreeMtimeMs(dirPath: string): number {

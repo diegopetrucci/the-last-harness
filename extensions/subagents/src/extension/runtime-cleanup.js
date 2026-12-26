@@ -1,10 +1,11 @@
 // Generated from extensions/subagents/src/extension/runtime-cleanup.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { parsePersistedAsyncStatus, ROOT_STATES, } from "../runs/background/async-status-boundary.js";
 import { checkPidLiveness } from "../runs/background/stale-run-reconciler.js";
 import { isResumableSessionCheckpoint } from "../runs/shared/session-admission.js";
-import { recoverStoppedLifecycleOwnership } from "../runs/shared/lifecycle-state.js";
-import { readBoundedStatusFile } from "../shared/utils.js";
+import { normalizeAsyncLifecycleStatus, recoverStoppedLifecycleOwnership, } from "../runs/shared/lifecycle-state.js";
+import { MAX_ASYNC_STATUS_BYTES, readBoundedStatusFile } from "../shared/utils.js";
 import { ASYNC_DIR } from "../shared/types.js";
 const EMPTY_ASYNC_DIR_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const TERMINAL_ASYNC_DIR_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -36,26 +37,35 @@ function listAsyncRunDirs(paths, strict) {
     return entries;
 }
 function readAsyncStatus(asyncDir) {
-    const result = readBoundedStatusFile(path.join(asyncDir, "status.json"));
+    const statusPath = path.join(asyncDir, "status.json");
+    const result = readBoundedStatusFile(statusPath);
     if (result === null)
         return { status: null, invalid: false };
     if (result === undefined)
         return { status: null, invalid: true };
     const { content, stat } = result;
-    let parsed;
+    if (Buffer.byteLength(content) > MAX_ASYNC_STATUS_BYTES)
+        return { status: null, invalid: true };
     try {
-        parsed = JSON.parse(content);
+        const parsed = JSON.parse(content);
+        if (parsed === null)
+            return { status: null, invalid: false };
+        if (typeof parsed !== "object" ||
+            !("state" in parsed) ||
+            typeof parsed.state !== "string" ||
+            !ROOT_STATES.has(parsed.state)) {
+            return { status: null, invalid: true };
+        }
+        const status = parsePersistedAsyncStatus(parsed, asyncDir, statusPath);
+        return {
+            status: normalizeAsyncLifecycleStatus(status),
+            statusMtimeMs: stat.mtimeMs,
+            invalid: false,
+        };
     }
     catch {
-        return { status: null, statusMtimeMs: stat.mtimeMs, invalid: true };
+        return { status: null, invalid: true };
     }
-    if (parsed === null) {
-        return { status: null, statusMtimeMs: stat.mtimeMs, invalid: false };
-    }
-    if (typeof parsed !== "object" || Array.isArray(parsed)) {
-        return { status: null, statusMtimeMs: stat.mtimeMs, invalid: true };
-    }
-    return { status: parsed, statusMtimeMs: stat.mtimeMs, invalid: false };
 }
 function newestTreeMtimeMs(dirPath) {
     let newest;
