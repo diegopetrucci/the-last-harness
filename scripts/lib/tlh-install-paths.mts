@@ -31,7 +31,7 @@ const DEFAULT_VALID_UPDATE_TRACKS = Object.freeze([
   "pinned-tag",
   "ref",
   "custom",
-]);
+] as const);
 
 function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
   return typeof error === "object" && error !== null && "code" in error;
@@ -90,7 +90,7 @@ export function validateInstallerTargets(
     );
   }
   if (!config.updateTrack || !new Set(validUpdateTracks).has(config.updateTrack)) {
-    throw new Error("--track must be one of: latest-release, pinned-tag, ref, custom");
+    throw new Error(`--track must be one of: ${validUpdateTracks.join(", ")}`);
   }
   if (!config.binDir || !config.wrapperPath) {
     throw new Error("installer target validation requires binDir and wrapperPath");

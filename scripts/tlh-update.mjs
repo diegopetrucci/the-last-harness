@@ -7,7 +7,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { pathIsProtectedPiConfig } from "./lib/tlh-install-paths.mjs";
+import { DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig } from "./lib/tlh-install-paths.mjs";
 import { formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, } from "./lib/tlh-install-subagents.mjs";
 import { assignOptionValue, defaultTlhAgentDir, defaultTlhBinDir, expandHomePath, isPinnedTagRef, } from "./lib/tlh-install-utils.mjs";
 import { readDefaultExtensions } from "./lib/default-extensions.mjs";
@@ -15,7 +15,7 @@ import { evaluateMcpAdapterCutover, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./
 const DEFAULT_WRAPPER_NAME = "tlh";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const VALID_TRACKS = new Set(["latest-release", "pinned-tag", "ref", "custom"]);
+const VALID_TRACKS = new Set(DEFAULT_VALID_UPDATE_TRACKS);
 const DOWNLOAD_TIMEOUT_MS = 30_000;
 const PACKAGE_UPDATE_ARGS = ["update", "--extensions"];
 const PACKAGE_UPDATE_UNSUPPORTED_OPTIONS = [

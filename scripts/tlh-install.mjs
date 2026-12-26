@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Generated from scripts/tlh-install.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { DEFAULT_VALID_UPDATE_TRACKS as VALID_UPDATE_TRACKS } from "./lib/tlh-install-paths.mjs";
 import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -28,7 +29,6 @@ const PINNED_PI_VERSION = "1.12.0";
 const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
 const DEFAULT_GNOSIS_VERSION = "0.5.5";
 const DEFAULT_WRAPPER_NAME = "tlh";
-const VALID_UPDATE_TRACKS = ["latest-release", "pinned-tag", "ref", "custom"];
 // Runtime prefix layout after lockfile-based provisioning (npm ci staged swap):
 // the only top-level entries a TLH-owned runtime prefix should contain are
 // those created by TLH's staged npm-ci swap plus the TLH runtime ownership

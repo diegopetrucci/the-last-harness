@@ -47,7 +47,7 @@ export function validateInstallerTargets(config, { homeDir = homedir(), validUpd
         throw new Error("--wrapper-name must be a simple command name containing only letters, numbers, dot, underscore, or dash");
     }
     if (!config.updateTrack || !new Set(validUpdateTracks).has(config.updateTrack)) {
-        throw new Error("--track must be one of: latest-release, pinned-tag, ref, custom");
+        throw new Error(`--track must be one of: ${validUpdateTracks.join(", ")}`);
     }
     if (!config.binDir || !config.wrapperPath) {
         throw new Error("installer target validation requires binDir and wrapperPath");
