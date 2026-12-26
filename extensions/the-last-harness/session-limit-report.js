@@ -4,22 +4,10 @@ import { basename, dirname, resolve } from "node:path";
 import { formatHomePath, isRecord } from "./common.js";
 import { aggregateSessionUsage, } from "./session-limit-report-aggregator.js";
 import { discoverSessionFiles, parseSessionJsonl, resolveSessionLimitWindow, } from "./session-limit-report-scan.js";
-import { escapeHtml, openLocalReport, renderMetricCard, renderSection, renderTable, TOKENS_REPORT_CSS, writeLocalTokensReport, } from "./tokens.js";
+import { escapeHtml, openLocalReport, renderMetricCard, renderSection, renderTable, TOKENS_REPORT_CSS, formatInteger, formatCurrency, PERCENT_FORMATTER, writeLocalTokensReport, } from "./tokens.js";
 export const SESSION_LIMIT_REPORT_COMMAND_NAME = "what-consumed-my-session-limit-and-tokens";
 const COMMAND_HELP = `Usage: /${SESSION_LIMIT_REPORT_COMMAND_NAME}`;
 const REPORT_FILE_NAME = "session-limit-report.html";
-const INTEGER_FORMATTER = new Intl.NumberFormat("en-US");
-const USD_FORMATTER = new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 4,
-});
-const PERCENT_FORMATTER = new Intl.NumberFormat("en-US", {
-    style: "percent",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 1,
-});
 const SESSION_PARSE_CONCURRENCY = 8;
 async function mapWithConcurrency(items, limit, fn) {
     const results = Array.from({ length: items.length });
@@ -294,12 +282,6 @@ function renderProviderTotalsTable(result) {
         ],
     ];
     return renderTable(["Provider", "Input", "Output", "Cache read", "Cache write", "Total", "Cost (USD)", "Turns"], rows, "No provider usage data.");
-}
-function formatInteger(value) {
-    return INTEGER_FORMATTER.format(value);
-}
-function formatCurrency(value) {
-    return USD_FORMATTER.format(value);
 }
 function formatResetsIn(deltaMs) {
     if (deltaMs <= 0) {

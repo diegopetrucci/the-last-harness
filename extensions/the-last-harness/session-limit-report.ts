@@ -23,6 +23,9 @@ import {
   renderTable,
   TOKENS_REPORT_CSS,
   type TokensReportSessionManager,
+  formatInteger,
+  formatCurrency,
+  PERCENT_FORMATTER,
   writeLocalTokensReport,
 } from "./tokens.js";
 import type { TlhSubscriptionUsageSnapshot } from "./types.js";
@@ -30,19 +33,6 @@ import type { TlhSubscriptionUsageSnapshot } from "./types.js";
 export const SESSION_LIMIT_REPORT_COMMAND_NAME = "what-consumed-my-session-limit-and-tokens";
 const COMMAND_HELP = `Usage: /${SESSION_LIMIT_REPORT_COMMAND_NAME}`;
 const REPORT_FILE_NAME = "session-limit-report.html";
-
-const INTEGER_FORMATTER = new Intl.NumberFormat("en-US");
-const USD_FORMATTER = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 4,
-});
-const PERCENT_FORMATTER = new Intl.NumberFormat("en-US", {
-  style: "percent",
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 1,
-});
 
 type SessionLimitReportDependencies = {
   /** Override for opening the report (injectable for tests). */
@@ -424,14 +414,6 @@ function renderProviderTotalsTable(result: SessionAggregateResult): string {
 // ---------------------------------------------------------------------------
 // Formatting helpers
 // ---------------------------------------------------------------------------
-
-function formatInteger(value: number): string {
-  return INTEGER_FORMATTER.format(value);
-}
-
-function formatCurrency(value: number): string {
-  return USD_FORMATTER.format(value);
-}
 
 function formatResetsIn(deltaMs: number): string {
   if (deltaMs <= 0) {
