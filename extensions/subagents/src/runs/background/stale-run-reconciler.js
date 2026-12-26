@@ -175,7 +175,7 @@ function commitStaleFailure(asyncDir, observed, resultPath, now, message, guard)
     };
 }
 export { checkPidLiveness };
-function readResultForRepair(resultPath) {
+function readResultForRepair(resultPath, expectedId, observed) {
     try {
         if (!fs.existsSync(resultPath))
             return undefined;
@@ -185,8 +185,14 @@ function readResultForRepair(resultPath) {
         const rec = parsed;
         if (typeof rec.state !== "string")
             return undefined;
+        if ([rec.id, rec.runId].some((id) => id !== undefined && id !== expectedId) ||
+            (rec.sessionId !== undefined && rec.sessionId !== observed.sessionId) ||
+            (rec.mode !== undefined && rec.mode !== observed.mode) ||
+            (rec.generation !== undefined && !Number.isSafeInteger(rec.generation)) ||
+            (rec.success !== undefined && typeof rec.success !== "boolean") ||
+            (rec.results !== undefined && !Array.isArray(rec.results)))
+            return undefined;
         return {
-            id: typeof rec.id === "string" ? rec.id : undefined,
             generation: typeof rec.generation === "number" && Number.isSafeInteger(rec.generation)
                 ? rec.generation
                 : undefined,
@@ -203,72 +209,19 @@ function readResultForRepair(resultPath) {
     }
 }
 function repairStatusFromResult(asyncDir, observed, resultPath, now) {
-    const repair = readResultForRepair(resultPath);
-    if (!repair)
-        return undefined;
     const expectedRunId = observed.runId || path.basename(asyncDir);
-    if (repair.id !== undefined && repair.id !== expectedRunId)
+    const repair = readResultForRepair(resultPath, expectedRunId, observed);
+    if (!repair)
         return undefined;
     const isComplete = repair.state === "complete" || repair.state === "completed";
     const isFailed = repair.state === "failed";
     if (!isComplete && !isFailed)
         return undefined;
+    if (repair.success !== undefined && repair.success !== isComplete)
+        return undefined;
     const observedGeneration = lifecycleGeneration(observed);
     if (typeof repair.generation === "number" && repair.generation !== observedGeneration)
         return undefined;
-    const mergedTelemetry = mergeSubagentRunTelemetry(repair.telemetry, observed.telemetry);
-    const isTerminalTelemetryState = (state) => state === "completed" || state === "failed" || state === "cancelled" || state === "paused";
-    const resultOutcome = mergedTelemetry?.outcome;
-    const runOutcome = resultOutcome && isTerminalTelemetryState(resultOutcome.state)
-        ? resultOutcome
-        : resolveSubagentTelemetryOutcome({
-            state: repair.state,
-            success: isComplete,
-            terminationReason: isFailed ? "process_exit" : undefined,
-        });
-    let repairedTelemetry = mergedTelemetry;
-    if (repairedTelemetry) {
-        const updatedSteps = repairedTelemetry.steps.map((step) => {
-            if (step.outcome && isTerminalTelemetryState(step.outcome.state))
-                return step;
-            const child = repair.results?.[step.index];
-            if (!child)
-                return { ...step, ...(runOutcome ? { outcome: runOutcome } : {}) };
-            const childOutcome = resolveSubagentTelemetryOutcome({
-                success: child.success === true,
-                terminationReason: typeof child.terminationReason === "string"
-                    ? child.terminationReason
-                    : isFailed
-                        ? "process_exit"
-                        : undefined,
-            });
-            return { ...step, ...(childOutcome ? { outcome: childOutcome } : {}) };
-        });
-        const aggregateOutcome = updatedSteps.length > 1
-            ? (resolveParallelSubagentTelemetryOutcome(updatedSteps.map((s) => (s.outcome ? { ...s.outcome } : {}))) ?? runOutcome)
-            : runOutcome;
-        repairedTelemetry = {
-            ...repairedTelemetry,
-            steps: updatedSteps,
-            ...(aggregateOutcome ? { outcome: aggregateOutcome } : {}),
-        };
-    }
-    const repairedSteps = observed.steps?.map((step) => {
-        if (isCompletedLifecycleStepState(step.status) || step.status === "failed")
-            return step;
-        const child = repair.results?.[observed.steps.indexOf(step)];
-        const childSuccess = child?.success === true;
-        return {
-            ...step,
-            ...stoppedActivity,
-            status: childSuccess ? "complete" : "failed",
-            endedAt: step.endedAt ?? now,
-            exitCode: childSuccess ? (step.exitCode ?? 0) : (step.exitCode ?? 1),
-            ...(typeof child?.error === "string" ? { error: child.error } : {}),
-            terminationReason: step.terminationReason ?? (childSuccess ? undefined : "process_exit"),
-            terminalResult: terminalResultForStatusStep(step, childSuccess ? "complete" : "failed"),
-        };
-    });
     const observedPid = observed.pid;
     let committed;
     try {
@@ -281,6 +234,93 @@ function repairStatusFromResult(asyncDir, observed, resultPath, now) {
                     throw STALE_REPAIR_GUARD_FAILED;
                 if (current.pid !== observedPid)
                     throw STALE_REPAIR_GUARD_FAILED;
+                if (current.runId !== observed.runId ||
+                    current.sessionId !== observed.sessionId ||
+                    current.mode !== observed.mode)
+                    throw STALE_REPAIR_GUARD_FAILED;
+                const children = new Map();
+                for (const [position, child] of (repair.results ?? []).entries()) {
+                    if (!child ||
+                        typeof child !== "object" ||
+                        typeof child.success !== "boolean" ||
+                        (isComplete && !child.success))
+                        throw STALE_REPAIR_GUARD_FAILED;
+                    const index = child.index === undefined ? position : child.index;
+                    if (typeof index !== "number" ||
+                        !Number.isSafeInteger(index) ||
+                        index < 0 ||
+                        !current.steps?.[index] ||
+                        children.has(index) ||
+                        (child.agent !== undefined && child.agent !== current.steps[index].agent))
+                        throw STALE_REPAIR_GUARD_FAILED;
+                    children.set(index, child);
+                }
+                if (!children.size && current.mode === "single" && current.steps?.length === 1)
+                    children.set(0, { success: isComplete });
+                const mergedTelemetry = mergeSubagentRunTelemetry(repair.telemetry, current.telemetry);
+                const isTerminalTelemetryState = (state) => state === "completed" ||
+                    state === "failed" ||
+                    state === "cancelled" ||
+                    state === "paused";
+                const resultOutcome = mergedTelemetry?.outcome;
+                const runOutcome = resultOutcome && isTerminalTelemetryState(resultOutcome.state)
+                    ? resultOutcome
+                    : resolveSubagentTelemetryOutcome({
+                        state: repair.state,
+                        success: isComplete,
+                        terminationReason: isFailed ? "process_exit" : undefined,
+                    });
+                let repairedTelemetry = mergedTelemetry;
+                if (repairedTelemetry) {
+                    const updatedSteps = repairedTelemetry.steps.map((step) => {
+                        if (step.outcome && isTerminalTelemetryState(step.outcome.state))
+                            return step;
+                        const child = children.get(step.index);
+                        if (!child)
+                            return { ...step, ...(runOutcome ? { outcome: runOutcome } : {}) };
+                        const childOutcome = resolveSubagentTelemetryOutcome({
+                            success: child.success === true,
+                            terminationReason: typeof child.terminationReason === "string"
+                                ? child.terminationReason
+                                : isFailed
+                                    ? "process_exit"
+                                    : undefined,
+                        });
+                        return { ...step, ...(childOutcome ? { outcome: childOutcome } : {}) };
+                    });
+                    const aggregateOutcome = updatedSteps.length > 1
+                        ? (resolveParallelSubagentTelemetryOutcome(updatedSteps.map((s) => (s.outcome ? { ...s.outcome } : {}))) ?? runOutcome)
+                        : runOutcome;
+                    repairedTelemetry = {
+                        ...repairedTelemetry,
+                        steps: updatedSteps,
+                        ...(aggregateOutcome ? { outcome: aggregateOutcome } : {}),
+                    };
+                }
+                const repairedSteps = current.steps?.map((step, index) => {
+                    const child = children.get(index);
+                    if (isCompletedLifecycleStepState(step.status) ||
+                        step.status === "failed" ||
+                        step.status === "cancelled") {
+                        const completed = isCompletedLifecycleStepState(step.status);
+                        if ((isComplete && !completed) || (child && child.success !== completed))
+                            throw STALE_REPAIR_GUARD_FAILED;
+                        return step;
+                    }
+                    if (!child)
+                        throw STALE_REPAIR_GUARD_FAILED;
+                    const childSuccess = child.success === true;
+                    return {
+                        ...step,
+                        ...stoppedActivity,
+                        status: childSuccess ? "complete" : "failed",
+                        endedAt: step.endedAt ?? now,
+                        exitCode: childSuccess ? (step.exitCode ?? 0) : (step.exitCode ?? 1),
+                        ...(typeof child?.error === "string" ? { error: child.error } : {}),
+                        terminationReason: step.terminationReason ?? (childSuccess ? undefined : "process_exit"),
+                        terminalResult: terminalResultForStatusStep(step, childSuccess ? "complete" : "failed"),
+                    };
+                });
                 return {
                     ...current,
                     ...stoppedActivity,

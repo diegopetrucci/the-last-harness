@@ -1515,3 +1515,44 @@ describe("async stale-run reconciliation", () => {
     }
   });
 });
+
+it("derives the only step from a summary but leaves incomplete or contradictory results alone", (t) => {
+  const root = tempRoot("pi-repair-summary-");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const runId = "summary",
+    asyncDir = path.join(root, runId);
+  const step = { agent: "worker", status: "running" };
+  const base = { runId, mode: "single", state: "running", startedAt: 1, steps: [step] };
+  const result = { id: runId, state: "complete", success: true };
+  const repair = (status: Record<string, unknown>, artifact: Record<string, unknown>) => {
+    writeStatus(asyncDir, status);
+    fs.writeFileSync(path.join(root, runId + ".json"), JSON.stringify(artifact));
+    return reconcileAsyncRun(asyncDir, { resultsDir: root });
+  };
+  const repaired = repair(base, result);
+  assert.equal(repaired.status?.state, "complete");
+  assert.equal(repaired.status?.steps?.[0]?.status, "complete");
+  for (const invalid of [
+    { runId: "other" },
+    { generation: "0" },
+    { success: false },
+    { results: [{ success: false }] },
+    { results: [{ index: 2, success: true }] },
+  ])
+    assert.equal(repair(base, { ...result, ...invalid }).repaired, false);
+  const parallel = { ...base, mode: "parallel", steps: [step, step] };
+  assert.equal(repair(parallel, { ...result, results: [{ success: true }] }).repaired, false);
+  const mixed = repair(parallel, {
+    ...result,
+    state: "failed",
+    success: false,
+    results: [
+      { index: 1, success: true },
+      { index: 0, success: false },
+    ],
+  });
+  assert.deepEqual(
+    mixed.status?.steps?.map((row) => row.status),
+    ["failed", "complete"],
+  );
+});
