@@ -122,6 +122,11 @@ function parseArgs(argv) {
 //     custom-agent loader; allowing this overlap avoids a second root authority.
 //     Verified 2026-08-30.
 //
+//   shared/usage.js and the-last-harness/tool-token-estimates.js
+//     Stateless counter, cost and payload helpers shared by the eager footer
+//     and lazy token and session-limit reports. Neither imports other modules
+//     or retains session data. Only numeric constants live at module scope.
+//
 //   the-last-harness/mcp-tools.js
 //     2 pure exported functions (getMcpToolKind,
 //     hasPersistedDirectMcpResultDetails). Imports only a type from
@@ -136,6 +141,8 @@ const SHARED_MODULE_ALLOWLIST = new Set([
   "the-last-harness/common.js",
   "the-last-harness/mcp-tools.js",
   "shared/project-agent-worktree.js",
+  "shared/usage.js",
+  "the-last-harness/tool-token-estimates.js",
 ]);
 
 // ---------------------------------------------------------------------------
