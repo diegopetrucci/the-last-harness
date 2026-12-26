@@ -26,6 +26,8 @@ import {
   TLH_SUBSCRIPTION_USAGE_OPENAI_CODEX_URL,
   anthropicHeaders,
   decodeJwtPayload,
+  OPENAI_AUTH_CLAIM,
+  ACCOUNT_ID_KEYS as COMMON_ACCOUNT_ID_KEYS,
   normalizeAnthropicWindows,
   normalizeCodexWindows,
   openAiHeaders,
@@ -41,15 +43,8 @@ const FIVE_HOUR_DURATION_MS = 18_000_000;
 const DAILY_DURATION_MS = 86_400_000;
 const WEEKLY_DURATION_MS = 604_800_000;
 
-const OPENAI_AUTH_CLAIM = "https://api.openai.com/auth";
-const ACCOUNT_ID_KEYS = [
-  "accountId",
-  "account_id",
-  "chatgptAccountId",
-  "chatgpt_account_id",
-  "accountUuid",
-  "account_uuid",
-] as const;
+// The CLI also accepts UUID aliases on stored credentials.
+const ACCOUNT_ID_KEYS = [...COMMON_ACCOUNT_ID_KEYS, "accountUuid", "account_uuid"] as const;
 const PLAN_KEYS = ["planType", "plan_type", "plan"] as const;
 const MAX_EMAIL_LENGTH = 254;
 const MAX_CODEX_ACCOUNT_ID_LENGTH = 128;
