@@ -606,6 +606,8 @@ test("buildTokensReportHtml renders MCP est. tokens card and Est. tokens columns
 
   // MCP est. tokens metric card should appear
   assert.match(html, /MCP est\. tokens/);
+  assert.match(html, /Tool estimates count arguments and result text/);
+  assert.match(html, /MCP footer also estimates tool definitions and images/);
   // Detail line with all-tools estimate
   assert.match(html, /all-tools est\./);
 

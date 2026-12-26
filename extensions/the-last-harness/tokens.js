@@ -126,6 +126,7 @@ export function buildTokensReportHtml(analysis, options = {}) {
             renderMetricCard("Source precision", analysis.tools.precision, "Estimated from tool names and current catalog"),
             renderMetricCard("MCP est. tokens", formatInteger(analysis.tools.mcpApproxTokens), `${formatInteger(analysis.tools.totalToolApproxTokens)} all-tools est.`),
             "</div>",
+            '<p class="section-note">Tool estimates count arguments and result text. The MCP footer also estimates tool definitions and images.</p>',
             renderToolSourceTable(analysis.tools.bySource),
             renderToolTable(analysis.tools.byTool),
         ].join("")),

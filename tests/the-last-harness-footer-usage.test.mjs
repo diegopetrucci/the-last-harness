@@ -362,6 +362,24 @@ test("footer cost matches upstream: includes usage, toolResult, compaction and b
   assert.match(line, /\$1\.938/);
 });
 
+test("footer uses component costs only when a total is missing", () => {
+  const ctx = createCtx({
+    provider: "anthropic",
+    usingOAuth: false,
+    entries: [
+      { type: "message", message: { role: "assistant", usage: { cost: { input: 1, output: 2 } } } },
+      { type: "usage", usage: { cost: { total: 0, input: 99 } } },
+      { type: "usage", usage: { cost: { cacheRead: 0.25, cacheWrite: 0.5 } } },
+      { type: "usage", usage: { costUsd: 1 } },
+    ],
+  });
+  const line = renderSessionStatsLine(ctx, {
+    subscriptionUsage: usageProvider(anthropicSnapshot(), undefined, false),
+    shouldShowWeekly: () => true,
+  });
+  assert.match(line, /\$4\.750/);
+});
+
 test("footer falls back to dollar cost when subscription usage is not strictly eligible", () => {
   // Non-OAuth Anthropic session (e.g. API-key user): no subscription tracking and no OAuth gate,
   // so the dollar fallback must remain visible.

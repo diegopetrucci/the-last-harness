@@ -1,7 +1,10 @@
 /** Background child-process streaming and protocol handling. */
 
-import { spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn } from "node:child_process";
+import { usageCostUsd, usageTokens } from "../../../../shared/usage.ts";
 import * as fs from "node:fs";
+import type { Readable } from "node:stream";
+import { finished } from "node:stream/promises";
 import type { Message } from "@earendil-works/pi-ai";
 import type { ChildTranscriptWriter } from "../../shared/child-transcript.ts";
 import {
@@ -17,7 +20,6 @@ import {
   boundChildError,
   boundChildStderrError,
   claimChildTerminalReason,
-  childUsageNumber,
   createBoundedBytePrefix,
   createBoundedByteTail,
   createBoundedLineReader,
@@ -80,6 +82,8 @@ export interface RunPiStreamingResult {
   /** Bounded stderr tail, optionally prefixed with a truncation diagnostic. */
   stderr: string;
   stderrTruncated?: boolean;
+  /** Local persistence failed, even if an earlier child error owns the diagnostic. */
+  persistenceFailed?: boolean;
   protocolOutputLimit?: ProtocolOutputLimit;
   exitCode: number | null;
   exitSignal?: NodeJS.Signals;
@@ -204,6 +208,7 @@ export function runPiStreaming(
     configuredModel?: string;
     contextWindow?: number;
     contextWindows?: Record<string, number>;
+    roleDeadline?: { at: number; recordTimeout: () => void };
     /**
      * Called synchronously right after a successful spawn with the detached
      * child's process-group id, before this function yields. A throw stops the
@@ -217,20 +222,57 @@ export function runPiStreaming(
   },
 ): Promise<RunPiStreamingResult> {
   return new Promise((resolve) => {
-    const outputStream = fs.createWriteStream(outputFile, { flags: "w" });
     const spawnEnv = buildSubagentSpawnEnv(process.env, env);
     const spawnSpec = getPiSpawnCommand(args, {
       ...(piPackageRoot ? { piPackageRoot } : {}),
       ...(piArgv1 ? { argv1: piArgv1 } : {}),
     });
     const ownsProcessGroup = supportsOwnedProcessGroupCleanup();
-    const child = spawn(spawnSpec.command, spawnSpec.args, {
-      cwd,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: spawnEnv,
-      windowsHide: true,
-      ...(ownsProcessGroup ? { detached: true } : {}),
+    // Only the managed Node CLI accepts Node preload flags. Never change the
+    // command line or descriptors of a user-supplied executable.
+    const deadline = context?.roleDeadline;
+    const observeExit =
+      deadline &&
+      spawnSpec.command === process.execPath &&
+      !process.env.PI_SUBAGENT_PI_BINARY?.trim() &&
+      spawnSpec.args[0] !== "-e";
+    if (observeExit) {
+      const extension = import.meta.url.endsWith(".ts") ? "ts" : "js";
+      const preload = new URL(`./child-exit-deadline.${extension}`, import.meta.url);
+      preload.searchParams.set("deadline", String(deadline.at));
+      spawnSpec.args.unshift(`--import=${preload.href}`);
+    }
+    const outputStream = fs.createWriteStream(outputFile, { flags: "w" });
+    let child: ChildProcessByStdio<null, Readable, Readable>;
+    try {
+      child = spawn(spawnSpec.command, spawnSpec.args, {
+        cwd,
+        stdio: observeExit ? ["ignore", "pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe"],
+        env: spawnEnv,
+        windowsHide: true,
+        ...(ownsProcessGroup ? { detached: true } : {}),
+      }) as ChildProcessByStdio<null, Readable, Readable>;
+    } catch (spawnError) {
+      // An outstanding log open can still fail. Preserve the synchronous spawn error.
+      outputStream.on("error", () => {});
+      outputStream.destroy();
+      throw spawnError;
+    }
+    let lateExit = false;
+    const exitPipe = child.stdio[3];
+    exitPipe?.on("error", () => {});
+    exitPipe?.on("data", (chunk: Buffer) => {
+      if (chunk[0] === 1) lateExit = true;
     });
+    const outputWait = new AbortController();
+    const outputDone = finished(outputStream, { signal: outputWait.signal, cleanup: true }).catch(
+      (cause: unknown) => {
+        failOnChildPersistence(
+          "Failed to write child output",
+          outputWait.signal.aborted ? outputWait.signal.reason : cause,
+        );
+      },
+    );
     const processGroupId =
       ownsProcessGroup && typeof child.pid === "number" && child.pid > 0 ? child.pid : undefined;
     // Keep the live ChildProcess only behind an operation-scoped ownership
@@ -389,11 +431,12 @@ export function runPiStreaming(
         const eventUsage = event.message.usage;
         if (eventUsage) {
           usage.turns++;
-          usage.input += childUsageNumber(eventUsage, "input", "inputTokens");
-          usage.output += childUsageNumber(eventUsage, "output", "outputTokens");
-          usage.cacheRead += childUsageNumber(eventUsage, "cacheRead");
-          usage.cacheWrite += childUsageNumber(eventUsage, "cacheWrite");
-          usage.cost += childUsageNumber(eventUsage.cost, "total");
+          const tokens = usageTokens(eventUsage);
+          usage.input += tokens.input;
+          usage.output += tokens.output;
+          usage.cacheRead += tokens.cacheRead;
+          usage.cacheWrite += tokens.cacheWrite;
+          usage.cost += usageCostUsd(eventUsage);
         }
         if (isTerminalAssistantStop(event.message)) {
           if (!event.message.errorMessage && extractTextFromContent(event.message.content).trim())
@@ -427,6 +470,7 @@ export function runPiStreaming(
     const FINAL_STOP_GRACE_MS = 1000;
     const HARD_KILL_MS = CHILD_PROTOCOL_HARD_KILL_GRACE_MS;
     const CLOSE_FALLBACK_MS = 1000;
+    const OUTPUT_COMPLETION_GRACE_MS = 1000;
     // Intentionally longer than CHILD_PROTOCOL_HARD_KILL_GRACE_MS (interrupt path allows 4000 ms).
     const INTERRUPT_HARD_KILL_MS = 4000;
     const TIMEOUT_HARD_KILL_MS = CHILD_PROTOCOL_HARD_KILL_GRACE_MS;
@@ -495,6 +539,27 @@ export function runPiStreaming(
       })();
       return cleanupPromise;
     };
+    function finish(result: RunPiStreamingResult): void {
+      outputStream.end();
+      // Destroy can itself wait for pending filesystem I/O. Abort the wait
+      // independently and absorb a late error until the stream finally closes.
+      const deadline = setTimeout(() => {
+        const ignoreLateError = () => {};
+        outputStream.once("error", ignoreLateError);
+        outputStream.once("close", () => outputStream.off("error", ignoreLateError));
+        outputWait.abort(new Error(`Log did not close within ${OUTPUT_COMPLETION_GRACE_MS}ms.`));
+        outputStream.destroy();
+      }, OUTPUT_COMPLETION_GRACE_MS);
+      void outputDone.then(() => {
+        clearTimeout(deadline);
+        if (persistenceFailure && !terminalReason.reason && result.exitCode === 0) {
+          result.exitCode = 1;
+          result.error ??= error;
+        }
+        if (persistenceFailure) result.persistenceFailed = true;
+        resolve(result);
+      });
+    }
     const finalize = (exitCode: number | null, signal: NodeJS.Signals | null): void => {
       if (settled) return;
       settled = true;
@@ -507,6 +572,16 @@ export function runPiStreaming(
       clearStdioGuard();
       stdoutReader.end();
       stderrLineReader.end();
+      exitPipe?.destroy();
+      if (
+        lateExit &&
+        deadline &&
+        Date.now() >= deadline.at &&
+        claimChildTerminalReason(terminalReason, "timed_out")
+      ) {
+        timedOut = true;
+        deadline.recordTimeout();
+      }
       transcriptWriter?.finishStderr();
       const stderrText = formatBoundedStderr(stderrTail);
       const finalOutput = getFinalOutput(messages) || formatBoundedRawStdout(rawStdout).trim();
@@ -563,8 +638,7 @@ export function runPiStreaming(
       ) {
         outputStream.write(`${wroteHumanReadableOutput ? "\n" : ""}${finalError}\n`);
       }
-      outputStream.end();
-      resolve({
+      finish({
         stderr: stderrText,
         stderrTruncated: stderrTail.wasTruncated() || stderrLineOverflow,
         protocolOutputLimit,
@@ -780,6 +854,7 @@ export function runPiStreaming(
     });
 
     child.on("error", (spawnError) => {
+      if (settled) return;
       processCleanup = skipOwnedProcessGroupCleanup(
         ownsProcessGroup ? "process_group_unavailable" : "unsupported_platform",
         processGroupId,
@@ -792,12 +867,11 @@ export function runPiStreaming(
       clearDrainTimers();
       clearCloseFallbackTimer();
       clearStdioGuard();
-      outputStream.end();
       const finalOutput = getFinalOutput(messages) || formatBoundedRawStdout(rawStdout).trim();
       const spawnErrorMessage = boundChildError(
         spawnError instanceof Error ? spawnError.message : String(spawnError),
       );
-      resolve({
+      finish({
         stderr: formatBoundedStderr(stderrTail),
         stderrTruncated: stderrTail.wasTruncated() || stderrLineOverflow,
         protocolOutputLimit,

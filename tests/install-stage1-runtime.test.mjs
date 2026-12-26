@@ -39,6 +39,26 @@ import {
   RUNTIME_STAGING_DIR_PREFIX,
 } from "../scripts/lib/tlh-install-runtime.mjs";
 
+function writeLocalInstallState(agentDir, packageDir) {
+  mkdirSync(join(agentDir, "tlh"), { recursive: true });
+  writeFileSync(
+    join(agentDir, "tlh", "install-state.json"),
+    JSON.stringify(
+      {
+        schemaVersion: 1,
+        repo: "diegopetrucci/the-last-harness",
+        track: "ref",
+        ref: "main",
+        packageSource: packageDir,
+        packageSourceIsDefault: false,
+        piInstalledByTlh: true,
+      },
+      null,
+      2,
+    ),
+  );
+}
+
 test("stage-1 repairs the TLH private Pi runtime to the pinned version when it is below the pin", (t) => {
   const root = makeTempDir();
   const homeDir = join(root, "home");
@@ -57,23 +77,7 @@ test("stage-1 repairs the TLH private Pi runtime to the pinned version when it i
   mkdirSync(agentDir, { recursive: true });
   mkdirSync(binDir, { recursive: true });
   mkdirSync(packageDir, { recursive: true });
-  mkdirSync(join(agentDir, "tlh"), { recursive: true });
-  writeFileSync(
-    join(agentDir, "tlh", "install-state.json"),
-    JSON.stringify(
-      {
-        schemaVersion: 1,
-        repo: "diegopetrucci/the-last-harness",
-        track: "ref",
-        ref: "main",
-        packageSource: packageDir,
-        packageSourceIsDefault: false,
-        piInstalledByTlh: true,
-      },
-      null,
-      2,
-    ),
-  );
+  writeLocalInstallState(agentDir, packageDir);
   writeFakeCommand(fakebin, "git", "exit 0");
   writeFakeTk(fakebin);
   // Seed a stale private runtime binary at the expected path (version 0.80.2 is below pin).
@@ -146,23 +150,7 @@ test("stage-1 repairs the TLH private Pi runtime even when a supported Pi exists
   mkdirSync(agentDir, { recursive: true });
   mkdirSync(binDir, { recursive: true });
   mkdirSync(packageDir, { recursive: true });
-  mkdirSync(join(agentDir, "tlh"), { recursive: true });
-  writeFileSync(
-    join(agentDir, "tlh", "install-state.json"),
-    JSON.stringify(
-      {
-        schemaVersion: 1,
-        repo: "diegopetrucci/the-last-harness",
-        track: "ref",
-        ref: "main",
-        packageSource: packageDir,
-        packageSourceIsDefault: false,
-        piInstalledByTlh: true,
-      },
-      null,
-      2,
-    ),
-  );
+  writeLocalInstallState(agentDir, packageDir);
   writeFakeCommand(fakebin, "git", "exit 0");
   writeFakeTk(fakebin);
   // A non-pinned PATH pi — the installer must never use it (private runtime only).
@@ -242,23 +230,7 @@ test("stage-1 preserves piInstalledByTlh=true when rerunning with a valid privat
   mkdirSync(agentDir, { recursive: true });
   mkdirSync(binDir, { recursive: true });
   mkdirSync(packageDir, { recursive: true });
-  mkdirSync(join(agentDir, "tlh"), { recursive: true });
-  writeFileSync(
-    join(agentDir, "tlh", "install-state.json"),
-    JSON.stringify(
-      {
-        schemaVersion: 1,
-        repo: "diegopetrucci/the-last-harness",
-        track: "ref",
-        ref: "main",
-        packageSource: packageDir,
-        packageSourceIsDefault: false,
-        piInstalledByTlh: true,
-      },
-      null,
-      2,
-    ),
-  );
+  writeLocalInstallState(agentDir, packageDir);
   writeFakeCommand(fakebin, "git", "exit 0");
   // npm fails loudly if invoked — must NOT be called when runtime is already valid.
   writeFakeCommand(fakebin, "npm", `printf '%s\\n' "$*" >>"${npmLog}"\nexit 97`);
@@ -409,26 +381,10 @@ test("stage-1 installPiIfNeeded: broken npm install (wrong pi version) throws", 
 
   mkdirSync(homeDir, { recursive: true });
   mkdirSync(packageDir, { recursive: true });
-  mkdirSync(join(agentDir, "tlh"), { recursive: true });
   mkdirSync(legacyBin, { recursive: true });
 
   // Install-state: piInstalledByTlh=true
-  writeFileSync(
-    join(agentDir, "tlh", "install-state.json"),
-    JSON.stringify(
-      {
-        schemaVersion: 1,
-        repo: "diegopetrucci/the-last-harness",
-        track: "ref",
-        ref: "main",
-        packageSource: packageDir,
-        packageSourceIsDefault: false,
-        piInstalledByTlh: true,
-      },
-      null,
-      2,
-    ),
-  );
+  writeLocalInstallState(agentDir, packageDir);
 
   // Legacy pi at ~/.local/bin/pi — must NOT be removed when install fails.
   writeFakePi(
@@ -519,27 +475,11 @@ test("stage-1 regression (tlht-5php): installer never removes or execs user-owne
 
   mkdirSync(homeDir, { recursive: true });
   mkdirSync(packageDir, { recursive: true });
-  mkdirSync(join(agentDir, "tlh"), { recursive: true });
   mkdirSync(legacyBin, { recursive: true });
 
   // Install-state: piInstalledByTlh=true (the blocker scenario: set by old model or stale state).
   // No private runtime exists at start — runtimeDir is absent.
-  writeFileSync(
-    join(agentDir, "tlh", "install-state.json"),
-    JSON.stringify(
-      {
-        schemaVersion: 1,
-        repo: "diegopetrucci/the-last-harness",
-        track: "ref",
-        ref: "main",
-        packageSource: packageDir,
-        packageSourceIsDefault: false,
-        piInstalledByTlh: true,
-      },
-      null,
-      2,
-    ),
-  );
+  writeLocalInstallState(agentDir, packageDir);
 
   // User-owned ~/.local/bin/pi at the pinned version — must NOT be removed or invoked by the installer.
   writeFakePi(
@@ -1568,18 +1508,7 @@ test("runtime ownership: existing valid marker (path-matched) is accepted on reu
   // Seed lib/package-lock.json so the reuse check passes without calling npm.
   seedRuntimeLock(runtimeDir, { linkPi: true });
 
-  // Write a valid ownership marker into the pre-existing runtime.
-  const realRuntimeDir = realpathSync(runtimeDir);
-  writeFileSync(
-    join(runtimeDir, ".tlh-runtime-owned"),
-    JSON.stringify({
-      schemaVersion: 1,
-      packageName: "@earendil-works/pi-coding-agent",
-      runtimeAbsPath: realRuntimeDir,
-      origin: "created",
-    }),
-    "utf8",
-  );
+  writeRuntimeMarker(runtimeDir);
 
   const env = scrubInstallerEnv({
     HOME: homeDir,
@@ -1626,7 +1555,6 @@ test("runtime ownership: non-empty unmarked prefix with piInstalledByTlh=true is
   mkdirSync(homeDir, { recursive: true });
   mkdirSync(packageDir, { recursive: true });
   mkdirSync(agentDir, { recursive: true });
-  mkdirSync(join(agentDir, "tlh"), { recursive: true });
   mkdirSync(join(runtimeDir, "bin"), { recursive: true });
   writeFakeCommand(fakebin, "git", "exit 0");
   writeFakeTk(fakebin);
@@ -1637,22 +1565,7 @@ test("runtime ownership: non-empty unmarked prefix with piInstalledByTlh=true is
   seedRuntimeLock(runtimeDir);
 
   // Install-state carries piInstalledByTlh=true (provenance from a prior install).
-  writeFileSync(
-    join(agentDir, "tlh", "install-state.json"),
-    JSON.stringify(
-      {
-        schemaVersion: 1,
-        repo: "diegopetrucci/the-last-harness",
-        track: "ref",
-        ref: "main",
-        packageSource: packageDir,
-        packageSourceIsDefault: false,
-        piInstalledByTlh: true,
-      },
-      null,
-      2,
-    ),
-  );
+  writeLocalInstallState(agentDir, packageDir);
   // No marker file exists yet.
 
   const env = scrubInstallerEnv({
@@ -1938,17 +1851,7 @@ test("uninstall.sh: runtimeAbsPath mismatch in marker causes SKIP", (t) => {
   mkdirSync(homeDir, { recursive: true });
   writeAgentInstallState(agentDir);
   writeRuntimeLayout(runtimeDir);
-  // Write marker pointing to a *different* path
-  writeFileSync(
-    join(runtimeDir, ".tlh-runtime-owned"),
-    JSON.stringify({
-      schemaVersion: 1,
-      packageName: "@earendil-works/pi-coding-agent",
-      runtimeAbsPath: "/some/other/completely/different/path",
-      origin: "created",
-    }),
-    "utf8",
-  );
+  writeRuntimeMarker(runtimeDir, { runtimeAbsPath: "/some/other/completely/different/path" });
 
   const { result, output } = runUninstall(
     ["--dry-run", "--agent-dir", agentDir, "--bin-dir", binDir],

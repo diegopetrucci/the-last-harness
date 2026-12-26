@@ -138,6 +138,9 @@ test("coexistence and retirement package identities normalize consistently", () 
     "npm:@diegopetrucci/pi-subagents@0.31.14",
     "npm:pi-subagents@0.29.0",
     "git:github.com/nicobailon/pi-subagents@v0.31.0",
+    "git:github.com/diegopetrucci/pi-subagents.GIT",
+    "git:github.com/diegopetrucci/pi-subagents.Git@v0.31.0",
+    "https://github.com/diegopetrucci/pi-subagents.GIT#main",
     "https://github.com/diegopetrucci/pi-subagents.git#main",
   ]) {
     assert.equal(

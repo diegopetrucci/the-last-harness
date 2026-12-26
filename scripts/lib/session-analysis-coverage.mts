@@ -6,6 +6,8 @@ export interface CorrelationEvidenceFailureCounts {
   scanCaptureOverflow: number;
   /** The bounded rescan capture exceeded its ID/occurrence limits. */
   rescanCaptureOverflow: number;
+  /** The parent session could not be read again after the initial scan. */
+  rescanReadFailed: number;
   /** The bounded evidence digest changed between scan and rescan. */
   digestMismatch: number;
   /** The bounded evidence occurrence count changed between scan and rescan. */
@@ -15,6 +17,7 @@ export interface CorrelationEvidenceFailureCounts {
 /** Failure keys emitted by correlation rescans; scan overflow is pre-counted. */
 export type CorrelationEvidenceRescanFailureReason =
   | "rescanCaptureOverflow"
+  | "rescanReadFailed"
   | "digestMismatch"
   | "generationMismatch";
 
@@ -111,6 +114,7 @@ export function aggregateCoverage(
     correlationEvidenceFailures: {
       scanCaptureOverflow,
       rescanCaptureOverflow: 0,
+      rescanReadFailed: 0,
       digestMismatch: 0,
       generationMismatch: 0,
     },

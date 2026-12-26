@@ -555,9 +555,6 @@ function statusSyntheticArtifact(
     ...(input.deadlineAt !== undefined ? { deadlineAt: input.deadlineAt } : {}),
   };
 }
-function childProcessCleanup(value: unknown): ChildProcessCleanupResult | undefined {
-  return normalizeChildProcessCleanup(value);
-}
 function promptVariantForChild(input: {
   runId: string;
   index: number;
@@ -629,8 +626,8 @@ function resultFromRawChild(
   const error = typeof child.error === "string" ? child.error : undefined;
   const cancelled = artifact.state === "cancelled";
   const paused = artifact.state === "paused" || (!cancelled && childState === "paused");
-  const childCleanup = childProcessCleanup(child.processCleanup);
-  const artifactCleanup = childProcessCleanup(artifact.processCleanup);
+  const childCleanup = normalizeChildProcessCleanup(child.processCleanup);
+  const artifactCleanup = normalizeChildProcessCleanup(artifact.processCleanup);
   const processCleanup = ownerCleanup ?? childCleanup ?? artifactCleanup;
   const terminationReason = childCancelled
     ? "cancelled"
@@ -743,7 +740,7 @@ function buildAwaitedResult(
       ...(artifact.cancel ? { cancel: artifact.cancel } : {}),
     });
   }
-  const artifactCleanup = childProcessCleanup(artifact.processCleanup);
+  const artifactCleanup = normalizeChildProcessCleanup(artifact.processCleanup);
   const effectiveCleanup = ownerCleanup ?? artifactCleanup;
   let persistedSteps: unknown[] | undefined;
   try {

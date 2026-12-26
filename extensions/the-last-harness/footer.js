@@ -1,14 +1,14 @@
 // Generated from extensions/the-last-harness/footer.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { keyText, } from "@earendil-works/pi-coding-agent";
+import { estimateToolResultTokens, estimateTokensFromChars } from "./tool-token-estimates.js";
+import { usageCostUsd } from "../shared/usage.js";
 import { DEFAULT_PRIMARY_AGENT } from "../the-last-harness-primary-agent.mjs";
 import { formatCompactTokenCount, formatHomePath, sanitizeStatusText } from "./common.js";
 import { formatTlhInstallNoticeTrackLabel } from "./install-state.js";
 import { composeTlhFooterFirstLine } from "./footer-first-line.js";
 import { getTlhSubscriptionUsageFooterState, } from "./footer-subscription-usage.js";
 import { getMcpToolKind, hasPersistedDirectMcpResultDetails } from "./mcp-tools.js";
-const CHARS_PER_TOKEN = 4;
-const ESTIMATED_IMAGE_CHARS = 4800;
 const MCP_STATUS_PREFIX = /^MCP:\s/i;
 const FAST_STATUS_KEY = "fast";
 const NO_PROVIDER_WARNING_TEXT = "\u26a0 no provider \u2014 run /login";
@@ -39,7 +39,7 @@ function collectUsageTotals(ctx) {
         if (!usage || typeof usage !== "object") {
             continue;
         }
-        totals.cost += Number(usage.cost?.total) || 0;
+        totals.cost += usageCostUsd(usage);
     }
     return totals;
 }
@@ -68,27 +68,6 @@ function safeJsonLength(value) {
     catch {
         return 0;
     }
-}
-function resultContentChars(content) {
-    if (!Array.isArray(content)) {
-        return 0;
-    }
-    let total = 0;
-    for (const item of content) {
-        if (!item || typeof item !== "object" || !("type" in item)) {
-            continue;
-        }
-        if (item.type === "text" && "text" in item && typeof item.text === "string") {
-            total += item.text.length;
-        }
-        else if (item.type === "image") {
-            total += ESTIMATED_IMAGE_CHARS;
-        }
-    }
-    return total;
-}
-function estimateTokensFromChars(charCount) {
-    return charCount > 0 ? Math.ceil(charCount / CHARS_PER_TOKEN) : 0;
 }
 function estimateMcpDefinitionTokens(toolInfo) {
     return estimateTokensFromChars(safeJsonLength({
@@ -174,7 +153,7 @@ function getMcpContextEstimateSuffix(pi, ctx, contextUsage, cache) {
                     pendingToolCallsById.delete(message.toolCallId);
                 }
             }
-            mcpTokens += estimateTokensFromChars(resultContentChars(message.content));
+            mcpTokens += estimateToolResultTokens(message.content, "include");
         }
     }
     const rawPercent = (mcpTokens / contextTokens) * 100;

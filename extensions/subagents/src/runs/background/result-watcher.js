@@ -4,8 +4,9 @@ import * as path from "node:path";
 import { createFileCoalescer } from "../../shared/file-coalescer.js";
 import { SUBAGENT_ASYNC_COMPLETE_EVENT, isSubagentPromptVariant, } from "../../shared/types.js";
 import { resolveSubagentResultStatus } from "../../shared/result-formatting.js";
-import { isCompletedLifecycleState, isCompletedLifecycleStepState, lifecycleContinuationForIndex, withLifecycleStatusLock, } from "../shared/lifecycle-state.js";
+import { isCompletedLifecycleState, isCompletedLifecycleStepState, lifecycleContinuationForIndex, remainingLifecyclePause, withLifecycleStatusLock, } from "../shared/lifecycle-state.js";
 import { parseSubagentTerminalResult } from "../../shared/terminal-result.js";
+import { continuationResumeBlock } from "./async-resume.js";
 import { dispatchAwaitedRunCompletion } from "./awaited-run-registry.js";
 import { claimResultArtifact, resultArtifactClaimCleanupDelayMs, RESULT_ARTIFACT_CLAIM_CLEANUP_MAX_ATTEMPTS, } from "./result-artifact-consumer.js";
 const WATCHER_RESTART_DELAY_MS = 3000;
@@ -60,15 +61,6 @@ function resolveResultFileChildStatus(result, parentState) {
         state: !hasChildStatusMetadata && parentState !== "paused" ? parentState : undefined,
     });
 }
-function resolvePausedArtifactTargetIndex(data) {
-    const children = Array.isArray(data.results) ? data.results : [];
-    if (children.length <= 1)
-        return 0;
-    const pausedChild = children.find((child) => resolveResultFileChildStatus(child, data.state) === "paused" &&
-        typeof child.sessionFile === "string" &&
-        child.sessionFile.length > 0);
-    return pausedChild ? children.indexOf(pausedChild) : undefined;
-}
 function resolvePausedArtifactDecision(data) {
     if (data.state !== "paused")
         return "compat";
@@ -84,24 +76,40 @@ function resolvePausedArtifactDecision(data) {
                 return "discard";
             if (status.state !== "paused")
                 return "retry";
-            const targetIndex = resolvePausedArtifactTargetIndex(data);
-            if (targetIndex === undefined)
+            const children = data.results ?? [];
+            const candidates = children.length <= 1
+                ? [0]
+                : children.flatMap((child, index) => resolveResultFileChildStatus(child, data.state) === "paused" &&
+                    typeof child.sessionFile === "string" &&
+                    child.sessionFile.length > 0
+                    ? [index]
+                    : []);
+            if (!candidates.length)
                 return "retry";
-            const targetStep = status.steps?.[targetIndex];
-            if (isCompletedLifecycleStepState(targetStep?.status) || targetStep?.status === "cancelled")
+            const indexes = [];
+            for (const index of candidates) {
+                const step = status.steps?.[index];
+                const block = continuationResumeBlock(lifecycleContinuationForIndex(status, index));
+                if (isCompletedLifecycleStepState(step?.status) ||
+                    step?.status === "cancelled" ||
+                    block === "completed")
+                    continue;
+                if (block || (step ? step.status !== "paused" : children.length > 1))
+                    return "retry";
+                if (step?.pause?.kind === "awaiting_supervisor")
+                    indexes.unshift(index);
+                else
+                    indexes.push(index);
+            }
+            if (!indexes.length)
                 return "discard";
-            if (targetStep?.status === "pausing")
-                return "retry";
-            const continuation = lifecycleContinuationForIndex(status, targetIndex);
-            if (continuation?.phase === "completed" || continuation?.phase === "continued")
-                return "discard";
-            if (continuation?.phase === "claimed" ||
-                continuation?.phase === "reserved" ||
-                continuation?.phase === "launched")
-                return "retry";
-            if (!targetStep || targetStep.status === "paused")
-                return "notify";
-            return "retry";
+            if (children.length <= 1)
+                return "compat";
+            const steps = status.steps?.filter((_, index) => indexes.includes(index));
+            const pause = remainingLifecyclePause(steps) ??
+                status.pause ??
+                (data.pause ? { kind: "cohort_pause" } : undefined);
+            return { indexes, pause, telemetry: status.telemetry };
         }, { retryDelaysMs: [] });
     }
     catch {
@@ -209,9 +217,6 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
         timer.unref?.();
         claimCleanupTimers.set(claim.path, { claim, mode, attempts, timer });
     };
-    const diagnoseAndRetry = (file, operation, error) => {
-        scheduleResultRetry(file, operation, error);
-    };
     const handleResult = (file) => {
         if (stopped)
             return;
@@ -244,7 +249,7 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
             claim = claimResultArtifact(resultPath, fsApi);
         }
         catch (error) {
-            diagnoseAndRetry(file, "claim", error);
+            scheduleResultRetry(file, "claim", error);
             return;
         }
         if (!claim) {
@@ -253,7 +258,7 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
                 stillExists = fsApi.existsSync(resultPath);
             }
             catch (error) {
-                diagnoseAndRetry(file, "check", error);
+                scheduleResultRetry(file, "check", error);
                 return;
             }
             if (stillExists)
@@ -269,7 +274,7 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
                 resultExists = fsApi.existsSync(resultPath);
             }
             catch (error) {
-                diagnoseAndRetry(file, "check", error);
+                scheduleResultRetry(file, "check", error);
                 return;
             }
             if (!resultExists) {
@@ -281,7 +286,7 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
                 raw = fsApi.readFileSync(resultPath, "utf-8");
             }
             catch (error) {
-                diagnoseAndRetry(file, "read", error);
+                scheduleResultRetry(file, "read", error);
                 return;
             }
             try {
@@ -296,7 +301,7 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
                 const runId = data.runId ?? data.id ?? file.replace(/\.json$/i, "");
                 const pausedDecision = resolvePausedArtifactDecision(data);
                 if (pausedDecision === "retry") {
-                    diagnoseAndRetry(file, "wait for lifecycle decision", undefined);
+                    scheduleResultRetry(file, "wait for lifecycle decision");
                     return;
                 }
                 if (pausedDecision === "discard") {
@@ -383,7 +388,18 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
                 deliveryDecided = true;
                 resetResultRetry(resultPath);
                 if (!consumedByAwaitedOwner) {
-                    pi.events.emit(SUBAGENT_ASYNC_COMPLETE_EVENT, completionEvent);
+                    const event = typeof pausedDecision === "object"
+                        ? {
+                            ...completionEvent,
+                            pausedChildCount: resultChildren.length,
+                            pause: pausedDecision.pause,
+                            telemetry: pausedDecision.telemetry ?? data.telemetry,
+                            sessionFile: undefined,
+                            summary: "Paused.",
+                            results: pausedDecision.indexes.map((index) => completionEvent.results[index]),
+                        }
+                        : completionEvent;
+                    pi.events.emit(SUBAGENT_ASYNC_COMPLETE_EVENT, event);
                 }
                 try {
                     fsApi.unlinkSync(resultPath);
@@ -411,7 +427,7 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
                     return;
                 }
                 if (getErrorCode(error)) {
-                    diagnoseAndRetry(file, "process", error);
+                    scheduleResultRetry(file, "process", error);
                 }
                 else {
                     resetResultRetry(resultPath);

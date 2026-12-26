@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyThinkingSuffix, validatePiToolPolicy, retiredNestedLaunchError, } from "../shared/pi-args.js";
-import { injectOutputPathSystemPrompt, injectSingleOutputInstruction, normalizeSingleOutputOverride, resolveSingleOutputPath, validateFileOnlyOutputMode, } from "../shared/single-output.js";
+import { injectOutputPathSystemPrompt, injectSingleOutputInstruction, normalizeSingleOutputOverride, outputTargetKeys, resolveSingleOutputPath, validateFileOnlyOutputMode, } from "../shared/single-output.js";
 import { buildExecutionInstructions, resolveStepBehavior, suppressProgressForReadOnlyTask, writeInitialProgressFile, } from "../../shared/settings.js";
 import {} from "../shared/parallel-utils.js";
 import { resolvePiPackageRoot } from "../shared/pi-spawn.js";
@@ -97,6 +97,20 @@ function closeFd(fd) {
     catch {
     }
 }
+function removeUnlaunchedConfig(cfgPath, fd) {
+    try {
+        const owned = fs.fstatSync(fd, { bigint: true });
+        const current = fs.lstatSync(cfgPath, { bigint: true });
+        if (current.isFile() &&
+            current.nlink === 1n &&
+            current.dev === owned.dev &&
+            current.ino === owned.ino) {
+            fs.unlinkSync(cfgPath);
+        }
+    }
+    catch {
+    }
+}
 function spawnRunner(cfg, suffix, cwd) {
     const runner = resolveAsyncRunnerModulePath();
     if (!fs.existsSync(runner)) {
@@ -113,15 +127,18 @@ function spawnRunner(cfg, suffix, cwd) {
     }
     fs.mkdirSync(TEMP_ROOT_DIR, { recursive: true });
     const cfgPath = getAsyncConfigPath(suffix);
-    fs.writeFileSync(cfgPath, JSON.stringify(cfg));
     const nodeCommand = resolveRunnerNodeCommand();
     const runnerArgs = runner.endsWith(".ts")
         ? ["--experimental-strip-types", runner, cfgPath]
         : [runner, cfgPath];
     const logPaths = resolveAsyncRunnerLogPaths(cfg);
+    let configFd;
+    let launched = false;
     let stdoutFd;
     let stderrFd;
     try {
+        configFd = fs.openSync(cfgPath, "wx", 0o600);
+        fs.writeFileSync(configFd, JSON.stringify(cfg));
         if (logPaths) {
             fs.mkdirSync(path.dirname(logPaths.stdoutPath), { recursive: true });
             stdoutFd = fs.openSync(logPaths.stdoutPath, "a");
@@ -137,8 +154,7 @@ function spawnRunner(cfg, suffix, cwd) {
                 ...(piPackageRoot ? { [PI_CODING_AGENT_PACKAGE_ROOT_ENV]: piPackageRoot } : {}),
             },
         });
-        closeFd(stdoutFd);
-        closeFd(stderrFd);
+        launched = typeof proc.pid === "number";
         proc.on("error", (error) => {
             console.error(`[pi-subagents] async spawn failed: ${error.message}`);
         });
@@ -156,9 +172,14 @@ function spawnRunner(cfg, suffix, cwd) {
         return { pid: proc.pid, ...(ownership ? { ownership } : {}) };
     }
     catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) };
+    }
+    finally {
         closeFd(stdoutFd);
         closeFd(stderrFd);
-        return { error: error instanceof Error ? error.message : String(error) };
+        if (configFd !== undefined && !launched)
+            removeUnlaunchedConfig(cfgPath, configFd);
+        closeFd(configFd);
     }
 }
 function formatAsyncStartError(mode, message) {
@@ -372,6 +393,27 @@ export function buildAsyncRunnerPlan(id, params) {
             return { error: error.message };
         }
         throw error;
+    }
+    const owners = new Map();
+    for (const [index, task] of builtTasks.entries()) {
+        if (!task.outputPath)
+            continue;
+        try {
+            for (const key of outputTargetKeys(task.outputPath)) {
+                const owner = owners.get(key);
+                if (owner !== undefined) {
+                    return {
+                        error: `Parallel tasks ${owner + 1} and ${index + 1} target the same output file: ${task.outputPath}. Choose distinct output paths.`,
+                    };
+                }
+                owners.set(key, index);
+            }
+        }
+        catch (error) {
+            return {
+                error: `Cannot resolve output for parallel task ${index + 1}: ${error instanceof Error ? error.message : String(error)}`,
+            };
+        }
     }
     const plan = {
         kind: "parallel",

@@ -43,6 +43,7 @@ export function aggregateCoverage(results, extra = {}) {
         correlationEvidenceFailures: {
             scanCaptureOverflow,
             rescanCaptureOverflow: 0,
+            rescanReadFailed: 0,
             digestMismatch: 0,
             generationMismatch: 0,
         },

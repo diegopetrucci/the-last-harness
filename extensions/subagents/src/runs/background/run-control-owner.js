@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { acceptChildMessageRequest, enqueueStepChildMessage, watchAsyncControlInbox, writeChildMessageAcceptanceForRequest, } from "./control-channel.js";
 import { contextWindowForModel, runtimeModelReference } from "./pi-streaming.js";
 import { buildControlEvent, deriveActivityState, formatControlNoticeMessage, normalizeIdleEpisodeId, shouldNotifyControlEvent, } from "../shared/subagent-control.js";
-import { childUsageNumber } from "../shared/child-protocol.js";
+import { usageTokens } from "../../../../shared/usage.js";
 import { appendRecentProgressItem } from "../../shared/recent-progress.js";
 import { createInFlightTools } from "../shared/in-flight-tools.js";
 import { resolveCurrentPath } from "../shared/long-running-guard.js";
@@ -370,8 +370,7 @@ export function createBackgroundRunControlOwner(input) {
             }
             const usage = event.message.usage;
             if (usage) {
-                const inputTokens = childUsageNumber(usage, "input", "inputTokens");
-                const outputTokens = childUsageNumber(usage, "output", "outputTokens");
+                const { input: inputTokens, output: outputTokens } = usageTokens(usage);
                 const previousInput = step.tokens?.input ?? 0;
                 const previousOutput = step.tokens?.output ?? 0;
                 step.tokens = {

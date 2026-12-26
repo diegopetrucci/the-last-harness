@@ -24,7 +24,13 @@ const DEFAULT_RETRY_GRACE_MS = 1500;
 const COMPLETED_ASYNC_TOMBSTONE_MS = 60_000;
 
 // Terminal async-run states: the run has ended, so the job must not count as active.
-const ASYNC_TERMINAL_STATES = new Set(["complete", "failed", "cancelled", "continued"]);
+const ASYNC_TERMINAL_STATES = new Set([
+  "complete",
+  "completed",
+  "failed",
+  "cancelled",
+  "continued",
+]);
 
 /**
  * How often the periodic read-only liveness drain fires while async jobs are tracked.
@@ -579,7 +585,7 @@ export function createTlhEffectiveActivityTracker(
    * Rules (in order):
    *   - No asyncDir recorded for the job → unverifiable → drop.
    *   - asyncDir/status.json missing or unreadable → run is gone → drop.
-   *   - State is terminal (complete/failed/cancelled/continued) → drop.
+   *   - State is terminal (complete/completed/failed/cancelled/continued) → drop.
    *   - State is "queued" (no pid yet) → grace period; keep.
    *   - State is non-terminal with a pid → check liveness:
    *       alive or unknown → keep (fail-open: do not suppress on uncertainty).

@@ -17,10 +17,7 @@ import {
   subagentEvent,
 } from "./the-last-harness-provider-auth-health-test-helpers.mjs";
 import { cleanupTempDir, createIsolatedProfileFixture, withEnv } from "./test-fixture-helpers.mjs";
-import {
-  registerTlhPrimaryAgentRuntime,
-  createPiHarness,
-} from "./the-last-harness-primary-agent-runtime-test-helpers.mjs";
+import { createProviderAuthHealthHarness } from "./the-last-harness-primary-agent-runtime-test-helpers.mjs";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -102,12 +99,7 @@ test("architect primary mode preflights accepted subagent dispatches", async (t)
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-    });
+    const pi = createProviderAuthHealthHarness(store);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall, "tool_call handler must be registered");
@@ -122,60 +114,6 @@ test("architect primary mode preflights accepted subagent dispatches", async (t)
     assert.equal(store.getEntry("anthropic")?.status, "healthy");
     assert.equal(event.input.agentScope, "user");
     assert.equal(Object.hasOwn(event.input, "context"), false);
-  });
-
-  cleanupTempDir(fixture);
-});
-
-test("emits exactly one notification when provider first transitions into reauth-required", async (t) => {
-  const fixture = createIsolatedProfileFixture("tlh-notify-test-", { cwd: true, test: t });
-  const clock = createClock(1_000_000);
-
-  const store = createProviderAuthHealthStore({ now: clock.now });
-  const getProviderAuth = async () => {
-    throw Object.assign(new Error("OAuth refresh failed for anthropic"), {
-      name: "ModelsError",
-      code: "oauth",
-      cause: new Error("invalid_grant"),
-    });
-  };
-
-  await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
-
-    const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
-    assert.ok(toolCall, "tool_call handler must be registered");
-
-    const { ctx, notifyCalls } = createNotifyCtx({ getProviderAuth });
-
-    // First dispatch: probe fails → reauth-required → one notification.
-    await toolCall(subagentEvent("anthropic/claude-opus-4"), ctx);
-    await new Promise((r) => setImmediate(r));
-
-    assert.equal(store.getEntry("anthropic")?.status, "reauth-required");
-    assert.equal(
-      countReauthWarnings(notifyCalls),
-      1,
-      "exactly one reauth warning must be emitted on first transition",
-    );
-
-    // Advance past backoff window; probe again — still failing.
-    clock.advance(61_000);
-    await toolCall(subagentEvent("anthropic/claude-opus-4"), ctx);
-    await new Promise((r) => setImmediate(r));
-
-    assert.equal(store.getEntry("anthropic")?.status, "reauth-required");
-    assert.equal(
-      countReauthWarnings(notifyCalls),
-      1,
-      "repeated probe while still reauth-required must NOT emit another notification",
-    );
   });
 
   cleanupTempDir(fixture);
@@ -197,22 +135,19 @@ test("does not notify for repeated probes while provider remains reauth-required
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
+    const turnEnd = pi.events.find((e) => e.name === "turn_end")?.handler;
     assert.ok(toolCall);
+    assert.ok(turnEnd);
     const { ctx, notifyCalls } = createNotifyCtx({ getProviderAuth });
 
     // First dispatch: probe fires → reauth-required → notify (count = 1).
     await toolCall(subagentEvent("anthropic/claude-opus-4"), ctx);
     await new Promise((r) => setImmediate(r));
     assert.equal(probeCount, 1, "first dispatch must probe");
+    assert.equal(store.getEntry("anthropic")?.status, "reauth-required");
     assert.equal(countReauthWarnings(notifyCalls), 1, "first probe must emit one notification");
 
     // Advance past the first backoff (60 s); second probe fires → still reauth-required → no re-notify.
@@ -220,10 +155,21 @@ test("does not notify for repeated probes while provider remains reauth-required
     await toolCall(subagentEvent("anthropic/claude-opus-4"), ctx);
     await new Promise((r) => setImmediate(r));
     assert.equal(probeCount, 2, "second dispatch must probe after backoff expires");
+    assert.equal(store.getEntry("anthropic")?.status, "reauth-required");
     assert.equal(
       countReauthWarnings(notifyCalls),
       1,
       "second probe while still reauth-required must NOT emit another notification",
+    );
+
+    clock.advance(121_000);
+    turnEnd({}, ctx);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(probeCount, 3, "turn_end must probe again after the second backoff");
+    assert.equal(
+      countReauthWarnings(notifyCalls),
+      1,
+      "turn_end must not repeat the dispatch warning",
     );
   });
 
@@ -252,13 +198,7 @@ test("re-arms and emits a second notification after provider returns to healthy 
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall);
@@ -314,13 +254,7 @@ test("does not notify for transient-unavailable status", async (t) => {
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall);
@@ -350,13 +284,7 @@ test("does not notify for unknown status", async (t) => {
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall);
@@ -394,13 +322,7 @@ test("does not throw when ctx.ui is absent or non-functional", async (t) => {
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall);
@@ -457,9 +379,14 @@ test("does not throw when ctx.ui is absent or non-functional", async (t) => {
 test("turn_end clearing pass emits notification when probe first returns reauth-required", async (t) => {
   const fixture = createIsolatedProfileFixture("tlh-notify-test-", { cwd: true, test: t });
   const clock = createClock(1_000_000);
+  let probeCount = 0;
 
   const store = createProviderAuthHealthStore({ now: clock.now });
   const getProviderAuth = async () => {
+    probeCount += 1;
+    if (probeCount === 1) {
+      throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+    }
     throw Object.assign(new Error("OAuth refresh failed"), {
       name: "ModelsError",
       code: "oauth",
@@ -468,13 +395,7 @@ test("turn_end clearing pass emits notification when probe first returns reauth-
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     const turnEnd = pi.events.find((e) => e.name === "turn_end")?.handler;
@@ -483,21 +404,18 @@ test("turn_end clearing pass emits notification when probe first returns reauth-
 
     const { ctx, notifyCalls } = createNotifyCtx({ getProviderAuth });
 
-    // First dispatch: failure → notify (count = 1).
+    // The transient dispatch failure leaves the first auth warning to turn_end.
     await toolCall(subagentEvent("anthropic/claude-opus-4"), ctx);
     await new Promise((r) => setImmediate(r));
-    assert.equal(countReauthWarnings(notifyCalls), 1);
+    assert.equal(store.getEntry("anthropic")?.status, "transient-unavailable");
+    assert.equal(countReauthWarnings(notifyCalls), 0);
 
-    // Advance past backoff; turn_end re-probes → still reauth-required → must NOT re-notify.
     clock.advance(61_000);
     turnEnd({}, ctx);
     await new Promise((r) => setImmediate(r));
-
-    assert.equal(
-      countReauthWarnings(notifyCalls),
-      1,
-      "turn_end re-probe while still reauth-required must not emit another notification",
-    );
+    assert.equal(probeCount, 2, "turn_end must re-probe after a transient failure");
+    assert.equal(store.getEntry("anthropic")?.status, "reauth-required");
+    assert.equal(countReauthWarnings(notifyCalls), 1, "turn_end must emit the first auth warning");
   });
 
   cleanupTempDir(fixture);
@@ -513,12 +431,7 @@ test("tool_result path emits notification when run-level observation newly sets 
   const store = createProviderAuthHealthStore();
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-    });
+    const pi = createProviderAuthHealthHarness(store);
 
     const toolResult = pi.events.find((e) => e.name === "tool_result")?.handler;
     assert.ok(toolResult, "tool_result handler must be registered");
@@ -552,13 +465,7 @@ test("tool_result path does not re-notify for a provider already notified via di
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     const toolResult = pi.events.find((e) => e.name === "tool_result")?.handler;
@@ -604,13 +511,7 @@ test("notification message names the provider and mentions /login", async (t) =>
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall);
@@ -622,7 +523,6 @@ test("notification message names the provider and mentions /login", async (t) =>
     const reauth = notifyCalls.find((c) => c.level === "warning" && c.message.includes("/login"));
     assert.ok(reauth, "a reauth warning notification must have been emitted");
     assert.ok(reauth.message.includes("anthropic"), "notification must name the affected provider");
-    assert.ok(reauth.message.includes("/login"), "notification must reference the /login command");
     assert.ok(
       reauth.message.toLowerCase().includes("code-reviewer") ||
         reauth.message.toLowerCase().includes("oracle") ||
@@ -655,13 +555,7 @@ test("async-complete path: notification is emitted on next turn_end before clear
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const turnEnd = pi.events.find((e) => e.name === "turn_end")?.handler;
     assert.ok(turnEnd, "turn_end handler must be registered");
@@ -672,23 +566,7 @@ test("async-complete path: notification is emitted on next turn_end before clear
     // There is no ctx at this point; notification intent must be stored.
     const asyncCompletePayload = {
       runId: "async-run-001",
-      results: [
-        {
-          agent: "contrarian",
-          status: "completed",
-          modelAttempts: [
-            {
-              model: "anthropic/claude-opus-4",
-              success: false,
-              error: "OAuth refresh failed: invalid_grant",
-            },
-            {
-              model: "openai-codex/gpt-5.6-luna",
-              success: true,
-            },
-          ],
-        },
-      ],
+      ...subagentToolResultWithAuthFallback("anthropic", "claude-opus-4").details,
     };
     pi.events.emit("subagent:async-complete", asyncCompletePayload);
 
@@ -744,13 +622,7 @@ test("async-complete intent survives a healthy dispatch probe — notification f
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     const turnEnd = pi.events.find((e) => e.name === "turn_end")?.handler;
@@ -762,23 +634,7 @@ test("async-complete intent survives a healthy dispatch probe — notification f
     // Step 1: async-complete fires — auth fallback observed, intent recorded, no ctx to notify.
     pi.events.emit("subagent:async-complete", {
       runId: "async-run-race-001",
-      results: [
-        {
-          agent: "contrarian",
-          status: "completed",
-          modelAttempts: [
-            {
-              model: "anthropic/claude-opus-4",
-              success: false,
-              error: "OAuth refresh failed: invalid_grant",
-            },
-            {
-              model: "openai-codex/gpt-5.6-luna",
-              success: true,
-            },
-          ],
-        },
-      ],
+      ...subagentToolResultWithAuthFallback("anthropic", "claude-opus-4").details,
     });
 
     assert.equal(
@@ -839,13 +695,7 @@ test("provider can be notified on retry when ctx.ui.notify threw on a previous c
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     assert.ok(toolCall, "tool_call handler must be registered");
@@ -914,13 +764,7 @@ test("turn_end flush: pending intent is kept when ctx.ui.notify throws, and retr
   const store = createProviderAuthHealthStore({ now: clock.now });
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const turnEnd = pi.events.find((e) => e.name === "turn_end")?.handler;
     assert.ok(turnEnd, "turn_end handler must be registered");
@@ -928,20 +772,7 @@ test("turn_end flush: pending intent is kept when ctx.ui.notify throws, and retr
     // Record a pending intent via async-complete (no ctx, cannot notify immediately).
     pi.events.emit("subagent:async-complete", {
       runId: "async-run-throw-001",
-      results: [
-        {
-          agent: "contrarian",
-          status: "completed",
-          modelAttempts: [
-            {
-              model: "anthropic/claude-opus-4",
-              success: false,
-              error: "OAuth refresh failed: invalid_grant",
-            },
-            { model: "openai-codex/gpt-5.6-luna", success: true },
-          ],
-        },
-      ],
+      ...subagentToolResultWithAuthFallback("anthropic", "claude-opus-4").details,
     });
 
     assert.equal(store.getEntry("anthropic")?.status, "reauth-required");
@@ -1000,13 +831,7 @@ test("new session can notify for a provider that was notified in a previous sess
   };
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-      now: clock.now,
-    });
+    const pi = createProviderAuthHealthHarness(store, clock);
 
     const toolCall = pi.events.find((e) => e.name === "tool_call")?.handler;
     const sessionShutdown = pi.events.find((e) => e.name === "session_shutdown")?.handler;

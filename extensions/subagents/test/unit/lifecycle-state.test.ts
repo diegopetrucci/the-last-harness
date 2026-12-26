@@ -1222,6 +1222,42 @@ describe("lifecycle state helpers", () => {
     });
   });
 
+  it("derives the supervisor request from the remaining paused steps after continuation", (t) => {
+    const root = tempRoot("pi-remaining-pauses-");
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    for (const index of [0, 1]) {
+      const runId = "parallel-" + index;
+      const dir = path.join(root, runId);
+      const pause = { kind: "awaiting_supervisor" as const, pausedAt: 140 };
+      writeNormalizedLifecycleStatus(dir, {
+        runId,
+        mode: "parallel",
+        state: "paused",
+        startedAt: 100,
+        pause,
+        steps: [
+          { agent: "requester", status: "paused", pause },
+          { agent: "peer", status: "paused", pause: { kind: "cohort_pause" } },
+        ],
+        lifecycle: {
+          generation: 1,
+          continuationsByIndex: {
+            [index]: {
+              phase: "launched",
+              claimToken: "claim",
+              continuationRunId: "next",
+            },
+          },
+        },
+      });
+      advanceLifecycleContinuation(dir, index, "claim", "next", true);
+      const status = readStatus(dir)!;
+      assert.equal(status.state, "paused");
+      assert.equal(status.steps?.[index]?.pause, undefined);
+      assert.equal(status.pause?.kind, index === 0 ? "cohort_pause" : "awaiting_supervisor");
+    }
+  });
+
   it("finalizes reserved continuations during launch gating before any target work begins", () => {
     const root = tempRoot("pi-lifecycle-finalize-reserved-");
     try {

@@ -55,6 +55,49 @@ function withTerminalRows<T>(rows: number, fn: () => T): T {
   }
 }
 
+function renderRunningPair(width: number): string {
+  const results = [
+    { agent: "reviewer", task: "Review the change.", currentTool: "read" },
+    { agent: "writer", task: "Write the change.", currentTool: "write" },
+  ].map(({ agent, task, currentTool }, index) => ({
+    agent,
+    task,
+    exitCode: 0,
+    usage: emptyUsage,
+    progress: {
+      index,
+      agent,
+      status: "running" as const,
+      task,
+      currentTool,
+      currentToolArgs: `${agent}.ts`,
+      recentTools: [],
+      recentOutput: [],
+      toolCount: 1,
+      tokens: 0,
+      durationMs: 10,
+    },
+  }));
+
+  return withTerminalWidth(width, () =>
+    renderSubagentResult!(
+      {
+        content: [{ type: "text", text: "running" }],
+        details: {
+          mode: "parallel",
+          totalSteps: 2,
+          results,
+          artifacts: { dir: "/tmp/awaited-artifacts", files: [] },
+        },
+      },
+      { expanded: false },
+      theme,
+    )
+      .render(width)
+      .join("\n"),
+  );
+}
+
 describe("renderSubagentResult", () => {
   it("ignores sparse historical result entries while preserving logical row indexes", () => {
     const validResult = {
@@ -101,62 +144,7 @@ describe("renderSubagentResult", () => {
   });
 
   it("renders one live-detail hint after all running awaited result rows", () => {
-    const text = withTerminalWidth(140, () =>
-      renderSubagentResult!(
-        {
-          content: [{ type: "text", text: "running" }],
-          details: {
-            mode: "parallel",
-            totalSteps: 2,
-            results: [
-              {
-                agent: "reviewer",
-                task: "Review the change.",
-                exitCode: 0,
-                usage: emptyUsage,
-                progress: {
-                  index: 0,
-                  agent: "reviewer",
-                  status: "running",
-                  task: "Review the change.",
-                  currentTool: "read",
-                  currentToolArgs: "reviewer.ts",
-                  recentTools: [],
-                  recentOutput: [],
-                  toolCount: 1,
-                  tokens: 0,
-                  durationMs: 10,
-                },
-              },
-              {
-                agent: "writer",
-                task: "Write the change.",
-                exitCode: 0,
-                usage: emptyUsage,
-                progress: {
-                  index: 1,
-                  agent: "writer",
-                  status: "running",
-                  task: "Write the change.",
-                  currentTool: "write",
-                  currentToolArgs: "writer.ts",
-                  recentTools: [],
-                  recentOutput: [],
-                  toolCount: 1,
-                  tokens: 0,
-                  durationMs: 10,
-                },
-              },
-            ],
-            artifacts: { dir: "/tmp/awaited-artifacts", files: [] },
-          },
-        },
-        { expanded: false },
-        theme,
-      )
-        .render(140)
-        .join("\n"),
-    );
+    const text = renderRunningPair(140);
 
     const lines = text.split("\n");
     const hintLines = lines.filter((line) => line.includes(liveDetailHint));
@@ -203,64 +191,7 @@ describe("renderSubagentResult", () => {
   });
 
   it("keeps the shared live-detail footer after collapsed multi-agent truncation", () => {
-    const text = withTerminalWidth(140, () =>
-      withTerminalRows(10, () =>
-        renderSubagentResult!(
-          {
-            content: [{ type: "text", text: "running" }],
-            details: {
-              mode: "parallel",
-              totalSteps: 2,
-              results: [
-                {
-                  agent: "reviewer",
-                  task: "Review the change.",
-                  exitCode: 0,
-                  usage: emptyUsage,
-                  progress: {
-                    index: 0,
-                    agent: "reviewer",
-                    status: "running",
-                    task: "Review the change.",
-                    currentTool: "read",
-                    currentToolArgs: "reviewer.ts",
-                    recentTools: [],
-                    recentOutput: [],
-                    toolCount: 1,
-                    tokens: 0,
-                    durationMs: 10,
-                  },
-                },
-                {
-                  agent: "writer",
-                  task: "Write the change.",
-                  exitCode: 0,
-                  usage: emptyUsage,
-                  progress: {
-                    index: 1,
-                    agent: "writer",
-                    status: "running",
-                    task: "Write the change.",
-                    currentTool: "write",
-                    currentToolArgs: "writer.ts",
-                    recentTools: [],
-                    recentOutput: [],
-                    toolCount: 1,
-                    tokens: 0,
-                    durationMs: 10,
-                  },
-                },
-              ],
-              artifacts: { dir: "/tmp/awaited-artifacts", files: [] },
-            },
-          },
-          { expanded: false },
-          theme,
-        )
-          .render(140)
-          .join("\n"),
-      ),
-    );
+    const text = withTerminalRows(10, () => renderRunningPair(140));
 
     const lines = text.split("\n");
     assert.match(text, new RegExp(`lines hidden · ${escapeRegExp(expandKey)} expands`));
@@ -274,64 +205,7 @@ describe("renderSubagentResult", () => {
   });
 
   it("keeps the wrapped live-detail footer within a narrow collapsed height budget", () => {
-    const text = withTerminalWidth(37, () =>
-      withTerminalRows(10, () =>
-        renderSubagentResult!(
-          {
-            content: [{ type: "text", text: "running" }],
-            details: {
-              mode: "parallel",
-              totalSteps: 2,
-              results: [
-                {
-                  agent: "reviewer",
-                  task: "Review the change.",
-                  exitCode: 0,
-                  usage: emptyUsage,
-                  progress: {
-                    index: 0,
-                    agent: "reviewer",
-                    status: "running",
-                    task: "Review the change.",
-                    currentTool: "read",
-                    currentToolArgs: "reviewer.ts",
-                    recentTools: [],
-                    recentOutput: [],
-                    toolCount: 1,
-                    tokens: 0,
-                    durationMs: 10,
-                  },
-                },
-                {
-                  agent: "writer",
-                  task: "Write the change.",
-                  exitCode: 0,
-                  usage: emptyUsage,
-                  progress: {
-                    index: 1,
-                    agent: "writer",
-                    status: "running",
-                    task: "Write the change.",
-                    currentTool: "write",
-                    currentToolArgs: "writer.ts",
-                    recentTools: [],
-                    recentOutput: [],
-                    toolCount: 1,
-                    tokens: 0,
-                    durationMs: 10,
-                  },
-                },
-              ],
-              artifacts: { dir: "/tmp/awaited-artifacts", files: [] },
-            },
-          },
-          { expanded: false },
-          theme,
-        )
-          .render(37)
-          .join("\n"),
-      ),
-    );
+    const text = withTerminalRows(10, () => renderRunningPair(37));
 
     const lines = text.split("\n");
     const normalized = lines.join(" ").replace(/\s+/g, " ").trim();

@@ -20,7 +20,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { TLH_SUBSCRIPTION_USAGE_ANTHROPIC_URL, TLH_SUBSCRIPTION_USAGE_OPENAI_CODEX_URL, anthropicHeaders, decodeJwtPayload, normalizeUsageWindow, openAiHeaders, } from "../extensions/the-last-harness/subscription-usage.js";
+import { TLH_SUBSCRIPTION_USAGE_ANTHROPIC_URL, TLH_SUBSCRIPTION_USAGE_OPENAI_CODEX_URL, anthropicHeaders, decodeJwtPayload, normalizeAnthropicWindows, normalizeCodexWindows, openAiHeaders, } from "../extensions/the-last-harness/subscription-usage.js";
 const SCHEMA_VERSION = 1;
 const DEFAULT_PROVIDERS = ["anthropic", "openai-codex"];
 // Per-request ceiling; the report is fetched in parallel so the command stays
@@ -258,16 +258,14 @@ function sortWindows(windows) {
 function anthropicWindows(body, nowMs) {
     // Anthropic names its windows: the kind follows the key and never the body's
     // limit_window_seconds metadata.
-    const windows = [
-        windowReport(normalizeUsageWindow(body.five_hour, "five_hour", "five_hour", nowMs), "five-hour"),
-        windowReport(normalizeUsageWindow(body.seven_day, "seven_day", "seven_day", nowMs), "weekly"),
-    ].filter((window) => window !== null);
+    const { fiveHour, sevenDay } = normalizeAnthropicWindows(body, nowMs);
+    const windows = [windowReport(fiveHour, "five-hour"), windowReport(sevenDay, "weekly")].filter((window) => window !== null);
     return sortWindows(windows);
 }
 function codexWindows(body, nowMs) {
-    const rateLimit = asObject(body.rate_limit);
-    const windows = ["primary_window", "secondary_window"]
-        .map((key) => durationKindWindowReport(normalizeUsageWindow(rateLimit?.[key] ?? body[key], key, key, nowMs)))
+    const { primary, secondary } = normalizeCodexWindows(body, nowMs);
+    const windows = [primary, secondary]
+        .map(durationKindWindowReport)
         .filter((window) => window !== null);
     return sortWindows(windows);
 }

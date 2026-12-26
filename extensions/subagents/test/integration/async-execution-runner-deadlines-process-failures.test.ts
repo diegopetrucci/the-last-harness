@@ -8,12 +8,13 @@ import {
   DISABLED_ARTIFACT_CONFIG,
   DISABLED_COMPACT_ARTIFACT_CONFIG,
 } from "../support/artifact-config-fixtures.ts";
-import { spawnSync } from "node:child_process";
+import childProcess, { ChildProcess, spawnSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createMockPi, createTempDir, makeAgent } from "../support/helpers.ts";
+import { createEventBus, createMockPi, createTempDir, makeAgent } from "../support/helpers.ts";
 import type { MockPi } from "../support/helpers.ts";
 import { INVALID_LAZY_SKILL_TOOL_POLICY_ERROR } from "../../src/runs/shared/pi-args.ts";
 import {
@@ -722,6 +723,104 @@ describe("async execution runner deadlines and process failures", () => {
       `timeout result should settle after hard kill, elapsed ${elapsedMs}ms (bound: ${elapsedBound}ms)`,
     );
     assert.equal(mockPi.callCount(), 1);
+  });
+
+  function launchSingle(id: string) {
+    return executeAsyncSingle(id, {
+      agent: "worker",
+      task: "Private task",
+      agentConfig: makeAgent("worker"),
+      ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: "session-1" },
+      artifactConfig: DISABLED_ARTIFACT_CONFIG,
+    });
+  }
+
+  for (const mode of ["single", "parallel"] as const) {
+    it(`removes the ${mode} config when opening runner stderr fails`, async () => {
+      const id = `log-failure-${mode}-${Date.now()}`;
+      const log = path.join(ASYNC_DIR, id, "runner.stderr.log");
+      fs.mkdirSync(log, { recursive: true });
+
+      const result = await (mode === "single"
+        ? launchSingle(id)
+        : executeAsyncParallel(id, {
+            awaited: true,
+            tasks: [{ agent: "worker", task: "Private task" }],
+            agents: [makeAgent("worker")],
+            ctx: { pi: { events: createEventBus() }, cwd: tempDir, currentSessionId: "session-1" },
+            artifactConfig: DISABLED_ARTIFACT_CONFIG,
+          }));
+
+      assert.equal(result.isError, true);
+      assert.match(result.content[0]?.text ?? "", /runner\.stderr\.log/);
+      assert.equal(fs.existsSync(getAsyncConfigPath(id)), false);
+      assert.equal(mockPi.callCount(), 0);
+    });
+  }
+
+  it("preserves a config already waiting for another runner", () => {
+    const id = `config-collision-${Date.now()}`;
+    const config = getAsyncConfigPath(id);
+    fs.mkdirSync(TEMP_ROOT_DIR, { recursive: true });
+    fs.mkdirSync(path.join(ASYNC_DIR, id, "runner.stderr.log"), { recursive: true });
+    fs.writeFileSync(config, "original", { flag: "wx" });
+    try {
+      const result = launchSingle(id);
+      assert.equal(result.isError, true);
+      assert.match(result.content[0]?.text ?? "", /EEXIST/);
+      assert.equal(fs.readFileSync(config, "utf8"), "original");
+    } finally {
+      fs.rmSync(config, { force: true });
+    }
+  });
+
+  for (const failure of ["throw", "no pid", "replacement"] as const) {
+    it(`cleans up only the owned runner config on spawn failure (${failure})`, (t) => {
+      const id = `config-spawn-${Date.now()}`;
+      const config = getAsyncConfigPath(id);
+      let mode: number | undefined;
+      const mock = t.mock.method(childProcess, "spawn", () => {
+        mode = fs.statSync(config).mode & 0o777;
+        if (failure === "no pid") return new ChildProcess();
+        if (failure === "replacement") {
+          fs.renameSync(config, path.join(tempDir, "moved"));
+          fs.writeFileSync(config, "replacement");
+        }
+        throw new Error("forced spawn failure");
+      });
+      syncBuiltinESMExports();
+      try {
+        const result = launchSingle(id);
+        assert.equal(result.isError, true);
+        assert.match(
+          result.content[0]?.text ?? "",
+          failure === "no pid" ? /did not produce a pid/ : /forced spawn failure/,
+        );
+        assert.equal(mock.mock.callCount(), 1);
+        if (failure === "replacement") assert.equal(fs.readFileSync(config, "utf8"), "replacement");
+        else assert.equal(fs.existsSync(config), false);
+        if (process.platform !== "win32") assert.equal(mode, 0o600);
+      } finally {
+        mock.mock.restore();
+        syncBuiltinESMExports();
+        fs.rmSync(config, { force: true });
+      }
+    });
+  }
+
+  it("leaves the config for a live runner when unref throws after spawn", async (t) => {
+    const id = `config-handoff-${Date.now()}`;
+    mockPi.onCall({ output: "consumed" });
+    const mock = t.mock.method(ChildProcess.prototype, "unref", () => {
+      throw new Error("forced unref failure");
+    });
+    const result = launchSingle(id);
+    mock.mock.restore();
+    assert.match(result.content[0]?.text ?? "", /forced unref failure/);
+    const payload = await readAsyncPayload(id);
+    assert.equal(payload.success, true);
+    assert.equal(mockPi.callCount(), 1);
+    assert.equal(fs.existsSync(getAsyncConfigPath(id)), false);
   });
 
   it("returns a tool error when the detached runner config cannot be written", () => {

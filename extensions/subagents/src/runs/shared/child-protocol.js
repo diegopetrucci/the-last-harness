@@ -129,15 +129,6 @@ export function appendBoundedChildMessage(messages, message, encodedBytes, ledge
         ledger.bytes -= ledger.sizes.shift() ?? 0;
     }
 }
-export function childUsageNumber(value, ...keys) {
-    if (!isRecord(value))
-        return 0;
-    for (const key of keys) {
-        if (isFiniteNumber(value[key]))
-            return value[key];
-    }
-    return 0;
-}
 export function isChildProtocolEvent(value) {
     if (!isRecord(value) || typeof value.type !== "string")
         return false;

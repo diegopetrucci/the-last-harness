@@ -39,8 +39,6 @@ run_stage0_node_preflight_smoke() {
   mkdir -p "${stage_root}"
   cp install.sh "${stage_root}/install.sh"
   make_fake_stage1_support_root "${stage_root}"
-  : >"${stdout_file}"
-  : >"${stderr_file}"
 
   set +e
   run_scrubbed_installer_env TLH_SKIP_GNOSIS_INSTALL=1 HOME="${home_dir}" PATH="${fakebin}:${PATH}" bash "${stage_root}/install.sh" --dry-run --agent-dir "${agent_dir}" --bin-dir "${bin_dir}" >"${stdout_file}" 2>"${stderr_file}"
@@ -158,8 +156,6 @@ run_stage0_case_alias_guard_smoke() {
     # protected .pi root; stdin stage-0 should therefore complete its
     # bootstrap-only dry run without handing off to local stage-1.
     mkdir -p "${home_dir}/.PI/agent"
-    : >"${stdout_file}"
-    : >"${stderr_file}"
     (cd "${case_dir}" && run_scrubbed_installer_env TLH_SKIP_GNOSIS_INSTALL=1 HOME="${home_dir}" PATH="${fakebin}:${PATH}" bash -s -- --dry-run --agent-dir "${aliased_agent}" --bin-dir "${case_dir}/bin" < "${ROOT_DIR}/install.sh") >"${stdout_file}" 2>"${stderr_file}"
     combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
     assert_contains "${combined_file}" "Bootstrap-level/no-stage1 dry-run approximation (stage-1 was not downloaded or run)."
@@ -244,8 +240,6 @@ run_missing_required_helper_preflight_smoke() {
   # install its own runtime. Seed a fake failing npm to exercise the preflight-passes-
   # but-runtime-install-fails path without making real network requests.
   make_failing_npm "${no_wrapper_fakebin}"
-  : >"${stdout_file}"
-  : >"${stderr_file}"
 
   set +e
   (cd "${no_wrapper_case_dir}" && run_scrubbed_installer_env HOME="${no_wrapper_home}" TLH_SKIP_GNOSIS_INSTALL=1 PATH="${no_wrapper_fakebin}:${PATH}" FAKE_SUPPORT_ROOT="${ROOT_DIR}" LEGACY_SUPPORT_MODE="missing-wrapper-only" TLH_RAW_BASE="https://example.invalid/no-wrapper-ref" bash -s -- --agent-dir "${no_wrapper_agent_dir}" --bin-dir "${no_wrapper_bin_dir}" --no-wrapper < "${ROOT_DIR}/install.sh") >"${stdout_file}" 2>"${stderr_file}"

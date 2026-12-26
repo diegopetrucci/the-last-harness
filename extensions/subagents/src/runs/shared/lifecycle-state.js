@@ -629,13 +629,14 @@ export function mergeAndWriteSourceRunnerStatus(asyncDir, inMemory, lockOptions)
         if (!(error instanceof LifecycleLockExhaustedError))
             throw error;
         if (inMemory.state !== "failed")
-            return readFallback(asyncDir, inMemory);
+            return readFallback(asyncDir, error);
         try {
             return withLifecycleStatusLock(asyncDir, (persisted) => {
-                if (!persisted ||
-                    !isActiveLifecycleState(persisted.state) ||
+                if (!persisted)
+                    throw error;
+                if (!isActiveLifecycleState(persisted.state) ||
                     lifecycleGeneration(persisted) !== memoryGeneration)
-                    return persisted ?? normalizeAsyncLifecycleStatus(inMemory);
+                    return persisted;
                 const merged = mergeStatusMonotonicRuntime(normalizeAsyncLifecycleStatus(persisted), inMemory, false);
                 return writeNormalizedLifecycleStatus(asyncDir, {
                     ...persisted,
@@ -663,12 +664,15 @@ export function mergeAndWriteSourceRunnerStatus(asyncDir, inMemory, lockOptions)
         catch (retryError) {
             if (!(retryError instanceof LifecycleLockExhaustedError))
                 throw retryError;
-            return readFallback(asyncDir, inMemory);
+            return readFallback(asyncDir, retryError);
         }
     }
 }
-function readFallback(asyncDir, inMemory) {
-    return readStatus(asyncDir, { cache: false }) ?? normalizeAsyncLifecycleStatus(inMemory);
+function readFallback(asyncDir, error) {
+    const persisted = readStatus(asyncDir, { cache: false });
+    if (!persisted)
+        throw error;
+    return persisted;
 }
 function continuationTargetExists(sourceAsyncDir, id, options) {
     const root = path.resolve(options.asyncDirRoot ?? path.dirname(path.resolve(sourceAsyncDir)));
@@ -679,6 +683,11 @@ const continuationDone = (continuation) => continuation?.phase === "completed" |
     continuation?.phase === "continued" ||
     continuation?.completedAt !== undefined ||
     continuation?.continuedAt !== undefined;
+export function remainingLifecyclePause(steps) {
+    const paused = steps?.filter((step) => step.status === "paused" || step.status === "pausing");
+    return (paused?.find((step) => step.pause?.kind === "awaiting_supervisor")?.pause ??
+        paused?.find((step) => step.pause?.kind === "cohort_pause")?.pause);
+}
 function continuationResult(status, index, continuation, at, runId) {
     const steps = status.steps?.map((step, stepIndex) => stepIndex === index
         ? { ...step, status: "complete", endedAt: at, exitCode: 0, pause: undefined }
@@ -697,7 +706,7 @@ function continuationResult(status, index, continuation, at, runId) {
         pid: undefined,
         endedAt: at,
         lastUpdate: at,
-        pause: actionable ? status.pause : undefined,
+        pause: remainingLifecyclePause(steps),
         lifecycle: withLifecycleContinuation(status, index, {
             ...continuation,
             phase: "completed",

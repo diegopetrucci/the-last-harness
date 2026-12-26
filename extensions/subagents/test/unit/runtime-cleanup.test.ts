@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { cleanupRuntimeDirs, inspectRuntimeDirs } from "../../src/extension/runtime-cleanup.ts";
+import { MAX_ASYNC_STATUS_BYTES, readStatus } from "../../src/shared/utils.ts";
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * ONE_DAY_MS;
@@ -87,6 +88,89 @@ describe("runtime cleanup", () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("retains expired runs whose status objects the normal reader rejects", (t) => {
+    const root = tempRoot("pi-runtime-cleanup-invalid-");
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const paths = createPaths(root);
+    const now = Date.now();
+    const staleAt = now - SEVEN_DAYS_MS - ONE_DAY_MS;
+    const invalid = [
+      { state: "failed", mode: "single", startedAt: staleAt, steps: "broken" },
+      { state: "complete", mode: "single" },
+      { state: "cancelled", lifecycle: { generation: -1 } },
+    ];
+    for (const [index, status] of invalid.entries()) {
+      const dir = path.join(paths.asyncDir, String(index));
+      writeRawStatus(dir, status);
+      setTreeMtime(dir, staleAt);
+      assert.throws(() => readStatus(dir, { cache: false, retryDelayMs: 0 }), {
+        name: "AsyncStatusReadError",
+        failure: "invalid",
+      });
+    }
+
+    const counts = inspectRuntimeDirs(paths, { now: () => now });
+    const result = cleanupRuntimeDirs(paths, { now: () => now });
+    assert.equal(counts.staleAsyncDirs, 0);
+    assert.equal(counts.retainedAsyncDirs, invalid.length);
+    assert.equal(result.removedAsyncDirs, 0);
+    for (const [index, status] of invalid.entries()) {
+      const file = path.join(paths.asyncDir, String(index), "status.json");
+      assert.equal(fs.readFileSync(file, "utf8"), JSON.stringify(status));
+    }
+  });
+
+  it("keeps a status that exceeds the reader's byte limit after UTF-8 decoding", (t) => {
+    const root = tempRoot("pi-runtime-cleanup-oversize-");
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const paths = createPaths(root);
+    const dir = path.join(paths.asyncDir, "run");
+    const file = path.join(dir, "status.json");
+    fs.mkdirSync(dir, { recursive: true });
+    // Each invalid byte becomes a three-byte replacement character.
+    const bytes = Buffer.concat([
+      Buffer.from('{"state":"failed","history":"'),
+      Buffer.alloc(Math.ceil(MAX_ASYNC_STATUS_BYTES / 3), 0xff),
+      Buffer.from('"}'),
+    ]);
+    fs.writeFileSync(file, bytes);
+    assert.throws(() => readStatus(dir, { cache: false, retryDelayMs: 0 }), {
+      failure: "oversize",
+    });
+
+    const now = Date.now() + SEVEN_DAYS_MS + ONE_DAY_MS;
+    assert.equal(cleanupRuntimeDirs(paths, { now: () => now }).removedAsyncDirs, 0);
+    assert.deepEqual(fs.readFileSync(file), bytes);
+  });
+
+  it("retains a stale run if its status becomes invalid before deletion", (t) => {
+    const root = tempRoot("pi-runtime-cleanup-recheck-");
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const paths = createPaths(root);
+    const dir = path.join(paths.asyncDir, "run");
+    const now = Date.now();
+    const staleAt = now - SEVEN_DAYS_MS - ONE_DAY_MS;
+    writeStatus(dir, { state: "running", startedAt: staleAt, pid: 12345 });
+    setTreeMtime(dir, staleAt);
+
+    const replacement = { state: "failed", steps: "broken" };
+    const result = cleanupRuntimeDirs(paths, {
+      now: () => now,
+      kill: () => {
+        writeRawStatus(dir, replacement);
+        // Keep the file old so only validation can prevent deletion.
+        setTreeMtime(dir, staleAt);
+        throw Object.assign(new Error("dead"), { code: "ESRCH" });
+      },
+    });
+
+    assert.equal(result.removedAsyncDirs, 0);
+    assert.equal(
+      fs.readFileSync(path.join(dir, "status.json"), "utf8"),
+      JSON.stringify(replacement),
+    );
   });
 
   it("reinspects stale async dirs before deleting a run that becomes paused", () => {
@@ -273,18 +357,20 @@ describe("runtime cleanup", () => {
       const dir = path.join(paths.asyncDir, name);
       writeStatus(dir, {
         runId: name,
-        mode: "single",
         state,
         ...(options.pid !== undefined ? { pid: options.pid } : {}),
         ...(options.activityState ? { activityState: options.activityState } : {}),
-        ...(options.timestamps === false ? {} : { startedAt: mtimeMs, lastUpdate: mtimeMs }),
+        // Only legacy records without mode may omit startedAt.
+        ...(options.timestamps === false
+          ? {}
+          : { mode: "single", startedAt: mtimeMs, lastUpdate: mtimeMs }),
       });
       setTreeMtime(dir, mtimeMs);
       return dir;
     };
 
     try {
-      for (const state of ["complete", "failed", "cancelled", "continued"]) {
+      for (const state of ["complete", "completed", "failed", "cancelled", "continued"]) {
         staleDirs.push(
           createRun(`stale-${state}`, state, staleAt, {
             pid: 101,

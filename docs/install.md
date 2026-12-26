@@ -57,6 +57,8 @@ curl -fsSL https://raw.githubusercontent.com/diegopetrucci/the-last-harness/main
 
 These alternatives keep TLH isolated, but they are not the official latest stable install path. On interactive startup, TLH identifies those installs with a footer track label such as `TLH v0.54.0`, `TLH main`, `TLH local`, or `TLH unknown`. Official latest-release installs omit that footer label, though interactive starts may still show a quiet startup tip. A `main` ref install also appends its persisted installed checkout commit subject as a dim suffix, for example `TLH main • Add the main footer subject`; after the background GitHub comparison succeeds, it may append `1 commit behind origin/main` or `N commits behind origin/main`. Older main-track state without that metadata continues to show `TLH main`, and current, divergent, failed, or unavailable comparisons show no behind suffix.
 
+The footer shows `TLH unknown` if install metadata lacks a repository, recognized track, package source, or explicit default-source flag. All tracks except `custom` also need a ref. Use `tlh version --json` to see the repository, track and ref independently. Plain `tlh version` omits the ref when the track is unknown. For updates, a repository and recognized track identify the install. A normal update can also infer the track from a GitHub package in settings. Recovery reads the recorded metadata directly.
+
 ## Installer options
 
 The installer's flags and environment overrides are listed by `install.sh --help` (for the release installer: `curl -fsSL <release install.sh URL> | bash -s -- --help`).

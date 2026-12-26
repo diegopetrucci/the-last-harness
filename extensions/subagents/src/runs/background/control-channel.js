@@ -6,12 +6,16 @@ import { writeAtomicJson } from "../../shared/atomic-json.js";
 import { POLL_INTERVAL_MS } from "../../shared/types.js";
 const STEER_REQUESTS_DIR = "steer-requests";
 const STEER_TARGETS_DIR = "steer-targets";
+export const CHILD_MESSAGE_ACCEPTANCE_TIMEOUT_MS = 2_000;
 const CHILD_MESSAGE_ACKS_DIR = "message-acks";
 function controlInboxDir(asyncDir) {
     return path.join(asyncDir, "control");
 }
 export function interruptRequestPath(asyncDir) {
     return path.join(controlInboxDir(asyncDir), "interrupt.json");
+}
+function parentAbortPath(asyncDir) {
+    return path.join(controlInboxDir(asyncDir), "parent-abort.json");
 }
 function timeoutRequestPath(asyncDir) {
     return path.join(controlInboxDir(asyncDir), "timeout.json");
@@ -37,7 +41,7 @@ export function writeChildMessageRequestToDir(dir, request) {
     return requestPath;
 }
 export function requestAsyncInterrupt(asyncDir, payload = {}, deps = {}) {
-    const requestPath = interruptRequestPath(asyncDir);
+    const requestPath = payload.reason === "parent_abort" ? parentAbortPath(asyncDir) : interruptRequestPath(asyncDir);
     const request = {
         ...payload,
         ts: payload.ts ?? deps.now?.() ?? Date.now(),
@@ -208,7 +212,7 @@ export function consumeChildMessageAcceptance(asyncDir, requestId) {
 export async function waitForChildMessageAcceptance(input) {
     const now = input.now ?? Date.now;
     const startedAt = now();
-    const timeoutMs = input.timeoutMs ?? 2_000;
+    const timeoutMs = input.timeoutMs ?? CHILD_MESSAGE_ACCEPTANCE_TIMEOUT_MS;
     const delay = input.delay ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     while (now() - startedAt < timeoutMs) {
         const acceptance = consumeChildMessageAcceptance(input.asyncDir, input.requestId);
@@ -305,15 +309,18 @@ function parseInterruptRequest(value) {
     };
 }
 export function readInterruptRequest(asyncDir, fsImpl = fs) {
-    try {
-        return parseInterruptRequest(JSON.parse(fsImpl.readFileSync(interruptRequestPath(asyncDir), "utf-8")));
+    for (const file of [parentAbortPath(asyncDir), interruptRequestPath(asyncDir)]) {
+        try {
+            const request = parseInterruptRequest(JSON.parse(fsImpl.readFileSync(file, "utf-8")));
+            if (request)
+                return request;
+        }
+        catch {
+        }
     }
-    catch {
-        return undefined;
-    }
+    return undefined;
 }
-function consumeInterruptRequestPayload(asyncDir, fsImpl = fs) {
-    const requestPath = interruptRequestPath(asyncDir);
+function claimInterrupt(requestPath, fsImpl) {
     const claimedPath = `${requestPath}.claim-${randomUUID()}`;
     try {
         fsImpl.renameSync(requestPath, claimedPath);
@@ -336,6 +343,11 @@ function consumeInterruptRequestPayload(asyncDir, fsImpl = fs) {
     catch {
     }
     return { present: true, claimed: true, ...(request ? { request } : {}) };
+}
+function consumeInterruptRequestPayload(asyncDir, fsImpl) {
+    const interrupt = claimInterrupt(interruptRequestPath(asyncDir), fsImpl);
+    const abort = claimInterrupt(parentAbortPath(asyncDir), fsImpl);
+    return abort.present ? abort : interrupt;
 }
 export function consumeInterruptRequest(asyncDir, fsImpl = fs) {
     return consumeInterruptRequestPayload(asyncDir, fsImpl).claimed;

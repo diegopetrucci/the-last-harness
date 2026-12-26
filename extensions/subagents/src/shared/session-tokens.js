@@ -2,6 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { usageTokens } from "../../../shared/usage.js";
 const baselineToolCallIds = new WeakMap();
 const MAX_SESSION_SCAN_BYTES = 4 * 1024 * 1024;
 const MAX_SESSION_FILES = 128;
@@ -133,22 +134,12 @@ function readSessionRange(filePath, requestedOffset) {
         }
     }
 }
-function finiteNonNegativeNumber(value) {
-    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-function usageNumber(value) {
-    const number = finiteNonNegativeNumber(value);
-    return number === undefined ? 0 : number;
-}
 function usageFromEntry(entry) {
     const usageValue = entry.usage ?? (isRecord(entry.message) ? entry.message.usage : undefined);
     if (!isRecord(usageValue))
         return { input: 0, output: 0, present: false };
-    return {
-        input: usageNumber(usageValue.inputTokens ?? usageValue.input),
-        output: usageNumber(usageValue.outputTokens ?? usageValue.output),
-        present: true,
-    };
+    const { input, output } = usageTokens(usageValue);
+    return { input, output, present: true };
 }
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);

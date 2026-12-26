@@ -138,6 +138,40 @@ describe("injectOutputPathSystemPrompt", () => {
 });
 
 describe("resolveSingleOutput", () => {
+  it("keeps a same-size rewrite when the modification time is unchanged", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-output-test-"));
+    tempDirs.push(dir);
+    const outputPath = path.join(dir, "review.md");
+    fs.writeFileSync(outputPath, "A");
+    fs.utimesSync(outputPath, 100, 100);
+    const before = captureSingleOutputSnapshot(outputPath);
+    fs.writeFileSync(outputPath, "C");
+    fs.utimesSync(outputPath, 100, 100);
+
+    const result = resolveSingleOutput(outputPath, "fallback", before);
+    assert.equal(result.fullOutput, "C");
+    assert.equal(result.savedPath, outputPath);
+    assert.equal(fs.readFileSync(outputPath, "utf8"), "C");
+  });
+
+  it("does not claim or overwrite a file when the baseline could not be read", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-output-test-"));
+    tempDirs.push(dir);
+    const parent = path.join(dir, "blocked");
+    const outputPath = path.join(parent, "review.md");
+    fs.writeFileSync(parent, "not a directory");
+    const before = captureSingleOutputSnapshot(outputPath);
+    fs.unlinkSync(parent);
+    fs.mkdirSync(parent);
+    fs.writeFileSync(outputPath, "unverified");
+
+    const result = resolveSingleOutput(outputPath, "fallback", before);
+    assert.equal(result.fullOutput, "fallback");
+    assert.equal(result.savedPath, undefined);
+    assert.match(result.saveError ?? "", /before/i);
+    assert.equal(fs.readFileSync(outputPath, "utf8"), "unverified");
+  });
+
   it("keeps agent-written file content when the file changed during the run", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-output-test-"));
     tempDirs.push(dir);
