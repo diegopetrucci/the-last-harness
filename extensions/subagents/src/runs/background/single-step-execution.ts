@@ -4,6 +4,7 @@
  * The detached runner owns run-scoped status/control state. This module owns
  * one step's lifecycle and receives diagnostic event persistence as a callback.
  */
+import { hash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -21,14 +22,17 @@ import {
   type RunPiStreamingResult,
 } from "./pi-streaming.ts";
 import { getArtifactPaths, writeArtifactWithFloor } from "../../shared/artifacts.ts";
+import { acquireDirectoryLock } from "../shared/lifecycle-state.ts";
 import {
   captureSingleOutputSnapshot,
   finalizeSingleOutput,
   formatSavedOutputReference,
+  outputTargetKeys,
   resolveSingleOutput,
   type SingleOutputSnapshot,
 } from "../shared/single-output.ts";
 import {
+  TEMP_ROOT_DIR,
   type ArtifactPaths,
   type ChildProcessCleanupResult,
   type ContextPressureProjection,
@@ -575,6 +579,7 @@ interface SingleStepAttemptPreparation {
 }
 
 function prepareSingleStepAttempt(input: {
+  outputReservationError?: string;
   step: SubagentStep;
   ctx: SingleStepContext;
   state: SingleStepExecutionState;
@@ -641,12 +646,14 @@ function prepareSingleStepAttempt(input: {
     modelAttempts: state.modelAttempts.length > 0 ? [...state.modelAttempts] : undefined,
     ...(childDeadlineAt !== undefined ? { deadlineAt: childDeadlineAt } : {}),
   });
-  const outputSnapshot = captureSingleOutputSnapshot(step.outputPath);
+  let outputSnapshot: SingleOutputSnapshot | undefined;
   let args: string[] | undefined;
   let env: Record<string, string | undefined> | undefined;
   let tempDir: string | undefined;
   let buildError: string | undefined;
   try {
+    if (input.outputReservationError) throw new Error(input.outputReservationError);
+    outputSnapshot = captureSingleOutputSnapshot(step.outputPath);
     if (sessionSetupError) {
       throw new Error(`Failed to prepare child session file: ${sessionSetupError}`);
     }
@@ -1189,10 +1196,44 @@ function captureAttemptFactsForRun(input: {
 }
 
 /** Run a single pi agent step, returning output and metadata */
-export async function runSingleStep(
+export function runSingleStep(
   step: SubagentStep,
   ctx: SingleStepContext,
   appendDiagnosticJsonl: AppendDiagnosticJsonl,
+): Promise<SingleStepResultValue> {
+  if (!step.outputPath) return executeSingleStep(step, ctx, appendDiagnosticJsonl);
+
+  // Independent runners do not share a plan. Reserve before the first
+  // snapshot and keep ownership through retries and final output resolution.
+  const releases: Array<() => void> = [];
+  const release = () => releases.forEach((unlock) => unlock());
+  try {
+    for (const key of outputTargetKeys(step.outputPath)) {
+      releases.push(
+        acquireDirectoryLock(
+          path.join(TEMP_ROOT_DIR, "output-locks", hash("sha256", key)),
+          { retryDelaysMs: [] },
+          () => `Output file already in use: ${step.outputPath}`,
+        ),
+      );
+    }
+  } catch (error) {
+    release();
+    return executeSingleStep(
+      step,
+      ctx,
+      appendDiagnosticJsonl,
+      `Cannot reserve output: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  return executeSingleStep(step, ctx, appendDiagnosticJsonl).finally(release);
+}
+
+async function executeSingleStep(
+  step: SubagentStep,
+  ctx: SingleStepContext,
+  appendDiagnosticJsonl: AppendDiagnosticJsonl,
+  outputReservationError?: string,
 ): Promise<SingleStepResultValue> {
   const setup = prepareSingleStepSetup(step, ctx);
   const stepCtx = setup.ctx;
@@ -1202,6 +1243,7 @@ export async function runSingleStep(
     if (stepCtx.timeoutSignal?.aborted) break;
     const candidate = state.candidates[index];
     const attempt = prepareSingleStepAttempt({
+      outputReservationError,
       step,
       ctx: stepCtx,
       state,
@@ -1343,7 +1385,7 @@ export async function runSingleStep(
       });
     }
     try {
-      // Keep this await in runSingleStep: settling a child attempt must not gain
+      // Keep this await in the attempt loop: settling a child attempt must not gain
       // a promise continuation from an extracted async helper.
       const run = await runPiStreaming(
         attempt.args!,

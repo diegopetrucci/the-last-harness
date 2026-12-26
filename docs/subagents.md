@@ -543,6 +543,8 @@ After editing `<agent-dir>/extensions/subagent/config.json`, reload the extensio
 
 Project-scoped artifact paths use `.pi-subagents/artifacts/`; otherwise the runtime uses a directory beside the parent session or a managed temporary directory. Explicit output paths are resolved from the run's working directory, and `outputMode: "file-only"` returns a concise saved-file reference.
 
+Give each parallel task a distinct output file, including when agents supply default filenames. The harness rejects duplicate destinations before launch. While a child owns a destination, another runner sharing the same temporary root cannot start a child for that file. If the child changes the file, the harness uses its contents even when the size and modification time stay the same.
+
 ## Configuration and diagnostics
 
 The active runtime config is:

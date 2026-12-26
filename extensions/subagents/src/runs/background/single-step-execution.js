@@ -1,12 +1,14 @@
 // Generated from extensions/subagents/src/runs/background/single-step-execution.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { hash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { performance } from "node:perf_hooks";
 import { createChildTranscriptWriter, } from "../../shared/child-transcript.js";
 import { contextWindowForModel, emptyUsage, killLiveChildGroups, terminateLiveChildGroups, runPiStreaming, } from "./pi-streaming.js";
 import { getArtifactPaths, writeArtifactWithFloor } from "../../shared/artifacts.js";
-import { captureSingleOutputSnapshot, finalizeSingleOutput, formatSavedOutputReference, resolveSingleOutput, } from "../shared/single-output.js";
-import {} from "../../shared/types.js";
+import { acquireDirectoryLock } from "../shared/lifecycle-state.js";
+import { captureSingleOutputSnapshot, finalizeSingleOutput, formatSavedOutputReference, outputTargetKeys, resolveSingleOutput, } from "../shared/single-output.js";
+import { TEMP_ROOT_DIR, } from "../../shared/types.js";
 import { boundedActiveRuntimeMs, createActiveRuntimeTracker, normalizeActiveRuntimeCheckpointAt, } from "../shared/active-runtime.js";
 import {} from "../shared/parallel-utils.js";
 import { buildPiArgs, cleanupTempDir } from "../shared/pi-args.js";
@@ -296,12 +298,15 @@ function prepareSingleStepAttempt(input) {
         modelAttempts: state.modelAttempts.length > 0 ? [...state.modelAttempts] : undefined,
         ...(childDeadlineAt !== undefined ? { deadlineAt: childDeadlineAt } : {}),
     });
-    const outputSnapshot = captureSingleOutputSnapshot(step.outputPath);
+    let outputSnapshot;
     let args;
     let env;
     let tempDir;
     let buildError;
     try {
+        if (input.outputReservationError)
+            throw new Error(input.outputReservationError);
+        outputSnapshot = captureSingleOutputSnapshot(step.outputPath);
         if (sessionSetupError) {
             throw new Error(`Failed to prepare child session file: ${sessionSetupError}`);
         }
@@ -719,7 +724,23 @@ function captureAttemptFactsForRun(input) {
     state.attemptFacts = appendBoundedSubagentAttemptFact(state.attemptFacts, facts);
     return facts;
 }
-export async function runSingleStep(step, ctx, appendDiagnosticJsonl) {
+export function runSingleStep(step, ctx, appendDiagnosticJsonl) {
+    if (!step.outputPath)
+        return executeSingleStep(step, ctx, appendDiagnosticJsonl);
+    const releases = [];
+    const release = () => releases.forEach((unlock) => unlock());
+    try {
+        for (const key of outputTargetKeys(step.outputPath)) {
+            releases.push(acquireDirectoryLock(path.join(TEMP_ROOT_DIR, "output-locks", hash("sha256", key)), { retryDelaysMs: [] }, () => `Output file already in use: ${step.outputPath}`));
+        }
+    }
+    catch (error) {
+        release();
+        return executeSingleStep(step, ctx, appendDiagnosticJsonl, `Cannot reserve output: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return executeSingleStep(step, ctx, appendDiagnosticJsonl).finally(release);
+}
+async function executeSingleStep(step, ctx, appendDiagnosticJsonl, outputReservationError) {
     const setup = prepareSingleStepSetup(step, ctx);
     const stepCtx = setup.ctx;
     const state = setup.state;
@@ -728,6 +749,7 @@ export async function runSingleStep(step, ctx, appendDiagnosticJsonl) {
             break;
         const candidate = state.candidates[index];
         const attempt = prepareSingleStepAttempt({
+            outputReservationError,
             step,
             ctx: stepCtx,
             state,
