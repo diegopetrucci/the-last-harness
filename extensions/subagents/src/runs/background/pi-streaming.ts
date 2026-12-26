@@ -243,9 +243,15 @@ export function runPiStreaming(
       outputStream.destroy();
       throw spawnError;
     }
-    const outputDone = finished(outputStream).catch((cause: unknown) => {
-      failOnChildPersistence("Failed to write child output", cause);
-    });
+    const outputWait = new AbortController();
+    const outputDone = finished(outputStream, { signal: outputWait.signal, cleanup: true }).catch(
+      (cause: unknown) => {
+        failOnChildPersistence(
+          "Failed to write child output",
+          outputWait.signal.aborted ? outputWait.signal.reason : cause,
+        );
+      },
+    );
     const processGroupId =
       ownsProcessGroup && typeof child.pid === "number" && child.pid > 0 ? child.pid : undefined;
     // Keep the live ChildProcess only behind an operation-scoped ownership
@@ -442,6 +448,7 @@ export function runPiStreaming(
     const FINAL_STOP_GRACE_MS = 1000;
     const HARD_KILL_MS = CHILD_PROTOCOL_HARD_KILL_GRACE_MS;
     const CLOSE_FALLBACK_MS = 1000;
+    const OUTPUT_COMPLETION_GRACE_MS = 1000;
     // Intentionally longer than CHILD_PROTOCOL_HARD_KILL_GRACE_MS (interrupt path allows 4000 ms).
     const INTERRUPT_HARD_KILL_MS = 4000;
     const TIMEOUT_HARD_KILL_MS = CHILD_PROTOCOL_HARD_KILL_GRACE_MS;
@@ -512,8 +519,17 @@ export function runPiStreaming(
     };
     function finish(result: RunPiStreamingResult): void {
       outputStream.end();
-      // The last buffered write can fail after a successful child exit.
+      // Destroy can itself wait for pending filesystem I/O. Abort the wait
+      // independently and absorb a late error until the stream finally closes.
+      const deadline = setTimeout(() => {
+        const ignoreLateError = () => {};
+        outputStream.once("error", ignoreLateError);
+        outputStream.once("close", () => outputStream.off("error", ignoreLateError));
+        outputWait.abort(new Error(`Log did not close within ${OUTPUT_COMPLETION_GRACE_MS}ms.`));
+        outputStream.destroy();
+      }, OUTPUT_COMPLETION_GRACE_MS);
       void outputDone.then(() => {
+        clearTimeout(deadline);
         if (persistenceFailure && !terminalReason.reason && result.exitCode === 0) {
           result.exitCode = 1;
           result.error ??= error;
@@ -806,6 +822,7 @@ export function runPiStreaming(
     });
 
     child.on("error", (spawnError) => {
+      if (settled) return;
       processCleanup = skipOwnedProcessGroupCleanup(
         ownsProcessGroup ? "process_group_unavailable" : "unsupported_platform",
         processGroupId,
