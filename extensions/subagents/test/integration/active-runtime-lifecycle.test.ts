@@ -10,6 +10,8 @@ import * as path from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { ASYNC_DIR, RESULTS_DIR } from "../../src/shared/types.ts";
 import { deliverInterruptRequest } from "../../src/runs/background/control-channel.ts";
+import { readSessionRecord } from "../../src/runs/shared/session-record.ts";
+import { waitForAsyncStatusPredicate } from "../support/async-execution-helpers.ts";
 import type { MockPi } from "../support/helpers.ts";
 import {
   createMockPi,
@@ -25,7 +27,6 @@ import {
   readAsyncStatusJson,
   waitForAsyncState,
   waitForFile,
-  waitForAsyncStatusPredicate,
   waitForRevivedAsyncResult,
   type ExecutorResult,
 } from "../support/native-result-lifecycle-fixtures.ts";
@@ -186,11 +187,11 @@ describe("active-runtime lifecycle regressions (real runs)", () => {
         // run state and runner PID alone can precede child start on slow CI.
         await waitForFile(readyMarker, scaleTestTimeout(20_000));
         const running = await waitForAsyncStatusPredicate(
-          runId,
-          (status) => status.state === "running" && typeof (status as StatusJson).pid === "number",
+          path.join(ASYNC_DIR, runId),
+          (status) => status.state === "running" && typeof status.pid === "number",
           "running with pid",
           scaleTestTimeout(10_000),
-        ).then(() => readAsyncStatusJson<StatusJson>(runId));
+        );
         await sleep(WORK_MS);
         deliverInterruptRequest({
           asyncDir: path.join(ASYNC_DIR, runId),
@@ -199,6 +200,32 @@ describe("active-runtime lifecycle regressions (real runs)", () => {
         });
         const priorMs = await consumed(runId, "paused");
         assert.ok(priorMs >= WORK_MS / 2, `pre-interrupt work is charged (${priorMs}ms)`);
+        // Interrupt publishes the pause before it signals Pi. Start the full
+        // paused gap only once both ownership records permit a continuation.
+        const sessionFile = running.sessionFile ?? running.steps?.[0]?.sessionFile;
+        assert.ok(sessionFile);
+        const released = await waitForAsyncStatusPredicate(
+          path.join(ASYNC_DIR, runId),
+          (status) => {
+            if (
+              status.state !== "paused" ||
+              status.pid !== undefined ||
+              status.pause?.ownerPid !== undefined ||
+              status.steps?.some((step) => step.pause?.ownerPid !== undefined)
+            )
+              return false;
+            const read = readSessionRecord(sessionFile);
+            return (
+              read.status === "ok" &&
+              !read.record.lease &&
+              read.record.cleanFinal?.runId === runId &&
+              read.record.cleanFinal.generation === read.record.generation
+            );
+          },
+          "interrupted child stopped and session released",
+        );
+        assert.equal(released.steps?.[0]?.activeRuntimeMs, priorMs);
+        assert.equal(mockPi.callCount(), 1);
         mockPi.onCall({ output: "resumed after interrupt" });
         const { revivedId, resumedAt } = await resumeCharging(runId, priorMs);
         await waitForRevivedAsyncResult({ details: { asyncId: revivedId }, content: [] });
