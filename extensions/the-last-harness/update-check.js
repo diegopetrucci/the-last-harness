@@ -1,17 +1,11 @@
 // Generated from extensions/the-last-harness/update-check.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { normalizedCommitSha } from "./install-state.js";
-import { TLH_LATEST_RELEASE_API_URL, TLH_MAIN_COMPARE_API_URL, TLH_NAME, TLH_RELEASES_URL, TLH_UPDATE_CHECK_INTERVAL_MS, TLH_UPDATE_CHECK_TIMEOUT_MS, } from "./constants.js";
+import { MAIN_TRACK_STATUSES, TLH_LATEST_RELEASE_API_URL, TLH_MAIN_COMPARE_API_URL, TLH_NAME, TLH_RELEASES_URL, TLH_UPDATE_CHECK_INTERVAL_MS, TLH_UPDATE_CHECK_TIMEOUT_MS, } from "./constants.js";
 import { compareTlhVersions, getTlhVersion, isNewerTlhVersion, normalizeTlhVersion, } from "./package-version.js";
 import { readTlhInstallNotice } from "./install-state.js";
 import { readTlhInstallState, readTlhStartupState, tlhStartupStatePath, updateTlhStartupState, } from "./profile-state.js";
 import { isRecord } from "./common.js";
-const MAIN_TRACK_COMPARISON_STATUSES = new Set([
-    "behind",
-    "ahead",
-    "identical",
-    "diverged",
-    "unavailable",
-]);
+const MAIN_TRACK_COMPARISON_STATUSES = new Set(MAIN_TRACK_STATUSES);
 const defaultTlhUpdateCheckHooks = {
     now: () => Date.now(),
     fetchLatestRelease: fetchLatestTlhRelease,
