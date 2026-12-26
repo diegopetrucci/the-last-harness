@@ -347,6 +347,8 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
                     result.exitCode = 1;
                     result.error ??= error;
                 }
+                if (persistenceFailure)
+                    result.persistenceFailed = true;
                 resolve(result);
             });
         }

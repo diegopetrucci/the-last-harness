@@ -423,7 +423,7 @@ function assessSingleStepAttempt(input) {
     return { attempt };
 }
 function shouldStopSingleStepAttempt(input) {
-    if (input.run.protocolOutputLimit)
+    if (input.run.protocolOutputLimit || input.run.persistenceFailed)
         return true;
     if (input.run.timedOut || input.ctx.timeoutSignal?.aborted)
         return true;
