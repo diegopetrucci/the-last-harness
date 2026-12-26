@@ -26,8 +26,8 @@ Options:
   --agent-dir <dir>    Isolated Pi agent dir (default: ~/.the-last-harness/agent, or PI_CODING_AGENT_DIR)
   --settings <path>    Isolated settings file used to record the managed gn version (default: <agent-dir>/settings.json)
   --target <path>      Managed gn install target (default: <agent-dir>/bin/gn)
-  --gnosis-repo <r>    Gnosis GitHub repo, owner/name (default: skorokithakis/gnosis)
-  --gnosis-version <v> Gnosis version to install (default: 0.5.5)
+  --gnosis-repo <r>    Gnosis GitHub repo, owner/name (default: ${DEFAULT_GNOSIS_REPO})
+  --gnosis-version <v> Gnosis version to install (default: ${DEFAULT_GNOSIS_VERSION})
   --detail             Print verbose/dry-run installer details
   --dry-run            Print intended changes without writing
   --quiet              Only print errors
