@@ -1,3 +1,4 @@
+import { criticalGitSourceSpec } from "../scripts/lib/tlh-install-package-source.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -856,4 +857,32 @@ test("both update entrypoints reject blank installers and HTTP errors before exe
       );
     }
   }
+});
+
+test("installer checkout paths agree with update inference for GitHub package spellings", (t) => {
+  const { agentDir } = createFixture(t);
+  for (const source of [
+    "git:github.com/diegopetrucci/the-last-harness@main",
+    "git@github.com:diegopetrucci/the-last-harness.git#main",
+    "https://github.com/diegopetrucci/the-last-harness.git#main",
+  ]) {
+    const spec = criticalGitSourceSpec(source, { agentDir });
+    assert.equal(
+      spec.targetDir,
+      join(agentDir, "git", "github.com", "diegopetrucci", "the-last-harness"),
+    );
+    assert.equal(spec.ref, "main");
+    writeSettings(agentDir, { packages: [source] });
+    const result = spawnUpdate(agentDir, ["--dry-run"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(
+      result.stdout.includes(
+        `Installer: https://raw.githubusercontent.com/diegopetrucci/the-last-harness/${spec.ref}/install.sh`,
+      ),
+    );
+  }
+  const otherHost = "git:example.org/diegopetrucci/the-last-harness@main";
+  assert.ok(criticalGitSourceSpec(otherHost, { agentDir }));
+  writeSettings(agentDir, { packages: [otherHost] });
+  assert.notEqual(spawnUpdate(agentDir, ["--dry-run"]).status, 0);
 });
