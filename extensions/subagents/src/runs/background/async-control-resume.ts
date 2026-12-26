@@ -178,7 +178,7 @@ function indexedLifecycleContinuation(
   return lifecycleContinuationForIndex(status, index);
 }
 
-function isClaimedPausedLifecycle(status: AsyncStatus | null | undefined, index = 0): boolean {
+function hasReservedContinuation(status: AsyncStatus | null | undefined, index = 0): boolean {
   const continuation = indexedLifecycleContinuation(status, index);
   return Boolean(continuation?.claimToken && continuation.phase === "reserved");
 }
@@ -339,7 +339,7 @@ function claimPausedAwaitingSupervisorTarget(
       !currentStep ||
       (currentStep.status !== "paused" && currentStep.status !== "pausing")
     ) {
-      if (isClaimedPausedLifecycle(current, target.index))
+      if (hasReservedContinuation(current, target.index))
         throw new Error(
           `Paused run '${target.runId}' child ${target.index} was already claimed for continuation and cannot be resumed again.`,
         );
@@ -365,7 +365,7 @@ function claimPausedAwaitingSupervisorTarget(
           blockedMessage: `Paused run '${target.runId}' is still stopping; persisted owner pid ${persistedOwnerPid} is ${liveness}. Retry resume after cleanup completes.`,
         };
     }
-    if (isClaimedPausedLifecycle(current, target.index))
+    if (hasReservedContinuation(current, target.index))
       throw new Error(
         `Paused run '${target.runId}' child ${target.index} was already claimed for continuation and cannot be resumed again.`,
       );

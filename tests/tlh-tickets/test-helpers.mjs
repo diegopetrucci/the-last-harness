@@ -220,9 +220,26 @@ ${successfulFetchStub}`,
   return preload;
 }
 
-function writeSwapTargetParentBeforeOpenPreload(fixture) {
-  const preload = join(fixture.dir, "swap-target-parent-before-open.mjs");
-  writeFileSync(preload, swapTargetParentBeforeOpenHook);
+function writeSwapSettingsParentBeforeStageWritePreload(fixture) {
+  const preload = join(fixture.dir, "swap-settings-parent-before-stage-write.mjs");
+  writeFileSync(
+    preload,
+    `import fs from "node:fs";
+import { basename, dirname } from "node:path";
+import { syncBuiltinESMExports } from "node:module";
+
+const parent = fs.realpathSync(process.env.TLH_TEST_SETTINGS_PARENT);
+const originalWriteFileSync = fs.writeFileSync;
+fs.writeFileSync = (path, ...args) => {
+  if (typeof path === "string" && basename(path) === "settings.json" && dirname(dirname(path)) === parent) {
+    fs.rmSync(parent, { recursive: true, force: true });
+    fs.symlinkSync(process.env.TLH_TEST_EXTERNAL, parent, "dir");
+  }
+  return originalWriteFileSync(path, ...args);
+};
+syncBuiltinESMExports();
+`,
+  );
   return preload;
 }
 
@@ -283,12 +300,15 @@ const originalOpenSync = fs.openSync;
 let sabotaged = false;
 fs.openSync = (path, flags, mode) => {
 	const pathString = String(path);
-	if (!sabotaged && basename(pathString).startsWith("settings.json.backup-tlh-tickets-")) {
+	if (!sabotaged && basename(pathString).startsWith(".settings.json.backup-tlh-tickets-")) {
 		sabotaged = true;
 		const parent = dirname(pathString);
 		fs.rmSync(parent, { recursive: true, force: true });
 		fs.symlinkSync(process.env.TLH_TEST_EXTERNAL, parent, "dir");
-		return originalOpenSync(path, flags, mode);
+		const fd = originalOpenSync(path, flags, mode);
+		// Retain the staged inode so even bytes removed during cleanup are observable.
+		fs.linkSync(pathString, pathString + ".witness");
+		return fd;
 	}
 	return originalOpenSync(path, flags, mode);
 };
@@ -323,6 +343,7 @@ fs.realpathSync = (path, ...args) => {
 	}
 	return originalRealpathSync(path, ...args);
 };
+fs.realpathSync.native = originalRealpathSync.native;
 syncBuiltinESMExports();
 `,
   );
@@ -417,7 +438,7 @@ export {
   createTicketArchive,
   writePoisonCommand,
   writeFetchPreload,
-  writeSwapTargetParentBeforeOpenPreload,
+  writeSwapSettingsParentBeforeStageWritePreload,
   writeFetchAndSwapTargetParentBeforeOpenPreload,
   writeSwapParentBeforeMkdirPreload,
   writeSwapParentAfterMkdirPreload,

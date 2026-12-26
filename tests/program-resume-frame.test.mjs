@@ -268,7 +268,18 @@ test("transform: everything else clears", () => {
 
 test("transform: invalid wrapper names and oversize rewrites clear", () => {
   const parsed = parsedFor(exact);
-  for (const wrapperName of ["", "a/b", "-tlh", "t\nlh", "/abs/tlh", "a\\b", undefined]) {
+  for (const wrapperName of [
+    "",
+    "a/b",
+    "-tlh",
+    "_tlh",
+    ".tlh",
+    "my tlh",
+    "t\nlh",
+    "/abs/tlh",
+    "a\\b",
+    undefined,
+  ]) {
     assert.deepEqual(
       transformPiReport(parsed, { ...opts, wrapperName }),
       { kind: "clear" },

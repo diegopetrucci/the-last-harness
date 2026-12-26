@@ -191,18 +191,6 @@ export function buildChildEnvironment(
   environment.NPM_CONFIG_YES = "true";
   environment.npm_config_yes = "true";
   environment.COREPACK_HOME = join(workspace.root, "corepack");
-  delete environment.PI_OFFLINE;
-  delete environment.NODE_OPTIONS;
-  delete environment.NODE_PATH;
-  delete environment.NPM_TOKEN;
-  delete environment.npm_token;
-  delete environment.GITHUB_TOKEN;
-  delete environment.GH_TOKEN;
-  delete environment.AWS_ACCESS_KEY_ID;
-  delete environment.AWS_SECRET_ACCESS_KEY;
-  delete environment.AWS_SESSION_TOKEN;
-  delete environment.SSH_AUTH_SOCK;
-  delete environment.GIT_SSH_COMMAND;
   return environment;
 }
 export function writeCredentialFreeTrustMetadata(workspace: BenchmarkWorkspace): string {

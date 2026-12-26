@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 import ts from "typescript";
 
+import { primaryRestatements, writePrimaryScanFixture } from "./support/primary-source-scan.mjs";
 import { makeTempDir } from "./test-fixture-helpers.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
@@ -45,21 +46,11 @@ test("primary and subagent runtimes share the same async event names", () => {
 
 function eventRestatements(root) {
   const events = EVENT_EXPORTS.map((name) => shared[name]);
-  const hits = [];
-  for (const path of globSync("extensions/the-last-harness{.ts,/**/*.ts}", { cwd: root })) {
-    if (path.endsWith(".d.ts")) continue;
-    const source = readFileSync(join(root, path), "utf8");
-    if (!events.some((event) => source.includes(event))) continue;
-    const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest);
-    function visit(node) {
-      if (ts.isStringLiteralLike(node) && events.includes(node.text)) {
-        hits.push(`${path} restates ${node.text}`);
-      }
-      ts.forEachChild(node, visit);
+  return primaryRestatements(root, (node) => {
+    if (ts.isStringLiteralLike(node) && events.includes(node.text)) {
+      return node.text;
     }
-    visit(file);
-  }
-  return hits;
+  });
 }
 
 test("primary consumers import shared subagent event names instead of restating them", () => {
@@ -74,19 +65,18 @@ test("primary consumers import shared subagent event names instead of restating 
   );
 });
 
-test("event guard finds new nested primary source literals and skips generated files and fixtures", (t) => {
+test("event guard covers primary TS and MJS files but skips generated files and fixtures", (t) => {
   const root = makeTempDir("tlh-event-guard-", t);
-  const dir = join(root, "extensions", "the-last-harness", "nested");
-  mkdirSync(dir, { recursive: true });
   const event = shared.SUBAGENT_CONTROL_EVENT;
   const source = `bus.on('${event}', handler);`;
-  writeFileSync(join(dir, "consumer.ts"), source);
-  writeFileSync(join(dir, "consumer.js"), source);
-  writeFileSync(join(dir, "other.ts"), `// "${event}"\nconst name = "${event}-other";`);
-  mkdirSync(join(root, "tests"));
-  writeFileSync(join(root, "tests", "fixture.ts"), source);
+  const targets = writePrimaryScanFixture(root, source);
+  writeFileSync(
+    join(root, "extensions", "the-last-harness", "other.ts"),
+    `// "${event}"\nconst name = "${event}-other";`,
+  );
 
-  assert.deepEqual(eventRestatements(root), [
-    `${join("extensions", "the-last-harness", "nested", "consumer.ts")} restates ${event}`,
-  ]);
+  assert.deepEqual(
+    eventRestatements(root).sort(),
+    targets.map((path) => `${path} restates ${event}`).sort(),
+  );
 });

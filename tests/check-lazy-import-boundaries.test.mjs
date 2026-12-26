@@ -18,11 +18,11 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import test, { after, before } from "node:test";
+import test, { after } from "node:test";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const checkerScript = join(repoRoot, "scripts", "check-lazy-import-boundaries.mjs");
@@ -60,29 +60,6 @@ function runChecker(extensionsDir) {
     stderr: result.stderr ?? "",
   };
 }
-
-// ---------------------------------------------------------------------------
-// Teardown: remove temp dirs created during this run AND any pre-existing
-// stray dirs from previous runs that were never cleaned up.
-// ---------------------------------------------------------------------------
-
-before(() => {
-  // Clean up any stray directories from previous test runs.
-  const TMPDIR = tmpdir();
-  let strays;
-  try {
-    strays = readdirSync(TMPDIR).filter((name) => name.startsWith("tlh-lazy-boundary-test-"));
-  } catch {
-    strays = [];
-  }
-  for (const name of strays) {
-    try {
-      rmSync(join(TMPDIR, name), { recursive: true, force: true });
-    } catch {
-      // best-effort
-    }
-  }
-});
 
 after(() => {
   for (const dir of tempDirs) {

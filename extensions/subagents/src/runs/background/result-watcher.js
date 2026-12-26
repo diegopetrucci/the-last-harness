@@ -209,9 +209,6 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
         timer.unref?.();
         claimCleanupTimers.set(claim.path, { claim, mode, attempts, timer });
     };
-    const diagnoseAndRetry = (file, operation, error) => {
-        scheduleResultRetry(file, operation, error);
-    };
     const handleResult = (file) => {
         if (stopped)
             return;
@@ -244,7 +241,7 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
             claim = claimResultArtifact(resultPath, fsApi);
         }
         catch (error) {
-            diagnoseAndRetry(file, "claim", error);
+            scheduleResultRetry(file, "claim", error);
             return;
         }
         if (!claim) {
@@ -253,7 +250,7 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
                 stillExists = fsApi.existsSync(resultPath);
             }
             catch (error) {
-                diagnoseAndRetry(file, "check", error);
+                scheduleResultRetry(file, "check", error);
                 return;
             }
             if (stillExists)
@@ -269,7 +266,7 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
                 resultExists = fsApi.existsSync(resultPath);
             }
             catch (error) {
-                diagnoseAndRetry(file, "check", error);
+                scheduleResultRetry(file, "check", error);
                 return;
             }
             if (!resultExists) {
@@ -281,7 +278,7 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
                 raw = fsApi.readFileSync(resultPath, "utf-8");
             }
             catch (error) {
-                diagnoseAndRetry(file, "read", error);
+                scheduleResultRetry(file, "read", error);
                 return;
             }
             try {
@@ -296,7 +293,7 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
                 const runId = data.runId ?? data.id ?? file.replace(/\.json$/i, "");
                 const pausedDecision = resolvePausedArtifactDecision(data);
                 if (pausedDecision === "retry") {
-                    diagnoseAndRetry(file, "wait for lifecycle decision", undefined);
+                    scheduleResultRetry(file, "wait for lifecycle decision");
                     return;
                 }
                 if (pausedDecision === "discard") {
@@ -411,7 +408,7 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
                     return;
                 }
                 if (getErrorCode(error)) {
-                    diagnoseAndRetry(file, "process", error);
+                    scheduleResultRetry(file, "process", error);
                 }
                 else {
                     resetResultRetry(resultPath);

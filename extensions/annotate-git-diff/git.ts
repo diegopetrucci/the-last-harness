@@ -285,6 +285,7 @@ async function getRevisionContent(
 }
 
 const WORKING_TREE_SYMLINK_CONTENT = "[working tree symlink omitted for safety]\n";
+const WORKING_TREE_UNREADABLE_CONTENT = "[working tree file could not be read]\n";
 
 type WorkingTreeEntry =
   | { kind: "file"; absolutePath: string }
@@ -330,8 +331,10 @@ async function getWorkingTreeContent(repoRoot: string, path: string): Promise<st
   if (entry.kind !== "file") return "";
   try {
     return await readFile(entry.absolutePath, "utf8");
-  } catch {
-    return "";
+  } catch (error) {
+    // ENOENT: the file vanished after it was inspected.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    return WORKING_TREE_UNREADABLE_CONTENT;
   }
 }
 
@@ -512,11 +515,65 @@ async function getTrackedBranchReviewChanges(
   );
 }
 
+// Same comparison as the full snapshot below, but it starts from a copy of the real index, so git can
+// trust its stat cache instead of re-hashing every file, and untracked files are registered without
+// being stored. Exits non-zero when it cannot vouch for the result. Like git status, it can miss a
+// same-size edit whose old timestamp was put back (when core.trustctime is off, or within the same
+// second as the file's previous change).
+function buildStatCacheSnapshotScript(baseRevision: string | null): string {
+  // A stale file-system monitor would hide edits; a split index would add files to the repository.
+  const git = "git -c core.fsmonitor=false -c core.splitIndex=false";
+  const base =
+    baseRevision != null ? shellQuote(baseRevision) : '"$(git hash-object -t tree /dev/null)"';
+  return [
+    "set -euo pipefail",
+    'tmp_dir=$(mktemp -d "/tmp/tlh-annotate-git-diff-index.XXXXXX")',
+    "trap 'rm -rf \"$tmp_dir\"' EXIT",
+    "{ read -r index; read -r objects; read -r sparse; } < <(git rev-parse --git-path index --git-path objects --git-path info/sparse-checkout)",
+    // Files outside a sparse checkout are missing on purpose; a worktree diff can report them deleted.
+    'if [[ -e "$sparse" && "$(git config --bool core.sparseCheckout)" == true ]]; then exit 1; fi',
+    'export GIT_INDEX_FILE="$tmp_dir/index"',
+    // -p keeps the mtime, which git compares with file mtimes to catch edits made in the same second
+    // as the last index write. The reset then leaves exactly the entries of the base revision.
+    'if [[ -e "$index" ]]; then cp -p "$index" "$GIT_INDEX_FILE"; fi',
+    `${git} read-tree -i --reset ${base}`,
+    `kinds=$(${git} ls-files -v -s | LC_ALL=C sed -n -e 's/^[a-zS] .*/flagged/p' -e 's/^. 160000 .*/submodule/p')`,
+    // Assume-unchanged and skip-worktree flags would hide edits.
+    'if [[ "$kinds" == *flagged* ]]; then exit 1; fi',
+    // A worktree diff also lists submodules that are merely dirty, and misses their renames.
+    'if [[ "$kinds" == *submodule* ]]; then',
+    `  ${git} add -A -- .`,
+    `  ${git} diff --cached --find-renames -M --name-status -z ${base} --`,
+    "else",
+    // Even `add -N` stores an empty blob; keep it out of the repository. It complains about files it
+    // cannot reach, such as those in a directory without permissions; the diff would list them deleted.
+    `  complaints=$(GIT_OBJECT_DIRECTORY="$tmp_dir" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects" ${git} add -N --no-warn-embedded-repo -- . 2>&1)`,
+    '  if [[ -n "$complaints" ]]; then exit 1; fi',
+    `  ${git} -c diff.autoRefreshIndex=true diff --find-renames -M --name-status -z ${base} --`,
+    "fi",
+  ].join("\n");
+}
+
+function changesGitAttributes({ oldPath, newPath }: ChangedPath): boolean {
+  return [oldPath, newPath].some((path) => path != null && /(^|\/)\.gitattributes$/i.test(path));
+}
+
 async function getWorkingTreeSnapshotChanges(
   pi: ExtensionAPI,
   repoRoot: string,
   baseRevision: string | null,
 ): Promise<ChangedPath[]> {
+  const statCacheOutput = await runBashAllowFailure(
+    pi,
+    repoRoot,
+    buildStatCacheSnapshotScript(baseRevision),
+  );
+  if (statCacheOutput != null) {
+    const changes = parseNameStatus(statCacheOutput);
+    // New conversion rules can change what an untouched file normalizes to, which stats cannot show.
+    if (!changes.some(changesGitAttributes)) return changes;
+  }
+
   const scriptLines = [
     "set -euo pipefail",
     'tmp_index=$(mktemp "/tmp/tlh-annotate-git-diff-index.XXXXXX")',
@@ -535,7 +592,7 @@ async function getWorkingTreeSnapshotChanges(
       : "git diff --cached --find-renames -M --name-status -z --root --",
   );
   const output = await runBashAllowFailure(pi, repoRoot, scriptLines.join("\n"));
-  return parseNameStatus(output ?? "");
+  return parseNameStatus(output ?? statCacheOutput ?? "");
 }
 
 async function getBranchReviewChanges(
@@ -590,9 +647,42 @@ function hasWorkingTreeFile(repoRoot: string, path: string): boolean {
   return entry.kind === "file" || entry.kind === "symlink";
 }
 
-function toSnapshotReviewFile(repoRoot: string, path: string): ReviewFile {
+// An empty, "." or ".." part can lead out of the folders a path names, and so can a backslash on
+// Windows. These paths get the full check.
+const UNUSUAL_PATH = /\\|(?:^|\/)\.{0,2}(?:\/|$)/;
+
+// hasWorkingTreeFile for a whole listing: it looks at each folder once, not once per file. Folders
+// can change afterwards, so create one per listing and never use it to decide what may be read.
+function createListingFileCheck(repoRoot: string): (path: string) => boolean {
+  const repoBase = resolve(repoRoot);
+  const folders = new Map<string, boolean>();
+  const inspect = (path: string) => {
+    try {
+      return lstatSync(`${repoBase}/${path}`);
+    } catch {
+      return null;
+    }
+  };
+  const isFolder = (path: string): boolean => {
+    let known = folders.get(path);
+    if (known === undefined) {
+      known = inspect(path)?.isDirectory() ?? false;
+      folders.set(path, known);
+    }
+    return known;
+  };
+  return (path) => {
+    if (UNUSUAL_PATH.test(path)) return hasWorkingTreeFile(repoRoot, path);
+    for (let end = path.indexOf("/"); end !== -1; end = path.indexOf("/", end + 1)) {
+      if (!isFolder(path.slice(0, end))) return false;
+    }
+    const stat = inspect(path);
+    return stat != null && (stat.isFile() || stat.isSymbolicLink());
+  };
+}
+
+function toSnapshotReviewFile(path: string, workingTreeFile: boolean): ReviewFile {
   const meta = classifyFilePath(path);
-  const workingTreeFile = hasWorkingTreeFile(repoRoot, path);
   return {
     id: buildSnapshotFileId(path, workingTreeFile),
     path,
@@ -614,10 +704,11 @@ function getAllReviewFiles(
   const branchFilesByPath = new Map(branchFiles.map((file) => [file.path, file]));
   const seenPaths = new Set<string>();
   const allFiles: ReviewFile[] = [];
+  const isOnDisk = createListingFileCheck(repoRoot);
 
   for (const path of repositoryPaths) {
     seenPaths.add(path);
-    allFiles.push(branchFilesByPath.get(path) ?? toSnapshotReviewFile(repoRoot, path));
+    allFiles.push(branchFilesByPath.get(path) ?? toSnapshotReviewFile(path, isOnDisk(path)));
   }
 
   for (const file of branchFiles) {

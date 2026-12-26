@@ -367,11 +367,17 @@ function formatPathList(paths) {
   return paths.map((path) => `  - ${path}`).join("\n");
 }
 
-function compileTargetToTemp(config, target) {
+function compileTargetToTemp(config, target, extraArgs = []) {
   const tempOutDir = mkdtempSync(
     join(config.tempParentDir, `tlh-runtime-typescript-${target.id}-`),
   );
-  const tscStatus = runTsc(config, target, ["--rootDir", ".", "--outDir", tempOutDir]);
+  const tscStatus = runTsc(config, target, [
+    "--rootDir",
+    ".",
+    "--outDir",
+    tempOutDir,
+    ...extraArgs,
+  ]);
   if (tscStatus !== 0) {
     rmSync(tempOutDir, { recursive: true, force: true });
     return { status: tscStatus };
@@ -479,6 +485,9 @@ function inspectGeneratedOutputRegistry(config, target, sources) {
     expectedOutputPaths,
     unregisteredOutputs,
     shippingOrphanOutputs,
+    staleRegistryEntries: orphanOutputPaths.filter(
+      (outputPath) => !shippingOrphanOutputs.includes(outputPath),
+    ),
   };
 }
 
@@ -577,7 +586,8 @@ function checkFreshRuntimeOutputs(config, target, sources) {
     target,
     registryProblems.expectedOutputPaths,
   );
-  const compiledTarget = compileTargetToTemp(config, target);
+  // Freshness only: `typecheck` and `build` own type errors. Syntax errors still fail.
+  const compiledTarget = compileTargetToTemp(config, target, ["--noCheck"]);
   if (compiledTarget.status !== 0) {
     return compiledTarget.status;
   }
@@ -614,6 +624,7 @@ function checkFreshRuntimeOutputs(config, target, sources) {
     if (
       registryProblems.unregisteredOutputs.length > 0 ||
       registryProblems.shippingOrphanOutputs.length > 0 ||
+      registryProblems.staleRegistryEntries.length > 0 ||
       mirrorConfigProblems.length > 0 ||
       missingGeneratedOutputs.length > 0 ||
       missingOutputs.length > 0 ||
@@ -627,6 +638,10 @@ function checkFreshRuntimeOutputs(config, target, sources) {
       if (registryProblems.shippingOrphanOutputs.length > 0) {
         console.error("\nOrphan generated runtime outputs would still ship:");
         console.error(formatPathList(registryProblems.shippingOrphanOutputs));
+      }
+      if (registryProblems.staleRegistryEntries.length > 0) {
+        console.error("\nGenerated-output registry entries with neither source nor output:");
+        console.error(formatPathList(registryProblems.staleRegistryEntries));
       }
       if (mirrorConfigProblems.length > 0) {
         reportMirrorConfigProblems(mirrorConfigProblems);
@@ -646,6 +661,10 @@ function checkFreshRuntimeOutputs(config, target, sources) {
       if (mirrorConfigProblems.length > 0) {
         console.error(
           "\nUpdate .oxfmtrc.json / .oxlintrc.json to match .gitattributes and run 'npm run check:runtime'.",
+        );
+      } else if (registryProblems.staleRegistryEntries.length > 0) {
+        console.error(
+          "\nRemove obsolete entries from .gitattributes and run 'npm run check:runtime'.",
         );
       } else {
         console.error("\nRun 'npm run build' to refresh generated runtime outputs.");

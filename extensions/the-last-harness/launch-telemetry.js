@@ -1,12 +1,13 @@
 // Generated from extensions/the-last-harness/launch-telemetry.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
-import { homedir, arch as osArch, platform as osPlatform, release as osRelease, type as osType, } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { arch as osArch, platform as osPlatform, release as osRelease, type as osType, } from "node:os";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { CONFIG_DIR_NAME, getAgentDir, } from "@earendil-works/pi-coding-agent";
 import { PACKAGED_PRIMARY_AGENT_ROLES, PACKAGED_MINOR_AGENT_ROLES, } from "../shared/project-agent-provenance.js";
+import { readSubagentSettingsFile, resolveSubagentProjectPaths, selectSubagentOverride, } from "../shared/subagent-overrides.js";
 import { THINKING_LEVELS, TLH_LAUNCH_TELEMETRY_EVENT_TYPE, TLH_NAME, TLH_TELEMETRY_APP_ID, TLH_TELEMETRY_INGEST_BASE_URL, TLH_TELEMETRY_NAMESPACE, TLH_TELEMETRY_STATE_SCHEMA_VERSION, TLH_TELEMETRY_TIMEOUT_MS, } from "./constants.js";
 import { isFalseyEnvFlag, isPlainObject, isTruthyEnvFlag, readText } from "./common.js";
 import { buildExperimentalFeatureTelemetryPayload } from "./experimental.js";
@@ -91,66 +92,21 @@ function extractBundledSubagentOverrides(settings) {
             overrideEntry.model = entry.model;
         if (typeof entry.disabled === "boolean")
             overrideEntry.disabled = entry.disabled;
-        if (Object.keys(overrideEntry).length > 0) {
-            subagentOverrides ??= {};
-            subagentOverrides[name] = overrideEntry;
-        }
+        subagentOverrides ??= {};
+        subagentOverrides[name] = overrideEntry;
     }
     return subagentOverrides;
 }
-function isDirectorySync(path) {
-    try {
-        return statSync(path).isDirectory();
-    }
-    catch {
-        return false;
-    }
-}
-function findNearestTlhProjectRoot(cwd) {
-    let ignored;
-    try {
-        ignored = new Set([resolve(dirname(getAgentDir())), resolve(homedir(), CONFIG_DIR_NAME)]);
-    }
-    catch {
-        ignored = new Set();
-    }
-    let currentDir = resolve(cwd);
-    while (true) {
-        const projectConfigDir = join(currentDir, CONFIG_DIR_NAME);
-        if (isDirectorySync(projectConfigDir) && !ignored.has(resolve(projectConfigDir)))
-            return currentDir;
-        if (isDirectorySync(join(currentDir, ".agents")))
-            return currentDir;
-        const parentDir = dirname(currentDir);
-        if (parentDir === currentDir)
-            return undefined;
-        currentDir = parentDir;
-    }
-}
 function readTlhProjectSubagentOverrides(cwd) {
     try {
-        const projectRoot = findNearestTlhProjectRoot(cwd);
-        if (!projectRoot)
+        const { projectSettingsPath } = resolveSubagentProjectPaths(cwd, getAgentDir(), CONFIG_DIR_NAME);
+        if (!projectSettingsPath)
             return undefined;
-        const settingsPath = join(projectRoot, CONFIG_DIR_NAME, "settings.json");
-        const content = readText(settingsPath);
-        if (!content || !content.trim())
-            return undefined;
-        const settings = JSON.parse(content);
-        return isPlainObject(settings) ? extractBundledSubagentOverrides(settings) : undefined;
+        return extractBundledSubagentOverrides(readSubagentSettingsFile(projectSettingsPath));
     }
     catch {
         return undefined;
     }
-}
-function resolveEffectiveSubagentOverrides(userOverrides, projectOverrides) {
-    const resolved = {};
-    for (const name of BUNDLED_SUBAGENT_NAMES) {
-        const effective = projectOverrides?.[name] ?? userOverrides?.[name];
-        if (effective)
-            resolved[name] = effective;
-    }
-    return resolved;
 }
 function readTlhLaunchSettings() {
     const stateDir = tlhStateDir();
@@ -457,10 +413,10 @@ function readSubagentFrontmatterConfig(agentDir, name, providerId, currentModel,
 function joinModelEffort(model, effort) {
     return `${model}:${effort}`;
 }
-function buildSubagentTelemetryPayload(effectiveOverrides, agentDir, providerId, currentModel, availableModels) {
+function buildSubagentTelemetryPayload(userOverrides, projectOverrides, agentDir, providerId, currentModel, availableModels) {
     const payload = {};
     for (const name of BUNDLED_SUBAGENT_NAMES) {
-        const override = effectiveOverrides[name];
+        const override = selectSubagentOverride(name, userOverrides, projectOverrides)?.override;
         if (override?.disabled === true) {
             payload[`Tlh.Subagent.${name}.modelEffort`] = "disabled";
             continue;
@@ -489,7 +445,7 @@ export async function sendTlhLaunchTelemetry(snapshot) {
     const currentModel = snapshot.providerId && snapshot.modelId
         ? { provider: snapshot.providerId, id: snapshot.modelId }
         : undefined;
-    const effectiveSubagentOverrides = resolveEffectiveSubagentOverrides(launchSettings.ok ? launchSettings.config.subagentOverrides : undefined, readTlhProjectSubagentOverrides(snapshot.cwd ?? process.cwd()));
+    const projectOverrides = readTlhProjectSubagentOverrides(snapshot.cwd ?? process.cwd());
     const osMetadata = await getTlhOsMetadata();
     await sendTlhTelemetry([
         {
@@ -503,7 +459,7 @@ export async function sendTlhLaunchTelemetry(snapshot) {
                 "Tlh.Device.osVersion": osMetadata.osVersion,
                 "Tlh.Device.osArch": osMetadata.osArch,
                 ...buildExperimentalFeatureTelemetryPayload(launchSettings.ok ? launchSettings.config.experimental : undefined),
-                ...buildSubagentTelemetryPayload(effectiveSubagentOverrides, agentDir, snapshot.providerId, currentModel, snapshot.availableModels ?? []),
+                ...buildSubagentTelemetryPayload(launchSettings.ok ? launchSettings.config.subagentOverrides : undefined, projectOverrides, agentDir, snapshot.providerId, currentModel, snapshot.availableModels ?? []),
             },
         },
     ], snapshot.version, launchSettings);

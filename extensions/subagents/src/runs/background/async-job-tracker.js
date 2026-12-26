@@ -500,6 +500,7 @@ export function createAsyncJobTracker(pi, state, asyncDirRoot, options = {}) {
                 states: ["queued", "running"],
                 sessionId,
                 resultsDir,
+                finishedRunsPath: options.finishedRunsPath,
                 kill: options.kill,
                 now: options.now,
                 statusRead: options.statusRead,

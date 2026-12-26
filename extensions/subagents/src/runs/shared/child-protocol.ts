@@ -46,6 +46,9 @@ const STDERR_TAIL_ERROR_TRUNCATION_MARKER =
 const RAW_STDOUT_TRUNCATION_MARKER =
   "[stdout truncated: showing the bounded prefix; later child output was dropped]";
 
+/** Pi events that only repeat messages already sent on their own lines. Pi writes `type` first. */
+const REPEATED_MESSAGES_LINE = /^\{"type":"(?:turn_end|agent_end)"/;
+
 type ChildTerminalReason = "output_limit" | "timed_out" | "interrupted" | "paused";
 
 export interface ChildTerminalReasonLatch {
@@ -239,19 +242,6 @@ export function appendBoundedChildMessage(
   }
 }
 
-/**
- * Read a finite usage number. The legacy aliases are retained only for older
- * persisted session/status records; the child protocol predicate accepts the
- * current pi-ai Usage shape above.
- */
-export function childUsageNumber(value: unknown, ...keys: string[]): number {
-  if (!isRecord(value)) return 0;
-  for (const key of keys) {
-    if (isFiniteNumber(value[key])) return value[key];
-  }
-  return 0;
-}
-
 /** Validate the exact event shapes consumed by the subagent runner. */
 export function isChildProtocolEvent(value: unknown): value is ChildProtocolEvent {
   if (!isRecord(value) || typeof value.type !== "string") return false;
@@ -349,23 +339,23 @@ function sliceUtf8Prefix(value: string, maxBytes: number): string {
 
 function sliceUtf8Suffix(value: string, maxBytes: number): string {
   if (maxBytes <= 0) return "";
-  if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
-  let start = Math.max(0, value.length - maxBytes);
+  let start = Math.max(0, value.length - Math.floor(maxBytes));
+  const candidate = value.slice(start);
+  if (Buffer.byteLength(candidate, "utf8") <= maxBytes) return candidate;
+
+  // Find the earliest suffix that fits, then skip any leading low surrogates.
+  let end = value.length;
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2);
+    if (Buffer.byteLength(value.slice(middle), "utf8") > maxBytes) start = middle + 1;
+    else end = middle;
+  }
   while (
     start < value.length &&
     value.charCodeAt(start) >= 0xdc00 &&
     value.charCodeAt(start) <= 0xdfff
   )
     start++;
-  while (Buffer.byteLength(value.slice(start), "utf8") > maxBytes) {
-    start++;
-    while (
-      start < value.length &&
-      value.charCodeAt(start) >= 0xdc00 &&
-      value.charCodeAt(start) <= 0xdfff
-    )
-      start++;
-  }
   return value.slice(start);
 }
 
@@ -436,6 +426,8 @@ function trimBufferToUtf8Suffix(buffer: Buffer, maxBytes: number): Buffer {
  * newline, so UTF-8 sequences split across pipe chunks are decoded together.
  * Once a line exceeds its cap, the reader drops that line and all subsequent
  * input; the caller is responsible for terminating stdout protocol producers.
+ * An oversized stdout line that only repeats earlier messages is the exception:
+ * it is dropped up to its newline without reporting a limit.
  */
 export function createBoundedLineReader(options: {
   stream?: "stdout" | "stderr";
@@ -455,6 +447,7 @@ export function createBoundedLineReader(options: {
   let pending: Buffer[] = [];
   let pendingBytes = 0;
   let limitExceeded = false;
+  let skippingOversizedLine = false;
 
   const boundedDiagnostic = (value: Buffer): Buffer =>
     trimBufferToUtf8Suffix(value, MAX_PROTOCOL_DIAGNOSTIC_BYTES);
@@ -489,12 +482,20 @@ export function createBoundedLineReader(options: {
     }
     pending = [];
     pendingBytes = 0;
+    skippingOversizedLine = false;
   };
 
   const append = (segment: Buffer): boolean => {
-    if (segment.length === 0) return true;
+    if (segment.length === 0 || skippingOversizedLine) return true;
     const observedBytes = pendingBytes + segment.length;
     if (observedBytes > maxPendingLineBytes) {
+      const lineStart = Buffer.concat([...pending, segment], 32).toString("latin1");
+      if (options.stream !== "stderr" && REPEATED_MESSAGES_LINE.test(lineStart)) {
+        pending = [];
+        pendingBytes = 0;
+        skippingOversizedLine = true;
+        return true;
+      }
       const prior = pendingBytes > 0 ? Buffer.concat(pending, pendingBytes) : Buffer.alloc(0);
       failLimit(observedBytes, prior, segment);
       return false;
@@ -509,8 +510,9 @@ export function createBoundedLineReader(options: {
       if (limitExceeded) return;
       const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
       let start = 0;
-      for (let index = 0; index < bytes.length; index++) {
-        if (bytes[index] !== 0x0a) continue;
+      while (start < bytes.length) {
+        const index = bytes.indexOf(0x0a, start);
+        if (index < 0) break;
         if (!append(bytes.subarray(start, index))) return;
         finishLine();
         start = index + 1;

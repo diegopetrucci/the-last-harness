@@ -15,7 +15,6 @@ import { spawn, type SpawnOptions } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import {
   CONFIG_DIR_NAME,
   defineTool,
@@ -25,12 +24,14 @@ import {
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import {
+  Container,
   Text,
   isKeyRelease,
   matchesKey,
   visibleWidth,
   wrapTextWithAnsi,
   type Component,
+  type TUI,
 } from "@earendil-works/pi-tui";
 import { discoverAgents } from "../agents/agents.ts";
 import { getTlhProjectAgentAccess } from "../../../the-last-harness/project-agent-access.mjs";
@@ -63,6 +64,7 @@ import {
 } from "../shared/subagent-shortcuts.ts";
 import {
   clearLegacyResultAnimationTimer,
+  holdOffscreenSpinners,
   renderWidget,
   renderSubagentResult,
 } from "../tui/render.ts";
@@ -91,8 +93,8 @@ import { COMPACT_SUBAGENT_TOOL_DESCRIPTION } from "./tool-description.ts";
 import {
   type Details,
   type SubagentState,
-  type SubagentToolResult,
   ASYNC_DIR,
+  FINISHED_RUNS_PATH,
   RESULTS_DIR,
   SLASH_TEXT_RESULT_TYPE,
   TEMP_ROOT_DIR,
@@ -112,49 +114,6 @@ import { registerCacheWarmingDecision } from "./cache-warming-decision.ts";
 import { announceBundledSubagentRestoreProvider } from "../../../shared/subagent-restore-contract.ts";
 
 export { loadConfig } from "./config.ts";
-
-type PiToolWithInternalFailure = "subagent";
-
-/**
- * Legacy bridge: through Pi 0.87.1, AgentToolResult had no `isError` field;
- * TLH stripped the internal flag and restored it via the tool_result patch hook.
- * Pi 0.99.x adds an optional `isError` consumed natively by agent-core.
- * The bridge is retained for minimal-change compatibility; no behaviour change
- * is needed because a required boolean is assignable to an optional one.
- */
-export function createSubagentToolResultBridge() {
-  const failedResults = new Map<
-    string,
-    { toolName: PiToolWithInternalFailure; details: unknown }
-  >();
-
-  return {
-    normalize<T>(
-      toolCallId: string,
-      toolName: PiToolWithInternalFailure,
-      result: SubagentToolResult<T>,
-    ): AgentToolResult<T> {
-      const { isError, ...normalized } = result;
-      if (isError === true)
-        failedResults.set(toolCallId, { toolName, details: normalized.details });
-      else failedResults.delete(toolCallId);
-      return normalized;
-    },
-    errorPatch(
-      toolCallId: string,
-      toolName: string,
-      details: unknown,
-    ): { isError: true } | undefined {
-      const failed = failedResults.get(toolCallId);
-      if (!failed || failed.toolName !== toolName) return undefined;
-      failedResults.delete(toolCallId);
-      return failed.details === details ? { isError: true } : undefined;
-    },
-    clear(): void {
-      failedResults.clear();
-    },
-  };
-}
 
 /**
  * Derive subagent session base directory from parent session file.
@@ -176,25 +135,18 @@ function expandTilde(p: string): string {
   return p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p;
 }
 
-/**
- * Create a directory and verify it is actually accessible.
- * On Windows with Azure AD/Entra ID, directories created shortly after
- * wake-from-sleep can end up with broken NTFS ACLs (null DACL) when the
- * cloud SID cannot be resolved without network connectivity. This leaves
- * the directory completely inaccessible to the creating user.
- */
 function ensureAccessibleDir(dirPath: string): void {
-  fs.mkdirSync(dirPath, { recursive: true });
+  const created = fs.mkdirSync(dirPath, { recursive: true });
+  const mode = fs.constants.R_OK | fs.constants.W_OK;
   try {
-    fs.accessSync(dirPath, fs.constants.R_OK | fs.constants.W_OK);
-  } catch {
-    try {
-      fs.rmSync(dirPath, { recursive: true, force: true });
-    } catch {
-      // Best effort: retry mkdir/access even if cleanup fails.
-    }
-    fs.mkdirSync(dirPath, { recursive: true });
-    fs.accessSync(dirPath, fs.constants.R_OK | fs.constants.W_OK);
+    fs.accessSync(dirPath, mode);
+  } catch (error) {
+    // Windows can create an inaccessible directory after wake. Only retry
+    // a leaf we just created, and let rmdir refuse any concurrent writes.
+    if (process.platform !== "win32" || created !== dirPath) throw error;
+    fs.rmdirSync(dirPath);
+    fs.mkdirSync(dirPath);
+    fs.accessSync(dirPath, mode);
   }
 }
 
@@ -607,6 +559,7 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
   const tempArtifactsDir = getArtifactsDir(null);
   cleanupAllArtifactDirs(artifactConfig.cleanupDays);
   const liveDetailController = createSubagentLiveDetailController();
+  let tui: TUI | undefined;
 
   const state: SubagentState = {
     baseCwd: "",
@@ -623,7 +576,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
       clear: () => {},
     },
   };
-  const toolResultBridge = createSubagentToolResultBridge();
 
   const toggleLiveDetail = (ctx: ExtensionContext): void => {
     handleSubagentLiveDetailShortcut(liveDetailController, ctx, () =>
@@ -668,7 +620,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
     disposeAwaitedRuns();
     removeLiveDetailTerminalInput();
     liveDetailController.clearToolRows();
-    toolResultBridge.clear();
     stopResultWatcher();
     supervisorChannel.dispose();
     if (state.poller) {
@@ -679,7 +630,7 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
   globalStore[runtimeCleanupStoreKey] = runtimeCleanup;
 
   const { ensurePoller, handleStarted, handleComplete, resetJobs, restoreActiveJobs } =
-    createAsyncJobTracker(pi, state, ASYNC_DIR);
+    createAsyncJobTracker(pi, state, ASYNC_DIR, { finishedRunsPath: FINISHED_RUNS_PATH });
   const executor = createSubagentExecutor({
     pi,
     state,
@@ -690,8 +641,7 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
     expandTilde,
     discoverAgents,
     telemetryProvenance,
-    getProjectAgentAccess: (request) =>
-      normalizeProjectAgentAccess(getTlhProjectAgentAccess(request)),
+    getProjectAgentAccess: getTlhProjectAgentAccess,
   });
 
   pi.registerMessageRenderer<undefined>(SLASH_TEXT_RESULT_TYPE, (message, _options, _theme) => {
@@ -802,16 +752,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
     },
   );
 
-  const executeSubagent = (
-    id: string,
-    params: SubagentParamsLike,
-    signal: AbortSignal,
-    onUpdate: ((result: SubagentToolResult<Details>) => void) | undefined,
-    ctx: ExtensionContext,
-  ) => {
-    return executor.execute(id, params, signal, onUpdate, ctx);
-  };
-
   const parameters = SubagentParams;
   const tool = defineTool<typeof parameters, Details>({
     name: "subagent",
@@ -821,8 +761,7 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 
     async execute(id, params, signal, onUpdate, ctx) {
       if (!signal) throw new Error("Subagent tool execution requires an abort signal.");
-      const result = await executeSubagent(id, params as SubagentParamsLike, signal, onUpdate, ctx);
-      return toolResultBridge.normalize(id, "subagent", result);
+      return executor.execute(id, params as SubagentParamsLike, signal, onUpdate, ctx);
     },
 
     renderCall(args, theme) {
@@ -858,20 +797,24 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
         rendererState !== null &&
         typeof context.invalidate === "function" &&
         liveDetailController.registerToolRow(context.toolCallId, rendererState, context.invalidate);
-      if (subagentResultIsRunning(result) && isLiveToolRow) {
+      const isAnimated = subagentResultIsRunning(result) && isLiveToolRow;
+      if (isAnimated) {
         ensureSubagentResultAnimation(context);
       } else {
         clearLegacyResultAnimationTimer(context);
       }
       const frame = (context.state as { frame?: number } | undefined)?.frame ?? 0;
       const expanded = isLiveToolRow ? liveDetailController.isExpanded() : options.expanded;
-      return renderSubagentResult(
+      const card = renderSubagentResult(
         { ...result, ...(context.isError ? { isError: true } : {}) },
         { expanded },
         theme,
         frame,
         Date.now(),
       );
+      return isAnimated && expanded && tui?.mode === "regular"
+        ? holdOffscreenSpinners(card, context.lastComponent, tui)
+        : card;
     },
   });
 
@@ -945,7 +888,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 
   pi.on("tool_result", (event, ctx) => {
     if (event.toolName !== "subagent") return;
-    const errorPatch = toolResultBridge.errorPatch(event.toolCallId, event.toolName, event.details);
     if (ctx.hasUI) {
       state.lastUiContext = ctx;
       if (state.asyncJobs.size > 0) {
@@ -953,7 +895,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
         ensurePoller();
       }
     }
-    return errorPatch;
   });
 
   const cleanupSessionArtifacts = (ctx: ExtensionContext) => {
@@ -980,7 +921,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
   const resetSessionState = (ctx: ExtensionContext) => {
     let restoreAttempted = false;
     try {
-      toolResultBridge.clear();
       state.baseCwd = ctx.cwd;
       // Do not retain a prior session identity if resolving the new one fails.
       state.currentSessionId = null;
@@ -999,6 +939,13 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
       state.lastUiContext = ctx;
       cleanupSessionArtifacts(ctx);
       liveDetailController.clearToolRows();
+      if (ctx.hasUI) {
+        // Only UI factories receive the TUI. resetJobs() removes this empty widget before a frame.
+        ctx.ui.setWidget(WIDGET_KEY, (value) => {
+          tui = value;
+          return new Container();
+        });
+      }
       resetJobs(ctx);
       restoreAttempted = true;
       restoreActiveJobs(ctx);
@@ -1034,7 +981,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
     // awaited call cannot remain pending or orphan its child process.
     disposeAwaitedRuns();
     removeLiveDetailTerminalInput();
-    toolResultBridge.clear();
     delete process.env[SUBAGENT_PARENT_SESSION_ENV];
     for (const unsubscribe of eventUnsubscribes) {
       try {

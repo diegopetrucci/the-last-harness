@@ -3,7 +3,12 @@ import { chmodSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { runToolCall } from "@earendil-works/pi-agent-core";
+import {
+  DefaultResourceLoader,
+  SettingsManager,
+  wrapRegisteredTool,
+} from "@earendil-works/pi-coding-agent";
 
 const [packageRoot, cwd, agentDir] = process.argv.slice(2);
 assert.ok(
@@ -304,32 +309,43 @@ const secondSession = await runSessionStart(
 const subagentExtension = second.subagentExtension;
 
 second.result.runtime.getSessionName = () => undefined;
-const subagentTool = subagentExtension.tools.get("subagent").definition;
-const failedSubagentResult = await subagentTool.execute(
-  "package-smoke-failure",
-  { agent: "__tlh_missing_agent__", task: "exercise Pi 0.83 failure patch", async: false },
-  new AbortController().signal,
-  undefined,
-  secondSession.context,
-);
-assert.equal(Object.hasOwn(failedSubagentResult, "isError"), false);
-assert.match(failedSubagentResult.content[0].text, /Unknown agent/);
-assert.equal(failedSubagentResult.details.mode, "single");
-const [subagentToolResultHandler] = subagentExtension.handlers.get("tool_result") ?? [];
-assert.equal(typeof subagentToolResultHandler, "function");
-const failedSubagentPatch = await subagentToolResultHandler(
+const subagentTool = wrapRegisteredTool(subagentExtension.tools.get("subagent"), {
+  createToolContext: () => secondSession.context,
+});
+function invokeSubagent(args) {
+  const call = { type: "toolCall", id: "package-smoke-call", name: "subagent", arguments: args };
+  return runToolCall(call, {
+    assistantMessage: { role: "assistant", content: [call] },
+    context: { messages: [], tools: [subagentTool] },
+    signal: new AbortController().signal,
+  });
+}
+const input = {
+  agent: "__tlh_missing_agent__",
+  task: "exercise native failure reporting",
+  async: false,
+};
+const failure = await invokeSubagent(input);
+assert.equal(failure.isError, true);
+assert.match(failure.result.content[0].text, /Unknown agent/);
+assert.equal(failure.result.details.mode, "single");
+
+const [onToolResult] = subagentExtension.handlers.get("tool_result") ?? [];
+assert.equal(typeof onToolResult, "function");
+const patch = await onToolResult(
   {
+    ...failure.result,
     type: "tool_result",
     toolName: "subagent",
-    toolCallId: "package-smoke-failure",
-    input: { agent: "__tlh_missing_agent__", task: "exercise Pi 0.83 failure patch" },
-    content: failedSubagentResult.content,
-    details: failedSubagentResult.details,
-    isError: false,
+    toolCallId: "package-smoke-call",
+    input,
+    isError: failure.isError,
   },
   secondSession.context,
 );
-assert.deepEqual(failedSubagentPatch, { isError: true });
+assert.equal(patch, undefined);
+assert.equal((await invokeSubagent({ action: "list" })).isError, false);
+
 const childEnvSentinels = {
   PI_SUBAGENT_PI_BINARY: "restore-packed-pi-binary",
   PI_SUBAGENTS_E2E_CHILD_TEXT: "restore-packed-child-text",
@@ -417,7 +433,7 @@ process.stdout.write(
   `${JSON.stringify({
     packageResolution: second.packageResolution,
     toolCounts: second.toolCounts,
-    failedSubagentPatched: failedSubagentPatch.isError,
+    failedSubagentIsError: failure.isError,
     childExecution: packagedChild,
     childEnvRestored,
     childExtensionPaths: packagedChild.childExtensionPaths,

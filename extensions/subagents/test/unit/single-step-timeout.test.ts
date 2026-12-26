@@ -1,8 +1,11 @@
 import { DISABLED_COMPACT_ARTIFACT_CONFIG as terminalArtifactConfig } from "../support/artifact-config-fixtures.ts";
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import * as path from "node:path";
 import { runSingleStep } from "../../src/runs/background/single-step-execution.ts";
+import { supportsOwnedProcessGroupCleanup } from "../../src/runs/shared/process-group-cleanup.ts";
+import { scaleTestTimeout } from "../support/scale-timeout.ts";
 import {
   createMockPi,
   createTempDir,
@@ -29,20 +32,21 @@ describe("single-step timeout persistence hardening", () => {
     tempDirs = [];
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await mockPi.cleanup();
     for (const dir of tempDirs.splice(0)) removeTempDir(dir);
   });
 
   it(
     "still aborts and terminates the child when timeout recording throws",
-    { timeout: 5_000 },
+    { timeout: scaleTestTimeout(10_000) },
     async () => {
-      mockPi.onCall({ delay: 2_000 });
       const root = createTempDir("tlh-timeout-persistence-failure-");
       tempDirs.push(root);
+      const completed = path.join(root, "completed");
+      mockPi.onCall({ delay: 60_000, writeMarkerAfter: completed });
       const timeoutMs = 250;
       let timeoutRecordCalls = 0;
-      const startedAt = Date.now();
 
       const result = await runSingleStep(
         makeRunnerStep("slow", "Wait for the timeout.", {
@@ -57,7 +61,7 @@ describe("single-step timeout persistence hardening", () => {
           flatIndex: 0,
           flatStepCount: 1,
           outputFile: path.join(root, "output.log"),
-          startedAt,
+          startedAt: Date.now(),
           onTimeout: () => {
             timeoutRecordCalls += 1;
             throw new Error("status persistence failed");
@@ -70,10 +74,14 @@ describe("single-step timeout persistence hardening", () => {
       assert.equal(result.timedOut, true);
       assert.equal(result.terminationReason, "timed_out");
       assert.equal(result.error, `Subagent timed out after ${timeoutMs}ms.`);
-      assert.ok(
-        Date.now() - startedAt < 1_500,
-        "timeout cleanup should terminate the delayed child instead of waiting for it",
-      );
+      assert.equal(fs.existsSync(completed), false, "child must not finish naturally");
+      if (supportsOwnedProcessGroupCleanup()) {
+        assert.equal(result.exitSignal, "SIGTERM");
+        assert.equal(result.processCleanup?.terminated, true);
+        const group = result.processCleanup?.processGroupId;
+        assert.ok(group && group > 1);
+        assert.throws(() => process.kill(-group, 0), { code: "ESRCH" });
+      }
     },
   );
 });

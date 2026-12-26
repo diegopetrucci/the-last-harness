@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { Message } from "@earendil-works/pi-ai";
+import { usageCostUsd, usageTokens } from "../../../shared/usage.ts";
 import { boundChildError } from "../runs/shared/child-protocol.ts";
 import { extractTextFromContent, extractToolArgsPreview } from "./utils.ts";
 
@@ -62,10 +63,6 @@ function errorMessage(error: unknown): string {
   return boundChildError(error instanceof Error ? error.message : String(error)) ?? "unknown error";
 }
 
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
 function normalizeUsage(
   value: unknown,
 ):
@@ -73,18 +70,7 @@ function normalizeUsage(
   | undefined {
   if (!value || typeof value !== "object") return undefined;
   const raw = value as Record<string, unknown>;
-  const rawCost = raw.cost;
-  const cost =
-    rawCost && typeof rawCost === "object"
-      ? (finiteNumber((rawCost as { total?: unknown }).total) ?? 0)
-      : (finiteNumber(rawCost) ?? 0);
-  return {
-    input: finiteNumber(raw.input) ?? finiteNumber(raw.inputTokens) ?? 0,
-    output: finiteNumber(raw.output) ?? finiteNumber(raw.outputTokens) ?? 0,
-    cacheRead: finiteNumber(raw.cacheRead) ?? 0,
-    cacheWrite: finiteNumber(raw.cacheWrite) ?? 0,
-    cost,
-  };
+  return { ...usageTokens(raw), cost: usageCostUsd(raw) };
 }
 
 function eventArgs(event: ChildTranscriptEvent): Record<string, unknown> {

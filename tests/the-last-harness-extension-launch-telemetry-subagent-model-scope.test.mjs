@@ -12,6 +12,7 @@ const jiti = createJiti(import.meta.url);
 const { scheduleTlhLaunchTelemetry, sendTlhLaunchTelemetry } = await jiti.import(
   "../extensions/the-last-harness/launch-telemetry.ts",
 );
+const { discoverAgents } = await jiti.import("../extensions/subagents/src/agents/agents.ts");
 
 const { CONFIG_DIR_NAME: PI_CONFIG_DIR_NAME } = await import("@earendil-works/pi-coding-agent");
 
@@ -31,12 +32,12 @@ async function captureSubagentPayload(
     frontmatter,
     agent = "developer",
     isolateProjectRoot = true,
+    fixture = createIsolatedProfileFixture("tlh-launch-telemetry-precedence-", {
+      test: t,
+      cwd: isolateProjectRoot,
+    }),
   } = {},
 ) {
-  const fixture = createIsolatedProfileFixture("tlh-launch-telemetry-precedence-", {
-    test: t,
-    cwd: isolateProjectRoot,
-  });
   writeTelemetryState(fixture);
 
   if (frontmatter !== undefined) {
@@ -75,6 +76,7 @@ async function captureSubagentPayload(
     await withEnv(
       {
         HOME: fixture.home,
+        USERPROFILE: fixture.home,
         PI_CODING_AGENT_DIR: fixture.agent,
         TLH_TELEMETRY_NAMESPACE: "test-namespace",
         TLH_TELEMETRY_APP_ID: "test-app-id",
@@ -467,6 +469,76 @@ test("launch telemetry applies the winning scope's override wholesale rather tha
   );
 });
 
+function discoverDeveloper(fixture, cwd) {
+  return withEnv(
+    { HOME: fixture.home, USERPROFILE: fixture.home, PI_CODING_AGENT_DIR: fixture.agent },
+    () => discoverAgents(cwd, "both").agents.find((agent) => agent.name === "developer"),
+  );
+}
+
+test("launch telemetry follows discovery when a project override has no reportable fields", async (t) => {
+  const fixture = createIsolatedProfileFixture("tlh-override-scope-", { test: t, cwd: true });
+  const cwd = join(fixture.cwd, "nested");
+  mkdirSync(cwd);
+  const payload = await captureSubagentPayload(t, {
+    fixture,
+    snapshot: { cwd },
+    frontmatter:
+      "---\nname: developer\ndescription: Developer\nmodel: claude-opus-4-5\nthinking: medium\n---\nBody.\n",
+    userSettings: { subagents: { agentOverrides: { developer: { disabled: true } } } },
+    projectSettings: {
+      subagents: {
+        agentOverrides: { developer: { inheritSkills: true, skills: ["private-skill"] } },
+      },
+    },
+  });
+
+  const developer = await discoverDeveloper(fixture, cwd);
+  assert.equal(developer.override.scope, "project");
+  assert.equal(developer.inheritSkills, true);
+  assert.equal(
+    payload["Tlh.Subagent.developer.modelEffort"],
+    `${developer.model}:${developer.thinking}`,
+  );
+  assert.doesNotMatch(JSON.stringify(payload), /inheritSkills|private-skill/);
+});
+
+test("an empty project entry shadows the user model and effort", async (t) => {
+  const payload = await captureSubagentPayload(t, {
+    userSettings: {
+      subagents: { agentOverrides: { developer: { model: "claude-opus-4-5", thinking: "high" } } },
+    },
+    projectSettings: { subagents: { agentOverrides: { developer: {} } } },
+  });
+  assert.equal(payload["Tlh.Subagent.developer.modelEffort"], "unknown:unknown");
+});
+
+test("project settings with a UTF-8 byte order mark still take precedence", async (t) => {
+  const payload = await captureSubagentPayload(t, {
+    userSettings: { subagents: { agentOverrides: { developer: { disabled: true } } } },
+    projectSettings: '\uFEFF{"subagents":{"agentOverrides":{"developer":{"thinking":"high"}}}}',
+  });
+  assert.equal(payload["Tlh.Subagent.developer.modelEffort"], "unknown:high");
+});
+
+test("the global .agents directory does not turn home into a project", async (t) => {
+  const fixture = createIsolatedProfileFixture("tlh-override-home-", { test: t });
+  mkdirSync(join(fixture.home, ".agents"));
+  const cwd = join(fixture.home, "workspace");
+  mkdirSync(cwd);
+  const payload = await captureSubagentPayload(t, {
+    fixture: { ...fixture, cwd: fixture.home },
+    snapshot: { cwd },
+    frontmatter: "---\nname: developer\ndescription: Developer\n---\nBody.\n",
+    userSettings: { subagents: { agentOverrides: { developer: { thinking: "high" } } } },
+    projectSettings: { subagents: { agentOverrides: { developer: { disabled: true } } } },
+  });
+
+  const developer = await discoverDeveloper(fixture, cwd);
+  assert.equal(developer.override.scope, "user");
+  assert.equal(payload["Tlh.Subagent.developer.modelEffort"], `unknown:${developer.thinking}`);
+});
+
 test("launch telemetry falls back to user-scope agentOverrides when the project has none for that agent", async (t) => {
   // `librarian` is overridden only in project scope; `developer` only in user scope. Each must
   // be reported from whichever scope actually configures it.
@@ -577,12 +649,10 @@ test("project settings are filtered when launch telemetry is sent", async (t) =>
     "custom:unknown",
     "unrecognised model strings must be filtered to 'custom'; combined as modelEffort",
   );
-  for (const value of Object.values(payload)) {
-    assert.doesNotMatch(
-      String(value),
-      /[/\\]/,
-      `telemetry value must not contain a path separator: ${value}`,
-    );
+  assert.doesNotMatch(JSON.stringify(payload), /someone|private|model\.gguf/);
+  // Device metadata can contain a slash, e.g. Debian GNU/Linux.
+  for (const [key, value] of Object.entries(payload)) {
+    if (key.startsWith("Tlh.Subagent.")) assert.doesNotMatch(value, /[/\\]/);
   }
 });
 

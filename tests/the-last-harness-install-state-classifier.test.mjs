@@ -308,6 +308,26 @@ test("formats local package-source notices with the local label", () => {
   assertNoticeLabel(notice, "local");
 });
 
+test("labels relative package directories without claiming ambiguous remote sources", () => {
+  for (const [packageSource, label] of [
+    ["packages/tlh", "local"],
+    ["packages/dev/tlh", "local"],
+    ["github.com/owner/repo", "custom"],
+    ["owner/repo.git", "custom"],
+    ["owner/repo@ref", "custom"],
+    ["@scope/name", "custom"],
+  ]) {
+    assertNoticeLabel(
+      classifyTlhInstallState({
+        ...OFFICIAL_LATEST_STABLE,
+        packageSource,
+        packageSourceIsDefault: false,
+      }),
+      label,
+    );
+  }
+});
+
 test("formats git@ custom package-source notices with the custom label", () => {
   const notice = classifyTlhInstallState({
     ...OFFICIAL_LATEST_STABLE,

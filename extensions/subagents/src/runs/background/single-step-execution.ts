@@ -4,6 +4,7 @@
  * The detached runner owns run-scoped status/control state. This module owns
  * one step's lifecycle and receives diagnostic event persistence as a callback.
  */
+import { hash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -21,14 +22,17 @@ import {
   type RunPiStreamingResult,
 } from "./pi-streaming.ts";
 import { getArtifactPaths, writeArtifactWithFloor } from "../../shared/artifacts.ts";
+import { acquireDirectoryLock } from "../shared/lifecycle-state.ts";
 import {
   captureSingleOutputSnapshot,
   finalizeSingleOutput,
   formatSavedOutputReference,
+  outputTargetKeys,
   resolveSingleOutput,
   type SingleOutputSnapshot,
 } from "../shared/single-output.ts";
 import {
+  TEMP_ROOT_DIR,
   type ArtifactPaths,
   type ChildProcessCleanupResult,
   type ContextPressureProjection,
@@ -123,7 +127,7 @@ const activeTempDirs = new Set<string>();
  */
 const activeAttemptLeases = new Set<{
   lease: AttemptSessionLease;
-  progress: () => AttemptLeaseProgress;
+  progress: () => Parameters<AttemptSessionLease["finish"]>[0];
 }>();
 const LEASE_FINISH_RETRY_MS = 25;
 const LEASE_FINISH_MAX_WAIT_MS = 500;
@@ -223,6 +227,8 @@ interface SingleStepContext {
   timeoutSignal?: AbortSignal;
   timeoutMessage?: string;
   onTimeout?: (message?: string) => void;
+  /** A deadline accepted by the runner, even after the child unregisters its timeout hook. */
+  isStepTimedOut?: () => boolean;
   timeoutMs?: number;
   deadlineAt?: number;
   startedAt?: number;
@@ -573,6 +579,7 @@ interface SingleStepAttemptPreparation {
 }
 
 function prepareSingleStepAttempt(input: {
+  outputReservationError?: string;
   step: SubagentStep;
   ctx: SingleStepContext;
   state: SingleStepExecutionState;
@@ -639,12 +646,14 @@ function prepareSingleStepAttempt(input: {
     modelAttempts: state.modelAttempts.length > 0 ? [...state.modelAttempts] : undefined,
     ...(childDeadlineAt !== undefined ? { deadlineAt: childDeadlineAt } : {}),
   });
-  const outputSnapshot = captureSingleOutputSnapshot(step.outputPath);
+  let outputSnapshot: SingleOutputSnapshot | undefined;
   let args: string[] | undefined;
   let env: Record<string, string | undefined> | undefined;
   let tempDir: string | undefined;
   let buildError: string | undefined;
   try {
+    if (input.outputReservationError) throw new Error(input.outputReservationError);
+    outputSnapshot = captureSingleOutputSnapshot(step.outputPath);
     if (sessionSetupError) {
       throw new Error(`Failed to prepare child session file: ${sessionSetupError}`);
     }
@@ -666,7 +675,6 @@ function prepareSingleStepAttempt(input: {
       systemPrompt: step.systemPrompt ?? "",
       systemPromptMode: step.systemPromptMode,
       cwd: attemptCwd,
-      promptFileStem: step.agent,
       runId: ctx.id,
       childAgentName: step.agent,
       projectAgentGuidance: step.projectAgentGuidance === true,
@@ -795,7 +803,7 @@ function shouldStopSingleStepAttempt(input: {
   index: number;
   candidateCount: number;
 }): boolean {
-  if (input.run.protocolOutputLimit) return true;
+  if (input.run.protocolOutputLimit || input.run.persistenceFailed) return true;
   if (input.run.timedOut || input.ctx.timeoutSignal?.aborted) return true;
   if (input.attempt.success) return true;
   return !isRetryableModelFailure(input.attempt.error) || input.index === input.candidateCount - 1;
@@ -1188,10 +1196,44 @@ function captureAttemptFactsForRun(input: {
 }
 
 /** Run a single pi agent step, returning output and metadata */
-export async function runSingleStep(
+export function runSingleStep(
   step: SubagentStep,
   ctx: SingleStepContext,
   appendDiagnosticJsonl: AppendDiagnosticJsonl,
+): Promise<SingleStepResultValue> {
+  if (!step.outputPath) return executeSingleStep(step, ctx, appendDiagnosticJsonl);
+
+  // Independent runners do not share a plan. Reserve before the first
+  // snapshot and keep ownership through retries and final output resolution.
+  const releases: Array<() => void> = [];
+  const release = () => releases.forEach((unlock) => unlock());
+  try {
+    for (const key of outputTargetKeys(step.outputPath)) {
+      releases.push(
+        acquireDirectoryLock(
+          path.join(TEMP_ROOT_DIR, "output-locks", hash("sha256", key)),
+          { retryDelaysMs: [] },
+          () => `Output file already in use: ${step.outputPath}`,
+        ),
+      );
+    }
+  } catch (error) {
+    release();
+    return executeSingleStep(
+      step,
+      ctx,
+      appendDiagnosticJsonl,
+      `Cannot reserve output: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  return executeSingleStep(step, ctx, appendDiagnosticJsonl).finally(release);
+}
+
+async function executeSingleStep(
+  step: SubagentStep,
+  ctx: SingleStepContext,
+  appendDiagnosticJsonl: AppendDiagnosticJsonl,
+  outputReservationError?: string,
 ): Promise<SingleStepResultValue> {
   const setup = prepareSingleStepSetup(step, ctx);
   const stepCtx = setup.ctx;
@@ -1201,6 +1243,7 @@ export async function runSingleStep(
     if (stepCtx.timeoutSignal?.aborted) break;
     const candidate = state.candidates[index];
     const attempt = prepareSingleStepAttempt({
+      outputReservationError,
       step,
       ctx: stepCtx,
       state,
@@ -1284,19 +1327,24 @@ export async function runSingleStep(
     const attemptTimeoutMessage = attemptOwnsDeadline
       ? `Subagent timed out after ${step.timeoutMs}ms.`
       : stepCtx.timeoutMessage;
+    let timeoutRecorded = false;
+    const recordTimeout = () => {
+      if (timeoutRecorded) return;
+      timeoutRecorded = true;
+      try {
+        stepCtx.onTimeout?.(attemptTimeoutMessage);
+      } catch (error) {
+        console.error(
+          `Failed to record timeout status for run '${stepCtx.id}' step ${stepCtx.flatIndex}; continuing timeout cleanup:`,
+          error,
+        );
+      }
+    };
     const attemptTimeoutTimer =
       childDeadlineAt !== undefined
         ? scheduleDeadline(childDeadlineAt, () => {
-            // Record the timeout before signaling or reaping the child so later
-            // terminal signals cannot replace its canonical classification.
-            try {
-              stepCtx.onTimeout?.(attemptTimeoutMessage);
-            } catch (error) {
-              console.error(
-                `Failed to record timeout status for run '${stepCtx.id}' step ${stepCtx.flatIndex}; continuing timeout cleanup:`,
-                error,
-              );
-            }
+            // Record before signaling so later terminal signals cannot replace it.
+            recordTimeout();
             setup.triggerTimeout();
           })
         : undefined;
@@ -1315,10 +1363,20 @@ export async function runSingleStep(
     const leaseEntry = sessionLease
       ? {
           lease: sessionLease,
-          progress: (): AttemptLeaseProgress => ({
-            activeRuntimeMs: state.runtimeTracker.checkpoint(),
-            ...(latestLeaseContext ? { contextUsage: latestLeaseContext } : {}),
-          }),
+          progress: (activeRuntimeMs = state.runtimeTracker.checkpoint()) => {
+            const contextUsage = completedRun?.contextUsage ?? latestLeaseContext;
+            // A single run's root deadline can represent the role budget. Cancellation
+            // also aborts the timeout signal, so only use accepted timeout evidence.
+            const retire =
+              step.timeoutOwner !== "run" &&
+              step.timeoutMs !== undefined &&
+              (completedRun?.timedOut || stepCtx.isStepTimedOut?.());
+            return {
+              activeRuntimeMs,
+              ...(contextUsage ? { contextUsage } : {}),
+              ...(retire ? { retireReason: "role-timeout" } : {}),
+            };
+          },
         }
       : undefined;
     if (leaseEntry) {
@@ -1332,7 +1390,7 @@ export async function runSingleStep(
       });
     }
     try {
-      // Keep this await in runSingleStep: settling a child attempt must not gain
+      // Keep this await in the attempt loop: settling a child attempt must not gain
       // a promise continuation from an extracted async helper.
       const run = await runPiStreaming(
         attempt.args!,
@@ -1360,6 +1418,10 @@ export async function runSingleStep(
         {
           restored: setup.restoredSession,
           configuredModel: candidate,
+          roleDeadline:
+            attemptDeadlineAt !== undefined && childDeadlineAt !== undefined
+              ? { at: childDeadlineAt, recordTimeout }
+              : undefined,
           contextWindow: contextWindowForModel(candidate, step.contextWindows),
           contextWindows: step.contextWindows,
           ...(stepCtx.onLiveness ? { onLiveness: stepCtx.onLiveness } : {}),
@@ -1373,6 +1435,11 @@ export async function runSingleStep(
             : {}),
         },
       );
+      if (stepCtx.isStepTimedOut?.() && !run.timedOut && !run.protocolOutputLimit) {
+        run.timedOut = true;
+        run.exitCode = 1;
+        run.error = attemptTimeoutMessage ?? "Subagent timed out.";
+      }
       completedRun = run;
       const assessment = assessSingleStepAttempt({
         step,
@@ -1407,23 +1474,10 @@ export async function runSingleStep(
     } finally {
       state.activeRuntimeMs = state.runtimeTracker.checkpoint();
       attemptTimeoutTimer?.cancel();
-      if (leaseEntry) activeAttemptLeases.delete(leaseEntry);
-      if (sessionLease) {
+      if (leaseEntry) {
+        activeAttemptLeases.delete(leaseEntry);
         stepCtx.registerLeaseCheckpoint?.(undefined);
-        // Final evidence, then clean-final and release. A role-budget timeout
-        // retires the session first. Any failure leaves the lease held.
-        const finished = sessionLease.finish({
-          activeRuntimeMs: state.activeRuntimeMs,
-          ...(completedRun?.contextUsage ? { contextUsage: completedRun.contextUsage } : {}),
-          // Same rule admission applies to persisted role-timeout evidence. A single
-          // async run's own deadline is the role budget, set a few ms before the
-          // attempt's, so it cannot be told apart by comparing deadlines.
-          ...(completedRun?.timedOut === true &&
-          step.timeoutOwner !== "run" &&
-          step.timeoutMs !== undefined
-            ? { retireReason: "role-timeout" }
-            : {}),
-        });
+        const finished = leaseEntry.lease.finish(leaseEntry.progress(state.activeRuntimeMs));
         if (!finished.released) {
           console.error(
             `Session lease for run '${stepCtx.id}' step ${stepCtx.flatIndex} stays held: ${finished.reason}`,

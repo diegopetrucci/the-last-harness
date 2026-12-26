@@ -51,7 +51,7 @@ export function projectContributorCommands(checks = VALIDATION_CHECKS) {
  * @param {string[]} argv
  * @returns {number}
  */
-function runCommand(argv) {
+export function runCommand(argv) {
   const result = spawnSync(argv[0], argv.slice(1), {
     cwd: repoRoot,
     env: process.env,

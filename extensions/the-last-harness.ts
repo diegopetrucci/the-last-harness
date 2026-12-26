@@ -399,7 +399,7 @@ export default function theLastHarness(pi: ExtensionAPI) {
           text = getTlhSubscriptionUsageFooterState(ctx, ctx.model, {
             subscriptionUsage: subscriptionUsageService,
             shouldShowWeekly: getCachedTlhUsageWeeklyVisibility,
-          }).segment;
+          }).segments?.join(" · ");
         } catch {
           return;
         }

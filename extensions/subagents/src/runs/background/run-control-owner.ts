@@ -21,7 +21,7 @@ import {
   normalizeIdleEpisodeId,
   shouldNotifyControlEvent,
 } from "../shared/subagent-control.ts";
-import { childUsageNumber } from "../shared/child-protocol.ts";
+import { usageTokens } from "../../../../shared/usage.ts";
 import { appendRecentProgressItem } from "../../shared/recent-progress.ts";
 import { createInFlightTools, type InFlightTool } from "../shared/in-flight-tools.ts";
 import { resolveCurrentPath } from "../shared/long-running-guard.ts";
@@ -500,8 +500,7 @@ export function createBackgroundRunControlOwner(
 
       const usage = event.message.usage;
       if (usage) {
-        const inputTokens = childUsageNumber(usage, "input", "inputTokens");
-        const outputTokens = childUsageNumber(usage, "output", "outputTokens");
+        const { input: inputTokens, output: outputTokens } = usageTokens(usage);
         const previousInput = step.tokens?.input ?? 0;
         const previousOutput = step.tokens?.output ?? 0;
         step.tokens = {

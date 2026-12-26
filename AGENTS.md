@@ -11,7 +11,7 @@ TLH packages The Last Harness as an isolated profile for upstream Pi, installed 
 
 ## Workflow
 
-- Run `npm run validate` before calling changes ready. `npm ci` is always allowed.
+- Run `npm run validate:changed` before calling changes ready ([VALIDATING.md](VALIDATING.md#validating-changes)). `npm ci` is always allowed.
 - For any `.ts`/`.mts` with a generated `.js`/`.mjs` twin, edit the source and run `npm run build`; never hand-edit the twin.
 - State each fact once in its owning doc and link elsewhere ([CONTRIBUTING.md](CONTRIBUTING.md#documentation-ownership)). Consider whether `README.md` needs an update after notable behavior changes.
 - Commits: short imperative subject, one logical change; review `git diff --cached` first.

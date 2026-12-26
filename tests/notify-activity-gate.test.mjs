@@ -110,47 +110,38 @@ function makeCtx(overrides = {}) {
   };
 }
 
+function setupNotify(settleDebounceMs) {
+  const timers = createFakeTimers();
+  const pi = createPiHarness();
+  let count = 0;
+  createNotifyExtension({
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+    settleDebounceMs,
+    onNotify: () => {
+      count += 1;
+    },
+  })(pi);
+  return { timers, pi, notifyCount: () => count };
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
 test("notify fires when no activity signal has been received (graceful degradation)", async () => {
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 50,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(50);
 
   // No TLH_EFFECTIVE_ACTIVITY_EVENT ever emitted → latestInProgress stays undefined.
   // Undefined must NOT be treated as "in flight" (graceful degradation).
   pi.fireEvent("agent_settled", {}, makeCtx());
   await timers.advanceAsync(50);
 
-  assert.equal(notifyCount, 1, "expected exactly one notification when no signal was received");
+  assert.equal(notifyCount(), 1, "expected exactly one notification when no signal was received");
 });
 
 test("notify is suppressed while background work is in flight", async () => {
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 50,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(50);
 
   // Signal: background work is in flight.
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: true, activeAsyncJobIds: ["run-1"] });
@@ -158,23 +149,11 @@ test("notify is suppressed while background work is in flight", async () => {
   pi.fireEvent("agent_settled", {}, makeCtx());
   await timers.advanceAsync(50);
 
-  assert.equal(notifyCount, 0, "expected no notification while work is in flight");
+  assert.equal(notifyCount(), 0, "expected no notification while work is in flight");
 });
 
 test("no notify when child completion wakes parent and agent is no longer idle when timer fires", async () => {
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 300,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(300);
 
   // Initially in-flight.
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: true, activeAsyncJobIds: ["run-1"] });
@@ -194,26 +173,14 @@ test("no notify when child completion wakes parent and agent is no longer idle w
   await timers.advanceAsync(200); // total = 300 ms
 
   assert.equal(
-    notifyCount,
+    notifyCount(),
     0,
     "expected no notification when agent is not idle (new turn running)",
   );
 });
 
 test("notify fires when child completes without waking parent and agent stays idle", async () => {
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 300,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(300);
 
   // Initially in-flight.
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: true, activeAsyncJobIds: ["run-1"] });
@@ -231,26 +198,14 @@ test("notify fires when child completes without waking parent and agent stays id
   await timers.advanceAsync(200); // total = 300 ms
 
   assert.equal(
-    notifyCount,
+    notifyCount(),
     1,
     "expected exactly one notification when agent stays idle after child completes",
   );
 });
 
 test("no duplicate ping when agent_settled fires twice in rapid succession", async () => {
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 100,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(100);
 
   // No background work in flight.
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: false, activeAsyncJobIds: [] });
@@ -263,23 +218,11 @@ test("no duplicate ping when agent_settled fires twice in rapid succession", asy
   // Advance past the second debounce.
   await timers.advanceAsync(100);
 
-  assert.equal(notifyCount, 1, "expected exactly one ping despite two rapid settles");
+  assert.equal(notifyCount(), 1, "expected exactly one ping despite two rapid settles");
 });
 
 test("notify remains suppressed when inProgress stays true through the debounce", async () => {
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 50,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(50);
 
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: true, activeAsyncJobIds: ["run-1"] });
 
@@ -289,7 +232,7 @@ test("notify remains suppressed when inProgress stays true through the debounce"
   pi.fireEvent("agent_settled", {}, makeCtx());
   await timers.advanceAsync(50);
 
-  assert.equal(notifyCount, 0, "expected no notifications while work remains in flight");
+  assert.equal(notifyCount(), 0, "expected no notifications while work remains in flight");
 });
 
 test("notify works normally when pi.events is absent (no event bus)", async () => {
@@ -327,19 +270,7 @@ test("notify works normally when pi.events is absent (no event bus)", async () =
 });
 
 test("pending debounce timer is cancelled and replaced by a new settle", async () => {
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 100,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(100);
 
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: false, activeAsyncJobIds: [] });
 
@@ -353,24 +284,12 @@ test("pending debounce timer is cancelled and replaced by a new settle", async (
 
   // First timer was cancelled; advance past second.
   await timers.advanceAsync(100);
-  assert.equal(notifyCount, 1, "only one notification for two settles");
+  assert.equal(notifyCount(), 1, "only one notification for two settles");
   assert.equal(timers.pendingCount(), 0, "no timers remain after notification");
 });
 
 test("session_shutdown clears pending debounce timer", async () => {
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 100,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(100);
 
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: false, activeAsyncJobIds: [] });
   pi.fireEvent("agent_settled", {}, makeCtx());
@@ -382,7 +301,7 @@ test("session_shutdown clears pending debounce timer", async () => {
 
   // Advancing past the original debounce window must produce no notification.
   await timers.advanceAsync(200);
-  assert.equal(notifyCount, 0, "no notification should fire after session_shutdown");
+  assert.equal(notifyCount(), 0, "no notification should fire after session_shutdown");
 });
 
 test("session_shutdown unsubscribes from activity event bus", () => {
@@ -435,19 +354,7 @@ test("final errored settle with retry grace active and no background jobs must n
   // The settle-debounce fires at 300 ms, before retry grace expires.
   // Bug (before fix): notify checked `inProgress === true` → returned early → NO notification.
   // Expected (after fix): notify checks activeAsyncJobIds.length → 0 → DOES notify.
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 50,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(50);
 
   // Tracker emits inProgress=true (retry grace), but no background jobs.
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: true, activeAsyncJobIds: [] });
@@ -455,23 +362,11 @@ test("final errored settle with retry grace active and no background jobs must n
   pi.fireEvent("agent_settled", {}, makeCtx());
   await timers.advanceAsync(50);
 
-  assert.equal(notifyCount, 1, "expected notification: retry grace alone must not suppress");
+  assert.equal(notifyCount(), 1, "expected notification: retry grace alone must not suppress");
 });
 
 test("UI-prompt waiting does not suppress notifications without background work", async () => {
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 50,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(50);
 
   // Waiting is deliberately separate from active async work. It must not
   // trigger suppressWhileActive even though it is surfaced on the activity bus.
@@ -483,26 +378,14 @@ test("UI-prompt waiting does not suppress notifications without background work"
   pi.fireEvent("agent_settled", {}, makeCtx());
   await timers.advanceAsync(50);
 
-  assert.equal(notifyCount, 1, "waiting alone must not suppress a ready notification");
+  assert.equal(notifyCount(), 1, "waiting alone must not suppress a ready notification");
 });
 
 test("primary-only activity never suppresses notifications", async () => {
   // Scenario: the tracker has a primary-agent-loop reason (or any primaryReasons entry)
   // but activeAsyncJobIds is empty. inProgress is true, but no background work.
   // notify must NOT suppress in this case.
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 50,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(50);
 
   // Multiple primary-only payloads with different inProgress values but always
   // empty activeAsyncJobIds. None should suppress.
@@ -513,7 +396,11 @@ test("primary-only activity never suppresses notifications", async () => {
   pi.fireEvent("agent_settled", {}, makeCtx());
   await timers.advanceAsync(50);
 
-  assert.equal(notifyCount, 1, "expected notification: primary-only activity must never suppress");
+  assert.equal(
+    notifyCount(),
+    1,
+    "expected notification: primary-only activity must never suppress",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -531,19 +418,7 @@ test("[ts-gfzs] falling edge then parent wake then new settle yields exactly one
   // With the fix the falling edge re-arms the existing debounce. before_agent_start
   // fires before the debounce expires, cancels it, and the woken turn's own
   // agent_settled becomes the single notification.
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 50,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(50);
 
   // Background work is in flight.
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: true, activeAsyncJobIds: ["run-1"] });
@@ -553,45 +428,40 @@ test("[ts-gfzs] falling edge then parent wake then new settle yields exactly one
 
   // Debounce fires — work still in flight → pendingSettle recorded.
   await timers.advanceAsync(50);
-  assert.equal(notifyCount, 0, "no notification yet — work in flight when debounce fired");
+  assert.equal(notifyCount(), 0, "no notification yet — work in flight when debounce fired");
 
   // Falling edge arrives: tracker detected the dead child.
   // Fix: this re-arms the debounce, does NOT notify synchronously.
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: false, activeAsyncJobIds: [] });
   assert.equal(
-    notifyCount,
+    notifyCount(),
     0,
     "no notification immediately after falling edge — debounce re-armed",
   );
 
-  // Parent is woken by the child result before the debounce fires.
+  assert.equal(timers.pendingCount(), 1);
   pi.fireEvent("before_agent_start", {});
+  assert.equal(timers.pendingCount(), 0);
+  await timers.advanceAsync(50);
+  assert.equal(notifyCount(), 0, "waking the parent cancels the previous notification");
 
   // New run's own settle fires and its debounce runs to completion.
   pi.fireEvent("agent_settled", {}, makeCtx());
   await timers.advanceAsync(50);
 
   // Exactly one notification — from the woken turn's own agent_settled.
-  assert.equal(notifyCount, 1, "exactly one notification from the woken turn's own agent_settled");
+  assert.equal(
+    notifyCount(),
+    1,
+    "exactly one notification from the woken turn's own agent_settled",
+  );
 });
 
 test("notify fires once when pending settle emits after work clears while agent stays idle", async () => {
   // Scenario: debounce fires while background work is still in flight → pendingSettle
   // is recorded.  Later the activity tracker (via periodic liveness drain) emits
   // inProgress=false.  Notify must fire exactly once.
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 50,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(50);
 
   // Background work is in flight.
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: true, activeAsyncJobIds: ["run-1"] });
@@ -601,18 +471,18 @@ test("notify fires once when pending settle emits after work clears while agent 
 
   // Debounce fires (50 ms) — work is still in flight → pendingSettle is recorded.
   await timers.advanceAsync(50);
-  assert.equal(notifyCount, 0, "no notification yet — work in flight when debounce fired");
+  assert.equal(notifyCount(), 0, "no notification yet — work in flight when debounce fired");
 
   // Periodic liveness drain detects dead child and emits falling edge.
   // With the fix the falling edge re-arms the debounce instead of notifying
   // synchronously, so we must advance past the debounce to see the notification.
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: false, activeAsyncJobIds: [] });
-  assert.equal(notifyCount, 0, "not yet — debounce re-armed, must advance timer");
+  assert.equal(notifyCount(), 0, "not yet — debounce re-armed, must advance timer");
 
   await timers.advanceAsync(50);
 
   // Must have notified exactly once from the pending-settle path.
-  assert.equal(notifyCount, 1, "exactly one notification when work clears and agent stays idle");
+  assert.equal(notifyCount(), 1, "exactly one notification when work clears and agent stays idle");
 });
 
 test("notify stays silent when new agent run starts before pending settle fires", async () => {
@@ -620,19 +490,7 @@ test("notify stays silent when new agent run starts before pending settle fires"
   // recorded.  Then before_agent_start fires (child's result woke the parent),
   // clearing the pending settle.  When work eventually clears, no notification
   // must be emitted — the new run's own agent_settled is responsible.
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 50,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(50);
 
   // Background work is in flight.
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: true, activeAsyncJobIds: ["run-1"] });
@@ -642,7 +500,7 @@ test("notify stays silent when new agent run starts before pending settle fires"
 
   // Debounce fires — work still in flight → pendingSettle recorded.
   await timers.advanceAsync(50);
-  assert.equal(notifyCount, 0, "no notification yet — work in flight when debounce fired");
+  assert.equal(notifyCount(), 0, "no notification yet — work in flight when debounce fired");
 
   // Child result wakes the parent: a new agent run starts, clearing the pending settle.
   pi.fireEvent("before_agent_start", {});
@@ -650,8 +508,8 @@ test("notify stays silent when new agent run starts before pending settle fires"
   // Work now clears (e.g. the periodic drain fires).
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: false, activeAsyncJobIds: [] });
 
-  // No notification — the pending settle was cleared by before_agent_start.
-  assert.equal(notifyCount, 0, "no notification when new agent run started before work cleared");
+  await timers.advanceAsync(50);
+  assert.equal(notifyCount(), 0, "no notification when new agent run started before work cleared");
 });
 
 test("malformed notify.json is ignored and valid fields still apply", async () => {
@@ -661,18 +519,7 @@ test("malformed notify.json is ignored and valid fields still apply", async () =
 
   async function settleWith(configText, ctxOverrides = {}) {
     writeFileSync(configPath, configText);
-    const timers = createFakeTimers();
-    const pi = createPiHarness();
-    let notifyCount = 0;
-    const ext = createNotifyExtension({
-      setTimeout: timers.setTimeout,
-      clearTimeout: timers.clearTimeout,
-      settleDebounceMs: 50,
-      onNotify: () => {
-        notifyCount += 1;
-      },
-    });
-    ext(pi);
+    const { timers, pi, notifyCount } = setupNotify(50);
     pi.fireEvent(
       "agent_settled",
       {},
@@ -683,7 +530,7 @@ test("malformed notify.json is ignored and valid fields still apply", async () =
       }),
     );
     await timers.advanceAsync(50);
-    return notifyCount;
+    return notifyCount();
   }
 
   try {
@@ -720,38 +567,26 @@ test("malformed notify.json is ignored and valid fields still apply", async () =
 });
 
 test("[tlh-tdqf] re-armed timer re-checks active jobs and keeps pending context for the next falling edge", async () => {
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 50,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(50);
 
   // Job A is active; the settle timer is suppressed and pending context recorded.
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: true, activeAsyncJobIds: ["A"] });
   pi.fireEvent("agent_settled", {}, makeCtx());
   await timers.advanceAsync(50);
-  assert.equal(notifyCount, 0, "suppressed while job A is active");
+  assert.equal(notifyCount(), 0, "suppressed while job A is active");
 
   // Jobs drain (falling edge re-arms the debounce), then job B starts before it fires.
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: false, activeAsyncJobIds: [] });
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: true, activeAsyncJobIds: ["B"] });
   await timers.advanceAsync(50);
-  assert.equal(notifyCount, 0, "re-armed timer must not notify while job B is active");
+  assert.equal(notifyCount(), 0, "re-armed timer must not notify while job B is active");
 
   // Job B finishes: next falling edge re-arms again and yields exactly one notification.
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: false, activeAsyncJobIds: [] });
   await timers.advanceAsync(50);
-  assert.equal(notifyCount, 1, "exactly one notification after job B finishes");
+  assert.equal(notifyCount(), 1, "exactly one notification after job B finishes");
   await timers.advanceAsync(200);
-  assert.equal(notifyCount, 1, "no further notifications");
+  assert.equal(notifyCount(), 1, "no further notifications");
 });
 
 // ---------------------------------------------------------------------------
@@ -763,52 +598,28 @@ test("[tlh-tdqf] re-armed timer re-checks active jobs and keeps pending context 
 // ---------------------------------------------------------------------------
 
 test("user-aborted settle sends no notification", async () => {
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 50,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(50);
 
   pi.fireEvent("agent_settled", { aborted: true }, makeCtx());
 
   assert.equal(timers.pendingCount(), 0, "an aborted settle must not schedule a debounce timer");
 
   await timers.advanceAsync(200);
-  assert.equal(notifyCount, 0, "no notification may fire for a user-aborted run");
+  assert.equal(notifyCount(), 0, "no notification may fire for a user-aborted run");
 });
 
 test("non-aborted settle still notifies (aborted:false and missing payload)", async () => {
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 50,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(50);
 
   // Explicit aborted:false.
   pi.fireEvent("agent_settled", { aborted: false }, makeCtx());
   await timers.advanceAsync(50);
-  assert.equal(notifyCount, 1, "aborted:false is a normal settle and must notify");
+  assert.equal(notifyCount(), 1, "aborted:false is a normal settle and must notify");
 
   // Empty payload (older Pi builds without the `aborted` field).
   pi.fireEvent("agent_settled", {}, makeCtx());
   await timers.advanceAsync(50);
-  assert.equal(notifyCount, 2, "an empty payload is treated as not aborted");
+  assert.equal(notifyCount(), 2, "an empty payload is treated as not aborted");
 });
 
 test("missing event object is treated as not aborted", async () => {
@@ -840,19 +651,7 @@ test("missing event object is treated as not aborted", async () => {
 });
 
 test("aborted settle cancels a still-pending debounce from an earlier settle", async () => {
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 100,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(100);
 
   // A normal settle starts the debounce, then the user hits Escape.
   pi.fireEvent("agent_settled", { aborted: false }, makeCtx());
@@ -863,34 +662,22 @@ test("aborted settle cancels a still-pending debounce from an earlier settle", a
   assert.equal(timers.pendingCount(), 0, "aborted settle must clear the pending debounce timer");
 
   await timers.advanceAsync(200);
-  assert.equal(notifyCount, 0, "the cancelled debounce must never fire");
+  assert.equal(notifyCount(), 0, "the cancelled debounce must never fire");
 
   // The next normal settle still works after an abort.
   pi.fireEvent("agent_settled", { aborted: false }, makeCtx());
   await timers.advanceAsync(100);
-  assert.equal(notifyCount, 1, "a later non-aborted settle notifies as before");
+  assert.equal(notifyCount(), 1, "a later non-aborted settle notifies as before");
 });
 
 test("aborted settle clears activity-suppressed pending settle so a later falling edge is silent", async () => {
-  const timers = createFakeTimers();
-  const pi = createPiHarness();
-  let notifyCount = 0;
-
-  const ext = createNotifyExtension({
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
-    settleDebounceMs: 50,
-    onNotify: () => {
-      notifyCount += 1;
-    },
-  });
-  ext(pi);
+  const { timers, pi, notifyCount } = setupNotify(50);
 
   // Background work in flight → the settle debounce records a pending settle.
   pi.emitChannel(TLH_EFFECTIVE_ACTIVITY_EVENT, { inProgress: true, activeAsyncJobIds: ["run-1"] });
   pi.fireEvent("agent_settled", { aborted: false }, makeCtx());
   await timers.advanceAsync(50);
-  assert.equal(notifyCount, 0, "suppressed while work is in flight");
+  assert.equal(notifyCount(), 0, "suppressed while work is in flight");
 
   // User aborts the run.
   pi.fireEvent("agent_settled", { aborted: true }, makeCtx());
@@ -900,5 +687,5 @@ test("aborted settle clears activity-suppressed pending settle so a later fallin
   assert.equal(timers.pendingCount(), 0, "falling edge must not re-arm after an aborted settle");
 
   await timers.advanceAsync(200);
-  assert.equal(notifyCount, 0, "no notification after the abort cleared the pending settle");
+  assert.equal(notifyCount(), 0, "no notification after the abort cleared the pending settle");
 });

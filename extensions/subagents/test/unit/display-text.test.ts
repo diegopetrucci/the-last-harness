@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { GCProfiler, getHeapStatistics } from "node:v8";
 import {
   BINARY_CONTENT_PLACEHOLDER,
   safeTerminalDocument,
@@ -32,6 +33,21 @@ function textContent(result: { content: Array<{ type: string; text?: string }> }
     .join("\n");
 }
 
+/** Heap bytes allocated by `run`, summed across collections so the count does not depend on load. */
+function allocatedBytes(run: () => void): number {
+  const profiler = new GCProfiler();
+  let allocated = 0;
+  let used = getHeapStatistics().used_heap_size;
+  profiler.start();
+  run();
+  const finalUsed = getHeapStatistics().used_heap_size;
+  for (const { beforeGC, afterGC } of profiler.stop().statistics) {
+    allocated += beforeGC.heapStatistics.usedHeapSize - used;
+    used = afterGC.heapStatistics.usedHeapSize;
+  }
+  return allocated + finalUsed - used;
+}
+
 describe("safeTerminalText", () => {
   it("strips terminal sequences and unsafe controls while preserving readable Unicode", () => {
     assert.equal(safeTerminalText(unsafe), "visible red tail");
@@ -56,6 +72,38 @@ describe("safeTerminalText", () => {
   it("separates bare controls and removes DEL without noisy ANSI spacing", () => {
     assert.equal(safeTerminalText("before\x01middle\x7fafter"), "before middle after");
     assert.equal(safeTerminalText("before\x1b[31mmiddle\x1b[0mafter"), "beforemiddleafter");
+  });
+
+  it("decides each separator from the last visible character", () => {
+    const cases: Array<[input: string, expected: string]> = [
+      ["", ""],
+      ["\x01\x02", ""],
+      ["\x01a\x02", "a"],
+      ["a\x01\x02\x03b", "a b"],
+      ["a\x01b\x02c", "a b c"],
+      ["a \x01b\x02c", "a b c"],
+      ["a\x01 b", "a b"],
+      ["a\t\x01b\r\n\x02c", "a\tb\nc"],
+      ["\x1b[31m\x01b", "b"],
+      ["a\x01\x1b[31mb", "a b"],
+      ["a\x1b]title\x07\x01b", "a b"],
+      ["a\x01\x9b1m\x9dtitle\x9cb", "a b"],
+      ["👍\x01👍", "👍 👍"],
+      ["\ud83d\x01\udc4d", "\ud83d \udc4d"],
+    ];
+    for (const [input, expected] of cases) {
+      assert.equal(safeTerminalDocument(input), expected, JSON.stringify(input));
+    }
+  });
+
+  it("copies a bounded number of bytes per character however long the input is", () => {
+    // Reading back the text under construction makes V8 copy all of it, which here
+    // costs over 13,000 bytes per character. Appending alone costs about 100 at most.
+    for (const unit of ["plain text ", "a\x01"]) {
+      const input = unit.repeat(50_000 / unit.length);
+      const bytes = allocatedBytes(() => safeTerminalDocument(input)) / input.length;
+      assert.ok(bytes < 1_000, `${JSON.stringify(unit)}: ${bytes} bytes per character`);
+    }
   });
 
   it("uses a binary placeholder for NUL and control-dense leaf content", () => {

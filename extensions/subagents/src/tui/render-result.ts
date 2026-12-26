@@ -11,6 +11,8 @@ import {
   stripTerminalSequences,
   visibleWidth,
   type Component,
+  type TUI,
+  type TuiMainScreen,
 } from "@earendil-works/pi-tui";
 import { type AgentProgress, type Details, type SubagentToolResult } from "../shared/types.ts";
 import { parsePersistedChildLocationSnapshot } from "../shared/child-location.ts";
@@ -25,6 +27,7 @@ import { getDisplayItems, getSingleResultOutput } from "../shared/utils.ts";
 import { extractSingleOutputInstructionTarget } from "../runs/shared/single-output.ts";
 import { safeTerminalDocumentLeaf, safeTerminalText } from "../shared/display-text.ts";
 import {
+  RUNNING_FRAME_PATTERN,
   buildLiveStatusLine,
   childLocationLine,
   compactThinkingPhrase,
@@ -49,6 +52,10 @@ interface LegacyResultAnimationContext {
   state: { subagentResultAnimationTimer?: ReturnType<typeof setInterval> };
 }
 
+interface SpinnerHold extends Component {
+  drawnLines?: string[];
+}
+
 // Detail column = agent-name column + 2. Single results start at column 0
 // ("<glyph> <agent>"), so details sit at 4; multi rows are indented under the
 // header ("  <glyph> <label>"), so collapsed details sit at 6. Expanded multi
@@ -61,6 +68,43 @@ export function clearLegacyResultAnimationTimer(context: LegacyResultAnimationCo
   if (!timer) return;
   clearInterval(timer);
   context.state.subagentResultAnimationTimer = undefined;
+}
+
+function isMainScreen(tui: TUI): tui is TuiMainScreen {
+  return tui.mode === "regular" && "captureRenderState" in tui;
+}
+
+// In regular mode Pi cannot patch a row that has scrolled above the screen: one changed glyph up
+// there makes it clear the scrollback and rewrite the whole transcript. Such rows keep the spinner
+// they were last drawn with, while rows on screen (and all of fullscreen mode) stay animated.
+export function holdOffscreenSpinners(
+  card: Component,
+  previous: SpinnerHold | undefined,
+  tui: TUI,
+): Component {
+  const hold: SpinnerHold = {
+    drawnLines: previous?.drawnLines,
+    invalidate: () => card.invalidate(),
+    render: (width) => {
+      const lines = card.render(width);
+      if (!isMainScreen(tui)) return lines;
+      const { previousLines, previousViewportTop } = tui.captureRenderState();
+      hold.drawnLines = lines.map((line, row) => {
+        const drawn = hold.drawnLines?.[row];
+        if (
+          drawn === undefined ||
+          drawn === line ||
+          drawn.replace(RUNNING_FRAME_PATTERN, "") !== line.replace(RUNNING_FRAME_PATTERN, "")
+        )
+          return line;
+        let shownAt = previousLines.length - 1;
+        while (shownAt >= 0 && !previousLines[shownAt]!.includes(drawn)) shownAt -= 1;
+        return shownAt >= 0 && shownAt < previousViewportTop ? drawn : line;
+      });
+      return hold.drawnLines;
+    },
+  };
+  return hold;
 }
 
 function extractOutputTarget(task: string): string | undefined {

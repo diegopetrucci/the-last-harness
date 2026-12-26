@@ -1,7 +1,8 @@
 // Generated from scripts/lib/tlh-install-herdr-app.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { randomUUID } from "node:crypto";
-import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { isSymlink, pathIsProtectedPiConfig, pathWithinOrEqual, realpathForCompare, } from "./tlh-install-paths.mjs";
 import { backupPathWithTimestamp, expandHomePath } from "./tlh-install-utils.mjs";
 function errorText(error) {
@@ -43,7 +44,7 @@ function herdrAppHomeKind(appHome) {
 // directory (flag "wx" refuses to follow or reuse anything already there), then
 // rename over the target. An existing file's mode is preserved so a user
 // permissions change survives an install.
-function writeFileAtomically(targetPath, content) {
+function writeFileAtomically(targetPath, content, beforeRename) {
     const existingMode = existsSync(targetPath) ? statSync(targetPath).mode & 0o777 : undefined;
     const tempPath = join(dirname(targetPath), `.${basename(targetPath)}.${randomUUID()}.tmp`);
     try {
@@ -52,6 +53,7 @@ function writeFileAtomically(targetPath, content) {
         // is the only way to carry an existing file's exact mode across the rename.
         if (existingMode !== undefined)
             chmodSync(tempPath, existingMode);
+        beforeRename?.();
         renameSync(tempPath, targetPath);
     }
     catch (error) {
@@ -59,18 +61,25 @@ function writeFileAtomically(targetPath, content) {
         throw error;
     }
 }
+function readProgramsSnapshot(programsPath) {
+    const stat = lstatSync(programsPath, { throwIfNoEntry: false });
+    if (!stat)
+        return undefined;
+    if (!stat.isFile())
+        throw new Error(`expected a regular file: ${programsPath}`);
+    return { bytes: readFileSync(programsPath), mode: stat.mode & 0o777 };
+}
 function readHerdrProgramsFile(programsPath) {
-    if (!existsSync(programsPath))
-        return { ok: true, document: {} };
-    let raw;
+    let snapshot;
     try {
-        raw = readFileSync(programsPath, "utf8").replace(/^\uFEFF/, "");
+        snapshot = readProgramsSnapshot(programsPath);
     }
     catch (error) {
         return { ok: false, reason: `unreadable (${errorText(error)})` };
     }
-    if (!raw.trim())
-        return { ok: true, document: {} };
+    const raw = snapshot?.bytes.toString("utf8").replace(/^\uFEFF/, "");
+    if (!raw?.trim())
+        return { ok: true, document: {}, snapshot };
     let parsed;
     try {
         parsed = JSON.parse(raw);
@@ -80,7 +89,7 @@ function readHerdrProgramsFile(programsPath) {
     }
     if (!isJsonRecord(parsed))
         return { ok: false, reason: "JSON root is not an object" };
-    return { ok: true, document: parsed };
+    return { ok: true, document: parsed, snapshot };
 }
 function herdrTlhProgramEntry(config) {
     const entry = {
@@ -241,7 +250,7 @@ function mergeHerdrProgramEntry(config, io) {
     }
     const entry = herdrTlhProgramEntry(config);
     const programsCurrent = isJsonRecord(existingPrograms) &&
-        JSON.stringify(existingPrograms[HERDR_TLH_PROGRAM_KEY]) === JSON.stringify(entry);
+        isDeepStrictEqual(existingPrograms[HERDR_TLH_PROGRAM_KEY], entry);
     const iconCurrent = !herdrIconNeedsWrite(iconPath, iconSourcePath);
     if (programsCurrent && iconCurrent) {
         io.detail(`Herdr.app program entry is already up to date: ${programsPath}`);
@@ -270,8 +279,16 @@ function mergeHerdrProgramEntry(config, io) {
     }
     if (programsCurrent)
         return;
-    assertHerdrPathsSafe(appHome, guarded);
-    if (existsSync(programsPath)) {
+    // Herdr can edit the file while the icon or backup is being copied. Check the
+    // exact input before backing it up and again just before replacing it.
+    const assertProgramsUnchanged = () => {
+        assertHerdrPathsSafe(appHome, guarded);
+        if (!isDeepStrictEqual(readProgramsSnapshot(programsPath), programsFile.snapshot)) {
+            throw new Error(`programs.json changed during the update. Skipping the merge: ${programsPath}`);
+        }
+    };
+    assertProgramsUnchanged();
+    if (programsFile.snapshot) {
         const backupPath = backupHerdrPrograms(programsPath);
         io.detail(`Backed up Herdr.app programs.json to: ${backupPath}`);
     }
@@ -283,6 +300,6 @@ function mergeHerdrProgramEntry(config, io) {
         },
     };
     assertHerdrPathsSafe(appHome, guarded);
-    writeFileAtomically(programsPath, `${JSON.stringify(nextDocument, null, 2)}\n`);
+    writeFileAtomically(programsPath, `${JSON.stringify(nextDocument, null, 2)}\n`, assertProgramsUnchanged);
     io.detail(`Merged the TLH program entry into: ${programsPath}`);
 }

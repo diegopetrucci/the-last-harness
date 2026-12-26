@@ -109,7 +109,7 @@ function formatUsageWindow(provider, window, windowType, nowMs) {
     const countdown = formatResetCountdown(window.resetsAt, nowMs, presentation);
     return countdown ? `${base}, resets in ${countdown}` : base;
 }
-export function formatTlhSubscriptionUsageFooterSegment(snapshot, options = {}) {
+export function formatTlhSubscriptionUsageFooterSegments(snapshot, options = {}) {
     if (!snapshot || !TLH_SUBSCRIPTION_USAGE_PROVIDERS.has(snapshot.provider)) {
         return undefined;
     }
@@ -125,7 +125,7 @@ export function formatTlhSubscriptionUsageFooterSegment(snapshot, options = {}) 
             segments.push(weeklySegment);
         }
     }
-    return segments.join(" · ");
+    return segments;
 }
 function isSubscriptionUsageEligible(ctx, provider, usageProvider) {
     if (!provider ||
@@ -201,14 +201,14 @@ export function getTlhSubscriptionUsageFooterState(ctx, model, options = {}) {
         ? subscriptionUsageSnapshot(ctx, provider, options.subscriptionUsage)
         : undefined;
     const weeklyVisibilityPreference = getWeeklyVisibilityPreference(options.shouldShowWeekly);
-    const segment = subscriptionEligible
-        ? formatTlhSubscriptionUsageFooterSegment(snapshot, {
+    const segments = subscriptionEligible
+        ? formatTlhSubscriptionUsageFooterSegments(snapshot, {
             showWeekly: weeklyVisibilityPreference ?? shouldAutoShowWeeklyUsage(snapshot),
             nowMs: options.nowMs,
         })
         : undefined;
     return {
         suppressCost: subscriptionEligible || usingOAuth,
-        ...(segment ? { segment } : {}),
+        ...(segments ? { segments } : {}),
     };
 }

@@ -13,6 +13,7 @@ const STDERR_TRUNCATION_MARKER = "[stderr truncated: showing the bounded tail; e
 const STDERR_ERROR_TRUNCATION_MARKER = " … [stderr error truncated; showing the bounded tail]";
 const STDERR_TAIL_ERROR_TRUNCATION_MARKER = " … [stderr truncated; earlier diagnostic bytes were dropped]";
 const RAW_STDOUT_TRUNCATION_MARKER = "[stdout truncated: showing the bounded prefix; later child output was dropped]";
+const REPEATED_MESSAGES_LINE = /^\{"type":"(?:turn_end|agent_end)"/;
 export function claimChildTerminalReason(latch, reason) {
     if (latch.reason !== undefined)
         return false;
@@ -128,15 +129,6 @@ export function appendBoundedChildMessage(messages, message, encodedBytes, ledge
         ledger.bytes -= ledger.sizes.shift() ?? 0;
     }
 }
-export function childUsageNumber(value, ...keys) {
-    if (!isRecord(value))
-        return 0;
-    for (const key of keys) {
-        if (isFiniteNumber(value[key]))
-            return value[key];
-    }
-    return 0;
-}
 export function isChildProtocolEvent(value) {
     if (!isRecord(value) || typeof value.type !== "string")
         return false;
@@ -207,20 +199,22 @@ function sliceUtf8Prefix(value, maxBytes) {
 function sliceUtf8Suffix(value, maxBytes) {
     if (maxBytes <= 0)
         return "";
-    if (Buffer.byteLength(value, "utf8") <= maxBytes)
-        return value;
-    let start = Math.max(0, value.length - maxBytes);
+    let start = Math.max(0, value.length - Math.floor(maxBytes));
+    const candidate = value.slice(start);
+    if (Buffer.byteLength(candidate, "utf8") <= maxBytes)
+        return candidate;
+    let end = value.length;
+    while (start < end) {
+        const middle = Math.floor((start + end) / 2);
+        if (Buffer.byteLength(value.slice(middle), "utf8") > maxBytes)
+            start = middle + 1;
+        else
+            end = middle;
+    }
     while (start < value.length &&
         value.charCodeAt(start) >= 0xdc00 &&
         value.charCodeAt(start) <= 0xdfff)
         start++;
-    while (Buffer.byteLength(value.slice(start), "utf8") > maxBytes) {
-        start++;
-        while (start < value.length &&
-            value.charCodeAt(start) >= 0xdc00 &&
-            value.charCodeAt(start) <= 0xdfff)
-            start++;
-    }
     return value.slice(start);
 }
 export function boundChildError(value, maxBytes = MAX_CHILD_ERROR_BYTES) {
@@ -293,6 +287,7 @@ export function createBoundedLineReader(options) {
     let pending = [];
     let pendingBytes = 0;
     let limitExceeded = false;
+    let skippingOversizedLine = false;
     const boundedDiagnostic = (value) => trimBufferToUtf8Suffix(value, MAX_PROTOCOL_DIAGNOSTIC_BYTES);
     const buildDiagnosticPrefix = (prior, segment) => trimBufferToUtf8Prefix(Buffer.concat([prior, segment]), MAX_PROTOCOL_DIAGNOSTIC_BYTES);
     const buildDiagnosticTail = (prior, segment) => trimBufferToUtf8Suffix(Buffer.concat([boundedDiagnostic(prior), boundedDiagnostic(segment)]), MAX_PROTOCOL_DIAGNOSTIC_BYTES);
@@ -316,12 +311,20 @@ export function createBoundedLineReader(options) {
         }
         pending = [];
         pendingBytes = 0;
+        skippingOversizedLine = false;
     };
     const append = (segment) => {
-        if (segment.length === 0)
+        if (segment.length === 0 || skippingOversizedLine)
             return true;
         const observedBytes = pendingBytes + segment.length;
         if (observedBytes > maxPendingLineBytes) {
+            const lineStart = Buffer.concat([...pending, segment], 32).toString("latin1");
+            if (options.stream !== "stderr" && REPEATED_MESSAGES_LINE.test(lineStart)) {
+                pending = [];
+                pendingBytes = 0;
+                skippingOversizedLine = true;
+                return true;
+            }
             const prior = pendingBytes > 0 ? Buffer.concat(pending, pendingBytes) : Buffer.alloc(0);
             failLimit(observedBytes, prior, segment);
             return false;
@@ -336,9 +339,10 @@ export function createBoundedLineReader(options) {
                 return;
             const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
             let start = 0;
-            for (let index = 0; index < bytes.length; index++) {
-                if (bytes[index] !== 0x0a)
-                    continue;
+            while (start < bytes.length) {
+                const index = bytes.indexOf(0x0a, start);
+                if (index < 0)
+                    break;
                 if (!append(bytes.subarray(start, index)))
                     return;
                 finishLine();

@@ -21,8 +21,15 @@ function isLocalPackageSource(value: string | undefined): boolean {
     return false;
   }
 
+  // This is a display hint only. Bare names, host paths and versioned sources
+  // are ambiguous. A relative directory such as packages/tlh is local.
+  const relativeDirectory =
+    /^[a-z0-9_-]+\/[^@:#]+$/i.test(source) &&
+    !/^localhost\//i.test(source) &&
+    !/\.git$/i.test(source);
   const normalized = source.toLowerCase();
   return (
+    relativeDirectory ||
     normalized === "." ||
     normalized === ".." ||
     normalized === "~" ||

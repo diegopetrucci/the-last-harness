@@ -8,18 +8,10 @@ export function tempRoot(prefix: string): string {
 }
 
 export function expectNoSecretInError(fn: () => void, secret: string, expected: RegExp): void {
-  assert.throws(() => {
-    try {
-      fn();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      assert.match(message, expected);
-      assert.equal(
-        message.includes(secret),
-        false,
-        `expected error to avoid secret root '${secret}', got: ${message}`,
-      );
-      throw error;
-    }
-  }, expected);
+  assert.throws(fn, (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    assert.match(message, expected);
+    assert.equal(message.includes(secret), false, "error disclosed the private run path");
+    return true;
+  });
 }

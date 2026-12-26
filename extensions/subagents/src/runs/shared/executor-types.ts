@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { getTlhProjectAgentAccess } from "../../../../the-last-harness/project-agent-access.mjs";
 import type { AgentConfig, AgentDiscoveryDiagnostic, AgentScope } from "../../agents/agents.ts";
 import type { ProjectAgentTrustStore } from "../../agents/project-agent-loader.ts";
 import type {
@@ -103,7 +104,10 @@ export interface ExecutorDeps {
     modelScope?: ModelScopeConfig;
     agentDiagnostics?: AgentDiscoveryDiagnostic[];
   };
-  getProjectAgentAccess?: (request: ProjectAgentAccessRequest) => ProjectAgentAccess | undefined;
+  /** Consumers normalize raw host evidence once so malformed policy fields remain detectable. */
+  getProjectAgentAccess?: (
+    request: ProjectAgentAccessRequest,
+  ) => ReturnType<typeof getTlhProjectAgentAccess>;
   /** Narrow functional seams for exercising async dispatch without spawning a child. */
   executeAsyncSingle?: typeof import("../background/async-execution.ts").executeAsyncSingle;
   executeAsyncParallel?: typeof import("../background/async-execution.ts").executeAsyncParallel;

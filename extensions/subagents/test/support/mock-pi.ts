@@ -68,13 +68,10 @@ const CALL_PREFIX = "call-";
 const DEFAULT_RESPONSE_FILE = "default-response.json";
 const CURRENT_GENERATION_FILE = "current-generation.txt";
 const QUEUED_PREFIX = "pending-";
-const CLEANUP_INT_GRACE_MS = 250;
-const CLEANUP_TERM_GRACE_MS = 250;
-const CLEANUP_KILL_GRACE_MS = 2_000;
+const CLEANUP_TIMEOUT_MS = 3_000;
 const CLEANUP_LATE_START_GRACE_MS = 500;
 const CLEANUP_POLL_INTERVAL_MS = 25;
 
-const CALL_RECORD_PATTERN = /^(?:call|stale-call)-\d+-(\d+)-.+\.json$/;
 const DESCENDANT_RECORD_PATTERN = /^descendants-(\d+)\.json$/;
 const OWNER_RECORD_PATTERN = /^owner-(\d+)\.json$/;
 const EMERGENCY_EXIT_PATTERN = /^emergency-exit-(\d+)\.json$/;
@@ -144,9 +141,6 @@ function scanOwnership(queueDir: string): OwnershipScan {
   }
 
   for (const entry of entries) {
-    const callMatch = entry.match(CALL_RECORD_PATTERN);
-    if (callMatch) addOwnedPid(scan.pids, callMatch[1]);
-
     const ownerMatch = entry.match(OWNER_RECORD_PATTERN);
     if (ownerMatch) {
       addOwnedPid(scan.pids, ownerMatch[1]);
@@ -180,108 +174,48 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-function signalOwnedPids(pids: Iterable<number>, signal: NodeJS.Signals): Set<number> {
-  const signaled = new Set<number>();
-  for (const pid of pids) {
-    try {
-      process.kill(pid, signal);
-      signaled.add(pid);
-    } catch (error) {
-      if (isMissingProcessError(error)) continue;
-      throw error;
-    }
-  }
-  return signaled;
-}
-
-async function waitForOwnedPidsExit(
-  queueDir: string,
-  pids: Set<number>,
-  timeoutMs: number,
-  signal: NodeJS.Signals,
-  signaledPids: Set<number>,
-): Promise<number[]> {
-  const deadline = Date.now() + Math.max(timeoutMs, CLEANUP_LATE_START_GRACE_MS);
+// A PID in a call, owner or descendant record may have been recycled. The
+// private queue is the cleanup channel. Only mock processes watching this
+// directory can act on its marker. PID probes only verify that they exited.
+async function cleanupOwnedPids(queueDir: string, retiredPids: Set<number>): Promise<void> {
+  const marker = path.join(queueDir, "cleanup-requested");
+  const deadline = Date.now() + CLEANUP_TIMEOUT_MS;
+  let requested = false;
   let noLiveSince: number | undefined;
-  while (true) {
-    const scan = scanOwnership(queueDir);
-    for (const pid of scan.pids) pids.add(pid);
-    const live = [...pids].filter(isPidAlive);
-    const lateLivePids = live.filter((pid) => !signaledPids.has(pid));
-    for (const pid of signalOwnedPids(lateLivePids, signal)) signaledPids.add(pid);
-    if (live.length === 0) {
-      if (!scan.pending) return [];
-      noLiveSince ??= Date.now();
-      if (Date.now() - noLiveSince >= CLEANUP_LATE_START_GRACE_MS) return [];
-    } else {
-      noLiveSince = undefined;
+  try {
+    for (;;) {
+      const scan = scanOwnership(queueDir);
+      const live = [...scan.pids].filter((pid) => {
+        if (retiredPids.has(pid)) return false;
+        if (isPidAlive(pid)) return true;
+        retiredPids.add(pid);
+        return false;
+      });
+      if (live.length === 0) {
+        noLiveSince ??= Date.now();
+        if (!scan.pending || Date.now() - noLiveSince >= CLEANUP_LATE_START_GRACE_MS) {
+          if (scan.emergencyMarkers.length > 0) {
+            throw new Error(
+              `Mock Pi descendant emergency expiry observed: ${scan.emergencyMarkers.join(", ")}`,
+            );
+          }
+          return;
+        }
+      } else {
+        noLiveSince = undefined;
+      }
+      if (!requested) {
+        fs.writeFileSync(marker, "");
+        requested = true;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Mock Pi fixture could not reap owned processes: ${live.join(", ")}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, CLEANUP_POLL_INTERVAL_MS));
     }
-    if (Date.now() >= deadline) return live;
-    await new Promise((resolve) =>
-      setTimeout(resolve, Math.min(CLEANUP_POLL_INTERVAL_MS, Math.max(1, deadline - Date.now()))),
-    );
+  } finally {
+    if (requested) fs.rmSync(marker, { force: true });
   }
-}
-
-function throwIfEmergencyExpiry(queueDir: string): void {
-  const markers = scanOwnership(queueDir).emergencyMarkers;
-  if (markers.length > 0) {
-    throw new Error(`Mock Pi descendant emergency expiry observed: ${markers.join(", ")}`);
-  }
-}
-
-async function cleanupOwnedPids(queueDir: string): Promise<void> {
-  const initialScan = scanOwnership(queueDir);
-  const ownedPids = initialScan.pids;
-  if (ownedPids.size === 0) {
-    throwIfEmergencyExpiry(queueDir);
-    return;
-  }
-
-  let signaledPids = signalOwnedPids(ownedPids, "SIGINT");
-  let live = await waitForOwnedPidsExit(
-    queueDir,
-    ownedPids,
-    CLEANUP_INT_GRACE_MS,
-    "SIGINT",
-    signaledPids,
-  );
-  if (live.length === 0) {
-    throwIfEmergencyExpiry(queueDir);
-    return;
-  }
-
-  const termScan = scanOwnership(queueDir);
-  for (const pid of termScan.pids) ownedPids.add(pid);
-  live = [...ownedPids].filter(isPidAlive);
-  signaledPids = signalOwnedPids(live, "SIGTERM");
-  live = await waitForOwnedPidsExit(
-    queueDir,
-    ownedPids,
-    CLEANUP_TERM_GRACE_MS,
-    "SIGTERM",
-    signaledPids,
-  );
-  if (live.length === 0) {
-    throwIfEmergencyExpiry(queueDir);
-    return;
-  }
-
-  const killScan = scanOwnership(queueDir);
-  for (const pid of killScan.pids) ownedPids.add(pid);
-  live = [...ownedPids].filter(isPidAlive);
-  signaledPids = signalOwnedPids(live, "SIGKILL");
-  live = await waitForOwnedPidsExit(
-    queueDir,
-    ownedPids,
-    CLEANUP_KILL_GRACE_MS,
-    "SIGKILL",
-    signaledPids,
-  );
-  if (live.length > 0) {
-    throw new Error(`Mock Pi fixture could not reap owned processes: ${live.join(", ")}`);
-  }
-  throwIfEmergencyExpiry(queueDir);
 }
 
 export function createMockPi(): MockPi {
@@ -320,6 +254,7 @@ export function createMockPi(): MockPi {
   let originalGenerationEnv: string | undefined;
   let cleanupPromise: Promise<void> | undefined;
   let cleanupFailed = false;
+  const retiredPids = new Set<number>();
 
   const publishGeneration = () => {
     ensureDir(queueDir);
@@ -367,7 +302,7 @@ export function createMockPi(): MockPi {
     },
     cleanup() {
       if (cleanupPromise) return cleanupPromise;
-      cleanupPromise = cleanupOwnedPids(queueDir)
+      cleanupPromise = cleanupOwnedPids(queueDir, retiredPids)
         .then(() => {
           cleanupFailed = false;
         })
@@ -396,6 +331,7 @@ export function createMockPi(): MockPi {
           "Mock Pi fixture cleanup failed; refusing to delete surviving ownership evidence.",
         );
       }
+      retiredPids.clear();
       nextSequence = 0;
       generation += 1;
       publishGeneration();

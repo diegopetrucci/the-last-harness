@@ -628,77 +628,54 @@ test("buildSessionLimitReportHtml includes fallback caveat when source is 'fallb
 
 test("buildSessionLimitReportHtml renders sessions table with token breakdown and cost columns", () => {
   const window = { startMs: 0, endMs: Date.now() + 1_000_000, source: "snapshot" };
-  const rows = [
-    {
-      filePath: "/sessions/--proj--/session.jsonl",
-      fileKind: "primary",
-      projectLabel: "proj",
-      sessionId: "id-1",
-      sessionName: "Cost session",
-      providerTotals: [],
-      windowTotals: {
-        inputTokens: 1000,
-        outputTokens: 500,
-        cacheReadTokens: 200,
-        cacheWriteTokens: 100,
-        totalTokens: 1800,
-        costUsd: 0.0123,
-        turns: 5,
-        assistantMessages: 5,
-      },
-      coverage: { assistantMessages: 5, withUsage: 5, withoutUsage: 0 },
-      malformedLineCount: 0,
-    },
-  ];
+  const usage = {
+    inputTokens: 1000,
+    outputTokens: 500,
+    cacheReadTokens: 200,
+    cacheWriteTokens: 100,
+    totalTokens: 1800,
+    costUsd: 0.0123,
+    turns: 5,
+    assistantMessages: 5,
+  };
   const result = {
-    rows,
-    perProviderTotals: [
+    rows: [
       {
-        provider: "anthropic",
-        modelId: "claude",
-        usage: {
-          inputTokens: 1000,
-          outputTokens: 500,
-          cacheReadTokens: 200,
-          cacheWriteTokens: 100,
-          totalTokens: 1800,
-          costUsd: 0.0123,
-          turns: 5,
-          assistantMessages: 5,
-        },
+        filePath: "/sessions/--proj--/session.jsonl",
+        fileKind: "primary",
+        projectLabel: "proj",
+        sessionId: "id-1",
+        sessionName: "Cost session",
+        providerTotals: [],
+        windowTotals: usage,
+        coverage: { assistantMessages: 5, withUsage: 5, withoutUsage: 0 },
+        malformedLineCount: 0,
       },
     ],
-    grandTotals: {
-      inputTokens: 1000,
-      outputTokens: 500,
-      cacheReadTokens: 200,
-      cacheWriteTokens: 100,
-      totalTokens: 1800,
-      costUsd: 0.0123,
-      turns: 5,
-      assistantMessages: 5,
-    },
+    perProviderTotals: [{ provider: "anthropic", modelId: "claude", usage }],
+    grandTotals: usage,
     caveats: [],
   };
   const html = buildSessionLimitReportHtml(window, result, makeSnapshot(), Date.now(), {
     generatedAt: "2026-05-01T00:00:00Z",
   });
 
-  // Sessions table columns
-  assert.match(html, /Input/);
-  assert.match(html, /Output/);
-  assert.match(html, /Cache read/);
-  assert.match(html, /Cache write/);
-  assert.match(html, /Cost \(USD\)/);
-  // Token values from windowTotals
-  assert.match(html, /1,000/); // inputTokens
-  assert.match(html, /500/); // outputTokens
-  assert.match(html, /200/); // cacheReadTokens
-  assert.match(html, /100/); // cacheWriteTokens
-  // Cost formatted as USD
-  assert.match(html, /\$0\.0123/);
-  // Per-provider totals table also has Cost column
-  assert.match(html, /Cost \(USD\)/);
+  const tables = html.match(/<table>.*?<\/table>/gs) ?? [];
+  for (const column of ["Session", "Provider"]) {
+    const table = tables.find((candidate) => candidate.includes(`<th>${column}</th>`));
+    assert.ok(table, `missing ${column} table`);
+    const headings = [...table.matchAll(/<th>(.*?)<\/th>/g)].map((match) => match[1]);
+    const cells = [...table.matchAll(/<td>(.*?)<\/td>/g)].map((match) => match[1]);
+    for (const [label, expected] of Object.entries({
+      Input: "1,000",
+      Output: "500",
+      "Cache read": "200",
+      "Cache write": "100",
+      "Cost (USD)": "$0.0123",
+    })) {
+      assert.equal(cells[headings.indexOf(label)], expected, `${column} table, ${label}`);
+    }
+  }
 });
 
 test("buildSessionLimitReportHtml omits model attribution from provider totals while preserving mixed-model provider totals", () => {

@@ -890,9 +890,13 @@ describe("subagent run telemetry", () => {
     // types.js intentionally shares one generated helper with the parent extension.
     // async-status-boundary.js needs project-agent-loader.js (for normalizeProjectAgentIdentity)
     // which transitively pulls project-agent-worktree.js and project-agent-provenance.js.
+    // agents.js shares subagent override selection with launch telemetry.
+    // The dependency-free usage reader also serves the footer and token reports.
     // Keep exceptions exact rather than opening the whole sibling directory.
     const allowedGeneratedDependencies = new Set([
       path.resolve("extensions/shared/subagent-temp-root.js"),
+      path.resolve("extensions/shared/usage.js"),
+      path.resolve("extensions/shared/subagent-overrides.js"),
       path.resolve("extensions/shared/project-agent-worktree.js"),
       path.resolve("extensions/shared/project-agent-provenance.js"),
     ]);
@@ -949,6 +953,8 @@ describe("subagent run telemetry", () => {
 
     assert.deepEqual(violations, []);
     assert.equal(isAllowedImport(path.resolve("extensions/shared/subagent-temp-root.js")), true);
+    assert.equal(isAllowedImport(path.resolve("extensions/shared/subagent-overrides.js")), true);
+    assert.equal(isAllowedImport(path.resolve("extensions/shared/usage.js")), true);
     assert.equal(
       isAllowedImport(path.resolve("extensions/shared/project-agent-worktree.js")),
       true,

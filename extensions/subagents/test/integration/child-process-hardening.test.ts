@@ -9,18 +9,14 @@ import {
   executeAsyncSingle,
   requestAsyncInterrupt,
   startedMockPiPids,
+  teardownAsyncTestTempDir,
   waitForAsyncResultFile,
   waitForAsyncStatusPredicate,
+  waitForMarker,
   waitForMockPiCall,
-  waitForPidsToExit,
+  waitForMockPiSignal,
 } from "../support/async-execution-helpers.ts";
-import {
-  createMockPi,
-  createTempDir,
-  events,
-  makeAgent,
-  removeTempDir,
-} from "../support/helpers.ts";
+import { createMockPi, createTempDir, events, makeAgent } from "../support/helpers.ts";
 import type { MockPi } from "../support/helpers.ts";
 import { scaleTestTimeout } from "../support/scale-timeout.ts";
 import {
@@ -51,20 +47,6 @@ function compactArtifactConfig() {
   return resolveArtifactConfig({ mode: "compact" });
 }
 
-async function killMockChildren(mockPi: MockPi): Promise<void> {
-  const pids = startedMockPiPids(mockPi);
-  for (const pid of pids) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // The runner may already have reaped the fixture.
-    }
-  }
-  await waitForPidsToExit(pids, "mock child cleanup", scaleTestTimeout(5_000)).catch(() => {
-    // Cleanup is best effort after assertions have determined the result.
-  });
-}
-
 describe("real child process protocol hardening", () => {
   let tempDir: string;
   let mockPi: MockPi;
@@ -84,8 +66,7 @@ describe("real child process protocol hardening", () => {
   });
 
   afterEach(async () => {
-    await killMockChildren(mockPi);
-    removeTempDir(tempDir);
+    await teardownAsyncTestTempDir(tempDir, mockPi);
   });
 
   it("uses a bounded raw stdout prefix with a visible truncation marker", async () => {
@@ -121,10 +102,13 @@ describe("real child process protocol hardening", () => {
       const id = `background-timeout-before-overflow-${Date.now().toString(36)}`;
       const oversizedLine = `ASYNC_TIMEOUT_WON_FIRST_${"x".repeat(MAX_CHILD_PENDING_LINE_BYTES)}`;
       const releaseMarker = path.join(tempDir, "async-timeout-release");
+      const writtenMarker = path.join(tempDir, "async-timeout-written");
       mockPi.onCall({
         waitForMarker: releaseMarker,
         rawStdout: oversizedLine,
+        writeMarkerAfter: writtenMarker,
         keepAliveAfterFinalMessageMs: 10_000,
+        ignoreSigint: true,
         ignoreSigterm: true,
       });
       const start = executeAsyncSingle(id, {
@@ -147,16 +131,17 @@ describe("real child process protocol hardening", () => {
         terminalResultPath: path.join(RESULTS_DIR, `${id}.json`),
       });
       const asyncDir = path.join(ASYNC_DIR, id);
-      // Gate on step-level timeout evidence. The role-derived root deadline may
-      // publish the terminal timeout (clearing pid) before the child exits, so
-      // the child's liveness is not part of the gate.
+      const [pid] = startedMockPiPids(mockPi);
+      assert.ok(pid);
+      await waitForMockPiSignal(mockPi, pid, "SIGTERM");
+      fs.writeFileSync(releaseMarker, "", "utf-8");
+      await waitForMarker(writtenMarker);
       const timedOutStatus = await waitForAsyncStatusPredicate(
         asyncDir,
         (status) => status.steps?.[0]?.timedOut === true,
         "async step timeout",
       );
       assert.equal(timedOutStatus.steps?.[0]?.terminationReason, "timed_out");
-      fs.writeFileSync(releaseMarker, "", "utf-8");
 
       const resultPath = await waitForAsyncResultFile(id, scaleTestTimeout(10_000));
       const result = JSON.parse(fs.readFileSync(resultPath, "utf8")) as AsyncResultArtifact;
@@ -236,6 +221,49 @@ describe("real child process protocol hardening", () => {
     },
   );
 
+  function oversizedEvent(type: "turn_end" | "agent_end"): string {
+    return `{"type":"${type}","messages":["${"x".repeat(MAX_CHILD_PENDING_LINE_BYTES)}"]}`;
+  }
+
+  async function assertAnswerDelivered(name: string, jsonl: unknown[]): Promise<void> {
+    const id = `background-${name}-${Date.now().toString(36)}`;
+    mockPi.onCall({ jsonl });
+    const start = executeAsyncSingle(id, {
+      agent: "worker",
+      task: "Read large files",
+      agentConfig: makeAgent("worker"),
+      ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: "session-1" },
+      artifactConfig: compactArtifactConfig(),
+    });
+    assert.equal(start.isError, undefined);
+    const resultPath = await waitForAsyncResultFile(id, scaleTestTimeout(30_000));
+    const result = JSON.parse(fs.readFileSync(resultPath, "utf8")) as AsyncResultArtifact;
+    const child = result.results[0];
+    assert.equal(child?.error, undefined);
+    assert.equal(child?.protocolOutputLimit, undefined);
+    assert.equal(child?.output, "done");
+    assert.equal(result.state, "complete");
+    assert.equal(result.success, true);
+    assert.equal(mockPi.callCount(), 1);
+  }
+
+  it("keeps running past an oversized turn_end in the middle of a run", async () => {
+    await assertAnswerDelivered("oversized-turn-end", [
+      events.assistantMessage("Reading.", "mock/test-model", "tool_use"),
+      events.toolStart("read", { path: "fixture.png" }),
+      events.toolEnd("read"),
+      oversizedEvent("turn_end"),
+      events.assistantMessage("done"),
+    ]);
+  });
+
+  it("delivers the final answer when an oversized agent_end follows it", async () => {
+    await assertAnswerDelivered("oversized-agent-end", [
+      events.assistantMessage("done"),
+      oversizedEvent("agent_end"),
+    ]);
+  });
+
   it("bounds async stderr tails and reports overflow in the result and event log", async () => {
     const id = `background-stderr-overflow-${Date.now().toString(36)}`;
     const beginning = "BG_STDERR_BEGIN_";
@@ -277,11 +305,14 @@ describe("real child process protocol hardening", () => {
     async () => {
       const id = `background-interrupt-before-overflow-${Date.now().toString(36)}`;
       const releaseMarker = path.join(tempDir, "interrupt-then-overflow-release");
+      const writtenMarker = path.join(tempDir, "interrupt-then-overflow-written");
       const oversizedLine = `INTERRUPT_WON_BEFORE_OVERFLOW_${"-".repeat(MAX_CHILD_PENDING_LINE_BYTES)}`;
       mockPi.onCall({
         waitForMarker: releaseMarker,
         rawStdout: oversizedLine,
+        writeMarkerAfter: writtenMarker,
         keepAliveAfterFinalMessageMs: 10_000,
+        ignoreSigint: true,
         ignoreSigterm: true,
       });
       const start = executeAsyncSingle(id, {
@@ -294,24 +325,18 @@ describe("real child process protocol hardening", () => {
       assert.equal(start.isError, undefined);
       // Wait for the child process to be alive before interrupting.
       await waitForMockPiCall(mockPi, 0);
+      const [pid] = startedMockPiPids(mockPi);
+      assert.ok(pid);
       const asyncDir = path.join(ASYNC_DIR, id);
       requestAsyncInterrupt(asyncDir, { source: "interrupt-before-overflow-test" });
-      // Wait for the interrupt to be acknowledged (step enters pausing/paused state or
-      // interruptRequestedAt is set, indicating the runner has registered the interrupt).
-      await waitForAsyncStatusPredicate(
-        asyncDir,
-        (status) =>
-          status.steps?.[0]?.status === "paused" ||
-          status.steps?.[0]?.status === "pausing" ||
-          status.steps?.[0]?.interruptRequestedAt != null,
-        "step pausing or interrupt registered",
-      );
-      // Now release the child so it emits the oversized line during teardown.
+      await waitForMockPiSignal(mockPi, pid, "SIGINT");
       fs.writeFileSync(releaseMarker, "", "utf-8");
+      await waitForMarker(writtenMarker);
       const resultPath = await waitForAsyncResultFile(id, scaleTestTimeout(10_000));
       const result = JSON.parse(fs.readFileSync(resultPath, "utf8")) as AsyncResultArtifact;
       // Interrupt must win: state should be paused, not a protocol overflow failure.
       assert.equal(result.state, "paused");
+      assert.equal(result.results[0]?.interrupted, true);
       assert.equal(result.results[0]?.protocolOutputLimit, undefined);
       assert.doesNotMatch(result.results[0]?.error ?? "", /protocol_output_limit/);
     },

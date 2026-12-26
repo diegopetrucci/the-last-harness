@@ -19,6 +19,7 @@ import {
   injectOutputPathSystemPrompt,
   injectSingleOutputInstruction,
   normalizeSingleOutputOverride,
+  outputTargetKeys,
   resolveSingleOutputPath,
   validateFileOnlyOutputMode,
 } from "../shared/single-output.ts";
@@ -725,6 +726,25 @@ export function buildAsyncRunnerPlan(
       return { error: error.message };
     }
     throw error;
+  }
+  const owners = new Map<string, number>();
+  for (const [index, task] of builtTasks.entries()) {
+    if (!task.outputPath) continue;
+    try {
+      for (const key of outputTargetKeys(task.outputPath)) {
+        const owner = owners.get(key);
+        if (owner !== undefined) {
+          return {
+            error: `Parallel tasks ${owner + 1} and ${index + 1} target the same output file: ${task.outputPath}. Choose distinct output paths.`,
+          };
+        }
+        owners.set(key, index);
+      }
+    } catch (error) {
+      return {
+        error: `Cannot resolve output for parallel task ${index + 1}: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
   }
   const plan: SubagentRunPlan = {
     kind: "parallel",

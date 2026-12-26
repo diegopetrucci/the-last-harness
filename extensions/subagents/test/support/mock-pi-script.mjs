@@ -7,8 +7,7 @@ const queueDir = process.env.MOCK_PI_QUEUE_DIR;
 const processGeneration = process.env.MOCK_PI_GENERATION?.trim();
 const CURRENT_GENERATION_FILE = "current-generation.txt";
 const STALE_CALL_PREFIX = "stale-call-";
-// Fixture cleanup normally reaps these processes directly. Keep a finite
-// lifetime as a last-resort guard if a test aborts before its teardown runs.
+// Keep a finite lifetime if a test aborts before requesting cleanup.
 const STUBBORN_DESCENDANT_EMERGENCY_LIFETIME_MS = 30_000;
 
 function exitAfterFlush(code) {
@@ -42,6 +41,14 @@ function exitAfterFlush(code) {
 function fail(message, exitCode = 1) {
   process.stderr.write(`${message}\n`);
   exitAfterFlush(exitCode);
+}
+
+// Shared with both stubborn descendants, which may outlive their leader.
+function watchForCleanup(dir) {
+  const marker = path.join(dir, "cleanup-requested");
+  setInterval(() => {
+    if (fs.existsSync(marker)) process.exit(1);
+  }, 25).unref();
 }
 
 function publishOwnership(state) {
@@ -88,6 +95,7 @@ async function spawnStubbornDescendants(startMarker) {
     'import fs from "node:fs";',
     'import path from "node:path";',
     "const [recordPath, readyGatePath] = process.argv.slice(1);",
+    `(${watchForCleanup.toString()})(path.dirname(recordPath));`,
     'process.on("SIGINT", () => {}); process.on("SIGTERM", () => {});',
     "const emergencyPath = path.join(path.dirname(recordPath), `emergency-exit-${process.pid}.json`);",
     "const emergencyTimer = setTimeout(() => {",
@@ -112,6 +120,7 @@ async function spawnStubbornDescendants(startMarker) {
     'import fs from "node:fs";',
     'import path from "node:path";',
     "const [recordPath] = process.argv.slice(1);",
+    `(${watchForCleanup.toString()})(path.dirname(recordPath));`,
     'process.on("SIGINT", () => {}); process.on("SIGTERM", () => {});',
     "const ownerPath = path.join(path.dirname(recordPath), `owner-${process.pid}.json`);",
     "const ownerTempPath = `${ownerPath}.tmp-${process.pid}`;",
@@ -502,6 +511,7 @@ async function main() {
   if (!queueDir) fail("MOCK_PI_QUEUE_DIR is required.");
   if (!fs.existsSync(queueDir)) fail(`Mock queue dir does not exist: ${queueDir}`);
 
+  watchForCleanup(queueDir);
   publishOwnership("starting");
   const args = process.argv.slice(2);
   const jsonMode = isJsonMode(args);

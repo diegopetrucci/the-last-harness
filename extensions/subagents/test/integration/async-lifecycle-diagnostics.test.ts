@@ -11,13 +11,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import {
-  createMockPi,
-  createTempDir,
-  events,
-  makeAgent,
-  removeTempDir,
-} from "../support/helpers.ts";
+import { createMockPi, createTempDir, events, makeAgent } from "../support/helpers.ts";
 import type { MockPi } from "../support/helpers.ts";
 import {
   ASYNC_DIR,
@@ -26,6 +20,7 @@ import {
   executeAsyncParallel,
   executeAsyncSingle,
   startedMockPiPids,
+  teardownAsyncTestTempDir,
   waitForAsyncResultFile,
   waitForAsyncStatusPredicate,
   waitForMarker,
@@ -76,17 +71,6 @@ function lifecycleDiagnostics(asyncDir: string): JsonRecord[] {
   return readJsonl(path.join(asyncDir, "events.jsonl")).filter(
     (entry) => entry.type === "subagent.run.lifecycle_transition_failed",
   );
-}
-
-function killPids(pids: readonly (number | undefined)[]): void {
-  for (const pid of pids) {
-    if (typeof pid !== "number" || pid <= 0 || pid === process.pid) continue;
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // The process may already have exited or the platform may not expose SIGKILL.
-    }
-  }
 }
 
 function setFaultEnvironment(options: {
@@ -144,10 +128,7 @@ async function runLifecycleFaultCase(
     causeBytes: options.causeBytes,
     diagnosticWriteFailure: options.diagnosticWriteFailure,
   });
-  let runnerPid: number | undefined;
-  let childPids: number[] = [];
   try {
-    const callIndex = mockPi.callCount();
     mockPi.onCall({
       steps: [
         {
@@ -187,9 +168,9 @@ async function runLifecycleFaultCase(
       (status) => status.state === "running" && typeof status.pid === "number",
       `${faultCase.phase} runner startup`,
     );
-    runnerPid = runningStatus.pid;
-    await waitForMockPiCall(mockPi, callIndex);
-    childPids = startedMockPiPids(mockPi);
+    await waitForMockPiCall(mockPi, 0);
+    const childPids = startedMockPiPids(mockPi);
+    assert.equal(childPids.length, 1);
     fs.writeFileSync(childGate, "", "utf-8");
 
     const resultPath = await waitForAsyncResultFile(id, scaleTestTimeout(30_000));
@@ -222,35 +203,12 @@ async function runLifecycleFaultCase(
     }
 
     await waitForPidsToExit(
-      [runnerPid, ...childPids],
+      [runningStatus.pid, ...childPids],
       `${faultCase.phase} lifecycle fault processes`,
       scaleTestTimeout(15_000),
     );
     return { payload, status, diagnostics };
   } finally {
-    // Keep cleanup unconditional even when a production-path assertion or wait fails.
-    if (runnerPid === undefined) {
-      try {
-        const status = JSON.parse(
-          fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8"),
-        ) as AsyncStatusPayload;
-        runnerPid = status.pid;
-      } catch {
-        // The runner may have failed before creating its status file.
-      }
-    }
-    childPids = [...new Set([...childPids, ...startedMockPiPids(mockPi)])];
-    const knownPids = [runnerPid, ...childPids];
-    killPids(knownPids);
-    try {
-      await waitForPidsToExit(
-        knownPids,
-        `${faultCase.phase} lifecycle fault cleanup`,
-        scaleTestTimeout(5_000),
-      );
-    } catch {
-      // Do not mask the original test failure with best-effort process cleanup.
-    }
     restoreFaultEnvironment(previousEnvironment);
   }
 }
@@ -273,9 +231,6 @@ async function runParallelLifecycleFaultCase(
     markerPath,
     causeMarker,
   });
-  let runnerPid: number | undefined;
-  let childPids: number[] = [];
-  const existingChildPids = new Set(startedMockPiPids(mockPi));
   try {
     mockPi.onCall({
       matchArgIncludes: "settled sibling",
@@ -333,7 +288,6 @@ async function runParallelLifecycleFaultCase(
       (status) => status.state === "running" && typeof status.pid === "number",
       "parallel lifecycle fault runner startup",
     );
-    runnerPid = runningStatus.pid;
     await waitForMarker(cohortReadyMarker);
     await waitForAsyncStatusPredicate(
       asyncDir,
@@ -341,7 +295,8 @@ async function runParallelLifecycleFaultCase(
       "parallel lifecycle fault settled sibling completion",
     );
     fs.writeFileSync(releasePauseMarker, "", "utf-8");
-    childPids = startedMockPiPids(mockPi).filter((pid) => !existingChildPids.has(pid));
+    const childPids = startedMockPiPids(mockPi);
+    assert.equal(childPids.length, 3);
 
     const resultPath = await waitForAsyncResultFile(id, scaleTestTimeout(30_000));
     const payload = JSON.parse(fs.readFileSync(resultPath, "utf-8")) as AsyncResultPayload;
@@ -361,39 +316,12 @@ async function runParallelLifecycleFaultCase(
     assert.equal(diagnostics[0]?.phase, "running->pausing");
     assert.match(String(diagnostics[0]?.cause), new RegExp(causeMarker));
     await waitForPidsToExit(
-      [runnerPid, ...childPids],
+      [runningStatus.pid, ...childPids],
       `parallel lifecycle fault processes ${id}`,
       scaleTestTimeout(15_000),
     );
     return { payload, status, diagnostics };
   } finally {
-    if (runnerPid === undefined) {
-      try {
-        const status = JSON.parse(
-          fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8"),
-        ) as AsyncStatusPayload;
-        runnerPid = status.pid;
-      } catch {
-        // The runner may have failed before creating its status file.
-      }
-    }
-    childPids = [
-      ...new Set([
-        ...childPids,
-        ...startedMockPiPids(mockPi).filter((pid) => !existingChildPids.has(pid)),
-      ]),
-    ];
-    const knownPids = [runnerPid, ...childPids];
-    killPids(knownPids);
-    try {
-      await waitForPidsToExit(
-        knownPids,
-        `parallel lifecycle fault cleanup ${id}`,
-        scaleTestTimeout(5_000),
-      );
-    } catch {
-      // Do not mask the original test failure with best-effort process cleanup.
-    }
     restoreFaultEnvironment(previousEnvironment);
   }
 }
@@ -416,10 +344,8 @@ describe("async supervisor lifecycle transition diagnostics", () => {
     mockPi.reset();
   });
 
-  afterEach(() => {
-    // The child helper owns the run-specific cleanup; this removes the test cwd
-    // after every case without touching the isolated profile or normal Pi config.
-    removeTempDir(tempDir);
+  afterEach(async () => {
+    await teardownAsyncTestTempDir(tempDir, mockPi);
   });
 
   it(
@@ -547,6 +473,7 @@ describe("async supervisor lifecycle transition diagnostics", () => {
         },
         { diagnosticWriteFailure: true },
       );
+      mockPi.reset();
       const postCheckpoint = await runLifecycleFaultCase(
         tempDir,
         mockPi,

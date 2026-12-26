@@ -100,7 +100,7 @@ function resultArtifact(status, asyncDir, now, message) {
         mode: status.mode,
         generation: lifecycleGeneration(status),
         success: false,
-        state: "failed",
+        state: status.state,
         summary: message,
         error: message,
         results: steps.map((step) => resultStep(step, message)),
@@ -122,11 +122,16 @@ function commitStaleFailure(asyncDir, observed, resultPath, now, message, guard)
             expectedGeneration: lifecycleGeneration(observed),
             carryMalformedAccounting: true,
             mutate: (current) => {
-                if (guard && !guard(current))
+                if (current.runId !== observed.runId ||
+                    current.pid !== observed.pid ||
+                    isTerminalLifecycleState(current.state) ||
+                    !guard(current))
                     throw STALE_REPAIR_GUARD_FAILED;
                 return failedStatus(current, now, message);
             },
         }).status;
+        if (committed.state !== "failed")
+            throw STALE_REPAIR_GUARD_FAILED;
     }
     catch {
         const latest = safeStatus(asyncDir);
@@ -137,7 +142,7 @@ function commitStaleFailure(asyncDir, observed, resultPath, now, message, guard)
             protectedLifecycle: latest ? protectedLifecycle(latest) : protectedLifecycle(observed),
         };
     }
-    const artifact = resultArtifact(committed, asyncDir, now, message);
+    const artifact = resultArtifact(committed, asyncDir, committed.endedAt ?? now, committed.error ?? message);
     if (!fs.existsSync(resultPath))
         try {
             writeAtomicJson(resultPath, artifact);
@@ -306,7 +311,8 @@ export function reconcileAsyncRun(asyncDir, options = {}) {
         }
         return { status: observed, repaired: false, resultPath };
     }
-    const liveness = checkPidLiveness(observed.pid, options.kill);
+    const pid = observed.pid;
+    const liveness = checkPidLiveness(pid, options.kill);
     if (liveness !== "dead" && observed.state !== "running")
         return { status: observed, repaired: false, resultPath };
     const now = options.now?.() ?? Date.now();
@@ -316,10 +322,8 @@ export function reconcileAsyncRun(asyncDir, options = {}) {
         const ageMs = now - lastUpdate;
         if (ageMs <= staleAfterMs)
             return { status: observed, repaired: false, resultPath };
-        return commitStaleFailure(asyncDir, observed, resultPath, now, staleAlivePidMessage(observed.pid, ageMs), (current) => current.state === "running" &&
-            current.pid === observed.pid &&
-            lifecycleGeneration(current) === lifecycleGeneration(observed) &&
+        return commitStaleFailure(asyncDir, observed, resultPath, now, staleAlivePidMessage(pid, ageMs), (current) => current.state === "running" &&
             now - (current.lastUpdate ?? current.startedAt) > staleAfterMs);
     }
-    return commitStaleFailure(asyncDir, observed, resultPath, now, staleMessage(observed.pid));
+    return commitStaleFailure(asyncDir, observed, resultPath, now, staleMessage(pid), () => checkPidLiveness(pid, options.kill) === "dead");
 }

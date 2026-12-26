@@ -20,11 +20,11 @@ function isWhitespace(character) {
 function sanitizeTerminalDocument(input) {
     const normalized = input.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
     let cleaned = "";
+    let previous;
     let unsafeCount = 0;
     let bareControlPending = false;
     const length = normalized.length;
     const appendVisible = (character) => {
-        const previous = cleaned[cleaned.length - 1];
         if (bareControlPending &&
             previous !== undefined &&
             !isWhitespace(previous) &&
@@ -32,6 +32,7 @@ function sanitizeTerminalDocument(input) {
             cleaned += " ";
         }
         cleaned += character;
+        previous = character;
         bareControlPending = false;
     };
     for (let index = 0; index < length; index++) {

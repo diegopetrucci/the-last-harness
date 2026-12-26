@@ -18,7 +18,7 @@
 
 import { spawn as nodeSpawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { constants as osConstants, tmpdir } from "node:os";
+import { constants as osConstants, devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { testConcurrencyArgs } from "./test-concurrency.mjs";
@@ -398,6 +398,8 @@ async function teardownOwnedTree(owner, initialSignal) {
  * @param {{
  *   dot?: boolean;
  *   testGlob?: string;
+ *   testFiles?: readonly string[];
+ *   skipSubagentSuites?: boolean;
  *   env?: Record<string, string | undefined>;
  *   spawn?: typeof nodeSpawn;
  * }} [opts]
@@ -406,6 +408,8 @@ async function teardownOwnedTree(owner, initialSignal) {
 export async function runWithTmpdirGuard({
   dot = false,
   testGlob = "tests/**/*.test.mjs",
+  testFiles,
+  skipSubagentSuites = false,
   env = process.env,
   spawn = nodeSpawn,
 } = {}) {
@@ -426,6 +430,9 @@ export async function runWithTmpdirGuard({
     TMP: root,
     TEMP: root,
     HERDR_APP_HOME: join(root, "herdr-app-home"),
+    // Disposable Git repositories must not invoke a contributor's hooks or signing tools.
+    GIT_CONFIG_GLOBAL: devNull,
+    GIT_CONFIG_NOSYSTEM: "1",
     [TEMP_DIR_OWNER_LOG_ENV]: join(root, TEMP_DIR_OWNER_LOG_NAME),
   };
   // Ambient subagent-child markers (e.g. PI_SUBAGENT_CHILD) must not leak into
@@ -520,14 +527,15 @@ export async function runWithTmpdirGuard({
 
   let exitCode = 0;
   try {
-    // 1. Root Node tests.
-    if (!pendingSignal) {
+    // 1. Root Node tests. An explicit empty list runs none: bare `node --test`
+    // would discover everything.
+    if (!pendingSignal && testFiles?.length !== 0) {
       const reporterArgs = dot ? ["--test-reporter=dot"] : [];
       const result = await runChild(process.execPath, [
         "--test",
         ...reporterArgs,
         ...concurrencyArgs,
-        testGlob,
+        ...(testFiles ?? [testGlob]),
       ]);
       exitCode = result.signal != null ? signalExitCode(result.signal) : result.code;
     }
@@ -535,7 +543,7 @@ export async function runWithTmpdirGuard({
     // 2. Imported subagent suites.  Spawn each npm script separately instead
     // of nesting an npm compound shell, preserving ordering and fail-fast
     // semantics while keeping each suite in its own owned process group.
-    for (const suite of ["unit", "integration", "e2e"]) {
+    for (const suite of skipSubagentSuites ? [] : ["unit", "integration", "e2e"]) {
       if (exitCode !== 0 || pendingSignal || !treeCleanupComplete) break;
       const result = await runChild(npmCommand, ["run", `test:subagents:${suite}`]);
       exitCode = result.signal != null ? signalExitCode(result.signal) : result.code;

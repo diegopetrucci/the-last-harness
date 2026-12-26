@@ -1,3 +1,4 @@
+import type { PackagedPrimaryAgentRole } from "../shared/project-agent-provenance.js";
 import type { ProviderModelReference } from "./model-defaults.js";
 export type StartupResources = {
   context: string[];
@@ -118,7 +119,7 @@ export type TlhExperimentalConfig = {
   enabledFeatures?: string[];
 };
 
-export type TlhPrimaryAgentSelection = "architect" | "rush" | "product" | "bug-hunter";
+export type TlhPrimaryAgentSelection = PackagedPrimaryAgentRole;
 
 export type TlhPrimaryAgentSessionState = {
   enabled?: boolean;

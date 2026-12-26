@@ -47,6 +47,48 @@ const agent = (name: string, maxExecutionTimeMs?: number): AgentConfig => ({
 const ctx = makeAsyncCtx(process.cwd(), { currentSessionId: "session-1" });
 
 describe("async runner execution", () => {
+  it("rejects parallel tasks sharing a resolved output before launch", () => {
+    const id = "shared-output";
+    const artifactsDir = path.join(os.tmpdir(), "parallel-artifacts");
+    const output = path.join(artifactsDir, "outputs", id, "report.md");
+    const result = buildAsyncRunnerPlan(id, {
+      tasks: [
+        { agent: "worker", task: "A" },
+        { agent: "worker", task: "B", output },
+      ],
+      agents: [{ ...agent("worker"), output: "nested/../report.md" }],
+      artifactConfig: DEFAULT_ARTIFACT_CONFIG,
+      artifactsDir,
+      ctx,
+    });
+    assert.ok("error" in result);
+    assert.match(result.error, /tasks 1 and 2.*same output/i);
+    assert.ok(result.error.includes(output));
+  });
+
+  it("rejects parallel output aliases but allows distinct and disabled outputs", (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "parallel-output-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const plan = (first: string, second: string | false) =>
+      buildAsyncRunnerPlan("aliases", {
+        tasks: [
+          { agent: "worker", task: "A", output: first },
+          { agent: "worker", task: "B", output: second },
+        ],
+        agents: [agent("worker")],
+        artifactConfig: DEFAULT_ARTIFACT_CONFIG,
+        ctx: makeAsyncCtx(dir),
+      });
+    fs.mkdirSync(path.join(dir, "reports"));
+    fs.symlinkSync(path.join(dir, "reports"), path.join(dir, "alias"), "junction");
+    assert.ok("error" in plan("reports/new/out.md", "alias/new/out.md"));
+    fs.writeFileSync(path.join(dir, "one.md"), "existing");
+    fs.linkSync(path.join(dir, "one.md"), path.join(dir, "two.md"));
+    assert.ok("error" in plan("one.md", "two.md"));
+    assert.ok("plan" in plan("one.md", "reports/one.md"));
+    assert.ok("plan" in plan("one.md", false));
+  });
+
   it("places detached runner stdio logs in the async run directory", () => {
     const asyncDir = path.join("tmp", "async-run");
     assert.deepEqual(resolveAsyncRunnerLogPaths({ asyncDir }), {

@@ -58,12 +58,12 @@ function isWhitespace(character: string): boolean {
 function sanitizeTerminalDocument(input: string): SanitizedTerminalText {
   const normalized = input.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   let cleaned = "";
+  let previous: string | undefined;
   let unsafeCount = 0;
   let bareControlPending = false;
   const length = normalized.length;
 
   const appendVisible = (character: string): void => {
-    const previous = cleaned[cleaned.length - 1];
     if (
       bareControlPending &&
       previous !== undefined &&
@@ -73,6 +73,7 @@ function sanitizeTerminalDocument(input: string): SanitizedTerminalText {
       cleaned += " ";
     }
     cleaned += character;
+    previous = character;
     bareControlPending = false;
   };
 

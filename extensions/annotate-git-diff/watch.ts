@@ -1,4 +1,5 @@
 import { type FSWatcher, watch } from "node:fs";
+import { basename } from "node:path";
 
 export interface RepoChangeWatcher {
   dispose(): void;
@@ -49,6 +50,10 @@ function isIgnoredWatchPath(path: string | Buffer | null | undefined): boolean {
   return false;
 }
 
+function hasIgnoredSegment(path: string): boolean {
+  return path.split("/").some((segment) => ignoredPathSegments.has(segment));
+}
+
 export function createRepoChangeWatcher(
   repoRoot: string,
   onChange: () => void,
@@ -75,7 +80,12 @@ export function createRepoChangeWatcher(
   };
 
   try {
-    watcher = watch(repoRoot, { recursive: true }, (_eventType, fileName) => {
+    // On Linux a match makes Node skip the whole folder, so this leaves out the file-name rules
+    // ("Samples~/" is a normal folder) and the repository's own name, under which Node reports
+    // the repository being moved or deleted.
+    const repoName = basename(repoRoot);
+    const ignore = (path: string): boolean => path !== repoName && hasIgnoredSegment(path);
+    watcher = watch(repoRoot, { recursive: true, ignore }, (_eventType, fileName) => {
       scheduleChange(fileName);
     });
     watcher.on("error", (error) => {

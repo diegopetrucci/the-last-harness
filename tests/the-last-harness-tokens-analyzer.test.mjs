@@ -12,9 +12,39 @@ import {
 } from "./support/tokens-fixtures.mjs";
 
 const jiti = createJiti(import.meta.url);
-const { analyzeCurrentSessionUsage, analyzeSessionEntries } = await jiti.import(
+const { analyzeCurrentSessionUsage, analyzeSessionEntries, normalizeUsage } = await jiti.import(
   "../extensions/the-last-harness/tokens-analyzer.ts",
 );
+
+test("only the footer estimate includes tool-result images", async () => {
+  const { estimateToolResultTokens } = await jiti.import(
+    "../extensions/the-last-harness/tool-token-estimates.ts",
+  );
+  const content = [{ type: "image" }];
+  assert.equal(estimateToolResultTokens(content, "include"), 1200);
+  assert.equal(estimateToolResultTokens(content, "exclude"), 0);
+});
+
+test("usage reports prefer valid Pi counters and include cache tokens in inferred totals", () => {
+  const totals = normalizeUsage({
+    input: 2,
+    inputTokens: 9,
+    output: 0,
+    outputTokens: 7,
+    cacheRead: 30,
+    cost: { input: 1, output: 2 },
+  });
+  assert.equal(totals.inputTokens, 2);
+  assert.equal(totals.outputTokens, 0);
+  assert.equal(totals.totalTokens, 32);
+  assert.equal(totals.costUsd, 3);
+  assert.equal(
+    normalizeUsage({ input: -1, inputTokens: 3, output: "bad", outputTokens: 4 }).totalTokens,
+    7,
+  );
+  assert.equal(normalizeUsage({ cost: { total: 0, input: 4 } }).costUsd, 0);
+  assert.equal(normalizeUsage({ costUsd: 1 }).costUsd, 1);
+});
 
 function analyzeSingleSubagentResult(details) {
   return analyzeSessionEntries(

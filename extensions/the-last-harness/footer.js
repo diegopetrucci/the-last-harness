@@ -1,17 +1,18 @@
 // Generated from extensions/the-last-harness/footer.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { keyText, } from "@earendil-works/pi-coding-agent";
+import { estimateToolResultTokens, estimateTokensFromChars } from "./tool-token-estimates.js";
+import { usageCostUsd } from "../shared/usage.js";
 import { DEFAULT_PRIMARY_AGENT } from "../the-last-harness-primary-agent.mjs";
 import { formatCompactTokenCount, formatHomePath, sanitizeStatusText } from "./common.js";
 import { formatTlhInstallNoticeTrackLabel } from "./install-state.js";
 import { composeTlhFooterFirstLine } from "./footer-first-line.js";
 import { getTlhSubscriptionUsageFooterState, } from "./footer-subscription-usage.js";
 import { getMcpToolKind, hasPersistedDirectMcpResultDetails } from "./mcp-tools.js";
-const CHARS_PER_TOKEN = 4;
-const ESTIMATED_IMAGE_CHARS = 4800;
 const MCP_STATUS_PREFIX = /^MCP:\s/i;
 const FAST_STATUS_KEY = "fast";
 const NO_PROVIDER_WARNING_TEXT = "\u26a0 no provider \u2014 run /login";
+const VIRTUAL_MODEL_API = "pi-virtual";
 function formatCost(cost) {
     return cost < 0.001 ? "<$0.001" : `$${cost.toFixed(3)}`;
 }
@@ -38,9 +39,24 @@ function collectUsageTotals(ctx) {
         if (!usage || typeof usage !== "object") {
             continue;
         }
-        totals.cost += Number(usage.cost?.total) || 0;
+        totals.cost += usageCostUsd(usage);
     }
     return totals;
+}
+function buildSessionStatsCacheKey(ctx, model) {
+    const sessionManager = ctx.sessionManager;
+    const entryCount = sessionManager.getEntryCount?.();
+    if (entryCount === undefined || model?.api === VIRTUAL_MODEL_API) {
+        return undefined;
+    }
+    return `${sessionManager.getSessionId()}::${sessionManager.getLeafId()}::${entryCount}::${model?.contextWindow}`;
+}
+function getSessionStats(ctx, model, cache) {
+    const key = buildSessionStatsCacheKey(ctx, model);
+    if (cache && key !== undefined && cache.key === key) {
+        return cache;
+    }
+    return { key, totals: collectUsageTotals(ctx), contextUsage: ctx.getContextUsage() };
 }
 function safeJsonLength(value) {
     if (value == null) {
@@ -52,27 +68,6 @@ function safeJsonLength(value) {
     catch {
         return 0;
     }
-}
-function resultContentChars(content) {
-    if (!Array.isArray(content)) {
-        return 0;
-    }
-    let total = 0;
-    for (const item of content) {
-        if (!item || typeof item !== "object" || !("type" in item)) {
-            continue;
-        }
-        if (item.type === "text" && "text" in item && typeof item.text === "string") {
-            total += item.text.length;
-        }
-        else if (item.type === "image") {
-            total += ESTIMATED_IMAGE_CHARS;
-        }
-    }
-    return total;
-}
-function estimateTokensFromChars(charCount) {
-    return charCount > 0 ? Math.ceil(charCount / CHARS_PER_TOKEN) : 0;
 }
 function estimateMcpDefinitionTokens(toolInfo) {
     return estimateTokensFromChars(safeJsonLength({
@@ -158,7 +153,7 @@ function getMcpContextEstimateSuffix(pi, ctx, contextUsage, cache) {
                     pendingToolCallsById.delete(message.toolCallId);
                 }
             }
-            mcpTokens += estimateTokensFromChars(resultContentChars(message.content));
+            mcpTokens += estimateToolResultTokens(message.content, "include");
         }
     }
     const rawPercent = (mcpTokens / contextTokens) * 100;
@@ -177,6 +172,25 @@ function appendMcpContextEstimate(statusText, suffix) {
 function formatNoProviderWarningLine(width, theme) {
     const warningText = theme.fg("warning", NO_PROVIDER_WARNING_TEXT);
     return truncateToWidth(warningText, width, theme.fg("warning", "..."));
+}
+function wrapFooterSegments(segments, separator, width, theme) {
+    const rows = [];
+    let row = "";
+    for (const segment of segments) {
+        if (visibleWidth(segment) === 0)
+            continue;
+        const joined = row ? `${row}${separator}${segment}` : segment;
+        if (visibleWidth(joined) <= width) {
+            row = joined;
+            continue;
+        }
+        if (row)
+            rows.push(row);
+        row = truncateToWidth(segment, width, theme.fg("dim", "..."));
+    }
+    if (row)
+        rows.push(row);
+    return rows;
 }
 export function formatReauthWarningLine(providers, width, theme) {
     if (providers.length === 0)
@@ -197,7 +211,7 @@ export function formatReauthWarningLine(providers, width, theme) {
 function sanitizeCommitSubject(text) {
     return sanitizeStatusText(text.replace(/\p{Cc}/gu, (character) => character === "\r" || character === "\n" || character === "\t" ? " " : ""));
 }
-function formatTlhInstallNoticeLine(notice, width, theme, mainTrackBehindCount) {
+function formatTlhInstallNoticeRows(notice, width, theme, mainTrackBehindCount) {
     const label = formatTlhInstallNoticeTrackLabel(notice);
     const isMainRef = notice.kind === "ref" && label === "main";
     const hasMainTrackCommitSha = isMainRef &&
@@ -206,50 +220,50 @@ function formatTlhInstallNoticeLine(notice, width, theme, mainTrackBehindCount) 
     const commitSubject = isMainRef && typeof notice.commitSubject === "string"
         ? sanitizeCommitSubject(notice.commitSubject)
         : "";
-    const commitSubjectSuffix = commitSubject
-        ? `${theme.fg("dim", " • ")}${theme.fg("dim", commitSubject)}`
-        : "";
-    const behindSuffix = hasMainTrackCommitSha &&
+    const segments = [`${theme.fg("dim", "TLH ")}${theme.fg("warning", label)}`];
+    if (commitSubject) {
+        segments.push(theme.fg("dim", commitSubject));
+    }
+    if (hasMainTrackCommitSha &&
         typeof mainTrackBehindCount === "number" &&
         Number.isSafeInteger(mainTrackBehindCount) &&
-        mainTrackBehindCount > 0
-        ? `${theme.fg("dim", " • ")}${theme.fg("dim", `${mainTrackBehindCount} commit${mainTrackBehindCount === 1 ? "" : "s"} behind origin/main`)}`
-        : "";
-    const warningStr = `${theme.fg("dim", "TLH ")}${theme.fg("warning", label)}` + commitSubjectSuffix + behindSuffix;
-    return truncateToWidth(warningStr, width, theme.fg("dim", "..."));
+        mainTrackBehindCount > 0) {
+        segments.push(theme.fg("dim", `${mainTrackBehindCount} commit${mainTrackBehindCount === 1 ? "" : "s"} behind origin/main`));
+    }
+    return wrapFooterSegments(segments, theme.fg("dim", " • "), width, theme);
 }
 export function createTlhFooter(pi, ctx, theme, getPrimaryName, footerData, usageOptions = {}, gitCache, installNotice, providerAuthHealth, mainTrackFooterState) {
     let mcpContextEstimateCache;
+    let sessionStatsCache;
     return {
         render(width) {
             const model = ctx.model;
-            const totals = collectUsageTotals(ctx);
-            const contextUsage = ctx.getContextUsage();
+            sessionStatsCache = getSessionStats(ctx, model, sessionStatsCache);
+            const { totals, contextUsage } = sessionStatsCache;
             const contextWindow = contextUsage?.contextWindow ?? model?.contextWindow ?? 0;
             const contextPercentValue = contextUsage?.percent ?? 0;
             const contextPercent = contextUsage?.percent !== null ? contextPercentValue.toFixed(1) : "?";
-            const pwd = composeTlhFooterFirstLine({
+            const pwdSegments = composeTlhFooterFirstLine({
                 cwd: formatHomePath(ctx.sessionManager.getCwd()),
                 sessionName: ctx.sessionManager.getSessionName(),
                 status: gitCache?.getStatusSnapshot(),
                 pullRequest: gitCache?.getPullRequestSnapshot(),
                 fallbackBranch: footerData?.getGitBranch?.(),
             });
-            const pwdLine = truncateToWidth(theme.fg("dim", pwd), width, theme.fg("dim", "..."));
+            const dimSep = theme.fg("dim", " • ");
+            const pwdRows = wrapFooterSegments(pwdSegments.map((segment) => theme.fg("dim", segment)), dimSep, width, theme);
             const extensionStatuses = footerData?.getExtensionStatuses?.();
             const hasFastStatus = extensionStatuses?.has(FAST_STATUS_KEY) ?? false;
             const modelOrNoModel = model?.id ?? "no-model";
             const modelPart = modelOrNoModel;
             const primaryName = getPrimaryName();
-            const dimSep = theme.fg("dim", " • ");
             const nameSegment = primaryName === DEFAULT_PRIMARY_AGENT
                 ? theme.fg("dim", primaryName)
                 : theme.fg("accent", primaryName);
-            let agentLine2Str = theme.fg("dim", "agent: ") + nameSegment + dimSep + theme.fg("dim", modelPart);
+            const agentSegments = [theme.fg("dim", "agent: ") + nameSegment, theme.fg("dim", modelPart)];
             if (model?.reasoning) {
                 const thinkingLevel = getCurrentThinkingLevel(pi);
-                agentLine2Str +=
-                    dimSep + theme.fg("dim", thinkingLevel === "off" ? "thinking off" : thinkingLevel);
+                agentSegments.push(theme.fg("dim", thinkingLevel === "off" ? "thinking off" : thinkingLevel));
             }
             const contextPercentDisplay = contextPercent === "?"
                 ? `?/${formatCompactTokenCount(contextWindow)}`
@@ -264,12 +278,11 @@ export function createTlhFooter(pi, ctx, theme, getPrimaryName, footerData, usag
             else {
                 contextPercentStr = theme.fg("dim", contextPercentDisplay);
             }
-            agentLine2Str += dimSep + contextPercentStr;
-            const fastLine2Suffix = hasFastStatus ? dimSep + theme.fg("dim", FAST_STATUS_KEY) : "";
-            const fastLine2SuffixWidth = visibleWidth(fastLine2Suffix);
-            const agentLine2 = fastLine2SuffixWidth <= width
-                ? `${truncateToWidth(agentLine2Str, width - fastLine2SuffixWidth, theme.fg("dim", "..."))}${fastLine2Suffix}`
-                : truncateToWidth(agentLine2Str + fastLine2Suffix, width, theme.fg("dim", "..."));
+            agentSegments.push(contextPercentStr);
+            if (hasFastStatus) {
+                agentSegments.push(theme.fg("dim", FAST_STATUS_KEY));
+            }
+            const agentRows = wrapFooterSegments(agentSegments, dimSep, width, theme);
             const subscriptionUsageState = getTlhSubscriptionUsageFooterState(ctx, model, usageOptions);
             const costStr = totals.cost > 0 && !subscriptionUsageState.suppressCost
                 ? formatCost(totals.cost)
@@ -277,10 +290,8 @@ export function createTlhFooter(pi, ctx, theme, getPrimaryName, footerData, usag
             const line3Parts = [];
             if (costStr)
                 line3Parts.push(costStr);
-            if (subscriptionUsageState.segment)
-                line3Parts.push(subscriptionUsageState.segment);
-            const line3 = line3Parts.length > 0 ? line3Parts.join(" · ") : undefined;
-            const lines = [pwdLine, agentLine2];
+            line3Parts.push(...(subscriptionUsageState.segments ?? []));
+            const lines = [...pwdRows, ...agentRows];
             if (footerData?.getAvailableProviderCount?.() === 0) {
                 lines.push(formatNoProviderWarningLine(width, theme));
             }
@@ -296,9 +307,7 @@ export function createTlhFooter(pi, ctx, theme, getPrimaryName, footerData, usag
             if (hasMcpStatus) {
                 mcpContextEstimateCache = getMcpContextEstimateSuffix(pi, ctx, contextUsage, mcpContextEstimateCache);
             }
-            if (line3 !== undefined) {
-                lines.push(truncateToWidth(theme.fg("dim", line3), width, theme.fg("dim", "...")));
-            }
+            lines.push(...wrapFooterSegments(line3Parts.map((part) => theme.fg("dim", part)), theme.fg("dim", " · "), width, theme));
             const editorText = ctx.ui.getEditorText();
             if (editorText.length > 0 && !ctx.isIdle()) {
                 const steerKey = keyText("tui.input.submit") || "enter";
@@ -311,16 +320,14 @@ export function createTlhFooter(pi, ctx, theme, getPrimaryName, footerData, usag
                 const visibleStatuses = Array.from(extensionStatuses.entries())
                     .filter(([key]) => key !== FAST_STATUS_KEY)
                     .sort(([a], [b]) => a.localeCompare(b));
-                const statusLine = visibleStatuses
+                const statusSegments = visibleStatuses
                     .map(([, text]) => appendMcpContextEstimate(sanitizeStatusText(text), mcpContextEstimateCache?.suffix))
                     .filter(Boolean)
-                    .join(" ");
-                if (statusLine) {
-                    lines.push(truncateToWidth(theme.fg("dim", statusLine), width, theme.fg("dim", "...")));
-                }
+                    .map((status) => theme.fg("dim", status));
+                lines.push(...wrapFooterSegments(statusSegments, theme.fg("dim", " "), width, theme));
             }
             if (installNotice) {
-                lines.push(formatTlhInstallNoticeLine(installNotice, width, theme, mainTrackFooterState?.behindCount));
+                lines.push(...formatTlhInstallNoticeRows(installNotice, width, theme, mainTrackFooterState?.behindCount));
             }
             return lines;
         },

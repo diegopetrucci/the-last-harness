@@ -1,16 +1,13 @@
 // Generated from extensions/the-last-harness/primary-agent-runtime-auth.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { isRecord } from "./common.js";
 import { parseProviderModelReference } from "./model-defaults.js";
+import { isOAuthRefreshRejection } from "./provider-auth-health.js";
 export { SUBAGENT_ASYNC_COMPLETE_EVENT } from "../shared/subagent-restore-contract.js";
 export function isHighConfidenceAuthSignatureInAttemptError(error) {
     const lower = error.toLowerCase();
-    return (lower.includes("invalid_grant") ||
-        lower.includes("token-refresh unauthorized") ||
-        lower.includes("token refresh unauthorized") ||
+    return (isOAuthRefreshRejection(lower) ||
         lower.includes("status 401") ||
         lower.includes("status 403") ||
-        lower.includes("(status 401)") ||
-        lower.includes("(status 403)") ||
         lower.includes("http 401") ||
         lower.includes("http 403"));
 }

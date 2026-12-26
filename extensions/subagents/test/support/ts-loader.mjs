@@ -29,6 +29,8 @@ export class Text {
     this.text = text;
   }
 
+  invalidate() {}
+
   render(width) {
     return wrapText(this.text, width);
   }
@@ -38,6 +40,8 @@ export class Spacer {
   constructor(lines = 1) {
     this.lines = lines;
   }
+
+  invalidate() {}
 
   render() {
     return Array.from({ length: this.lines }, () => "");
@@ -49,6 +53,8 @@ export class Markdown {
     this.text = text;
   }
 
+  invalidate() {}
+
   render(width) {
     return wrapText(this.text, width);
   }
@@ -58,6 +64,8 @@ export class Container {
   constructor() {
     this.children = [];
   }
+
+  invalidate() {}
 
   addChild(child) {
     this.children.push(child);

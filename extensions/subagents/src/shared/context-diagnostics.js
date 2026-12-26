@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/shared/context-diagnostics.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { isSubagentTerminationReason } from "./termination-reasons.js";
 import { closeSync, openSync, readSync } from "node:fs";
 import { contextWindowForChildModel, findModelInfo, splitKnownThinkingSuffix, } from "./model-info.js";
 const DURABLE_RESUME_CONTEXT_THRESHOLD_PERCENT = 80;
@@ -8,18 +9,6 @@ const DEFAULT_CONTEXT_PRESSURE_THRESHOLDS = Object.freeze([
     { severity: "critical", percent: CONTEXT_EXHAUSTED_CONTEXT_THRESHOLD_PERCENT },
 ]);
 export const CONTEXT_EXHAUSTED_TERMINATION_MESSAGE = "Subagent stopped with an unfinished tool interaction under high context pressure.";
-const KNOWN_TERMINATION_REASONS = new Set([
-    "completed",
-    "output_limit",
-    "model_error",
-    "interrupted",
-    "timed_out",
-    "paused",
-    "cancelled",
-    "process_exit",
-    "context_exhausted",
-    "unknown",
-]);
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -207,10 +196,7 @@ function formatMeasurement(value) {
     return Number.isInteger(value) ? String(value) : value.toFixed(2);
 }
 export function parseSubagentTerminationReason(value) {
-    return typeof value === "string" &&
-        KNOWN_TERMINATION_REASONS.has(value)
-        ? value
-        : undefined;
+    return isSubagentTerminationReason(value) ? value : undefined;
 }
 export function assistantStopReason(message) {
     if (!isRecord(message) || message.role !== "assistant")

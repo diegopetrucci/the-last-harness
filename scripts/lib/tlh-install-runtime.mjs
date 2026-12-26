@@ -11,13 +11,54 @@
  *   6. On any failure: restore previous lib/bin; remove staging so a working runtime survives.
  */
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, } from "node:fs";
 import { hostname as osHostname } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import process from "node:process";
 // ---------------------------------------------------------------------------
 // Exported constants (used by uninstall and stale-dir cleanup)
 // ---------------------------------------------------------------------------
+// Ownership marker file written into the runtime prefix by TLH on every
+// successful provision/repair/reuse.  Authoritative ownership carrier; written
+// ONLY under a pristine/empty prefix (origin='created') or provenance-gated
+// migration (origin='migrated').  Uninstall tooling must check this file before
+// removing the runtime prefix.
+//
+// Marker contract (for uninstall.sh and tooling to mirror):
+//   File   : <runtime>/.tlh-runtime-owned
+//   Format : JSON { schemaVersion, packageName, runtimeAbsPath, origin }
+//   schemaVersion  : 1
+//   packageName    : "@earendil-works/pi-coding-agent"
+//   runtimeAbsPath : realpath of the runtime prefix at write time
+//   origin         : "created" (prefix was pristine/empty)
+//                  | "migrated" (provenance-gated: piInstalledByTlh=true in install-state)
+export const RUNTIME_MARKER_FILENAME = ".tlh-runtime-owned";
+export const RUNTIME_MARKER_SCHEMA_VERSION = 1;
+export const PI_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
+/** Installer and doctor require a valid marker bound to this exact private runtime.
+ * Uninstall additionally requires the installer's exact serialization before deleting files. */
+export function readRuntimeMarker(prefix) {
+    const markerFile = join(prefix, RUNTIME_MARKER_FILENAME);
+    try {
+        if (!lstatSync(prefix).isDirectory() || !lstatSync(markerFile).isFile())
+            return null;
+        const data = JSON.parse(readFileSync(markerFile, "utf8"));
+        if (typeof data !== "object" || data === null)
+            return null;
+        if (data.schemaVersion !== RUNTIME_MARKER_SCHEMA_VERSION)
+            return null;
+        if (data.packageName !== PI_PACKAGE_NAME)
+            return null;
+        if (data.origin !== "created" && data.origin !== "migrated")
+            return null;
+        if (data.runtimeAbsPath !== realpathSync(prefix))
+            return null;
+        return data;
+    }
+    catch {
+        return null;
+    }
+}
 /** Prefix for staging dirs created inside the runtime prefix. */
 export const RUNTIME_STAGING_DIR_PREFIX = ".tlh-runtime-staging-";
 /** Prefix for previous-lib backup dirs created during a staged swap. */
@@ -32,6 +73,11 @@ export const RUNTIME_INSTALL_LOCK_NAME = ".tlh-runtime-install.lock";
 export const RUNTIME_INSTALL_LOCK_RECLAIM_NAME = ".tlh-runtime-install.lock.reclaim";
 // Relative symlink target from <staging>/bin/pi → <staging>/node_modules/…/cli.js
 const PI_STAGED_BIN_SYMLINK_TARGET = "../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js";
+// <chunks> relative to lib/: the bundle chunks dir next to the Pi CLI.
+const PI_CHUNKS_PATH = join(dirname(PI_BIN_SYMLINK_TARGET.slice("../lib/".length)), "chunks");
+// Larger compiled caches are not carried over to a replacement runtime.
+const JITI_CACHE_COPY_LIMIT_BYTES = 50 * 1024 * 1024;
+const JITI_LOCK_ENTRY = "node_modules/@earendil-works/pi-coding-agent/node_modules/jiti";
 // ---------------------------------------------------------------------------
 // Exported helpers
 // ---------------------------------------------------------------------------
@@ -49,6 +95,14 @@ export function piBinResolvesToCurrentRuntimeCli(prefix) {
     catch {
         return false;
     }
+}
+/**
+ * Folder under `libDir` where Pi's extension loader (jiti) keeps compiled files.
+ * jiti only uses it when <chunks>/node_modules exists; otherwise it falls back
+ * to $TMPDIR/jiti, which the OS clears.
+ */
+export function jitiCacheDir(libDir) {
+    return join(libDir, PI_CHUNKS_PATH, "node_modules", ".cache", "jiti");
 }
 /**
  * Compare the runtime's lib/package-lock.json byte-for-byte with the shipped lock.
@@ -445,16 +499,23 @@ function isTlhOnlyLib(libDir) {
         return { ok: false, foreignEntries: ewForeign.map((e) => `@earendil-works/${e}`) };
     return { ok: true };
 }
+function statCreatedPiLink(piBin) {
+    try {
+        return lstatSync(piBin);
+    }
+    catch (error) {
+        // Retry a transient read once. Never infer ownership from the link target alone.
+        const code = error.code;
+        if (code !== "EIO" && code !== "EINTR" && code !== "ESTALE")
+            throw error;
+        return lstatSync(piBin);
+    }
+}
 /**
  * Best-effort rollback: restore previous lib and previous bin/pi entry;
- * remove the failed new lib.  Called from both the symlink-creation and
- * post-swap-validation failure paths so there is one clear transaction path.
- *
- * @param prevPiBin  Path where the old bin/pi was renamed aside before the
- *   swap (RUNTIME_PREVIOUS_DIR_PREFIX + pid + "-bin-pi" inside piBinDir).
- *   Empty string when there was no previous bin/pi to preserve.
+ * remove the failed new lib. Return any bin/pi backup left for manual recovery.
  */
-function rollbackSwap(libDir, previousDir, piBin, prevPiBin) {
+function rollbackSwap(libDir, previousDir, piBin, prevPiBin, createdPiBin) {
     // ── Restore lib ──────────────────────────────────────────────────────────
     if (!existsSync(previousDir)) {
         // Fresh install — no previous lib to restore; just remove the new lib.
@@ -474,16 +535,25 @@ function rollbackSwap(libDir, previousDir, piBin, prevPiBin) {
         }
     }
     // ── Restore bin/pi ───────────────────────────────────────────────────────
-    // Restore the exact previous entry (regular file or symlink) from the
-    // rename-aside backup; remove the new symlink if present.
+    // A failed rename leaves the original in place. If another entry appeared
+    // during setup or validation, keep the backup for manual recovery.
     try {
-        if (pathExistsOrIsSymlink(piBin))
+        const current = lstatSync(piBin, { throwIfNoEntry: false });
+        if (current) {
+            if (!createdPiBin ||
+                !current.isSymbolicLink() ||
+                current.dev !== createdPiBin.dev ||
+                current.ino !== createdPiBin.ino ||
+                readlinkSync(piBin) !== PI_BIN_SYMLINK_TARGET)
+                return prevPiBin;
             unlinkSync(piBin);
-        if (prevPiBin && pathExistsOrIsSymlink(prevPiBin))
+        }
+        if (prevPiBin)
             renameSync(prevPiBin, piBin);
+        return null;
     }
     catch {
-        // best-effort
+        return prevPiBin;
     }
 }
 /**
@@ -511,9 +581,9 @@ function findNewestPreviousDir(prefix) {
     for (const e of prevEntries) {
         const p = join(prefix, e);
         try {
-            const mt = lstatSync(p).mtimeMs;
-            if (mt > newestMtime) {
-                newestMtime = mt;
+            const entry = lstatSync(p);
+            if (entry.isDirectory() && entry.mtimeMs > newestMtime) {
+                newestMtime = entry.mtimeMs;
                 newestPath = p;
             }
         }
@@ -522,6 +592,92 @@ function findNewestPreviousDir(prefix) {
         }
     }
     return newestPath;
+}
+// ---------------------------------------------------------------------------
+// Compiled extension (jiti) cache
+// ---------------------------------------------------------------------------
+/**
+ * lstat every part of the path from `libDir` down to its jiti cache folder.
+ * Returns the first missing part, or null when the folder exists.  Throws on a
+ * symlink (dangling included) or non-directory, so nothing is read or written
+ * through a link that leaves the runtime.
+ */
+function findMissingJitiCachePart(libDir) {
+    let current = libDir;
+    for (const part of ["", ...jitiCacheDir("").split(sep)]) {
+        current = join(current, part);
+        let st;
+        try {
+            st = lstatSync(current);
+        }
+        catch (e) {
+            if (e.code === "ENOENT")
+                return current;
+            throw e;
+        }
+        if (st.isSymbolicLink())
+            throw new Error(`${current} is a symlink`);
+        if (!st.isDirectory())
+            throw new Error(`${current} is not a directory`);
+    }
+    return null;
+}
+/** Create the jiti cache folder under `libDir` if missing; never creates <chunks>. */
+function createJitiCacheDir(libDir) {
+    const missing = findMissingJitiCachePart(libDir);
+    if (missing === null)
+        return;
+    const chunksDir = join(libDir, PI_CHUNKS_PATH);
+    if (missing.length <= chunksDir.length)
+        throw new Error(`${chunksDir} is missing`);
+    mkdirSync(jitiCacheDir(libDir), { recursive: true });
+}
+function readJitiVersion(libDir) {
+    try {
+        const lock = JSON.parse(readFileSync(join(libDir, "package-lock.json"), "utf8"));
+        const version = lock.packages?.[JITI_LOCK_ENTRY]?.version;
+        return typeof version === "string" ? version : undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
+/**
+ * Copy compiled files from the current runtime's cache into the staged one.
+ * The current lib is only read; non-regular entries are skipped.
+ */
+function copyJitiCache(libDir, stagingDir, io) {
+    if (findMissingJitiCachePart(libDir) !== null)
+        return; // no current lib or cache
+    // jiti's cache key carries only its own CACHE_VERSION, which stayed "9" across
+    // releases whose compiler code differs, so compare the package versions.
+    const version = readJitiVersion(libDir);
+    if (version === undefined || version !== readJitiVersion(stagingDir)) {
+        io.verboseLog("Not copying compiled extension files: jiti version differs or is unknown.");
+        return;
+    }
+    const source = jitiCacheDir(libDir);
+    const names = readdirSync(source, { withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => entry.name);
+    const totalBytes = names.reduce((sum, name) => sum + lstatSync(join(source, name)).size, 0);
+    if (totalBytes > JITI_CACHE_COPY_LIMIT_BYTES) {
+        io.verboseLog("Not copying compiled extension files: the current cache is over 50 MB.");
+        return;
+    }
+    for (const name of names) {
+        copyFileSync(join(source, name), join(jitiCacheDir(stagingDir), name));
+    }
+}
+/** Run a cache step; a failure only warns so it never fails or rolls back the install. */
+function tryJitiCacheStep(io, step) {
+    try {
+        step();
+    }
+    catch (e) {
+        const reason = e instanceof Error ? e.message : String(e);
+        io.log(`Warning: could not set up the compiled extension cache: ${reason}. Continuing.`);
+    }
 }
 // ---------------------------------------------------------------------------
 // Main export
@@ -653,6 +809,15 @@ export function provisionPiRuntime(config, io) {
             }
             if (versionOk && lockOk && binOk) {
                 io.verboseLog(`TLH private Pi runtime is valid: ${piBin}`);
+                // A migrated runtime whose bin/pi points elsewhere is not written to.
+                if (piBinResolvesToCurrentRuntimeCli(prefix)) {
+                    if (!dryRun) {
+                        tryJitiCacheStep(io, () => createJitiCacheDir(libDir));
+                    }
+                    else if (!existsSync(jitiCacheDir(libDir))) {
+                        io.verboseLog(`[dry-run] Would create ${jitiCacheDir(libDir)}`);
+                    }
+                }
                 if (!dryRun) {
                     // Clean up any stale staging/previous/failed dirs and bin/pi backups left
                     // by a previously crashed install so they are not retained indefinitely on
@@ -696,6 +861,7 @@ export function provisionPiRuntime(config, io) {
             const stagingDir = join(prefix, `${RUNTIME_STAGING_DIR_PREFIX}${process.pid}`);
             io.verboseLog(`[dry-run] Would create staging dir: ${stagingDir}`);
             io.printCommand(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]);
+            io.verboseLog(`[dry-run] Would create ${jitiCacheDir(libDir)}`);
             io.verboseLog(`[dry-run] Would swap ${stagingDir} → ${libDir}`);
             io.printCommand(["ln", "-sf", PI_BIN_SYMLINK_TARGET, join(prefix, "bin", "pi")]);
             return { installed: true };
@@ -752,6 +918,14 @@ export function provisionPiRuntime(config, io) {
         // Remove the temporary staged bin dir before the swap so it does not end up
         // as <runtime>/lib/bin after the rename.
         rmSync(stagedBinDir, { recursive: true, force: true });
+        // ── Compiled extension cache (before the swap) ────────────────────────────
+        // The full path must exist when lib is swapped in: jiti creates the folder
+        // only once per instance, so a running Pi that finds it missing during an
+        // open window fails with ENOENT on the next new file.
+        tryJitiCacheStep(io, () => {
+            createJitiCacheDir(stagingDir);
+            copyJitiCache(libDir, stagingDir, io);
+        });
         // ── Swap: lib → previous, staging → lib ──────────────────────────────────
         // Pick a collision-free backup name: a same-pid leftover (pid reuse) may be
         // the only recoverable copy, so never overwrite or delete it.  Consumers
@@ -793,26 +967,28 @@ export function provisionPiRuntime(config, io) {
         // stale-cleanup and uninstall patterns already cover it.
         // mkdirSync, rename-aside, and symlinkSync are all inside the rollback-
         // protected block so any failure there also triggers lib restore.
-        const prevPiBinName = `${previousName}-bin-pi`;
-        const prevPiBin = join(piBinDir, prevPiBinName);
+        let prevPiBin = null;
+        let createdPiBin;
         try {
             mkdirSync(piBinDir, { recursive: true });
             if (pathExistsOrIsSymlink(piBin)) {
-                renameSync(piBin, prevPiBin);
+                const backup = join(piBinDir, `${previousName}-bin-pi`);
+                renameSync(piBin, backup);
+                prevPiBin = backup;
             }
             symlinkSync(PI_BIN_SYMLINK_TARGET, piBin);
-        }
-        catch (binSetupError) {
-            rollbackSwap(libDir, previousDir, piBin, prevPiBin);
-            throw binSetupError;
-        }
-        // ── Post-swap validation ──────────────────────────────────────────────────
-        try {
+            createdPiBin = statCreatedPiLink(piBin);
             io.checkVersion(piBin, `freshly installed TLH private runtime at ${piBin}`);
         }
-        catch (postValidationError) {
-            rollbackSwap(libDir, previousDir, piBin, prevPiBin);
-            throw postValidationError;
+        catch (error) {
+            const retained = rollbackSwap(libDir, previousDir, piBin, prevPiBin, createdPiBin);
+            if (retained) {
+                const reason = error instanceof Error ? error.message : String(error);
+                throw new Error(`${reason}. The previous bin/pi remains at ${retained} for manual recovery.`, {
+                    cause: error,
+                });
+            }
+            throw error;
         }
         // ── Remove backups now that the new runtime is validated ────────────────────
         // Includes older recoverable backups kept earlier (e.g. after a failed recovery).
@@ -820,7 +996,7 @@ export function provisionPiRuntime(config, io) {
             rmSync(previousDir, { recursive: true, force: true });
         }
         // Remove bin/pi backup only after post-swap validation succeeds.
-        if (pathExistsOrIsSymlink(prevPiBin)) {
+        if (prevPiBin) {
             try {
                 unlinkSync(prevPiBin);
             }

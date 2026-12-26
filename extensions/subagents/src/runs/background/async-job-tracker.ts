@@ -28,6 +28,7 @@ interface AsyncJobTrackerOptions {
   completionRetentionMs?: number;
   pollIntervalMs?: number;
   resultsDir?: string;
+  finishedRunsPath?: string;
   kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
   now?: () => number;
   statusRead?: AsyncStatusReadOptions;
@@ -557,6 +558,7 @@ export function createAsyncJobTracker(
         states: ["queued", "running"],
         sessionId,
         resultsDir,
+        finishedRunsPath: options.finishedRunsPath,
         kill: options.kill,
         now: options.now,
         statusRead: options.statusRead,

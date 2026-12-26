@@ -13,21 +13,7 @@ run_stage1_dry_run_smoke() {
   local node_cmd
   node_cmd="$(command -v node)"
   mkdir -p "${fakebin}" "${home_dir}"
-  cat >"${fakebin}/sh" <<'EOF_FAKE_SH'
-#!/bin/sh
-exec /bin/sh "$@"
-EOF_FAKE_SH
-  cat >"${fakebin}/npm" <<'EOF_FAKE_NPM'
-#!/bin/sh
-printf 'fake npm should not run during dry-run\n' >&2
-exit 98
-EOF_FAKE_NPM
-  cat >"${fakebin}/git" <<'EOF_FAKE_GIT'
-#!/bin/sh
-printf 'fake git should not run during dry-run\n' >&2
-exit 98
-EOF_FAKE_GIT
-  chmod +x "${fakebin}/sh" "${fakebin}/npm" "${fakebin}/git"
+  make_dry_run_tools "${fakebin}"
 
   run_scrubbed_installer_env HOME="${home_dir}" PATH="${fakebin}" TLH_SKIP_GNOSIS_INSTALL=1 "${node_cmd}" scripts/tlh-install.mjs --dry-run --agent-dir "${agent_dir}" --bin-dir "${bin_dir}" >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
@@ -54,21 +40,7 @@ run_stage1_relative_path_canonicalization_smoke() {
   mkdir -p "${home_dir}" "${cwd_dir}" "${fakebin}"
   run_dir="$(cd "${cwd_dir}" >/dev/null 2>&1 && pwd -P)"
 
-  cat >"${fakebin}/sh" <<'EOF_FAKE_RELATIVE_SH'
-#!/bin/sh
-exec /bin/sh "$@"
-EOF_FAKE_RELATIVE_SH
-  cat >"${fakebin}/npm" <<'EOF_FAKE_RELATIVE_NPM'
-#!/bin/sh
-printf 'fake npm should not run during dry-run\n' >&2
-exit 98
-EOF_FAKE_RELATIVE_NPM
-  cat >"${fakebin}/git" <<'EOF_FAKE_RELATIVE_GIT'
-#!/bin/sh
-printf 'fake git should not run during dry-run\n' >&2
-exit 98
-EOF_FAKE_RELATIVE_GIT
-  chmod +x "${fakebin}/sh" "${fakebin}/npm" "${fakebin}/git"
+  make_dry_run_tools "${fakebin}"
   make_fake_present_pi "${fakebin}"
 
   # literal '~/poisoned-package' is intentional; smoke test verifies the installer rejects unexpanded tilde package sources
@@ -124,21 +96,7 @@ run_stage1_staged_cwd_isolation_smoke() {
   cp scripts/lib/mcp-adapter-migration.mjs "${stage_scripts_dir}/lib/mcp-adapter-migration.mjs"
   cp scripts/lib/mcp-adapter-repair.mjs "${stage_scripts_dir}/lib/mcp-adapter-repair.mjs"
 
-  cat >"${fakebin}/sh" <<'EOF_FAKE_STAGED_SH'
-#!/bin/sh
-exec /bin/sh "$@"
-EOF_FAKE_STAGED_SH
-  cat >"${fakebin}/npm" <<'EOF_FAKE_STAGED_NPM'
-#!/bin/sh
-printf 'fake npm should not run during dry-run\n' >&2
-exit 98
-EOF_FAKE_STAGED_NPM
-  cat >"${fakebin}/git" <<'EOF_FAKE_STAGED_GIT'
-#!/bin/sh
-printf 'fake git should not run during dry-run\n' >&2
-exit 98
-EOF_FAKE_STAGED_GIT
-  chmod +x "${fakebin}/sh" "${fakebin}/npm" "${fakebin}/git"
+  make_dry_run_tools "${fakebin}"
   make_fake_present_pi "${fakebin}"
 
   local stage_script
@@ -165,21 +123,7 @@ run_local_dry_run_smoke() {
   local combined_file="${case_dir}/combined.log"
   mkdir -p "${case_dir}" "${fakebin}" "${home_dir}"
 
-  cat >"${fakebin}/sh" <<'EOF_FAKE_LOCAL_SH'
-#!/bin/sh
-exec /bin/sh "$@"
-EOF_FAKE_LOCAL_SH
-  cat >"${fakebin}/npm" <<'EOF_FAKE_LOCAL_NPM'
-#!/bin/sh
-printf 'fake npm should not run during dry-run\n' >&2
-exit 98
-EOF_FAKE_LOCAL_NPM
-  cat >"${fakebin}/git" <<'EOF_FAKE_LOCAL_GIT'
-#!/bin/sh
-printf 'fake git should not run during dry-run\n' >&2
-exit 98
-EOF_FAKE_LOCAL_GIT
-  chmod +x "${fakebin}/sh" "${fakebin}/npm" "${fakebin}/git"
+  make_dry_run_tools "${fakebin}"
   make_fake_present_pi "${fakebin}"
 
   run_scrubbed_installer_env HOME="${home_dir}" PATH="${fakebin}:${PATH}" TLH_SKIP_GNOSIS_INSTALL=1 bash install.sh --dry-run --agent-dir "${agent_dir}" --bin-dir "${bin_dir}" >"${stdout_file}" 2>"${stderr_file}"
@@ -250,8 +194,6 @@ run_stdin_dry_run_smoke() {
   assert_not_contains "${combined_file}" "BUG: fake local stage-1 was invoked"
   assert_not_contains "${combined_file}" "fake curl was invoked"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   (cd "${case_dir}" && run_scrubbed_installer_env TLH_SKIP_GNOSIS_INSTALL=1 PATH="${fakebin}:${PATH}" bash -s -- --dry-run --no-settings --agent-dir "${agent_dir}" --bin-dir "${bin_dir}" < "${ROOT_DIR}/install.sh") >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
 
@@ -263,8 +205,6 @@ run_stdin_dry_run_smoke() {
 
   mkdir -p "${home_dir}"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   (cd "${case_dir}" && run_scrubbed_installer_env TLH_SKIP_GNOSIS_INSTALL=1 HOME="${home_dir}" PATH="${fakebin}:${PATH}" bash -s -- --dry-run --track nope --agent-dir "${agent_dir}" --bin-dir "${bin_dir}" < "${ROOT_DIR}/install.sh") >"${stdout_file}" 2>"${stderr_file}"
   status=$?
@@ -287,8 +227,6 @@ run_stdin_dry_run_smoke() {
   run_dir="$(cd "${relative_cwd}" >/dev/null 2>&1 && pwd -P)"
   relative_agent_dir="${run_dir}/.pi/agent"
   relative_bin_dir="${run_dir}/bin"
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   (cd "${run_dir}" && run_scrubbed_installer_env TLH_SKIP_GNOSIS_INSTALL=1 HOME="${home_dir}" PATH="${fakebin}:${PATH}" bash -s -- --dry-run --agent-dir .pi/agent --bin-dir bin < "${ROOT_DIR}/install.sh") >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
 
@@ -309,8 +247,6 @@ run_stdin_dry_run_smoke() {
 
   local default_agent_dir="${home_dir}/.the-last-harness/agent"
   local default_bin_dir="${home_dir}/.local/bin"
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   (cd "${case_dir}" && run_scrubbed_installer_env HOME="${home_dir}" PATH="${fakebin}:${PATH}" bash -s -- --dry-run --no-wrapper < "${ROOT_DIR}/install.sh") >"${stdout_file}" 2>"${stderr_file}"
   combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
 
@@ -323,8 +259,6 @@ run_stdin_dry_run_smoke() {
   assert_not_contains "${combined_file}" "BUG: fake local stage-1 was invoked"
   assert_not_contains "${combined_file}" "fake curl was invoked"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   # literal '~/.pi/agent' is intentional; smoke test exercises the alias guard that rejects unexpanded tildes
   # shellcheck disable=SC2088
@@ -342,8 +276,6 @@ run_stdin_dry_run_smoke() {
   assert_not_contains "${combined_file}" "fake curl was invoked"
   assert_absent "${home_dir}/.pi"
 
-  : >"${stdout_file}"
-  : >"${stderr_file}"
   set +e
   # literal '~/.pi/agent' is intentional; smoke test exercises the alias guard that rejects unexpanded tildes
   # shellcheck disable=SC2088

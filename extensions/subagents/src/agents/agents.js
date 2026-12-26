@@ -1,9 +1,9 @@
 // Generated from extensions/subagents/src/agents/agents.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { getLegacyGlobalAgentsDir, isGlobalAgentsDir } from "../shared/profile.js";
-import { getAgentDir, getProjectConfigDir } from "../shared/utils.js";
+import { readSubagentSettingsFile, resolveSubagentProjectPaths, selectSubagentOverride, } from "../../../shared/subagent-overrides.js";
+import { getLegacyGlobalAgentsDir } from "../shared/profile.js";
+import { getAgentDir, getConfigDirName } from "../shared/utils.js";
 import { parseFrontmatter } from "./frontmatter.js";
 import { buildRuntimeName, parsePackageName } from "./identity.js";
 import { parseModelScopeConfig } from "../runs/shared/model-scope.js";
@@ -95,58 +95,8 @@ function cloneOverrideBase(agent) {
         maxExecutionTimeMs: agent.maxExecutionTimeMs,
     };
 }
-function findNearestProjectRoot(cwd) {
-    const ignoredProjectConfigDirs = new Set([
-        path.resolve(path.dirname(getAgentDir())),
-        path.resolve(getProjectConfigDir(os.homedir())),
-    ]);
-    let currentDir = cwd;
-    while (true) {
-        const legacyProjectDir = path.join(currentDir, ".agents");
-        const hasLegacyProjectDir = isDirectory(legacyProjectDir) && !isGlobalAgentsDir(legacyProjectDir);
-        const projectConfigDir = getProjectConfigDir(currentDir);
-        const hasProjectConfigDir = isDirectory(projectConfigDir) &&
-            !ignoredProjectConfigDirs.has(path.resolve(projectConfigDir));
-        if (hasProjectConfigDir || hasLegacyProjectDir) {
-            return currentDir;
-        }
-        const parentDir = path.dirname(currentDir);
-        if (parentDir === currentDir)
-            return null;
-        currentDir = parentDir;
-    }
-}
 function getUserAgentSettingsPath() {
     return path.join(getAgentDir(), "settings.json");
-}
-function getProjectAgentSettingsPath(cwd) {
-    const projectRoot = findNearestProjectRoot(cwd);
-    return projectRoot ? path.join(getProjectConfigDir(projectRoot), "settings.json") : null;
-}
-function readSettingsFileStrict(filePath) {
-    if (!fs.existsSync(filePath))
-        return {};
-    let raw;
-    try {
-        raw = fs.readFileSync(filePath, "utf-8");
-    }
-    catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        throw new Error(`Failed to read settings file '${filePath}': ${message}`, { cause: error });
-    }
-    let parsed;
-    try {
-        const normalizedRaw = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
-        parsed = JSON.parse(normalizedRaw);
-    }
-    catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        throw new Error(`Failed to parse settings file '${filePath}': ${message}`, { cause: error });
-    }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error(`Settings file '${filePath}' must contain a JSON object.`);
-    }
-    return parsed;
 }
 function parseOverrideStringArrayOrFalse(value, meta) {
     if (value === undefined)
@@ -264,7 +214,7 @@ function parseBuiltinOverrideEntry(name, value, filePath, diagnostics) {
 function readSubagentSettings(filePath) {
     if (!filePath)
         return EMPTY_SUBAGENT_SETTINGS;
-    const settings = readSettingsFileStrict(filePath);
+    const settings = readSubagentSettingsFile(filePath);
     const subagents = Object.hasOwn(settings, "subagents") ? settings.subagents : undefined;
     if (!subagents || typeof subagents !== "object" || Array.isArray(subagents))
         return EMPTY_SUBAGENT_SETTINGS;
@@ -430,19 +380,13 @@ function applyCustomAgentOverride(agent, override, meta) {
 }
 function applyCustomAgentOverrides(agents, userSettings, projectSettings, userSettingsPath, projectSettingsPath) {
     return agents.map((agent) => {
-        if (projectSettingsPath && Object.hasOwn(projectSettings.overrides, agent.name)) {
-            return applyCustomAgentOverride(agent, projectSettings.overrides[agent.name], {
-                scope: "project",
-                path: projectSettingsPath,
-            });
-        }
-        if (Object.hasOwn(userSettings.overrides, agent.name)) {
-            return applyCustomAgentOverride(agent, userSettings.overrides[agent.name], {
-                scope: "user",
-                path: userSettingsPath,
-            });
-        }
-        return agent;
+        const selected = selectSubagentOverride(agent.name, userSettings.overrides, projectSettings.overrides);
+        if (!selected)
+            return agent;
+        const path = selected.scope === "project" ? projectSettingsPath : userSettingsPath;
+        if (!path)
+            return agent;
+        return applyCustomAgentOverride(agent, selected.override, { scope: selected.scope, path });
     });
 }
 function listFilesRecursive(dir, predicate) {
@@ -604,20 +548,6 @@ function loadAgentsFromDir(dir, source, agentDiagnosticsOut) {
     }
     return agents;
 }
-function isDirectory(p) {
-    try {
-        return fs.statSync(p).isDirectory();
-    }
-    catch {
-        return false;
-    }
-}
-function resolveNearestProjectAgentDirs(cwd) {
-    const projectRoot = findNearestProjectRoot(cwd);
-    if (!projectRoot)
-        return { preferredDir: null };
-    return { preferredDir: path.join(getProjectConfigDir(projectRoot), "agents") };
-}
 function loadCanonicalPackagedAgents(agentDiagnostics) {
     const canonicalDir = path.resolve(getAgentDir(), "tlh", "agents", "subagents");
     const byName = new Map();
@@ -639,9 +569,8 @@ function loadCanonicalPackagedAgents(agentDiagnostics) {
     });
 }
 export function discoverAgents(cwd, scope) {
-    const { preferredDir: projectAgentsDir } = resolveNearestProjectAgentDirs(cwd);
+    const { projectAgentsDir, projectSettingsPath } = resolveSubagentProjectPaths(cwd, getAgentDir(), getConfigDirName());
     const userSettingsPath = getUserAgentSettingsPath();
-    const projectSettingsPath = getProjectAgentSettingsPath(cwd);
     const userSettings = scope === "project" ? EMPTY_SUBAGENT_SETTINGS : readSubagentSettings(userSettingsPath);
     const projectSettings = scope === "user" ? EMPTY_SUBAGENT_SETTINGS : readSubagentSettings(projectSettingsPath);
     const defaultModel = resolveSubagentDefaultModel(userSettings, projectSettings, userSettingsPath, projectSettingsPath);
@@ -659,9 +588,8 @@ export function discoverAgents(cwd, scope) {
 export function discoverAgentsAll(cwd) {
     const userDirOld = path.join(getAgentDir(), "agents");
     const userDirNew = getLegacyGlobalAgentsDir();
-    const { preferredDir: projectDir } = resolveNearestProjectAgentDirs(cwd);
+    const { projectAgentsDir: projectDir, projectSettingsPath } = resolveSubagentProjectPaths(cwd, getAgentDir(), getConfigDirName());
     const userSettingsPath = getUserAgentSettingsPath();
-    const projectSettingsPath = getProjectAgentSettingsPath(cwd);
     const userSettings = readSubagentSettings(userSettingsPath);
     const projectSettings = readSubagentSettings(projectSettingsPath);
     const defaultModel = resolveSubagentDefaultModel(userSettings, projectSettings, userSettingsPath, projectSettingsPath);

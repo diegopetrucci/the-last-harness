@@ -1,3 +1,4 @@
+import { isSubagentTerminationReason } from "./termination-reasons.ts";
 import { splitKnownThinkingSuffix } from "./model-info.ts";
 import type {
   AcceptanceLedgerStatus,
@@ -135,19 +136,6 @@ export type BuildSubagentRunTelemetryInput = {
   lineage?: SubagentTelemetryLineage;
 };
 
-const TERMINATION_REASONS: ReadonlySet<SubagentTerminationReason> = new Set([
-  "completed",
-  "output_limit",
-  "model_error",
-  "interrupted",
-  "timed_out",
-  "tool_budget_blocked",
-  "paused",
-  "cancelled",
-  "process_exit",
-  "context_exhausted",
-  "unknown",
-]);
 const TELEMETRY_STATES: ReadonlySet<SubagentTelemetryState> = new Set([
   "queued",
   "running",
@@ -361,10 +349,7 @@ function normalizeOutcome(value: unknown): SubagentTelemetryOutcome | undefined 
   }
   const terminationReason = value.terminationReason;
   const acceptanceStatus = value.acceptanceStatus;
-  if (
-    terminationReason !== undefined &&
-    !TERMINATION_REASONS.has(terminationReason as SubagentTerminationReason)
-  )
+  if (terminationReason !== undefined && !isSubagentTerminationReason(terminationReason))
     return undefined;
   if (
     acceptanceStatus !== undefined &&
@@ -373,9 +358,7 @@ function normalizeOutcome(value: unknown): SubagentTelemetryOutcome | undefined 
     return undefined;
   return {
     state: value.state as SubagentTelemetryState,
-    ...(terminationReason !== undefined
-      ? { terminationReason: terminationReason as SubagentTerminationReason }
-      : {}),
+    ...(terminationReason !== undefined ? { terminationReason } : {}),
     ...(acceptanceStatus !== undefined
       ? { acceptanceStatus: acceptanceStatus as AcceptanceLedgerStatus }
       : {}),

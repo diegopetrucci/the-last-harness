@@ -1,6 +1,6 @@
 import { isRecord } from "./common.js";
 import { parseProviderModelReference } from "./model-defaults.js";
-import type { ProviderAuthHealthStore } from "./provider-auth-health.js";
+import { isOAuthRefreshRejection, type ProviderAuthHealthStore } from "./provider-auth-health.js";
 
 export { SUBAGENT_ASYNC_COMPLETE_EVENT } from "../shared/subagent-restore-contract.js";
 
@@ -21,13 +21,9 @@ export { SUBAGENT_ASYNC_COMPLETE_EVENT } from "../shared/subagent-restore-contra
 export function isHighConfidenceAuthSignatureInAttemptError(error: string): boolean {
   const lower = error.toLowerCase();
   return (
-    lower.includes("invalid_grant") ||
-    lower.includes("token-refresh unauthorized") ||
-    lower.includes("token refresh unauthorized") ||
+    isOAuthRefreshRejection(lower) ||
     lower.includes("status 401") ||
     lower.includes("status 403") ||
-    lower.includes("(status 401)") ||
-    lower.includes("(status 403)") ||
     lower.includes("http 401") ||
     lower.includes("http 403")
   );

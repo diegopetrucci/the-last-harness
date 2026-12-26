@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createPlainTheme } from "../support/themes.ts";
+import { formatCurrentToolLines } from "../../src/tui/render-primitives.ts";
 import { renderSubagentResult, buildWidgetLines } from "../../src/tui/render.ts";
 import type { ChildLocationSnapshot } from "../../src/shared/child-location.ts";
 import { BINARY_CONTENT_PLACEHOLDER } from "../../src/shared/display-text.ts";
@@ -108,6 +109,19 @@ describe("TUI display boundaries", () => {
       assert.ok(!resultLocationRows[0]!.includes("\r"));
       assert.ok(!resultLocationRows[0]!.includes("\n"));
     }
+  });
+
+  it("keeps long collapsed commands aligned and checks even hidden bytes for binary content", () => {
+    const progress = { currentTool: "bash", currentToolArgs: "", currentToolStartedAt: 0 };
+    const render = (args: string, elapsed: number, expanded = false) => {
+      progress.currentToolArgs = args;
+      return formatCurrentToolLines(progress, 12, 24, expanded, elapsed)!;
+    };
+    const command = `echo${" ".repeat(500)}first\r\n\t${"z".repeat(512)}\nlast`;
+    assert.deepEqual(render(command, 1000), ["bash: echo", "first", `${"z".repeat(16)}… | 1.0s`]);
+    assert.match(render(command, 65000).at(-1)!, /… \| 1m5s$/);
+    assert.equal(render(command, 65000, true).at(-1), "last | 1m5s");
+    assert.deepEqual(render(command + "\x00", 1000), render(BINARY_CONTENT_PLACEHOLDER, 1000));
   });
 
   it("keeps expanded widget progress records single-line and binary-safe", () => {

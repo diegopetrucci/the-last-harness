@@ -4,6 +4,10 @@
 // The app retains editor lifecycle, host requests, comments and startup wiring; all
 // cross-boundary work is supplied as an explicit callback rather than duplicated here.
 (function registerReviewNavigation(global) {
+  // When one row changes, the browser's layout pass visits all of its siblings. Mounting
+  // rows in groups keeps that pass short in lists of thousands of files.
+  const ROWS_PER_GROUP = 100;
+
   function createReviewNavigation(options) {
     const { reviewData, state, elements, icons, callbacks } = options;
     const {
@@ -33,6 +37,7 @@
       updateToggleButtons,
     } = callbacks;
     const documentRef = global.document;
+    let renderedList = null;
 
     function scopeLabel(scope) {
       switch (scope) {
@@ -344,7 +349,65 @@
       ensureFileLoaded(fileId, state.currentScope);
     }
 
-    function renderTreeNode(node, depth) {
+    function createFileRow(file, nameMarkup, style) {
+      const button = documentRef.createElement("button");
+      button.type = "button";
+      button.className = "gh-tree-row";
+      Object.assign(button.style, style);
+      button.addEventListener("click", () => openFile(file.id));
+      return { file, button, nameMarkup };
+    }
+
+    function updateFileRow(row, count) {
+      const { file, button, nameMarkup } = row;
+      const reviewed = isFileReviewed(file.id);
+      const requestState = getRequestState(file.id, state.currentScope);
+      const loading = requestState.requestId != null && requestState.contents == null;
+      const errored = requestState.error != null;
+      const selected = file.id === state.activeFileId;
+      if (
+        row.selected === selected &&
+        row.reviewed === reviewed &&
+        row.loading === loading &&
+        row.errored === errored &&
+        row.count === count
+      ) {
+        return;
+      }
+      Object.assign(row, { selected, reviewed, loading, errored, count });
+
+      const status = getActiveStatus(file);
+      const loadingBadge = loading
+        ? '<span class="text-[10px] text-review-accent">…</span>'
+        : errored
+          ? '<span class="text-[10px] text-review-danger">!</span>'
+          : "";
+      button.dataset.selected = selected ? "true" : "false";
+      button.style.opacity = reviewed ? "0.6" : "";
+      button.innerHTML = `
+      ${OCTICON_FILE}
+      ${nameMarkup}
+      <span class="gh-row-trail">
+        ${fileKindBadgeMarkup(file)}
+        ${loadingBadge}
+        ${count > 0 ? `<span class="gh-comment-count">${count}</span>` : ""}
+        ${status ? `<span class="${statusBadgeClass(status)}">${escapeHtml(statusCode(status))}</span>` : ""}
+      </span>
+    `;
+    }
+
+    function updateFileRows(rows) {
+      const commentCounts = new Map();
+      for (const { fileId, scope } of state.comments) {
+        if (scope !== state.currentScope) continue;
+        commentCounts.set(fileId, (commentCounts.get(fileId) ?? 0) + 1);
+      }
+      for (const row of rows) {
+        if (row.file) updateFileRow(row, commentCounts.get(row.file.id) ?? 0);
+      }
+    }
+
+    function renderTreeNode(node, depth, rows) {
       const children = [...node.children.values()].sort((a, b) => {
         if (a.kind !== b.kind) return a.kind === "dir" ? -1 : 1;
         return a.name.localeCompare(b.name);
@@ -368,86 +431,28 @@
             state.collapsedDirs[child.path] = !collapsed;
             renderTree();
           });
-          fileTreeEl.appendChild(row);
-          if (!collapsed) renderTreeNode(child, depth + 1);
+          rows.push({ file: null, button: row });
+          if (!collapsed) renderTreeNode(child, depth + 1, rows);
           continue;
         }
 
-        const file = child.file;
-        const count = state.comments.filter(
-          (comment) => comment.fileId === file.id && comment.scope === state.currentScope,
-        ).length;
-        const reviewed = isFileReviewed(file.id);
-        const requestState = getRequestState(file.id, state.currentScope);
-        const loading = requestState.requestId != null && requestState.contents == null;
-        const errored = requestState.error != null;
-        const status = getActiveStatus(file);
-        const button = documentRef.createElement("button");
-        button.type = "button";
-        button.className = "gh-tree-row";
-        button.dataset.selected = file.id === state.activeFileId ? "true" : "false";
-        if (reviewed) button.style.opacity = "0.6";
-        button.style.paddingLeft = `${depth * indentPx + 26}px`;
-        const loadingBadge = loading
-          ? '<span class="text-[10px] text-review-accent">…</span>'
-          : errored
-            ? '<span class="text-[10px] text-review-danger">!</span>'
-            : "";
-        button.innerHTML = `
-      ${OCTICON_FILE}
-      <span class="gh-row-name">${escapeHtml(child.name)}</span>
-      <span class="gh-row-trail">
-        ${fileKindBadgeMarkup(file)}
-        ${loadingBadge}
-        ${count > 0 ? `<span class="gh-comment-count">${count}</span>` : ""}
-        ${status ? `<span class="${statusBadgeClass(status)}">${escapeHtml(statusCode(status))}</span>` : ""}
-      </span>
-    `;
-        button.addEventListener("click", () => openFile(file.id));
-        fileTreeEl.appendChild(button);
+        const nameMarkup = `<span class="gh-row-name">${escapeHtml(child.name)}</span>`;
+        const style = { paddingLeft: `${depth * indentPx + 26}px` };
+        rows.push(createFileRow(child.file, nameMarkup, style));
       }
     }
 
-    function renderSearchResults(files) {
+    function renderSearchResults(files, rows) {
       files.forEach((file) => {
         const path = getFileSearchPath(file);
         const baseName = getBaseName(path);
         const parentPath = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-        const count = state.comments.filter(
-          (comment) => comment.fileId === file.id && comment.scope === state.currentScope,
-        ).length;
-        const reviewed = isFileReviewed(file.id);
-        const requestState = getRequestState(file.id, state.currentScope);
-        const loading = requestState.requestId != null && requestState.contents == null;
-        const errored = requestState.error != null;
-        const status = getActiveStatus(file);
-        const button = documentRef.createElement("button");
-        button.type = "button";
-        button.className = "gh-tree-row";
-        button.dataset.selected = file.id === state.activeFileId ? "true" : "false";
-        if (reviewed) button.style.opacity = "0.6";
-        button.style.alignItems = "flex-start";
-        button.style.padding = "6px 8px";
-        const loadingBadge = loading
-          ? '<span class="text-[10px] text-review-accent">…</span>'
-          : errored
-            ? '<span class="text-[10px] text-review-danger">!</span>'
-            : "";
-        button.innerHTML = `
-      ${OCTICON_FILE}
-      <span class="min-w-0 flex-1">
+        const nameMarkup = `<span class="min-w-0 flex-1">
         <span class="block truncate text-[13px]">${escapeHtml(baseName)}</span>
         <span class="block truncate text-[11px] text-review-muted">${escapeHtml(parentPath || path)}</span>
-      </span>
-      <span class="gh-row-trail">
-        ${fileKindBadgeMarkup(file)}
-        ${loadingBadge}
-        ${count > 0 ? `<span class="gh-comment-count">${count}</span>` : ""}
-        ${status ? `<span class="${statusBadgeClass(status)}">${escapeHtml(statusCode(status))}</span>` : ""}
-      </span>
-    `;
-        button.addEventListener("click", () => openFile(file.id));
-        fileTreeEl.appendChild(button);
+      </span>`;
+        const style = { alignItems: "flex-start", padding: "6px 8px" };
+        rows.push(createFileRow(file, nameMarkup, style));
       });
     }
 
@@ -547,30 +552,56 @@
       if (file) ensureFileLoaded(file.id, state.currentScope);
     }
 
-    function renderTree() {
-      ensureActiveFileForScope();
+    function renderFileList() {
+      const source = activeFileList();
+      const filter = state.fileFilter.trim();
+      const collapsed = Object.keys(state.collapsedDirs).filter(
+        (path) => state.collapsedDirs[path],
+      );
+      const key = JSON.stringify([state.currentScope, filter, collapsed]);
+      if (renderedList?.source === source && renderedList.key === key) {
+        updateFileRows(renderedList.rows);
+        return renderedList.visibleCount;
+      }
+
+      renderedList = null;
       fileTreeEl.innerHTML = "";
-      const scopedFiles = getScopedFiles();
       const visibleFiles = getFilteredFiles();
+      const rows = [];
 
       if (visibleFiles.length === 0) {
-        const message = state.fileFilter.trim()
-          ? `No files match <span class="text-review-text">${escapeHtml(state.fileFilter.trim())}</span>.`
+        const message = filter
+          ? `No files match <span class="text-review-text">${escapeHtml(filter)}</span>.`
           : `No files in <span class="text-review-text">${escapeHtml(scopeLabel(state.currentScope).toLowerCase())}</span>.`;
         fileTreeEl.innerHTML = `
       <div class="px-3 py-4 text-sm text-review-muted">
         ${message}
       </div>
     `;
-      } else if (state.fileFilter.trim()) {
-        renderSearchResults(visibleFiles);
+      } else if (filter) {
+        renderSearchResults(visibleFiles, rows);
       } else {
-        renderTreeNode(buildTree(visibleFiles), 0);
+        renderTreeNode(buildTree(visibleFiles), 0, rows);
       }
+
+      updateFileRows(rows);
+      for (let start = 0; start < rows.length; start += ROWS_PER_GROUP) {
+        const group = documentRef.createElement("div");
+        group.append(...rows.slice(start, start + ROWS_PER_GROUP).map((row) => row.button));
+        fileTreeEl.appendChild(group);
+      }
+      renderedList = { source, key, rows, visibleCount: visibleFiles.length };
+      return visibleFiles.length;
+    }
+
+    function renderTree() {
+      ensureActiveFileForScope();
+      const visibleCount = renderFileList();
+      const scopedFiles = getScopedFiles();
 
       sidebarTitleEl.textContent = scopeLabel(state.currentScope);
       const comments = state.comments.length;
-      const filteredSuffix = state.fileFilter.trim() ? ` • ${visibleFiles.length} shown` : "";
+      const filteredSuffix = state.fileFilter.trim() ? ` • ${visibleCount} shown` : "";
       const liveSuffix = isSelectedWorkingTreeCommit() ? " • live working tree" : "";
       const staleSuffix = state.localChangesDetected ? " • local changes detected" : "";
       summaryEl.textContent = `${scopedFiles.length} file(s) • ${comments} comment(s)${state.overallComment ? " • overall note" : ""}${filteredSuffix}${liveSuffix}${staleSuffix}`;

@@ -2,13 +2,28 @@
 
 Use this document as the repository reference for final validation.
 
-## Standard full validation
+## Validating changes
 
 Before considering changes ready, run:
 
 ```sh
+npm run validate:changed
+```
+
+It lists the files changed since the merge-base with `origin/main`, plus staged, unstaged and untracked files (both sides of a rename count), then prints which plan it picked and why:
+
+- **Reduced:** every path is docs-only (under `docs/`, `release-notes/` or `.gnosis/`, or a root-level `*.md` file; `agents/`, `prompts/` and `skills/` Markdown is product code) or under `tests/`. It runs the manifest checks except `check-installer-smoke`, `typecheck-runtime`, `check-runtime` and `lint-sh`, then, under the `TMPDIR` leak guard and without the subagent suites, the changed `tests/**/*.test.mjs` files, the tests that import a changed `tests/` helper (transitively) and the tests that name a changed doc. With no relevant test, it skips the test step.
+- **Full:** anything else runs `npm run validate`'s sequence. So do a changed `*.sh` file (`lint:sh` covers them all), git errors, a missing merge-base, no changes, a deleted `tests/` file, a changed helper that no file imports (several are spawned as child processes) and a helper whose users cannot be traced to a test.
+
+Test selection reads source text under `tests/`: a relative import, or a mention of the file name. It misses names built at runtime and tests that scan a directory instead of naming the file; CI runs the full suite on every PR.
+
+## Standard full validation
+
+```sh
 npm run validate
 ```
+
+Release preparation and final-validation tickets use this full command.
 
 **Dependency precondition:** `npm run validate` runs against whatever is in `node_modules`; `check:package-versions` reports missing or stale direct packages with `npm ci` as the remediation (always allowed here, per [AGENTS.md](AGENTS.md)). CI and `.symphony/setup` install from the lockfile.
 
@@ -16,7 +31,7 @@ npm run validate
 
 ## Fast checks for agents
 
-`npm run validate` typically takes about 2-4 minutes locally (observed median ~2 min, p90 ~3.5 min, max ~7 min), so set tool timeouts to at least 600 seconds.
+`npm run validate` takes about 5-9 minutes locally (observed December 2026), and `validate:changed` can fall back to it, so set tool timeouts to at least 600 seconds.
 
 Single root test file (diagnostic only; it bypasses the `TMPDIR` leak guard that `npm test` uses, so it is not validation):
 
@@ -109,7 +124,7 @@ Both `npm test` and `npm run test:verbose` run through `scripts/run-test-tmpdir-
 
 ## TypeScript scope
 
-For runtime TypeScript changes under `scripts/` or `extensions/`, edit the TypeScript sources, not the generated mirrors (see [local-development.md](docs/local-development.md#develop-the-first-party-subagent-runtime)). Use `npm run typecheck:runtime` for the focused typecheck, `npm run check:runtime` to confirm generated outputs are fresh without mutating the worktree, and `npm run build` only to refresh them.
+For runtime TypeScript changes under `scripts/` or `extensions/`, edit the TypeScript sources, not the generated mirrors (see [local-development.md](docs/local-development.md#develop-the-first-party-subagent-runtime)). Use `npm run typecheck:runtime` for the focused typecheck, `npm run check:runtime` to confirm generated outputs are fresh without mutating the worktree, and `npm run build` only to refresh them. `check:runtime` passes `--noCheck` to `tsc`, so it no longer reports type errors (syntax errors still fail it); `typecheck:runtime` owns them, and `build` keeps its full check.
 
 `npm run check:lazy-import-boundaries` (in `npm run validate`) exists because Pi's extension loader injects the `@earendil-works/pi-coding-agent` alias only inside the jiti-loaded graph, so a dynamic `import()` into native ESM fails with `ERR_MODULE_NOT_FOUND`. Before adding a `SHARED_MODULE_ALLOWLIST` entry, verify the module is stateless: modules with mutable singleton state must not be shared across the two graphs.
 
@@ -163,9 +178,9 @@ The following carried-forward checks are required release-preparation work for t
 - **Provider-backed subagent flow:** verify a live parent/child subagent turn through the installed release candidate.
 - **Published-ref update convergence:** once the release ref advertises the Pi version pinned in `config/pi-runtime/package.json`, verify update convergence from that published ref.
 
-### Pi 1.11.0 comparison status (reviewed 2026-12-21)
+### Pi 1.12.0 comparison status (reviewed 2026-12-25)
 
-The 1.10.0→1.11.0 package comparison is recorded in [the upstream-sync inventory](docs/upstream-sync-inventory.md#pi-1110-review-evidence), together with the offline isolated packaged-install smoke. It was source inspection, targeted tests, and that smoke: no provider, credential, or live-session checks were run. These checks remain pending:
+The 1.11.0→1.12.0 package comparison is recorded in [the upstream-sync inventory](docs/upstream-sync-inventory.md#pi-1120-review-evidence), together with the offline isolated packaged-install smoke. No provider, credential, or live-session checks were run. The checks below are all carried from the 1.11.0 comparison (reviewed 2026-12-21) and remain pending:
 
 - **`@` file completion:** in a real terminal editor, type `@`, pick a file and then a directory, and confirm the prompt gets the plain path without the `@` and completion continues inside the directory; check that a selected file whose name starts with `!` or a single-segment absolute path (such as `/export`) does not run as a command when it starts the prompt. This exercises the TLH autocomplete wrapper over Pi's new `trigger` handling.
 - **Session name in the footer:** after `name_session` (or `/name`) in a session with many entries, confirm the first footer line shows the new name and a later rename replaces it.
