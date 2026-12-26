@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
-import { ANTHROPIC_AUTH_EXTENSION_ID, criticalDefaultExtensionOptOutIds, defaultExtensionPackageFilterDisables, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES, managedDefaultExtensionPackageIdentities, MCPORTER_EXTENSION_ID, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
+import { ANTHROPIC_AUTH_EXTENSION_ID, criticalDefaultExtensionOptOutIds, defaultExtensionPackageFilterDisables, replacementPackageIdentities, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES, managedDefaultExtensionPackageIdentities, MCPORTER_EXTENSION_ID, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
 import { cloneMcpAdapterEntries, evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterLegacyFloorSource, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterPackageIdentities, sameMcpAdapterEntries, } from "./lib/mcp-adapter-cutover.mjs";
 import { isLocalPackageSource, packageSourceInstallDir, packageSourcePiSource, } from "./lib/tlh-install-package-source.mjs";
 import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, readJsonFile, } from "./lib/tlh-install-utils.mjs";
@@ -147,9 +147,7 @@ function hasCanonicalEntryWithReplacementObject(settings, extension) {
     const canonicalIdentity = packageIdentity(extension.source);
     if (!canonicalIdentity)
         return false;
-    const replacementIdentities = new Set(extension.replaces
-        .map(packageIdentity)
-        .filter((identity) => Boolean(identity && identity !== canonicalIdentity)));
+    const replacementIdentities = replacementPackageIdentities(extension, canonicalIdentity);
     if (replacementIdentities.size === 0)
         return false;
     return (settings.packages.some((entry) => packageIdentity(entry) === canonicalIdentity) &&
@@ -352,9 +350,7 @@ function applyReplacedDefaultExtensions(settings, defaultExtensions, disabledIds
         if (disabledIds.has(extension.id))
             continue;
         const newIdentity = packageIdentity(extension.source);
-        const oldIdentities = new Set(extension.replaces
-            .map(packageIdentity)
-            .filter((identity) => Boolean(identity && identity !== newIdentity)));
+        const oldIdentities = replacementPackageIdentities(extension, newIdentity);
         if (!newIdentity || oldIdentities.size === 0)
             continue;
         if (!packages.some((entry) => oldIdentities.has(packageIdentity(entry) || ""))) {

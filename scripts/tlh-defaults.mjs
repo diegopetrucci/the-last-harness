@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { ANTHROPIC_AUTH_EXTENSION_ID, MCPORTER_EXTENSION_ID, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, defaultExtensionPackageFilterDisables, disabledDefaultExtensionIds as disabledIdsFromSettings, managedDefaultExtensionPackageIdentities, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
+import { ANTHROPIC_AUTH_EXTENSION_ID, MCPORTER_EXTENSION_ID, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, defaultExtensionPackageFilterDisables, replacementPackageIdentities, disabledDefaultExtensionIds as disabledIdsFromSettings, managedDefaultExtensionPackageIdentities, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
 import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, } from "./lib/tlh-install-utils.mjs";
 import { evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
 import { parseMcpMigrationArgs, runMcpAdapterMigration } from "./lib/mcp-adapter-migration.mjs";
@@ -173,9 +173,7 @@ function disablePackage(settings, extension) {
 function enablePackage(settings, extension) {
     const packages = settingsPackages(settings);
     const canonicalIdentity = packageIdentity(extension.source);
-    const replacementIdentities = new Set(extension.replaces
-        .map(packageIdentity)
-        .filter((identity) => Boolean(identity && identity !== canonicalIdentity)));
+    const replacementIdentities = replacementPackageIdentities(extension, canonicalIdentity);
     const identities = new Set([canonicalIdentity, ...replacementIdentities].filter((identity) => Boolean(identity)));
     // Any configured canonical identity owns its source pin, whether it is a
     // string or an object. Only replacement objects move to the bundled source;

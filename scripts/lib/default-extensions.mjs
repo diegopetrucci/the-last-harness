@@ -285,9 +285,7 @@ export function defaultExtensionPackageFilterDisables(settings, extension) {
         return true;
     if (canonicalEntries.length > 0)
         return false;
-    const replacementIdentities = new Set(extension.replaces
-        .map(packageIdentity)
-        .filter((identity) => Boolean(identity && identity !== canonicalIdentity)));
+    const replacementIdentities = replacementPackageIdentities(extension, canonicalIdentity);
     return settings.packages.some((entry) => {
         const identity = packageIdentity(entry);
         return (identity !== undefined &&
@@ -355,4 +353,9 @@ export function managedDefaultExtensionPackageIdentities(settings, defaultExtens
         }
     }
     return managedIdentities;
+}
+export function replacementPackageIdentities(extension, canonicalIdentity = packageIdentity(extension.source)) {
+    return new Set(extension.replaces
+        .map(packageIdentity)
+        .filter((identity) => Boolean(identity && identity !== canonicalIdentity)));
 }

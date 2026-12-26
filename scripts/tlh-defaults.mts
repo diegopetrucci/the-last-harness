@@ -10,6 +10,7 @@ import {
   MCPORTER_EXTENSION_ID,
   RETIRED_TLH_DEFAULT_PACKAGE_SOURCES,
   defaultExtensionPackageFilterDisables,
+  replacementPackageIdentities,
   disabledDefaultExtensionIds as disabledIdsFromSettings,
   managedDefaultExtensionPackageIdentities,
   packageIdentity,
@@ -277,13 +278,7 @@ function disablePackage(settings: Settings, extension: DefaultExtensionEntry): v
 function enablePackage(settings: Settings, extension: DefaultExtensionEntry): void {
   const packages = settingsPackages(settings);
   const canonicalIdentity = packageIdentity(extension.source);
-  const replacementIdentities = new Set(
-    extension.replaces
-      .map(packageIdentity)
-      .filter((identity): identity is string =>
-        Boolean(identity && identity !== canonicalIdentity),
-      ),
-  );
+  const replacementIdentities = replacementPackageIdentities(extension, canonicalIdentity);
   const identities = new Set(
     [canonicalIdentity, ...replacementIdentities].filter((identity): identity is string =>
       Boolean(identity),

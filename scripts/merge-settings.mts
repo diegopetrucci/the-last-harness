@@ -9,6 +9,7 @@ import {
   ANTHROPIC_AUTH_EXTENSION_ID,
   criticalDefaultExtensionOptOutIds,
   defaultExtensionPackageFilterDisables,
+  replacementPackageIdentities,
   defaultExtensionPackageIdentities,
   disabledDefaultExtensionIds,
   FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES,
@@ -269,13 +270,7 @@ function hasCanonicalEntryWithReplacementObject(
   if (!Array.isArray(settings.packages)) return false;
   const canonicalIdentity = packageIdentity(extension.source);
   if (!canonicalIdentity) return false;
-  const replacementIdentities = new Set(
-    extension.replaces
-      .map(packageIdentity)
-      .filter((identity): identity is string =>
-        Boolean(identity && identity !== canonicalIdentity),
-      ),
-  );
+  const replacementIdentities = replacementPackageIdentities(extension, canonicalIdentity);
   if (replacementIdentities.size === 0) return false;
   return (
     settings.packages.some((entry) => packageIdentity(entry) === canonicalIdentity) &&
@@ -546,11 +541,7 @@ function applyReplacedDefaultExtensions(
     if (disabledIds.has(extension.id)) continue;
 
     const newIdentity = packageIdentity(extension.source);
-    const oldIdentities = new Set(
-      extension.replaces
-        .map(packageIdentity)
-        .filter((identity): identity is string => Boolean(identity && identity !== newIdentity)),
-    );
+    const oldIdentities = replacementPackageIdentities(extension, newIdentity);
     if (!newIdentity || oldIdentities.size === 0) continue;
     if (!packages.some((entry: unknown) => oldIdentities.has(packageIdentity(entry) || ""))) {
       continue;
