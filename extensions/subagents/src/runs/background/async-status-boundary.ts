@@ -169,6 +169,41 @@ function validateOptionalFiniteFields(
   }
 }
 
+/** Relational checks apply to versioned records. Older snapshots can contain
+ * partial rows from previous attempts, so continue accepting those as evidence. */
+export function validateStatusProjection(
+  status: AsyncStatus,
+  asyncDir: string,
+  statusPath: string,
+): void {
+  const invalid = (message: string) => invalidStatus(asyncDir, statusPath, message);
+  if (
+    status.currentStep !== undefined &&
+    (!Number.isSafeInteger(status.currentStep) ||
+      status.currentStep < 0 ||
+      (status.steps?.length && status.currentStep >= status.steps.length))
+  )
+    throw invalid("currentStep is outside the step range.");
+  const versioned = status.lifecycleArtifactVersion === 1;
+  for (const row of [status, ...(status.steps ?? [])]) {
+    if (row.timedOut !== undefined && typeof row.timedOut !== "boolean")
+      throw invalid("timedOut must be a boolean.");
+    if (
+      versioned &&
+      row.startedAt !== undefined &&
+      row.endedAt !== undefined &&
+      row.endedAt < row.startedAt
+    )
+      throw invalid("endedAt precedes startedAt.");
+  }
+  if (!versioned) return;
+  if (
+    ["complete", "completed", "cancelled", "failed", "paused"].includes(status.state) &&
+    status.steps?.some((step) => step.status === "running" || step.status === "pausing")
+  )
+    throw invalid("A terminal run cannot have an active step.");
+}
+
 function validateCoreStatus(
   asyncDir: string,
   statusPath: string,
@@ -335,6 +370,7 @@ export function parsePersistedAsyncStatus(
   statusPath: string,
 ): AsyncStatus & { cwd?: string } {
   validateCoreStatus(asyncDir, statusPath, value);
+  validateStatusProjection(value, asyncDir, statusPath);
   const status = value;
   const rootWasContinued = status.state === "continued";
   const continuedIndexes = (status.steps ?? [])

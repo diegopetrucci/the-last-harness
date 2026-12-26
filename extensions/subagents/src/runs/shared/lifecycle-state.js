@@ -6,7 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { waitSync, writeAtomicJson } from "../../shared/atomic-json.js";
 import { invalidateStatusCache, readRawAttributionStatus, readStatus } from "../../shared/utils.js";
 import { boundSubagentAttemptFacts, parseSubagentTerminalResult, terminalResultForStatusStep, } from "../../shared/terminal-result.js";
-import { boundedToken, continuationKey, CONTINUATION_PHASES, canonicalLifecycleState, canonicalLifecycleStepState, } from "../background/async-status-boundary.js";
+import { boundedToken, continuationKey, CONTINUATION_PHASES, canonicalLifecycleState, canonicalLifecycleStepState, validateStatusProjection, } from "../background/async-status-boundary.js";
 import { carryMalformedAccounting, normalizeActiveRuntimeCheckpointAt, normalizeActiveRuntimeMs, } from "./active-runtime.js";
 import { normalizeIdleEpisodeId } from "./subagent-control.js";
 import { appendSubagentTelemetryContinuation, mergeSubagentRunTelemetry, normalizeSubagentRunTelemetry, transitionSubagentRunTelemetryLifecycle, } from "../../shared/telemetry.js";
@@ -233,6 +233,13 @@ function readRawStatusJson(asyncDir) {
 export function writeNormalizedLifecycleStatus(asyncDir, status, rawEvidence) {
     const normalized = normalizeAsyncLifecycleStatus(status);
     const statusFile = path.join(asyncDir, "status.json");
+    if (normalized.lifecycleArtifactVersion === 1) {
+        for (const row of [normalized, ...(normalized.steps ?? [])]) {
+            if (row.startedAt !== undefined && row.endedAt !== undefined)
+                row.endedAt = Math.max(row.startedAt, row.endedAt);
+        }
+        validateStatusProjection(normalized, asyncDir, statusFile);
+    }
     writeAtomicJson(statusFile, rawEvidence === undefined ? normalized : carryMalformedAccounting(normalized, rawEvidence));
     invalidateStatusCache(statusFile);
     return normalized;
