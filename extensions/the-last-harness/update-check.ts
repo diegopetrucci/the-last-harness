@@ -1,3 +1,4 @@
+import { normalizedCommitSha } from "./install-state.js";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   TLH_LATEST_RELEASE_API_URL,
@@ -53,7 +54,6 @@ type TlhUpdateCheckResult = {
   latestRelease?: TlhLatestRelease;
 };
 
-const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
 const MAIN_TRACK_COMPARISON_STATUSES = new Set<TlhMainTrackComparisonStatus>([
   "behind",
   "ahead",
@@ -133,14 +133,6 @@ function getCachedTlhLatestRelease(state: TlhStartupState): TlhLatestRelease | u
       ? updateCheck.latestReleaseUrl.trim()
       : `${TLH_RELEASES_URL}/tag/${tagName}`;
   return { version, tagName, releaseUrl };
-}
-
-function normalizedCommitSha(value: unknown): string | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-  const normalized = value.trim().toLowerCase();
-  return COMMIT_SHA_PATTERN.test(normalized) ? normalized : undefined;
 }
 
 function getMainTrackCommitSha(notice: TlhInstallNotice | undefined): string | undefined {

@@ -1,10 +1,10 @@
 // Generated from extensions/the-last-harness/update-check.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { normalizedCommitSha } from "./install-state.js";
 import { TLH_LATEST_RELEASE_API_URL, TLH_MAIN_COMPARE_API_URL, TLH_NAME, TLH_RELEASES_URL, TLH_UPDATE_CHECK_INTERVAL_MS, TLH_UPDATE_CHECK_TIMEOUT_MS, } from "./constants.js";
 import { compareTlhVersions, getTlhVersion, isNewerTlhVersion, normalizeTlhVersion, } from "./package-version.js";
 import { readTlhInstallNotice } from "./install-state.js";
 import { readTlhInstallState, readTlhStartupState, tlhStartupStatePath, updateTlhStartupState, } from "./profile-state.js";
 import { isRecord } from "./common.js";
-const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
 const MAIN_TRACK_COMPARISON_STATUSES = new Set([
     "behind",
     "ahead",
@@ -69,13 +69,6 @@ function getCachedTlhLatestRelease(state) {
         ? updateCheck.latestReleaseUrl.trim()
         : `${TLH_RELEASES_URL}/tag/${tagName}`;
     return { version, tagName, releaseUrl };
-}
-function normalizedCommitSha(value) {
-    if (typeof value !== "string") {
-        return undefined;
-    }
-    const normalized = value.trim().toLowerCase();
-    return COMMIT_SHA_PATTERN.test(normalized) ? normalized : undefined;
 }
 function getMainTrackCommitSha(notice) {
     if (notice?.kind !== "ref" || notice.detail !== "main") {
