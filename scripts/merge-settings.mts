@@ -9,6 +9,7 @@ import {
   ANTHROPIC_AUTH_EXTENSION_ID,
   criticalDefaultExtensionOptOutIds,
   defaultExtensionPackageFilterDisables,
+  removeAnthropicWarning,
   BUILTIN_MCP_EXCLUSION,
   isBuiltinMcpExclusionManaged,
   markBuiltinMcpExclusionManaged,
@@ -319,13 +320,7 @@ function prepareDefaults(
   // that extension is disabled, so the merge engine cannot re-introduce
   // warnings.anthropicExtraUsage into an opted-out user's settings on update.
   if (disabledIds.has(ANTHROPIC_AUTH_EXTENSION_ID)) {
-    const warnings = isPlainObject(next.warnings) ? next.warnings : undefined;
-    if (warnings?.anthropicExtraUsage !== undefined) {
-      delete warnings.anthropicExtraUsage;
-      if (Object.keys(warnings).length === 0) {
-        delete next.warnings;
-      }
-    }
+    removeAnthropicWarning(next);
   }
 
   const ensuredSource = packageSource || DEFAULT_PACKAGE_SOURCE;

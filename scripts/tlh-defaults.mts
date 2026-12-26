@@ -10,6 +10,7 @@ import {
   MCPORTER_EXTENSION_ID,
   RETIRED_TLH_DEFAULT_PACKAGE_SOURCES,
   defaultExtensionPackageFilterDisables,
+  removeAnthropicWarning,
   BUILTIN_MCP_EXCLUSION,
   isBuiltinMcpExclusionManaged,
   markBuiltinMcpExclusionManaged,
@@ -685,11 +686,7 @@ function applyAnthropicWarningOnDisable(settings: Settings): boolean {
   const warnings = settings.warnings;
   if (!isPlainObject(warnings)) return false;
   if (warnings.anthropicExtraUsage !== false) return false;
-  delete warnings.anthropicExtraUsage;
-  if (Object.keys(warnings).length === 0) {
-    delete settings.warnings;
-  }
-  return true;
+  return removeAnthropicWarning(settings);
 }
 
 function applyAnthropicWarningOnEnable(settings: Settings): boolean {

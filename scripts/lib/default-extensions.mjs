@@ -390,3 +390,13 @@ export function clearBuiltinMcpExclusionManaged(settings) {
     delete settings.tlh.builtinMcpExclusionManaged;
     return true;
 }
+/** Remove an owned warning value without dropping sibling warning preferences. */
+export function removeAnthropicWarning(settings) {
+    const warnings = settings.warnings;
+    if (!isPlainObject(warnings) || warnings.anthropicExtraUsage === undefined)
+        return false;
+    delete warnings.anthropicExtraUsage;
+    if (Object.keys(warnings).length === 0)
+        delete settings.warnings;
+    return true;
+}
