@@ -653,6 +653,28 @@ describe("control channel: watchAsyncControlInbox", () => {
     return { fsImpl, timers, trigger: () => listener?.(), closed: () => closed };
   }
 
+  it("prioritizes parent abort over a queued soft interrupt in either order", (t) => {
+    for (const first of [true, false]) {
+      const asyncDir = tmpAsyncDir("pi-control-priority-");
+      t.after(() => cleanup(asyncDir));
+      const abort = () => requestAsyncInterrupt(asyncDir, { reason: "parent_abort" });
+      if (first) abort();
+      deliverInterruptRequest({ asyncDir, source: "interrupt-action" });
+      if (!first) abort();
+      assert.equal(readInterruptRequest(asyncDir)?.reason, "parent_abort");
+      const received: string[] = [];
+      const h = harness();
+      const dispose = watchAsyncControlInbox(asyncDir, {
+        onInterrupt: (request) => received.push(request?.reason ?? "soft"),
+        fs: h.fsImpl,
+        timers: h.timers,
+      });
+      t.after(dispose);
+      h.trigger();
+      assert.deepEqual(received, ["parent_abort"]);
+    }
+  });
+
   it("fires on a request that arrived before the watcher started", () => {
     const asyncDir = tmpAsyncDir("pi-control-watch-early-");
     try {

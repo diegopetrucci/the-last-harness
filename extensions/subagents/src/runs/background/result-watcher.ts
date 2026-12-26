@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { createFileCoalescer } from "../../shared/file-coalescer.ts";
 import {
   SUBAGENT_ASYNC_COMPLETE_EVENT,
+  type AsyncStatus,
   type SubagentEventBus,
   type SubagentResultChild,
   type SubagentState,
@@ -15,9 +16,11 @@ import {
   isCompletedLifecycleState,
   isCompletedLifecycleStepState,
   lifecycleContinuationForIndex,
+  remainingLifecyclePause,
   withLifecycleStatusLock,
 } from "../shared/lifecycle-state.ts";
 import { parseSubagentTerminalResult } from "../../shared/terminal-result.ts";
+import { continuationResumeBlock } from "./async-resume.ts";
 import { dispatchAwaitedRunCompletion } from "./awaited-run-registry.ts";
 import {
   claimResultArtifact,
@@ -74,6 +77,7 @@ type ResultFileData = {
   agent?: string;
   success?: boolean;
   state?: string;
+  pause?: AsyncStatus["pause"];
   mode?: string;
   summary?: string;
   results?: ResultFileChild[];
@@ -155,19 +159,15 @@ function resolveResultFileChildStatus(
   });
 }
 
-type PausedArtifactDecision = "notify" | "discard" | "retry" | "compat";
-
-function resolvePausedArtifactTargetIndex(data: ResultFileData): number | undefined {
-  const children = Array.isArray(data.results) ? data.results : [];
-  if (children.length <= 1) return 0;
-  const pausedChild = children.find(
-    (child) =>
-      resolveResultFileChildStatus(child, data.state) === "paused" &&
-      typeof child.sessionFile === "string" &&
-      child.sessionFile.length > 0,
-  );
-  return pausedChild ? children.indexOf(pausedChild) : undefined;
-}
+type PausedArtifactDecision =
+  | "discard"
+  | "retry"
+  | "compat"
+  | {
+      indexes: number[];
+      pause: AsyncStatus["pause"];
+      telemetry: AsyncStatus["telemetry"];
+    };
 
 function resolvePausedArtifactDecision(data: ResultFileData): PausedArtifactDecision {
   if (data.state !== "paused") return "compat";
@@ -178,30 +178,51 @@ function resolvePausedArtifactDecision(data: ResultFileData): PausedArtifactDeci
   )
     return "compat";
   try {
-    return withLifecycleStatusLock(
+    return withLifecycleStatusLock<PausedArtifactDecision>(
       data.asyncDir,
       (status) => {
         if (!status || status.state === "pausing") return "retry";
         if (isCompletedLifecycleState(status.state) || status.state === "cancelled")
           return "discard";
         if (status.state !== "paused") return "retry";
-        const targetIndex = resolvePausedArtifactTargetIndex(data);
-        if (targetIndex === undefined) return "retry";
-        const targetStep = status.steps?.[targetIndex];
-        if (isCompletedLifecycleStepState(targetStep?.status) || targetStep?.status === "cancelled")
-          return "discard";
-        if (targetStep?.status === "pausing") return "retry";
-        const continuation = lifecycleContinuationForIndex(status, targetIndex);
-        if (continuation?.phase === "completed" || continuation?.phase === "continued")
-          return "discard";
-        if (
-          continuation?.phase === "claimed" ||
-          continuation?.phase === "reserved" ||
-          continuation?.phase === "launched"
-        )
-          return "retry";
-        if (!targetStep || targetStep.status === "paused") return "notify";
-        return "retry";
+        const children = data.results ?? [];
+        const candidates =
+          children.length <= 1
+            ? [0]
+            : children.flatMap((child, index) =>
+                resolveResultFileChildStatus(child, data.state) === "paused" &&
+                typeof child.sessionFile === "string" &&
+                child.sessionFile.length > 0
+                  ? [index]
+                  : [],
+              );
+        if (!candidates.length) return "retry";
+
+        // The file is claimed once for the whole run. Wait for every claim to
+        // settle before consuming it, even if an earlier child is actionable.
+        const indexes: number[] = [];
+        for (const index of candidates) {
+          const step = status.steps?.[index];
+          const block = continuationResumeBlock(lifecycleContinuationForIndex(status, index));
+          if (
+            isCompletedLifecycleStepState(step?.status) ||
+            step?.status === "cancelled" ||
+            block === "completed"
+          )
+            continue;
+          if (block || (step ? step.status !== "paused" : children.length > 1)) return "retry";
+          // Offer the decision to the requester before any paused peers.
+          if (step?.pause?.kind === "awaiting_supervisor") indexes.unshift(index);
+          else indexes.push(index);
+        }
+        if (!indexes.length) return "discard";
+        if (children.length <= 1) return "compat";
+        const steps = status.steps?.filter((_, index) => indexes.includes(index));
+        const pause =
+          remainingLifecyclePause(steps) ??
+          status.pause ??
+          (data.pause ? { kind: "cohort_pause" as const } : undefined);
+        return { indexes, pause, telemetry: status.telemetry };
       },
       { retryDelaysMs: [] },
     );
@@ -533,7 +554,21 @@ export function createResultWatcher(
         deliveryDecided = true;
         resetResultRetry(resultPath);
         if (!consumedByAwaitedOwner) {
-          pi.events.emit(SUBAGENT_ASYNC_COMPLETE_EVENT, completionEvent);
+          // Preserve the full artifact for the awaited owner. Detached notices
+          // retain original indexes even if only one parallel child remains.
+          const event =
+            typeof pausedDecision === "object"
+              ? {
+                  ...completionEvent,
+                  pausedChildCount: resultChildren.length,
+                  pause: pausedDecision.pause,
+                  telemetry: pausedDecision.telemetry ?? data.telemetry,
+                  sessionFile: undefined,
+                  summary: "Paused.",
+                  results: pausedDecision.indexes.map((index) => completionEvent.results![index]),
+                }
+              : completionEvent;
+          pi.events.emit(SUBAGENT_ASYNC_COMPLETE_EVENT, event);
         }
         try {
           fsApi.unlinkSync(resultPath);

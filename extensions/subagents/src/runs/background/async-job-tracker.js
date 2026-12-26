@@ -428,13 +428,12 @@ export function createAsyncJobTracker(pi, state, asyncDirRoot, options = {}) {
         if (job) {
             if (result.awaited)
                 job.awaited = true;
-            const eventState = canonicalLifecycleState(result.state);
             job.status =
-                eventState === "cancelled"
-                    ? "cancelled"
-                    : result.success || eventState === "complete"
+                result.state === undefined
+                    ? result.success
                         ? "complete"
-                        : "failed";
+                        : "failed"
+                    : canonicalLifecycleState(result.state);
             job.updatedAt = Date.now();
             if (result.asyncDir)
                 job.asyncDir = result.asyncDir;
