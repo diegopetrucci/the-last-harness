@@ -1,3 +1,4 @@
+import { SUBAGENT_ACTIONS } from "../shared/types.ts";
 import { Type } from "typebox";
 
 function keepTopLevelParameterDescriptions<T>(schema: T): T {
@@ -91,9 +92,8 @@ const SubagentParamsSchema = Type.Object(
     ),
     action: Type.Optional(
       Type.String({
-        enum: ["list", "get", "status", "interrupt", "resume", "steer", "doctor"],
-        description:
-          "Management action. One of: list, get, status, interrupt, resume, steer, doctor. Omit for execution mode (single agent or parallel tasks).",
+        enum: [...SUBAGENT_ACTIONS],
+        description: `Management action. One of: ${SUBAGENT_ACTIONS.join(", ")}. Omit for execution mode (single agent or parallel tasks).`,
       }),
     ),
     id: Type.Optional(
