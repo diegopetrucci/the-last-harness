@@ -331,7 +331,10 @@ async function buildSessionRecord(
     fileSizeChangedDuringScan: scanResult.fileSizeChangedDuringScan,
   };
 
-  const extraction = await extractSubagentCorrelationsWithStatus(scanResult, sessionsDir);
+  const extraction = await extractSubagentCorrelationsWithStatus(
+    scanResult,
+    includePaths ? sessionsDir : undefined,
+  );
   recordCorrelationEvidenceFailures(coverage, extraction.failureReasons);
   const correlations = extraction.correlations;
 
@@ -411,10 +414,8 @@ async function buildPerSessionOutput(
   profileSource: ProfileSource,
   publicCorrelationId: PublicCorrelationId,
 ): Promise<PerSessionOutput> {
-  const sessions = await Promise.all(
-    scanResults.map((r) =>
-      buildSessionRecord(r, coverage, sessionsDir, includePaths, publicCorrelationId),
-    ),
+  const sessions = await mapWithConcurrency(scanResults, SESSION_FILE_CONCURRENCY, (r) =>
+    buildSessionRecord(r, coverage, sessionsDir, includePaths, publicCorrelationId),
   );
   return {
     schemaVersion: SCHEMA_VERSION,
