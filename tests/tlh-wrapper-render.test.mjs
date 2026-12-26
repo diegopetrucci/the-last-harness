@@ -961,3 +961,32 @@ test("the standalone uninstaller recognizes the rendered ownership marker", () =
   const uninstall = readFileSync(join(REPO_ROOT, "uninstall.sh"), "utf8");
   assert.ok(uninstall.includes(`TLH_WRAPPER_MARKER_LINE="# ${DEFAULT_MARKER}"`));
 });
+
+test("version accepts every rendered capability once and ignores unknown capabilities", (t) => {
+  const agentDir = mkdtempSync(join(tmpdir(), "tlh-version-capabilities-"));
+  t.after(() => rmSync(agentDir, { recursive: true, force: true }));
+  const advertised = [
+    ...renderWrapper(PINNED_ARGS).matchAll(/tlh_version_capabilities="([^"]+)"/g),
+  ].flatMap(([, value]) => value.split(","));
+  assert.ok(advertised.length > 0);
+  const result = spawnSync(
+    process.execPath,
+    [
+      join(REPO_ROOT, "scripts/tlh-version.mjs"),
+      "--json",
+      "--agent-dir",
+      agentDir,
+      "--package-root",
+      REPO_ROOT,
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        TLH_WRAPPER_CAPABILITIES: [...advertised, "unknown", ...advertised].join(","),
+      },
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).capabilities.sort(), advertised.sort());
+});
