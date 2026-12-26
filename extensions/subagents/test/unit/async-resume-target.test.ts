@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe, it } from "node:test";
-import { writeAsyncArtifactJson as writeJson } from "../support/async-artifact-fixtures.ts";
+import { describe, it, type TestContext } from "node:test";
+import {
+  type AsyncStatusArtifactFixture,
+  writeAsyncArtifactJson as writeJson,
+} from "../support/async-artifact-fixtures.ts";
 import {
   resolveAsyncResumeTarget,
   resolveAsyncRunLocation,
@@ -1077,216 +1080,65 @@ describe("async resume lookup", () => {
 });
 
 describe("revival cwd precedence", () => {
-  it("prefers explicit per-step cwd over run cwd when reviving a completed child", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-resume-cwd-step-"));
-    try {
-      const asyncRoot = path.join(root, "runs");
-      const childCwd = path.join(root, "child-workdir");
-      const runCwd = path.join(root, "run-workdir");
-      const sessionFile = path.join(root, "session.jsonl");
-      fs.writeFileSync(sessionFile, "", "utf-8");
-      writeJson(path.join(asyncRoot, "run-stepcwd", "status.json"), {
-        runId: "run-stepcwd",
+  function completedRun(t: TestContext, runId: string) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-resume-cwd-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const asyncRoot = path.join(root, "runs");
+    const runCwd = path.join(root, "run-workdir");
+    const childCwd = path.join(root, "child-workdir");
+    const sessionFile = path.join(root, "session.jsonl");
+    fs.writeFileSync(sessionFile, "", "utf-8");
+
+    type Step = NonNullable<AsyncStatusArtifactFixture["steps"]>[number];
+    function revive(location: Pick<Step, "cwd" | "childLocation">) {
+      writeJson(path.join(asyncRoot, runId, "status.json"), {
+        runId,
         mode: "single",
         state: "complete",
         startedAt: 100,
         endedAt: 200,
         lastUpdate: 200,
         cwd: runCwd,
-        steps: [
-          {
-            agent: "worker",
-            status: "complete",
-            sessionFile,
-            cwd: childCwd,
-          },
-        ],
+        steps: [{ agent: "worker", status: "complete", sessionFile, ...location }],
       });
-
       const target = resolveAsyncResumeTarget(
-        { id: "run-stepcwd" },
+        { id: runId },
         { asyncDirRoot: asyncRoot, resultsDir: path.join(root, "results") },
       );
-
       assert.equal(target.kind, "revive");
-      assert.equal(
-        target.cwd,
-        childCwd,
-        "revival cwd must be the per-step child cwd, not the run cwd",
-      );
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
+      return target.cwd;
     }
+    return { runCwd, childCwd, revive };
+  }
+
+  it("prefers explicit per-step cwd over run cwd when reviving a completed child", (t) => {
+    const { revive, childCwd } = completedRun(t, "run-stepcwd");
+    assert.equal(revive({ cwd: childCwd }), childCwd);
   });
 
-  it("falls back to childLocation.childCwd when step cwd field is absent (legacy artifact)", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-resume-cwd-cloc-"));
-    try {
-      const asyncRoot = path.join(root, "runs");
-      const childCwd = path.join(root, "child-workdir");
-      const runCwd = path.join(root, "run-workdir");
-      const sessionFile = path.join(root, "session.jsonl");
-      fs.writeFileSync(sessionFile, "", "utf-8");
-      writeJson(path.join(asyncRoot, "run-clocwd", "status.json"), {
-        runId: "run-clocwd",
-        mode: "single",
-        state: "complete",
-        startedAt: 100,
-        endedAt: 200,
-        lastUpdate: 200,
-        cwd: runCwd,
-        steps: [
-          {
-            agent: "worker",
-            status: "complete",
-            sessionFile,
-            childLocation: { childCwd, displayPath: "child-workdir" },
-          },
-        ],
-      });
-
-      const target = resolveAsyncResumeTarget(
-        { id: "run-clocwd" },
-        { asyncDirRoot: asyncRoot, resultsDir: path.join(root, "results") },
-      );
-
-      assert.equal(target.kind, "revive");
-      assert.equal(
-        target.cwd,
-        childCwd,
-        "revival cwd must fall back to childLocation.childCwd when step cwd is absent",
-      );
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+  it("falls back to childLocation.childCwd when step cwd field is absent (legacy artifact)", (t) => {
+    const { revive, childCwd } = completedRun(t, "run-clocwd");
+    assert.equal(revive({ childLocation: { childCwd, displayPath: "child-workdir" } }), childCwd);
   });
 
-  it("falls back to run cwd when step has neither cwd nor childLocation (oldest artifacts)", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-resume-cwd-runcwd-"));
-    try {
-      const asyncRoot = path.join(root, "runs");
-      const runCwd = path.join(root, "run-workdir");
-      const sessionFile = path.join(root, "session.jsonl");
-      fs.writeFileSync(sessionFile, "", "utf-8");
-      writeJson(path.join(asyncRoot, "run-runcwd", "status.json"), {
-        runId: "run-runcwd",
-        mode: "single",
-        state: "complete",
-        startedAt: 100,
-        endedAt: 200,
-        lastUpdate: 200,
-        cwd: runCwd,
-        steps: [
-          {
-            agent: "worker",
-            status: "complete",
-            sessionFile,
-          },
-        ],
-      });
-
-      const target = resolveAsyncResumeTarget(
-        { id: "run-runcwd" },
-        { asyncDirRoot: asyncRoot, resultsDir: path.join(root, "results") },
-      );
-
-      assert.equal(target.kind, "revive");
-      assert.equal(
-        target.cwd,
-        runCwd,
-        "revival cwd must fall back to run cwd for oldest artifacts",
-      );
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+  it("falls back to run cwd when step has neither cwd nor childLocation (oldest artifacts)", (t) => {
+    const { revive, runCwd } = completedRun(t, "run-runcwd");
+    assert.equal(revive({}), runCwd);
   });
 
-  it("step cwd field is validated as a string at the I/O boundary; non-string is ignored", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-resume-cwd-invalid-"));
-    try {
-      const asyncRoot = path.join(root, "runs");
-      const runCwd = path.join(root, "run-workdir");
-      const sessionFile = path.join(root, "session.jsonl");
-      fs.writeFileSync(sessionFile, "", "utf-8");
-      writeJson(path.join(asyncRoot, "run-cwdinvalid", "status.json"), {
-        runId: "run-cwdinvalid",
-        mode: "single",
-        state: "complete",
-        startedAt: 100,
-        endedAt: 200,
-        lastUpdate: 200,
-        cwd: runCwd,
-        steps: [
-          {
-            agent: "worker",
-            status: "complete",
-            sessionFile,
-            // @ts-expect-error -- intentionally testing runtime rejection of a non-string cwd
-            cwd: 42,
-          },
-        ],
-      });
-
-      const target = resolveAsyncResumeTarget(
-        { id: "run-cwdinvalid" },
-        { asyncDirRoot: asyncRoot, resultsDir: path.join(root, "results") },
-      );
-
-      assert.equal(target.kind, "revive");
-      assert.equal(
-        target.cwd,
-        runCwd,
-        "a non-string step cwd must be dropped and fall back to run cwd",
-      );
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+  it("step cwd field is validated as a string at the I/O boundary; non-string is ignored", (t) => {
+    const { revive, runCwd } = completedRun(t, "run-cwdinvalid");
+    // @ts-expect-error -- intentionally testing runtime rejection of a non-string cwd
+    assert.equal(revive({ cwd: 42 }), runCwd);
   });
 
-  it("malformed childLocation.childCwd (non-string) falls through to next-tier cwd", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-resume-cwd-clocbad-"));
-    try {
-      const asyncRoot = path.join(root, "runs");
-      const runCwd = path.join(root, "run-workdir");
-      const sessionFile = path.join(root, "session.jsonl");
-      fs.writeFileSync(sessionFile, "", "utf-8");
-      writeJson(path.join(asyncRoot, "run-clocbadcwd", "status.json"), {
-        runId: "run-clocbadcwd",
-        mode: "single",
-        state: "complete",
-        startedAt: 100,
-        endedAt: 200,
-        lastUpdate: 200,
-        cwd: runCwd,
-        steps: [
-          {
-            agent: "worker",
-            status: "complete",
-            sessionFile,
-            // step.cwd is absent; childLocation.childCwd is a number, not a string
-            childLocation: {
-              // @ts-expect-error -- intentionally testing runtime rejection of a non-string childCwd
-              childCwd: 99,
-              displayPath: "bad-child",
-            },
-          },
-        ],
-      });
-
-      const target = resolveAsyncResumeTarget(
-        { id: "run-clocbadcwd" },
-        { asyncDirRoot: asyncRoot, resultsDir: path.join(root, "results") },
-      );
-
-      assert.equal(target.kind, "revive");
-      assert.equal(
-        target.cwd,
-        runCwd,
-        "a non-string childLocation.childCwd must be dropped and fall back to run cwd",
-      );
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+  it("malformed childLocation.childCwd (non-string) falls through to next-tier cwd", (t) => {
+    const { revive, runCwd } = completedRun(t, "run-clocbadcwd");
+    assert.equal(
+      // @ts-expect-error -- intentionally testing runtime rejection of a non-string childCwd
+      revive({ childLocation: { childCwd: 99, displayPath: "bad-child" } }),
+      runCwd,
+    );
   });
 });
 

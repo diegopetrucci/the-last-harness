@@ -11,24 +11,29 @@ import {
   waitForCondition,
 } from "../support/async-job-tracker-fixtures.ts";
 
+function writeRunningStatus(runDir: string, sessionId?: string): void {
+  fs.writeFileSync(
+    path.join(runDir, "status.json"),
+    JSON.stringify({
+      runId: path.basename(runDir),
+      mode: "single",
+      state: "running",
+      sessionId,
+      startedAt: Date.now() - 1000,
+      lastUpdate: Date.now(),
+      steps: [{ agent: "worker", status: "running" }],
+    }),
+    "utf-8",
+  );
+}
+
 describe("async job tracker", () => {
   it("keeps incomplete async control event lines for the next poll", async () => {
     const asyncRoot = createTempDir("pi-async-job-tracker-");
     try {
       const runDir = path.join(asyncRoot, "run-partial");
       fs.mkdirSync(runDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(runDir, "status.json"),
-        JSON.stringify({
-          runId: "run-partial",
-          mode: "single",
-          state: "running",
-          startedAt: Date.now() - 1000,
-          lastUpdate: Date.now(),
-          steps: [{ agent: "worker", status: "running" }],
-        }),
-        "utf-8",
-      );
+      writeRunningStatus(runDir);
       const eventPath = path.join(runDir, "events.jsonl");
       const partialRecord = JSON.stringify({
         type: "subagent.control",
@@ -72,18 +77,7 @@ describe("async job tracker", () => {
     try {
       const runDir = path.join(asyncRoot, "run-chunked-control");
       fs.mkdirSync(runDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(runDir, "status.json"),
-        JSON.stringify({
-          runId: "run-chunked-control",
-          mode: "single",
-          state: "running",
-          startedAt: Date.now() - 1000,
-          lastUpdate: Date.now(),
-          steps: [{ agent: "worker", status: "running" }],
-        }),
-        "utf-8",
-      );
+      writeRunningStatus(runDir);
       const largeDiagnostic = JSON.stringify({
         type: "message_update",
         message: { role: "assistant", content: [{ type: "text", text: "x".repeat(200_000) }] },
@@ -142,18 +136,7 @@ describe("async job tracker", () => {
     try {
       const runDir = path.join(asyncRoot, "run-oversized-control");
       fs.mkdirSync(runDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(runDir, "status.json"),
-        JSON.stringify({
-          runId: "run-oversized-control",
-          mode: "single",
-          state: "running",
-          startedAt: Date.now() - 1000,
-          lastUpdate: Date.now(),
-          steps: [{ agent: "worker", status: "running" }],
-        }),
-        "utf-8",
-      );
+      writeRunningStatus(runDir);
       const control = (message: string) =>
         JSON.stringify({
           type: "subagent.control",
@@ -216,19 +199,7 @@ describe("async job tracker", () => {
       const runDir = path.join(asyncRoot, "run-recreated-control");
       const eventPath = path.join(runDir, "events.jsonl");
       fs.mkdirSync(runDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(runDir, "status.json"),
-        JSON.stringify({
-          runId: "run-recreated-control",
-          mode: "single",
-          state: "running",
-          sessionId: "session-current",
-          startedAt: Date.now() - 1000,
-          lastUpdate: Date.now(),
-          steps: [{ agent: "worker", status: "running" }],
-        }),
-        "utf-8",
-      );
+      writeRunningStatus(runDir, "session-current");
       fs.writeFileSync(eventPath, "x".repeat(2 * 1024 * 1024), "utf-8");
 
       const state = createState();
@@ -327,19 +298,7 @@ describe("async job tracker", () => {
       const runDir = path.join(asyncRoot, "run-replaced-control");
       const eventPath = path.join(runDir, "events.jsonl");
       fs.mkdirSync(runDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(runDir, "status.json"),
-        JSON.stringify({
-          runId: "run-replaced-control",
-          mode: "single",
-          state: "running",
-          sessionId: "session-current",
-          startedAt: Date.now() - 1000,
-          lastUpdate: Date.now(),
-          steps: [{ agent: "worker", status: "running" }],
-        }),
-        "utf-8",
-      );
+      writeRunningStatus(runDir, "session-current");
       const originalContents = "x".repeat(2_200_000);
       fs.writeFileSync(eventPath, originalContents, "utf-8");
       const originalIdentity = (() => {
@@ -441,18 +400,7 @@ describe("async job tracker", () => {
     try {
       const runDir = path.join(asyncRoot, "run-malformed-control");
       fs.mkdirSync(runDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(runDir, "status.json"),
-        JSON.stringify({
-          runId: "run-malformed-control",
-          mode: "single",
-          state: "running",
-          startedAt: Date.now() - 1000,
-          lastUpdate: Date.now(),
-          steps: [{ agent: "worker", status: "running" }],
-        }),
-        "utf-8",
-      );
+      writeRunningStatus(runDir);
       const valid = JSON.stringify({
         type: "subagent.control",
         channels: ["event"],
@@ -492,19 +440,7 @@ describe("async job tracker", () => {
     try {
       const runDir = path.join(asyncRoot, "run-truncated-control");
       fs.mkdirSync(runDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(runDir, "status.json"),
-        JSON.stringify({
-          runId: "run-truncated-control",
-          mode: "single",
-          state: "running",
-          sessionId: "session-current",
-          startedAt: Date.now() - 1000,
-          lastUpdate: Date.now(),
-          steps: [{ agent: "worker", status: "running" }],
-        }),
-        "utf-8",
-      );
+      writeRunningStatus(runDir, "session-current");
       const eventPath = path.join(runDir, "events.jsonl");
       fs.writeFileSync(eventPath, "x".repeat(2_200_000), "utf-8");
       const state = createState();
@@ -563,18 +499,7 @@ describe("async job tracker", () => {
     try {
       const runDir = path.join(asyncRoot, "run-new-large-control");
       fs.mkdirSync(runDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(runDir, "status.json"),
-        JSON.stringify({
-          runId: "run-new-large-control",
-          mode: "single",
-          state: "running",
-          startedAt: Date.now() - 1000,
-          lastUpdate: Date.now(),
-          steps: [{ agent: "worker", status: "running" }],
-        }),
-        "utf-8",
-      );
+      writeRunningStatus(runDir);
       const controlEvent = JSON.stringify({
         type: "subagent.control",
         channels: ["event"],
@@ -624,18 +549,7 @@ describe("async job tracker", () => {
     try {
       const runDir = path.join(asyncRoot, "run-large-legacy-control");
       fs.mkdirSync(runDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(runDir, "status.json"),
-        JSON.stringify({
-          runId: "run-large-legacy-control",
-          mode: "single",
-          state: "running",
-          startedAt: Date.now() - 1000,
-          lastUpdate: Date.now(),
-          steps: [{ agent: "worker", status: "running" }],
-        }),
-        "utf-8",
-      );
+      writeRunningStatus(runDir);
       const diagnosticLine =
         JSON.stringify({
           type: "message_update",
@@ -734,18 +648,7 @@ describe("async job tracker", () => {
       assert.equal(job?.currentTool, "edit");
       assert.equal(job?.currentPath, "src/runs/background/subagent-runner.ts");
 
-      fs.writeFileSync(
-        path.join(runDir, "status.json"),
-        JSON.stringify({
-          runId: "run-clear-tool",
-          mode: "single",
-          state: "running",
-          startedAt: Date.now() - 1000,
-          lastUpdate: Date.now(),
-          steps: [{ agent: "worker", status: "running" }],
-        }),
-        "utf-8",
-      );
+      writeRunningStatus(runDir);
 
       await new Promise((resolve) => setTimeout(resolve, 30));
       job = state.asyncJobs.get("run-clear-tool");
@@ -762,18 +665,7 @@ describe("async job tracker", () => {
     try {
       const runDir = path.join(asyncRoot, "run-channels");
       fs.mkdirSync(runDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(runDir, "status.json"),
-        JSON.stringify({
-          runId: "run-channels",
-          mode: "single",
-          state: "running",
-          startedAt: Date.now() - 1000,
-          lastUpdate: Date.now(),
-          steps: [{ agent: "worker", status: "running" }],
-        }),
-        "utf-8",
-      );
+      writeRunningStatus(runDir);
       fs.writeFileSync(
         path.join(runDir, "events.jsonl"),
         `${JSON.stringify({
@@ -817,18 +709,7 @@ describe("async job tracker", () => {
     try {
       const runDir = path.join(asyncRoot, "run-active-native");
       fs.mkdirSync(runDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(runDir, "status.json"),
-        JSON.stringify({
-          runId: "run-active-native",
-          mode: "single",
-          state: "running",
-          startedAt: Date.now() - 1000,
-          lastUpdate: Date.now(),
-          steps: [{ agent: "worker", status: "running" }],
-        }),
-        "utf-8",
-      );
+      writeRunningStatus(runDir);
       const retiredEvent = {
         type: "subagent.control",
         channels: ["event"],
@@ -892,18 +773,7 @@ describe("async job tracker", () => {
     try {
       const runDir = path.join(asyncRoot, "run-3");
       fs.mkdirSync(runDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(runDir, "status.json"),
-        JSON.stringify({
-          runId: "run-3",
-          mode: "single",
-          state: "running",
-          startedAt: Date.now() - 1000,
-          lastUpdate: Date.now(),
-          steps: [{ agent: "worker", status: "running" }],
-        }),
-        "utf-8",
-      );
+      writeRunningStatus(runDir);
       fs.writeFileSync(
         path.join(runDir, "events.jsonl"),
         `${JSON.stringify({

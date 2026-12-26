@@ -44,117 +44,30 @@ function persisted(value: unknown) {
 // ---------------------------------------------------------------------------
 
 describe("parsePersistedChildLocationSnapshot", () => {
-  // --- absent / non-object values are dropped ---
+  const repo = { childCwd: "/repo", displayPath: "repo" };
+  const invalidCases: [string, unknown][] = [
+    ["for undefined", undefined],
+    ["for null", null],
+    ["for a string", "bad"],
+    ["for an array", []],
+    ["for a number", 42],
+    ["when childCwd is missing", { displayPath: "packages/api" }],
+    ["when displayPath is missing", { childCwd: "/repos/myrepo/packages/api" }],
+    ["for an empty object ({})", {}],
+    ["when childCwd is not a string", { childCwd: 123, displayPath: "packages/api" }],
+    ["when displayPath is not a string", { childCwd: "/repo", displayPath: {} }],
+    ["when branch is present but not a string", { ...repo, branch: 42 }],
+    ["when detachedHead is present but not a string", { ...repo, detachedHead: true }],
+    ["when repoName is present but not a string", { ...repo, repoName: [] }],
+    ["when linkedWorktree is present but not the literal true", { ...repo, linkedWorktree: "yes" }],
+    ["when notAGitRepo is present but not the literal true", { ...repo, notAGitRepo: 1 }],
+  ];
 
-  it("returns undefined for undefined", () => {
-    assert.equal(parsePersistedChildLocationSnapshot(undefined), undefined);
-  });
-
-  it("returns undefined for null", () => {
-    assert.equal(parsePersistedChildLocationSnapshot(null), undefined);
-  });
-
-  it("returns undefined for a string", () => {
-    assert.equal(parsePersistedChildLocationSnapshot("bad"), undefined);
-  });
-
-  it("returns undefined for an array", () => {
-    assert.equal(parsePersistedChildLocationSnapshot([]), undefined);
-  });
-
-  it("returns undefined for a number", () => {
-    assert.equal(parsePersistedChildLocationSnapshot(42), undefined);
-  });
-
-  // --- missing required fields ---
-
-  it("returns undefined when childCwd is missing", () => {
-    assert.equal(parsePersistedChildLocationSnapshot({ displayPath: "packages/api" }), undefined);
-  });
-
-  it("returns undefined when displayPath is missing", () => {
-    assert.equal(
-      parsePersistedChildLocationSnapshot({ childCwd: "/repos/myrepo/packages/api" }),
-      undefined,
-    );
-  });
-
-  it("returns undefined for an empty object ({})", () => {
-    assert.equal(parsePersistedChildLocationSnapshot({}), undefined);
-  });
-
-  // --- required fields with wrong types ---
-
-  it("returns undefined when childCwd is not a string", () => {
-    assert.equal(
-      parsePersistedChildLocationSnapshot({ childCwd: 123, displayPath: "packages/api" }),
-      undefined,
-    );
-  });
-
-  it("returns undefined when displayPath is not a string", () => {
-    assert.equal(
-      parsePersistedChildLocationSnapshot({ childCwd: "/repo", displayPath: {} }),
-      undefined,
-    );
-  });
-
-  // --- optional fields with wrong types are dropped entirely ---
-
-  it("returns undefined when branch is present but not a string", () => {
-    assert.equal(
-      parsePersistedChildLocationSnapshot({
-        childCwd: "/repo",
-        displayPath: "repo",
-        branch: 42,
-      }),
-      undefined,
-    );
-  });
-
-  it("returns undefined when detachedHead is present but not a string", () => {
-    assert.equal(
-      parsePersistedChildLocationSnapshot({
-        childCwd: "/repo",
-        displayPath: "repo",
-        detachedHead: true,
-      }),
-      undefined,
-    );
-  });
-
-  it("returns undefined when repoName is present but not a string", () => {
-    assert.equal(
-      parsePersistedChildLocationSnapshot({
-        childCwd: "/repo",
-        displayPath: "repo",
-        repoName: [],
-      }),
-      undefined,
-    );
-  });
-
-  it("returns undefined when linkedWorktree is present but not the literal true", () => {
-    assert.equal(
-      parsePersistedChildLocationSnapshot({
-        childCwd: "/repo",
-        displayPath: "repo",
-        linkedWorktree: "yes",
-      }),
-      undefined,
-    );
-  });
-
-  it("returns undefined when notAGitRepo is present but not the literal true", () => {
-    assert.equal(
-      parsePersistedChildLocationSnapshot({
-        childCwd: "/repo",
-        displayPath: "repo",
-        notAGitRepo: 1,
-      }),
-      undefined,
-    );
-  });
+  for (const [description, value] of invalidCases) {
+    it(`returns undefined ${description}`, () => {
+      assert.equal(parsePersistedChildLocationSnapshot(value), undefined);
+    });
+  }
 
   // --- round-trip: valid values survive unchanged ---
 

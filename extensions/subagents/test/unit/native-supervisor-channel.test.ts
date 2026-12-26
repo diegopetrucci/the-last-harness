@@ -494,10 +494,7 @@ describe("native supervisor channel", () => {
     assert.equal(fs.existsSync(requestFile(failedRunId, failedId)), false);
   });
 
-  it("keeps blocking requests phase-truthful before durable pause completes", async () => {
-    const currentSessionId = `session-${randomUUID()}`;
-    const runId = `run-${randomUUID()}`;
-    writeRequest({ sessionId: currentSessionId, runId, index: 3 });
+  function createPi() {
     const registeredTools = new Map<
       string,
       {
@@ -508,6 +505,33 @@ describe("native supervisor channel", () => {
       }
     >();
     const sent: Array<{ content?: string; details?: { id?: string } }> = [];
+    return {
+      registeredTools,
+      sent,
+      pi: {
+        getAllTools: () => [...registeredTools.keys()].map((name) => ({ name })),
+        registerTool: (tool: {
+          name: string;
+          execute: (
+            _id: string,
+            params: { action: "pending" | "status" },
+          ) => Promise<NativeSupervisorToolResult>;
+        }) => {
+          registeredTools.set(tool.name, tool);
+        },
+        sendMessage: (message: { content?: string; details?: { id?: string } }) => {
+          sent.push(message);
+        },
+        getSessionName: () => "shared-name",
+      },
+    };
+  }
+
+  function createPausingChannel(index: number, dirSuffix: string) {
+    const currentSessionId = `session-${randomUUID()}`;
+    const runId = `run-${randomUUID()}`;
+    writeRequest({ sessionId: currentSessionId, runId, index });
+    const { pi, registeredTools, sent } = createPi();
     const ctx = {
       cwd: process.cwd(),
       hasUI: false,
@@ -520,33 +544,20 @@ describe("native supervisor channel", () => {
     const state = makeState(currentSessionId, ctx);
     state.asyncJobs.set(runId, {
       asyncId: runId,
-      asyncDir: path.join(os.tmpdir(), runId),
+      asyncDir: path.join(os.tmpdir(), `${runId}${dirSuffix}`),
       status: "pausing",
       pid: process.pid,
       steps: [
-        { agent: "noop", status: "complete" },
-        { agent: "noop", status: "complete" },
-        { agent: "noop", status: "complete" },
+        ...Array.from({ length: index }, () => ({ agent: "noop", status: "complete" as const })),
         { agent: "worker", status: "pausing", pause: { kind: "awaiting_supervisor" } },
       ],
     });
-    const pi = {
-      getAllTools: () => [...registeredTools.keys()].map((name) => ({ name })),
-      registerTool: (tool: {
-        name: string;
-        execute: (
-          _id: string,
-          params: { action: "pending" | "status" },
-        ) => Promise<NativeSupervisorToolResult>;
-      }) => {
-        registeredTools.set(tool.name, tool);
-      },
-      sendMessage: (message: { content?: string; details?: { id?: string } }) => {
-        sent.push(message);
-      },
-      getSessionName: () => "shared-name",
-    };
     const channel = createNativeSupervisorChannel(pi as never, state);
+    return { runId, channel, registeredTools, sent };
+  }
+
+  it("keeps blocking requests phase-truthful before durable pause completes", async () => {
+    const { runId, channel, registeredTools, sent } = createPausingChannel(3, "");
 
     try {
       channel.start();
@@ -623,57 +634,7 @@ describe("native supervisor channel", () => {
   });
 
   it("keeps pending blocking requests phase-truthful before the child finishes pausing", async () => {
-    const currentSessionId = `session-${randomUUID()}`;
-    const runId = `run-${randomUUID()}`;
-    writeRequest({ sessionId: currentSessionId, runId, index: 2 });
-    const registeredTools = new Map<
-      string,
-      {
-        execute: (
-          _id: string,
-          params: { action: "pending" | "status" },
-        ) => Promise<NativeSupervisorToolResult>;
-      }
-    >();
-    const sent: Array<{ content?: string; details?: { id?: string } }> = [];
-    const ctx = {
-      cwd: process.cwd(),
-      hasUI: false,
-      sessionManager: {
-        getSessionId: () => currentSessionId,
-        getSessionFile: () => null,
-        getEntries: () => [],
-      },
-    };
-    const state = makeState(currentSessionId, ctx);
-    state.asyncJobs.set(runId, {
-      asyncId: runId,
-      asyncDir: path.join(os.tmpdir(), `${runId}-async`),
-      status: "pausing",
-      pid: process.pid,
-      steps: [
-        { agent: "noop", status: "complete" },
-        { agent: "noop", status: "complete" },
-        { agent: "worker", status: "pausing", pause: { kind: "awaiting_supervisor" } },
-      ],
-    });
-    const pi = {
-      getAllTools: () => [...registeredTools.keys()].map((name) => ({ name })),
-      registerTool: (tool: {
-        name: string;
-        execute: (
-          _id: string,
-          params: { action: "pending" | "status" },
-        ) => Promise<NativeSupervisorToolResult>;
-      }) => {
-        registeredTools.set(tool.name, tool);
-      },
-      sendMessage: (message: { content?: string; details?: { id?: string } }) => {
-        sent.push(message);
-      },
-      getSessionName: () => "shared-name",
-    };
-    const channel = createNativeSupervisorChannel(pi as never, state);
+    const { channel, registeredTools, sent } = createPausingChannel(2, "-async");
 
     try {
       channel.start();
@@ -721,38 +682,6 @@ describe("native supervisor channel", () => {
       runId,
       expiresAt: Date.now() - 1,
     });
-    const createPi = () => {
-      const registeredTools = new Map<
-        string,
-        {
-          execute: (
-            _id: string,
-            params: { action: "pending" | "status" },
-          ) => Promise<NativeSupervisorToolResult>;
-        }
-      >();
-      const sent: Array<{ content?: string; details?: { id?: string } }> = [];
-      return {
-        registeredTools,
-        sent,
-        pi: {
-          getAllTools: () => [...registeredTools.keys()].map((name) => ({ name })),
-          registerTool: (tool: {
-            name: string;
-            execute: (
-              _id: string,
-              params: { action: "pending" | "status" },
-            ) => Promise<NativeSupervisorToolResult>;
-          }) => {
-            registeredTools.set(tool.name, tool);
-          },
-          sendMessage: (message: { content?: string; details?: { id?: string } }) => {
-            sent.push(message);
-          },
-          getSessionName: () => "shared-name",
-        },
-      };
-    };
     const ctx = {
       cwd: process.cwd(),
       hasUI: false,
@@ -812,16 +741,7 @@ describe("native supervisor channel", () => {
     const currentSessionId = `session-${randomUUID()}`;
     const runId = `run-${randomUUID()}`;
     const requestId = writeRequest({ sessionId: currentSessionId, runId });
-    const registeredTools = new Map<
-      string,
-      {
-        execute: (
-          _id: string,
-          params: { action: "pending" | "status" },
-        ) => Promise<NativeSupervisorToolResult>;
-      }
-    >();
-    const sent: Array<{ details?: { id?: string } }> = [];
+    const { pi, registeredTools, sent } = createPi();
     const ctx = {
       cwd: process.cwd(),
       hasUI: false,
@@ -830,22 +750,6 @@ describe("native supervisor channel", () => {
         getSessionFile: () => null,
         getEntries: () => [],
       },
-    };
-    const pi = {
-      getAllTools: () => [...registeredTools.keys()].map((name) => ({ name })),
-      registerTool: (tool: {
-        name: string;
-        execute: (
-          _id: string,
-          params: { action: "pending" | "status" },
-        ) => Promise<NativeSupervisorToolResult>;
-      }) => {
-        registeredTools.set(tool.name, tool);
-      },
-      sendMessage: (message: { details?: { id?: string } }) => {
-        sent.push(message);
-      },
-      getSessionName: () => "shared-name",
     };
     const channel = createNativeSupervisorChannel(pi as never, makeState(currentSessionId, ctx));
 

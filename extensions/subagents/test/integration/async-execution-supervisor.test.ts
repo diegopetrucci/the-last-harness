@@ -18,7 +18,7 @@ import {
 } from "../support/helpers.ts";
 import type { MockPi } from "../support/helpers.ts";
 import { discoverAgents } from "../../src/agents/agents.ts";
-import { scaleTestTimeout } from "../support/scale-timeout.ts";
+import { type ScaledMs, scaleTestTimeout } from "../support/scale-timeout.ts";
 import { deliverInterruptRequest } from "../../src/runs/background/control-channel.ts";
 import { resolveAsyncResumeTarget } from "../../src/runs/background/async-resume.ts";
 import type { ProjectAgentIdentity } from "../../src/agents/project-agent-loader.ts";
@@ -91,6 +91,41 @@ describe("async execution supervisor", () => {
       expandTilde: (p: string) => p,
       discoverAgents: discoverAgentsImpl,
     });
+  }
+
+  async function pauseWorkerForSupervisor(
+    id: string,
+    request: "input" | "decision",
+    timeoutMs?: ScaledMs,
+  ): Promise<string> {
+    const { message, task } =
+      request === "input"
+        ? { message: "Need input", task: "Ask for a supervisor decision and wait." }
+        : { message: "Need a decision", task: "Ask for a supervisor decision and stop there." };
+    mockPi.onCall({
+      steps: [
+        { jsonl: [events.toolStart("contact_supervisor", { reason: "need_decision", message })] },
+      ],
+      keepAliveAfterFinalMessageMs: 5_000,
+    });
+    executeAsyncSingle!(id, {
+      agent: "worker",
+      task,
+      agentConfig: makeAgent("worker"),
+      ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: "session-123" },
+      artifactConfig: {
+        enabled: false,
+        includeInput: false,
+        includeOutput: false,
+        includeJsonl: false,
+        includeMetadata: false,
+        cleanupDays: 7,
+      },
+      sessionRoot: path.join(tempDir, "sessions"),
+    });
+    const asyncDir = path.join(ASYNC_DIR, id);
+    await waitForAsyncState(asyncDir, "paused", timeoutMs);
+    return asyncDir;
   }
 
   it("persists project provenance/config in async status and result artifacts", async () => {
@@ -322,36 +357,7 @@ describe("async execution supervisor", () => {
       process.env.MOCK_PI_SESSION_DIR_FILE = "1";
       try {
         const id = `async-supervisor-context-gate-${Date.now().toString(36)}`;
-        mockPi.onCall({
-          steps: [
-            {
-              jsonl: [
-                events.toolStart("contact_supervisor", {
-                  reason: "need_decision",
-                  message: "Need input",
-                }),
-              ],
-            },
-          ],
-          keepAliveAfterFinalMessageMs: 5_000,
-        });
-        executeAsyncSingle!(id, {
-          agent: "worker",
-          task: "Ask for a supervisor decision and wait.",
-          agentConfig: makeAgent("worker"),
-          ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: "session-123" },
-          artifactConfig: {
-            enabled: false,
-            includeInput: false,
-            includeOutput: false,
-            includeJsonl: false,
-            includeMetadata: false,
-            cleanupDays: 7,
-          },
-          sessionRoot: path.join(tempDir, "sessions"),
-        });
-        const asyncDir = path.join(ASYNC_DIR, id);
-        await waitForAsyncState(asyncDir, "paused", scaleTestTimeout(10_000));
+        const asyncDir = await pauseWorkerForSupervisor(id, "input", scaleTestTimeout(10_000));
         await waitForPidsToExit(startedMockPiPids(mockPi), `paused context-gate run ${id}`);
         const statusPath = path.join(asyncDir, "status.json");
         const status = JSON.parse(fs.readFileSync(statusPath, "utf-8")) as AsyncStatusPayload;
@@ -523,36 +529,7 @@ describe("async execution supervisor", () => {
       process.env.MOCK_PI_SESSION_DIR_FILE = "1";
       try {
         const id = `async-supervisor-resume-unchanged-${Date.now().toString(36)}`;
-        mockPi.onCall({
-          steps: [
-            {
-              jsonl: [
-                events.toolStart("contact_supervisor", {
-                  reason: "need_decision",
-                  message: "Need a decision",
-                }),
-              ],
-            },
-          ],
-          keepAliveAfterFinalMessageMs: 5_000,
-        });
-        executeAsyncSingle!(id, {
-          agent: "worker",
-          task: "Ask for a supervisor decision and stop there.",
-          agentConfig: makeAgent("worker"),
-          ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: "session-123" },
-          artifactConfig: {
-            enabled: false,
-            includeInput: false,
-            includeOutput: false,
-            includeJsonl: false,
-            includeMetadata: false,
-            cleanupDays: 7,
-          },
-          sessionRoot: path.join(tempDir, "sessions"),
-        });
-        const asyncDir = path.join(ASYNC_DIR, id);
-        await waitForAsyncState(asyncDir, "paused");
+        const asyncDir = await pauseWorkerForSupervisor(id, "decision");
         const resumeTarget = resolveAsyncResumeTarget({ id });
         assert.equal(resumeTarget.kind, "revive");
         assert.equal(resumeTarget.state, "paused");
@@ -595,36 +572,7 @@ describe("async execution supervisor", () => {
     },
     async () => {
       const id = `async-supervisor-cancel-${Date.now().toString(36)}`;
-      mockPi.onCall({
-        steps: [
-          {
-            jsonl: [
-              events.toolStart("contact_supervisor", {
-                reason: "need_decision",
-                message: "Need input",
-              }),
-            ],
-          },
-        ],
-        keepAliveAfterFinalMessageMs: 5_000,
-      });
-      executeAsyncSingle!(id, {
-        agent: "worker",
-        task: "Ask for a supervisor decision and wait.",
-        agentConfig: makeAgent("worker"),
-        ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: "session-123" },
-        artifactConfig: {
-          enabled: false,
-          includeInput: false,
-          includeOutput: false,
-          includeJsonl: false,
-          includeMetadata: false,
-          cleanupDays: 7,
-        },
-        sessionRoot: path.join(tempDir, "sessions"),
-      });
-      const asyncDir = path.join(ASYNC_DIR, id);
-      await waitForAsyncState(asyncDir, "paused");
+      const asyncDir = await pauseWorkerForSupervisor(id, "input");
       const reloaded = makeAsyncExecutor();
       const cancelled = await reloaded.execute(
         "async-supervisor-cancelled",
@@ -667,36 +615,7 @@ describe("async execution supervisor", () => {
       process.env.MOCK_PI_SESSION_DIR_FILE = "1";
       try {
         const id = `async-supervisor-resume-recover-${Date.now().toString(36)}`;
-        mockPi.onCall({
-          steps: [
-            {
-              jsonl: [
-                events.toolStart("contact_supervisor", {
-                  reason: "need_decision",
-                  message: "Need input",
-                }),
-              ],
-            },
-          ],
-          keepAliveAfterFinalMessageMs: 5_000,
-        });
-        executeAsyncSingle!(id, {
-          agent: "worker",
-          task: "Ask for a supervisor decision and wait.",
-          agentConfig: makeAgent("worker"),
-          ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: "session-123" },
-          artifactConfig: {
-            enabled: false,
-            includeInput: false,
-            includeOutput: false,
-            includeJsonl: false,
-            includeMetadata: false,
-            cleanupDays: 7,
-          },
-          sessionRoot: path.join(tempDir, "sessions"),
-        });
-        const asyncDir = path.join(ASYNC_DIR, id);
-        await waitForAsyncState(asyncDir, "paused");
+        const asyncDir = await pauseWorkerForSupervisor(id, "input");
         const pausedStatus = JSON.parse(
           fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8"),
         ) as AsyncStatusPayload;
@@ -753,36 +672,7 @@ describe("async execution supervisor", () => {
     },
     async () => {
       const id = `async-supervisor-cancel-recover-${Date.now().toString(36)}`;
-      mockPi.onCall({
-        steps: [
-          {
-            jsonl: [
-              events.toolStart("contact_supervisor", {
-                reason: "need_decision",
-                message: "Need input",
-              }),
-            ],
-          },
-        ],
-        keepAliveAfterFinalMessageMs: 5_000,
-      });
-      executeAsyncSingle!(id, {
-        agent: "worker",
-        task: "Ask for a supervisor decision and wait.",
-        agentConfig: makeAgent("worker"),
-        ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: "session-123" },
-        artifactConfig: {
-          enabled: false,
-          includeInput: false,
-          includeOutput: false,
-          includeJsonl: false,
-          includeMetadata: false,
-          cleanupDays: 7,
-        },
-        sessionRoot: path.join(tempDir, "sessions"),
-      });
-      const asyncDir = path.join(ASYNC_DIR, id);
-      await waitForAsyncState(asyncDir, "paused");
+      const asyncDir = await pauseWorkerForSupervisor(id, "input");
       const pausedStatus = JSON.parse(
         fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8"),
       ) as AsyncStatusPayload;
@@ -822,36 +712,7 @@ describe("async execution supervisor", () => {
     },
     async () => {
       const id = `async-supervisor-race-${Date.now().toString(36)}`;
-      mockPi.onCall({
-        steps: [
-          {
-            jsonl: [
-              events.toolStart("contact_supervisor", {
-                reason: "need_decision",
-                message: "Need a decision",
-              }),
-            ],
-          },
-        ],
-        keepAliveAfterFinalMessageMs: 5_000,
-      });
-      executeAsyncSingle!(id, {
-        agent: "worker",
-        task: "Ask for a supervisor decision and stop there.",
-        agentConfig: makeAgent("worker"),
-        ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: "session-123" },
-        artifactConfig: {
-          enabled: false,
-          includeInput: false,
-          includeOutput: false,
-          includeJsonl: false,
-          includeMetadata: false,
-          cleanupDays: 7,
-        },
-        sessionRoot: path.join(tempDir, "sessions"),
-      });
-      const asyncDir = path.join(ASYNC_DIR, id);
-      await waitForAsyncState(asyncDir, "paused");
+      const asyncDir = await pauseWorkerForSupervisor(id, "decision");
       mockPi.onCall({ output: "resumed race winner" });
       const reloaded = makeAsyncExecutor([makeAgent("worker")]);
 
