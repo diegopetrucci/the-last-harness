@@ -21,7 +21,6 @@ import {
   writeFileSync,
   type Stats,
 } from "node:fs";
-import { createHash } from "node:crypto";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -29,6 +28,8 @@ import process from "node:process";
 import { isDeepStrictEqual } from "node:util";
 
 import {
+  downloadHelperAsset,
+  sha256File,
   backupPathWithTimestamp,
   defaultTlhSettingsPath,
   expandHomePath,
@@ -46,7 +47,6 @@ import {
 } from "./lib/tlh-settings-cas.mjs";
 
 const VALIDATION_TIMEOUT_MS = 5000;
-const DOWNLOAD_TIMEOUT_MS = 30_000;
 const DEFAULT_TICKET_VERSION = "0.3.2";
 const DEFAULT_TICKET_SOURCE_URL = `https://github.com/wedow/ticket/archive/refs/tags/v${DEFAULT_TICKET_VERSION}.tar.gz`;
 const DEFAULT_TICKET_SHA256 = "5d4c82ed1c5cb4a2aeb63b47c3c8931738c3287e555f43bf831d3d323687db0f";
@@ -1119,33 +1119,6 @@ function validateTicketSourceConfig(args: CliArgs): void {
   }
 }
 
-async function fetchWithTimeout(url: string, options: RequestInit = {}): Promise<Response> {
-  const response = await fetch(url, {
-    ...options,
-    headers: {
-      "User-Agent": "tlh-tickets-installer",
-      ...options.headers,
-    },
-    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-  });
-  if (!response.ok) {
-    throw new Error(`${response.status} ${response.statusText}`);
-  }
-  return response;
-}
-
-async function downloadToFile(url: string, path: string): Promise<void> {
-  const response = await fetchWithTimeout(url);
-  const content = Buffer.from(await response.arrayBuffer());
-  writeFileSync(path, content);
-}
-
-function sha256File(path: string): string {
-  const hash = createHash("sha256");
-  hash.update(readFileSync(path));
-  return hash.digest("hex");
-}
-
 function verifyTicketArchive(args: CliArgs, archivePath: string): void {
   const expected = args.ticketSourceSha256.toLowerCase();
   const actual = sha256File(archivePath);
@@ -1242,7 +1215,7 @@ async function installManagedTk(args: CliArgs, agentDir: string): Promise<string
     mkdirSync(extractDir, { recursive: true });
 
     logStderr(args, `Installing tk ${DEFAULT_TICKET_VERSION} into isolated profile: ${target}`);
-    await downloadToFile(args.ticketSourceUrl, archivePath);
+    await downloadHelperAsset("tlh-tickets-installer", args.ticketSourceUrl, archivePath);
     verifyTicketArchive(args, archivePath);
     const extracted = extractTicketScript(
       archivePath,

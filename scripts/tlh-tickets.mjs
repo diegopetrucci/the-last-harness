@@ -1,16 +1,14 @@
 #!/usr/bin/env node
 // Generated from scripts/tlh-tickets.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { accessSync, chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync, } from "node:fs";
-import { createHash } from "node:crypto";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { isDeepStrictEqual } from "node:util";
-import { backupPathWithTimestamp, defaultTlhSettingsPath, expandHomePath, invalidJsonMessage, readOptionValue, resolveTlhAgentDir, } from "./lib/tlh-install-utils.mjs";
+import { downloadHelperAsset, sha256File, backupPathWithTimestamp, defaultTlhSettingsPath, expandHomePath, invalidJsonMessage, readOptionValue, resolveTlhAgentDir, } from "./lib/tlh-install-utils.mjs";
 import { commitSettings, MAX_CONFLICT_RETRIES, SettingsConflictError, settingsSnapshotText, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
 const VALIDATION_TIMEOUT_MS = 5000;
-const DOWNLOAD_TIMEOUT_MS = 30_000;
 const DEFAULT_TICKET_VERSION = "0.3.2";
 const DEFAULT_TICKET_SOURCE_URL = `https://github.com/wedow/ticket/archive/refs/tags/v${DEFAULT_TICKET_VERSION}.tar.gz`;
 const DEFAULT_TICKET_SHA256 = "5d4c82ed1c5cb4a2aeb63b47c3c8931738c3287e555f43bf831d3d323687db0f";
@@ -828,30 +826,6 @@ function validateTicketSourceConfig(args) {
         throw new Error(`Ticket archive entry is unsafe: ${args.ticketArchiveEntry || ""}`);
     }
 }
-async function fetchWithTimeout(url, options = {}) {
-    const response = await fetch(url, {
-        ...options,
-        headers: {
-            "User-Agent": "tlh-tickets-installer",
-            ...options.headers,
-        },
-        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-        throw new Error(`${response.status} ${response.statusText}`);
-    }
-    return response;
-}
-async function downloadToFile(url, path) {
-    const response = await fetchWithTimeout(url);
-    const content = Buffer.from(await response.arrayBuffer());
-    writeFileSync(path, content);
-}
-function sha256File(path) {
-    const hash = createHash("sha256");
-    hash.update(readFileSync(path));
-    return hash.digest("hex");
-}
 function verifyTicketArchive(args, archivePath) {
     const expected = args.ticketSourceSha256.toLowerCase();
     const actual = sha256File(archivePath);
@@ -936,7 +910,7 @@ async function installManagedTk(args, agentDir) {
         const extractDir = join(downloadTempDir, "extract");
         mkdirSync(extractDir, { recursive: true });
         logStderr(args, `Installing tk ${DEFAULT_TICKET_VERSION} into isolated profile: ${target}`);
-        await downloadToFile(args.ticketSourceUrl, archivePath);
+        await downloadHelperAsset("tlh-tickets-installer", args.ticketSourceUrl, archivePath);
         verifyTicketArchive(args, archivePath);
         const extracted = extractTicketScript(archivePath, extractDir, args.ticketArchiveEntry, agentDir);
         const staged = stageTkCommand(extracted, downloadTempDir);
