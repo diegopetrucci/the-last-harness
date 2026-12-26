@@ -101,7 +101,7 @@ import type { ExecutorDeps, SubagentParamsLike } from "../shared/executor-types.
 type AsyncResumeSourceTarget = ReturnType<typeof resolveAsyncResumeTarget> & { source: "async" };
 type ResumeSourceTarget = AsyncResumeSourceTarget;
 
-/** Persist telemetry continuation metadata into the source run's status before launching.
+/** Persist telemetry continuation metadata into the source run's status after launch.
  * Holds the lifecycle lock while reading + writing so a concurrent settle cannot race between them.
  * @internal Exported for regression testing only. */
 export function persistContinuationTelemetry(
@@ -1129,7 +1129,6 @@ export async function resumeAsyncRun(input: {
     continuationTelemetry.provenance ?? input.deps.telemetryProvenance;
   const continuationTelemetryLineage: SubagentTelemetryLineage | undefined =
     continuationTelemetry.lineage;
-  persistContinuationTelemetry(target, runId);
   let result: {
     content: Array<{ type: "text"; text: string }>;
     details: Details;
@@ -1207,7 +1206,8 @@ export async function resumeAsyncRun(input: {
   }
 
   const revivedId = result.details.asyncId ?? runId;
-  claimedPause?.markSpawned();
+  if (claimedPause) claimedPause.markSpawned();
+  else if (result.details.asyncId) persistContinuationTelemetry(target, result.details.asyncId);
 
   return {
     content: [

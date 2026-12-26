@@ -794,7 +794,6 @@ export async function resumeAsyncRun(input) {
     const continuationTelemetry = continuationTelemetryMetadata(sourceTelemetry, target.runId, "index" in target ? target.index : undefined);
     const continuationTelemetryProvenance = continuationTelemetry.provenance ?? input.deps.telemetryProvenance;
     const continuationTelemetryLineage = continuationTelemetry.lineage;
-    persistContinuationTelemetry(target, runId);
     let result;
     try {
         result = (input.deps.executeAsyncSingle ?? executeAsyncSingle)(runId, {
@@ -864,7 +863,10 @@ export async function resumeAsyncRun(input) {
         return result;
     }
     const revivedId = result.details.asyncId ?? runId;
-    claimedPause?.markSpawned();
+    if (claimedPause)
+        claimedPause.markSpawned();
+    else if (result.details.asyncId)
+        persistContinuationTelemetry(target, result.details.asyncId);
     return {
         content: [
             {
