@@ -14,6 +14,7 @@ import {
   type RunnerStepResult,
 } from "../../src/runs/background/terminal-persistence.ts";
 import { resolveAsyncResumeTarget } from "../../src/runs/background/async-resume.ts";
+import { reconcileAsyncRun } from "../../src/runs/background/stale-run-reconciler.ts";
 import {
   createBackgroundRunStatusOwner,
   type RunnerStatusPayload,
@@ -21,6 +22,7 @@ import {
 import {
   lifecycleGeneration,
   transitionLifecycleStatus,
+  withLifecycleStatusLock,
   writeNormalizedLifecycleStatus,
 } from "../../src/runs/shared/lifecycle-state.ts";
 import { readStatus } from "../../src/shared/utils.ts";
@@ -84,6 +86,64 @@ function createDirectStatusOwner(root: string, id: string) {
 }
 
 describe("terminal persistence", () => {
+  it("withholds completion when the final status write exhausts the lifecycle lock", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "tlh-terminal-locked-"));
+    tempDirs.push(root);
+    const id = "busy";
+    const resultPath = path.join(root, `${id}.json`);
+    const { owner, asyncDir } = createDirectStatusOwner(root, id);
+    owner.statusPayload.steps[0]!.status = "complete";
+    owner.writeStatusPayload();
+    const appendEvent = mock.fn();
+    const writeRunLog = mock.fn();
+
+    withLifecycleStatusLock(asyncDir, () =>
+      persistRunnerTerminalRun({
+        config: {
+          id,
+          plan: terminalPlan,
+          resultPath,
+          cwd: root,
+          artifactConfig: terminalArtifactConfig,
+          asyncDir,
+        },
+        plan: terminalPlan,
+        statusOwner: owner,
+        statusPayload: owner.statusPayload,
+        results: [{ agent: "worker", success: true, exitCode: 0, output: "ok" }],
+        controlConfig: controls,
+        overallStartTime: 100,
+        runEndedAt: 200,
+        summary: "ok",
+        truncated: false,
+        agentName: "worker",
+        resultPath,
+        cwd: root,
+        asyncDir,
+        skipFinalStatusWrite: false,
+        pausedOutputForIndex: () => "",
+        appendEvent,
+        writeRunLog,
+      }),
+    );
+
+    assert.equal(readStatus(asyncDir)?.state, "running");
+    assert.equal(fs.existsSync(resultPath), false);
+    assert.equal(appendEvent.mock.callCount(), 0);
+    assert.equal(writeRunLog.mock.callCount(), 0);
+
+    const repaired = reconcileAsyncRun(asyncDir, {
+      resultsDir: root,
+      kill: () => {
+        throw Object.assign(new Error("gone"), { code: "ESRCH" });
+      },
+    });
+    assert.equal(repaired.status?.state, "failed");
+    const artifact = JSON.parse(fs.readFileSync(resultPath, "utf8"));
+    assert.equal(artifact.state, repaired.status.state);
+    assert.equal(artifact.success, false);
+  });
+
   it("recomputes result, event, and log from a post-pause adopted status", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "tlh-terminal-persistence-"));
     tempDirs.push(root);

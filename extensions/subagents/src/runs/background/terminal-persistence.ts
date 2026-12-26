@@ -221,7 +221,7 @@ function releaseStoppedInterruptedOwnership(input: TerminalPersistenceInput): bo
   return true;
 }
 
-function applyTerminalStatus(input: TerminalPersistenceInput): SubagentRunTelemetry | undefined {
+function applyTerminalStatus(input: TerminalPersistenceInput): void {
   const { statusPayload } = input;
   const timedOut = timeoutWonRun(input);
   statusPayload.state = terminalStatus(input);
@@ -260,32 +260,6 @@ function applyTerminalStatus(input: TerminalPersistenceInput): SubagentRunTeleme
   );
   if (telemetry) statusPayload.telemetry = telemetry;
   input.statusOwner.writeStatusPayload();
-  // The locked status write may merge lifecycle telemetry persisted by a
-  // concurrent resume actor. Return that post-write canonical envelope so the
-  // result artifact and completion notification cannot rebuild from stale
-  // launch-time lineage.
-  return statusPayload.telemetry ?? telemetry;
-}
-
-function resultState(
-  input: TerminalPersistenceInput,
-  resultPausedAwaitingSupervisor: AsyncStatus["pause"] | undefined,
-): AsyncStatus["state"] {
-  if (input.statusOwner.concurrentTerminalStatusAdopted) return input.statusPayload.state;
-  if (input.statusOwner.terminalReason.reason === "output_limit") return "failed";
-  if (input.statusOwner.timedOut) return "failed";
-  if (resultPausedAwaitingSupervisor) return "paused";
-  if (input.statusOwner.supervisorPauseTransitionFailed) return "failed";
-  if (
-    input.statusPayload.state === "failed" ||
-    input.statusPayload.state === "paused" ||
-    input.statusPayload.state === "cancelled" ||
-    input.statusPayload.state === "continued"
-  )
-    return input.statusPayload.state;
-  if (input.statusOwner.interrupted) return "paused";
-  if (canonicalTimedOut(input)) return "failed";
-  return input.results.every((result) => result.success) ? "complete" : "failed";
 }
 
 function resultSummary(
@@ -646,43 +620,37 @@ export function persistContinuationGateRejection(input: ContinuationGateRejectio
 
 /** Persist status, diagnostics, and the final async result after child execution stops. */
 export function persistRunnerTerminalRun(input: TerminalPersistenceInput): void {
-  let finalTelemetry: SubagentRunTelemetry | undefined;
-  if (
-    !input.pausedAwaitingSupervisor &&
-    !input.skipFinalStatusWrite &&
-    !input.statusOwner.concurrentTerminalStatusAdopted
-  ) {
-    finalTelemetry = applyTerminalStatus(input);
-  }
-
   const preWritePaused = resultPauseBeforeTerminalWrite(input);
-  let state = resultState(input, preWritePaused);
-  const preWriteEndedAt = input.statusPayload.endedAt ?? input.runEndedAt;
-  // A concurrent lifecycle owner may have added continuation lineage while this
-  // runner was draining. Use its envelope when it is already authoritative;
-  // otherwise build the terminal envelope that the upcoming status write will
-  // persist.
-  finalTelemetry ??=
-    (input.statusOwner.concurrentTerminalStatusAdopted
-      ? input.statusPayload.telemetry
-      : undefined) ?? buildRunnerTelemetry(input, state, preWriteEndedAt, state === "complete");
-  if (
-    input.pausedAwaitingSupervisor &&
-    finalTelemetry &&
-    !input.statusOwner.concurrentTerminalStatusAdopted
-  ) {
-    input.statusPayload.telemetry = finalTelemetry;
-    input.statusOwner.writeStatusPayload();
+  if (!input.statusOwner.concurrentTerminalStatusAdopted) {
+    if (input.pausedAwaitingSupervisor) {
+      const telemetry = buildRunnerTelemetry(
+        input,
+        "paused",
+        input.statusPayload.endedAt ?? input.runEndedAt,
+        false,
+      );
+      if (telemetry) {
+        input.statusPayload.telemetry = telemetry;
+        input.statusOwner.writeStatusPayload();
+      }
+    } else if (!input.skipFinalStatusWrite) {
+      applyTerminalStatus(input);
+    }
   }
 
-  // The locked write above may adopt a concurrent terminal resume. Recompute
-  // every terminal carrier from the status payload after that write so a
-  // paused result cannot be paired with a continued status or telemetry.
+  // The merge can adopt a concurrent winner or return the still-active record
+  // on lock exhaustion. Only a committed terminal state authorizes publication.
+  const { state } = input.statusPayload;
+  if (!isTerminalLifecycleState(state)) {
+    console.error(
+      `No terminal status committed for run '${input.config.id}'. Deferring to reconciliation.`,
+    );
+    return;
+  }
   const resultPaused = resultPauseFromCanonicalStatus(input, preWritePaused);
-  state = resultState(input, resultPaused);
   const startedAt = input.statusPayload.startedAt ?? input.overallStartTime;
   const endedAt = input.statusPayload.endedAt ?? input.runEndedAt;
-  finalTelemetry =
+  const finalTelemetry =
     input.statusPayload.telemetry ??
     buildRunnerTelemetry(input, state, endedAt, state === "complete");
   const totalCost = canonicalStatusValue(
