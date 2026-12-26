@@ -135,7 +135,6 @@ const RUNTIME_OWNED_TOPLEVEL = new Set([
   RUNTIME_COMPILE_CACHE,
   RUNTIME_MARKER_FILENAME,
 ]);
-const COMMAND_MAX_BUFFER = 20 * 1024 * 1024;
 type RuntimePrefixOwnership = { origin: RuntimeMarkerOrigin; checkpointFreshPrefix: boolean };
 type UpdateTrack = (typeof VALID_UPDATE_TRACKS)[number];
 type CommandArgs = readonly string[];
@@ -618,7 +617,7 @@ function runCommand(
     cwd,
     env: config.verbose ? inheritedCommandEnv(config, env) : quietCommandEnv(config, env),
     encoding: "utf8",
-    maxBuffer: COMMAND_MAX_BUFFER,
+    maxBuffer: gitInstall.COMMAND_MAX_BUFFER,
     stdio: config.verbose ? "inherit" : ["ignore", "pipe", "pipe"],
   });
   if (result.error || result.status !== 0) {
@@ -653,7 +652,7 @@ function spawnCapture(
     cwd,
     env: inheritedCommandEnv(config, env),
     encoding: "utf8",
-    maxBuffer: COMMAND_MAX_BUFFER,
+    maxBuffer: gitInstall.COMMAND_MAX_BUFFER,
     stdio: ["ignore", "pipe", "pipe"],
   });
   if (!allowFailure && (result.error || result.status !== 0)) {
@@ -675,7 +674,7 @@ function runNodeScript(
   const result = spawnSync(process.execPath, [scriptPath, ...args], {
     env: inheritedCommandEnv(config, { PI_CODING_AGENT_DIR: config.agentDir }),
     encoding: "utf8",
-    maxBuffer: COMMAND_MAX_BUFFER,
+    maxBuffer: gitInstall.COMMAND_MAX_BUFFER,
     stdio: captureStdout ? ["ignore", "pipe", "inherit"] : "inherit",
   });
   if (result.error || result.status !== 0) {

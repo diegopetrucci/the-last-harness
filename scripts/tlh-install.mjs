@@ -47,7 +47,6 @@ const RUNTIME_OWNED_TOPLEVEL = new Set([
     RUNTIME_COMPILE_CACHE,
     RUNTIME_MARKER_FILENAME,
 ]);
-const COMMAND_MAX_BUFFER = 20 * 1024 * 1024;
 function spawnErrorCode(error) {
     if (typeof error !== "object" || error === null || !("code" in error))
         return undefined;
@@ -388,7 +387,7 @@ function runCommand(config, commandArgs, { cwd, env = {}, displayArgs = commandA
         cwd,
         env: config.verbose ? inheritedCommandEnv(config, env) : quietCommandEnv(config, env),
         encoding: "utf8",
-        maxBuffer: COMMAND_MAX_BUFFER,
+        maxBuffer: gitInstall.COMMAND_MAX_BUFFER,
         stdio: config.verbose ? "inherit" : ["ignore", "pipe", "pipe"],
     });
     if (result.error || result.status !== 0) {
@@ -417,7 +416,7 @@ function spawnCapture(config, commandArgs, { cwd, env = {}, allowFailure = false
         cwd,
         env: inheritedCommandEnv(config, env),
         encoding: "utf8",
-        maxBuffer: COMMAND_MAX_BUFFER,
+        maxBuffer: gitInstall.COMMAND_MAX_BUFFER,
         stdio: ["ignore", "pipe", "pipe"],
     });
     if (!allowFailure && (result.error || result.status !== 0)) {
@@ -431,7 +430,7 @@ function runNodeScript(config, scriptPath, args, { captureStdout = false } = {})
     const result = spawnSync(process.execPath, [scriptPath, ...args], {
         env: inheritedCommandEnv(config, { PI_CODING_AGENT_DIR: config.agentDir }),
         encoding: "utf8",
-        maxBuffer: COMMAND_MAX_BUFFER,
+        maxBuffer: gitInstall.COMMAND_MAX_BUFFER,
         stdio: captureStdout ? ["ignore", "pipe", "inherit"] : "inherit",
     });
     if (result.error || result.status !== 0) {
