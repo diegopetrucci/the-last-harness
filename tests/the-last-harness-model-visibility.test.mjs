@@ -152,6 +152,37 @@ test("model visibility matches canonical and bare-id glob patterns with visible 
   );
 });
 
+test("visibility keeps provider patterns distinct from bare IDs containing slashes", async (t) => {
+  const fixture = createIsolatedProfileFixture("tlh-model-visibility-test-", { test: t });
+  const registry = createFakeModelRegistry([
+    { provider: "cloud", id: "Model-X" },
+    { provider: "cloud", id: "model.b" },
+    { provider: "local", id: "cloud/model-x" },
+    { provider: "local", id: "cloud/model.b" },
+    { provider: "cloud", id: "model-c" },
+    { provider: "local", id: "model.a" },
+    { provider: "other", id: "MODEL.A" },
+  ]);
+  const modelVisibility = {
+    hidden: [" CLOUD/Model-X ", "cloud/model.?", "MODEL.A"],
+    visible: ["other*"],
+  };
+
+  await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
+    writeFileSync(
+      join(fixture.agent, "settings.json"),
+      JSON.stringify({ tlh: { modelVisibility } }),
+    );
+    installTlhModelVisibilityFilter();
+    assert.deepEqual(modelKeys(registry.getAvailable()), [
+      "local/cloud/model-x",
+      "local/cloud/model.b",
+      "cloud/model-c",
+      "other/MODEL.A",
+    ]);
+  });
+});
+
 test("model visibility settings are isolated-profile only and normalize hidden/visible arrays", async (t) => {
   const fixture = createIsolatedProfileFixture("tlh-model-visibility-test-", { test: t });
   const settingsPath = join(fixture.agent, "settings.json");
