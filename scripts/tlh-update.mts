@@ -33,7 +33,7 @@ import {
   expandHomePath,
   isPinnedTagRef,
 } from "./lib/tlh-install-utils.mjs";
-import { readDefaultExtensions } from "./lib/default-extensions.mjs";
+import { packageSourceOf, readDefaultExtensions } from "./lib/default-extensions.mjs";
 import {
   evaluateMcpAdapterCutover,
   MCP_ADAPTER_CUTOVER_EXTENSION_ID,
@@ -336,18 +336,6 @@ function readJson(path: string): JsonValue | undefined {
   const content = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
   const parsed: unknown = JSON.parse(content);
   return isJsonValue(parsed) ? parsed : undefined;
-}
-
-function packageSourceOf(entry: unknown): string | undefined {
-  if (typeof entry === "string") return entry;
-  if (
-    entry &&
-    typeof entry === "object" &&
-    typeof (entry as { source?: unknown }).source === "string"
-  ) {
-    return (entry as { source: string }).source;
-  }
-  return undefined;
 }
 
 function splitRefFromPath(path: string): { path: string; ref?: string } {

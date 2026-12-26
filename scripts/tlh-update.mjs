@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig } from "./lib/tlh-install-paths.mjs";
 import { formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, } from "./lib/tlh-install-subagents.mjs";
 import { assignOptionValue, defaultTlhAgentDir, defaultTlhBinDir, expandHomePath, isPinnedTagRef, } from "./lib/tlh-install-utils.mjs";
-import { readDefaultExtensions } from "./lib/default-extensions.mjs";
+import { packageSourceOf, readDefaultExtensions } from "./lib/default-extensions.mjs";
 import { evaluateMcpAdapterCutover, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
 const DEFAULT_WRAPPER_NAME = "tlh";
 const __filename = fileURLToPath(import.meta.url);
@@ -248,16 +248,6 @@ function readJson(path) {
     const content = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
     const parsed = JSON.parse(content);
     return isJsonValue(parsed) ? parsed : undefined;
-}
-function packageSourceOf(entry) {
-    if (typeof entry === "string")
-        return entry;
-    if (entry &&
-        typeof entry === "object" &&
-        typeof entry.source === "string") {
-        return entry.source;
-    }
-    return undefined;
 }
 function splitRefFromPath(path) {
     const hashIndex = path.lastIndexOf("#");
