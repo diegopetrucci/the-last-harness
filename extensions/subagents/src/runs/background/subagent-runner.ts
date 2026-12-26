@@ -40,7 +40,7 @@ import { formatOwnedProcessGroupCleanup } from "../shared/process-group-cleanup.
 import { persistedTicketId, TICKET_LOOKUP_MAX_OUTPUT_BYTES } from "../shared/ticket-context.ts";
 import {
   advanceLifecycleContinuation,
-  isCompletedLifecycleStepState,
+  statusStepIsTerminal,
   lifecycleGeneration,
   transitionLifecycleStatus,
   writeNormalizedLifecycleStatus,
@@ -1599,9 +1599,7 @@ async function runSubagentWithInput(
         resumeBlockedReason: "supervisor_lifecycle_failure",
       };
       statusPayload.steps = statusPayload.steps.map((step) =>
-        isCompletedLifecycleStepState(step.status) ||
-        step.status === "failed" ||
-        step.status === "cancelled"
+        statusStepIsTerminal(step.status)
           ? step
           : {
               ...step,

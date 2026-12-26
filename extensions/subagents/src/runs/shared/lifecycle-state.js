@@ -17,6 +17,7 @@ export const isActiveLifecycleState = (value) => ACTIVE_RUN_STATES.has(canonical
 export const isTerminalLifecycleState = (value) => TERMINAL_RUN_STATES.has(canonicalLifecycleState(value));
 export const isCompletedLifecycleState = (value) => canonicalLifecycleState(value) === "complete";
 export const isCompletedLifecycleStepState = (value) => canonicalLifecycleStepState(value) === "complete";
+export const statusStepIsTerminal = (status) => isCompletedLifecycleStepState(status) || status === "failed" || status === "cancelled";
 export class LifecycleLockExhaustedError extends Error {
     constructor(message, options) {
         super(message, options);

@@ -59,6 +59,9 @@ export const isCompletedLifecycleState = (value: unknown): boolean =>
 export const isCompletedLifecycleStepState = (value: unknown): boolean =>
   canonicalLifecycleStepState(value) === "complete";
 
+export const statusStepIsTerminal = (status: string): boolean =>
+  isCompletedLifecycleStepState(status) || status === "failed" || status === "cancelled";
+
 export type PidLiveness = "alive" | "dead" | "unknown";
 
 type ContinuationClaimLiveness =

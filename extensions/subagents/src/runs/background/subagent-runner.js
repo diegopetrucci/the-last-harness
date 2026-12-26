@@ -15,7 +15,7 @@ import { parseSessionTokens } from "../../shared/session-tokens.js";
 import { resolveEffectiveThinking } from "../../shared/model-info.js";
 import { formatOwnedProcessGroupCleanup } from "../shared/process-group-cleanup.js";
 import { persistedTicketId, TICKET_LOOKUP_MAX_OUTPUT_BYTES } from "../shared/ticket-context.js";
-import { advanceLifecycleContinuation, isCompletedLifecycleStepState, lifecycleGeneration, transitionLifecycleStatus, writeNormalizedLifecycleStatus, } from "../shared/lifecycle-state.js";
+import { advanceLifecycleContinuation, statusStepIsTerminal, lifecycleGeneration, transitionLifecycleStatus, writeNormalizedLifecycleStatus, } from "../shared/lifecycle-state.js";
 import { formatSupervisorPauseMessage } from "../../shared/pause-messages.js";
 import { retiredNestedLaunchError } from "../shared/pi-args.js";
 import { boundedActiveRuntimeMs, createActiveRuntimeTracker, normalizeActiveRuntimeCheckpointAt, normalizeActiveRuntimeMs, } from "../shared/active-runtime.js";
@@ -1253,9 +1253,7 @@ async function runSubagentWithInput(config, plan) {
                 ...statusPayload.lifecycle,
                 resumeBlockedReason: "supervisor_lifecycle_failure",
             };
-            statusPayload.steps = statusPayload.steps.map((step) => isCompletedLifecycleStepState(step.status) ||
-                step.status === "failed" ||
-                step.status === "cancelled"
+            statusPayload.steps = statusPayload.steps.map((step) => statusStepIsTerminal(step.status)
                 ? step
                 : {
                     ...step,
