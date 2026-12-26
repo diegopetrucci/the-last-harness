@@ -82,6 +82,8 @@ export interface RunPiStreamingResult {
   /** Bounded stderr tail, optionally prefixed with a truncation diagnostic. */
   stderr: string;
   stderrTruncated?: boolean;
+  /** Local persistence failed, even if an earlier child error owns the diagnostic. */
+  persistenceFailed?: boolean;
   protocolOutputLimit?: ProtocolOutputLimit;
   exitCode: number | null;
   exitSignal?: NodeJS.Signals;
@@ -516,6 +518,7 @@ export function runPiStreaming(
           result.exitCode = 1;
           result.error ??= error;
         }
+        if (persistenceFailure) result.persistenceFailed = true;
         resolve(result);
       });
     }
