@@ -50,34 +50,17 @@ async function capture(backend, env) {
 }
 
 const wrap = (s) => `\x1bPtmux;${s.replaceAll("\x1b", "\x1b\x1b")}\x1b\\`;
-const osc777 = (w) => w.filter((s) => s.includes("]777;"));
 
 for (const [backend, raw] of [
-  ["osc777", [`\x1b]777;notify;Pi;Waiting for input\x07`]],
-  ["osc99", [`\x1b]99;i=1:d=0;Pi\x1b\\`, `\x1b]99;i=1:p=body;Waiting for input\x1b\\`]],
+  ["osc777", ["\x1b]777;notify;tlh;Ready for input\x07"]],
+  ["osc99", ["\x1b]99;i=1:d=0;tlh\x1b\\", "\x1b]99;i=1:p=body;Ready for input\x1b\\"]],
 ]) {
   test(`${backend} is unchanged outside tmux`, async () => {
-    const writes = await capture(backend, {});
-    assert.equal(writes.length, raw.length);
-    writes.forEach((w, i) =>
-      assert.equal(
-        w.slice(0, raw[i].indexOf(";", 6) + 1),
-        raw[i].slice(0, raw[i].indexOf(";", 6) + 1),
-      ),
-    );
-    for (const w of writes) assert.ok(!w.startsWith("\x1bPtmux;"));
+    assert.deepEqual(await capture(backend, {}), raw);
   });
 
   test(`${backend} is passthrough-wrapped inside tmux`, async () => {
-    const plain = await capture(backend, {});
     const writes = await capture(backend, { TMUX: "/tmp/tmux-1/default,1,0" });
-    assert.deepEqual(writes, plain.map(wrap));
+    assert.deepEqual(writes, raw.map(wrap));
   });
 }
-
-test("osc777 sequence shape", async () => {
-  const writes = await capture("osc777", {});
-  assert.equal(osc777(writes).length, 1);
-  assert.ok(writes[0].startsWith("\x1b]777;notify;"));
-  assert.ok(writes[0].endsWith("\x07"));
-});

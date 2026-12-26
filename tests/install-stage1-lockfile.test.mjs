@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -31,8 +32,8 @@ import {
 // Lockfile-based install (staged npm ci) tests — tlha-e7lp
 // ---------------------------------------------------------------------------
 
-test("lockfile install: fresh install creates bin/pi symlink and lib/package-lock.json", (t) => {
-  const root = makeTempDir("tlh-install-lockfile-fresh-");
+function setupLockfileInstall(t, label) {
+  const root = makeTempDir(`tlh-install-lockfile-${label}-`);
   const homeDir = join(root, "home");
   const agentDir = join(root, "agent");
   const binDir = join(root, "bin");
@@ -46,8 +47,6 @@ test("lockfile install: fresh install creates bin/pi symlink and lib/package-loc
 
   mkdirSync(homeDir, { recursive: true });
   mkdirSync(packageDir, { recursive: true });
-  writeLoggingPi(templateDir, piLog, TLH_PINNED_PI_VERSION);
-  writeFakeNpmCiInstaller(fakebin, { npmLog, templatePiPath: join(templateDir, "pi") });
   writeFakeCommand(fakebin, "git", "exit 0");
   writeFakeTk(fakebin);
 
@@ -57,20 +56,73 @@ test("lockfile install: fresh install creates bin/pi symlink and lib/package-loc
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
   });
-  const result = runInstaller(
-    ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
-    env,
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  function run(extraArgs = []) {
+    const { status, stdout, stderr } = runInstaller(
+      [...extraArgs, "--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
+      env,
+    );
+    return { status, output: `${stdout}\n${stderr}` };
+  }
 
-  assert.equal(result.status, 0, output);
+  return { agentDir, fakebin, templateDir, npmLog, piLog, runtimeDir, run };
+}
+
+function seedOwnedRuntime(runtimeDir, piLog) {
+  writeLoggingPi(join(runtimeDir, "bin"), piLog, TLH_PINNED_PI_VERSION);
+  const realRuntimeDir = realpathSync(runtimeDir);
+  writeFileSync(
+    join(runtimeDir, ".tlh-runtime-owned"),
+    JSON.stringify({
+      schemaVersion: 1,
+      packageName: "@earendil-works/pi-coding-agent",
+      runtimeAbsPath: realRuntimeDir,
+      origin: "created",
+    }),
+    "utf8",
+  );
+}
+
+const differentLock = '{"different":"lock"}';
+
+function seedMismatchedRuntime(runtimeDir, piLog) {
+  seedOwnedRuntime(runtimeDir, piLog);
+  // A regular bin/pi would force repair on its own, even if the lock matched.
+  linkRuntimePiToLibCli(runtimeDir);
+  writeFileSync(join(runtimeDir, "lib", "package-lock.json"), differentLock);
+  const piBin = join(runtimeDir, "bin", "pi");
+  return { target: readlinkSync(piBin), bytes: readFileSync(piBin) };
+}
+
+function assertRuntimePreserved(runtimeDir, previousPi) {
+  const piBin = join(runtimeDir, "bin", "pi");
+  assert.equal(readlinkSync(piBin), previousPi.target);
+  assert.deepEqual(readFileSync(piBin), previousPi.bytes);
+  assert.equal(readFileSync(join(runtimeDir, "lib", "package-lock.json"), "utf8"), differentLock);
+  assert.deepEqual(
+    readdirSync(runtimeDir).filter((entry) => entry.startsWith(".tlh-runtime-staging-")),
+    [],
+    "staging dirs must be cleaned up on failure",
+  );
+}
+
+test("lockfile install: fresh install creates bin/pi symlink and lib/package-lock.json", (t) => {
+  const { fakebin, templateDir, npmLog, piLog, runtimeDir, run } = setupLockfileInstall(t, "fresh");
+  writeLoggingPi(templateDir, piLog, TLH_PINNED_PI_VERSION);
+  writeFakeNpmCiInstaller(fakebin, { npmLog, templatePiPath: join(templateDir, "pi") });
+
+  const { status, output } = run();
+
+  assert.equal(status, 0, output);
   // npm ci was called once.
   assert.deepEqual(readFileSync(npmLog, "utf8").trim().split(/\r?\n/).filter(Boolean), [
     "ci --ignore-scripts --no-audit --no-fund",
   ]);
-  // bin/pi must exist (as a symlink or regular file after swap).
   const piBin = join(runtimeDir, "bin", "pi");
   assert.ok(existsSync(piBin), "bin/pi must exist after fresh install");
+  assert.equal(
+    readlinkSync(piBin),
+    "../lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
+  );
   // lib/package-lock.json must exist (came from staging dir via swap).
   assert.ok(
     existsSync(join(runtimeDir, "lib", "package-lock.json")),
@@ -79,56 +131,18 @@ test("lockfile install: fresh install creates bin/pi symlink and lib/package-loc
 });
 
 test("lockfile install: same version + differing lock triggers reinstall", (t) => {
-  const root = makeTempDir("tlh-install-lockfile-lock-mismatch-");
-  const homeDir = join(root, "home");
-  const agentDir = join(root, "agent");
-  const binDir = join(root, "bin");
-  const fakebin = join(root, "fakebin");
-  const packageDir = join(root, "package-source");
-  const templateDir = join(root, "pi-template");
-  const npmLog = join(root, "npm.log");
-  const piLog = join(root, "pi.log");
-  const runtimeDir = join(root, "runtime");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  mkdirSync(homeDir, { recursive: true });
-  mkdirSync(packageDir, { recursive: true });
-  // Pre-seed a valid pi at the pinned version but with a DIFFERENT lock.
-  mkdirSync(join(runtimeDir, "bin"), { recursive: true });
-  writeLoggingPi(join(runtimeDir, "bin"), piLog, TLH_PINNED_PI_VERSION);
-  mkdirSync(join(runtimeDir, "lib"), { recursive: true });
-  writeFileSync(join(runtimeDir, "lib", "package-lock.json"), '{"different":"lock"}', "utf8");
-  // Also write a valid ownership marker.
-  const realRuntimeDir = realpathSync(runtimeDir);
-  writeFileSync(
-    join(runtimeDir, ".tlh-runtime-owned"),
-    JSON.stringify({
-      schemaVersion: 1,
-      packageName: "@earendil-works/pi-coding-agent",
-      runtimeAbsPath: realRuntimeDir,
-      origin: "created",
-    }),
-    "utf8",
+  const { fakebin, templateDir, npmLog, piLog, runtimeDir, run } = setupLockfileInstall(
+    t,
+    "lock-mismatch",
   );
+  seedMismatchedRuntime(runtimeDir, piLog);
 
   writeLoggingPi(templateDir, piLog, TLH_PINNED_PI_VERSION);
   writeFakeNpmCiInstaller(fakebin, { npmLog, templatePiPath: join(templateDir, "pi") });
-  writeFakeCommand(fakebin, "git", "exit 0");
-  writeFakeTk(fakebin);
 
-  const env = scrubInstallerEnv({
-    HOME: homeDir,
-    PATH: safeInstallerPath(fakebin),
-    TLH_PACKAGE_SOURCE: packageDir,
-    TLH_SKIP_GNOSIS_INSTALL: "1",
-  });
-  const result = runInstaller(
-    ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
-    env,
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { status, output } = run(["--verbose"]);
 
-  assert.equal(result.status, 0, output);
+  assert.equal(status, 0, output);
   // npm ci must have been called (lock mismatch → reinstall).
   assert.ok(existsSync(npmLog), "npm must be called when lock differs");
   assert.deepEqual(
@@ -136,7 +150,7 @@ test("lockfile install: same version + differing lock triggers reinstall", (t) =
     ["ci --ignore-scripts --no-audit --no-fund"],
     "npm ci must be called for lock mismatch",
   );
-  // The lock mismatch message is in verbose output; verify the install succeeded.
+  assert.match(output, /runtime lock mismatch/);
   assert.match(
     output,
     new RegExp(`Pinning local Pi runtime to ${escapeRegExp(TLH_PINNED_PI_VERSION)}`),
@@ -145,54 +159,19 @@ test("lockfile install: same version + differing lock triggers reinstall", (t) =
 });
 
 test("lockfile install: global-layout runtime without lib/package-lock.json triggers reinstall", (t) => {
-  const root = makeTempDir("tlh-install-lockfile-old-layout-");
-  const homeDir = join(root, "home");
-  const agentDir = join(root, "agent");
-  const binDir = join(root, "bin");
-  const fakebin = join(root, "fakebin");
-  const packageDir = join(root, "package-source");
-  const templateDir = join(root, "pi-template");
-  const npmLog = join(root, "npm.log");
-  const piLog = join(root, "pi.log");
-  const runtimeDir = join(root, "runtime");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  mkdirSync(homeDir, { recursive: true });
-  mkdirSync(packageDir, { recursive: true });
-  // Pre-seed a valid pi at the pinned version WITHOUT lib/package-lock.json (old npm -g layout).
-  mkdirSync(join(runtimeDir, "bin"), { recursive: true });
-  writeLoggingPi(join(runtimeDir, "bin"), piLog, TLH_PINNED_PI_VERSION);
-  // No lib/package-lock.json — simulates old install that predates lockfile approach.
-  const realRuntimeDir = realpathSync(runtimeDir);
-  writeFileSync(
-    join(runtimeDir, ".tlh-runtime-owned"),
-    JSON.stringify({
-      schemaVersion: 1,
-      packageName: "@earendil-works/pi-coding-agent",
-      runtimeAbsPath: realRuntimeDir,
-      origin: "created",
-    }),
-    "utf8",
+  const { fakebin, templateDir, npmLog, piLog, runtimeDir, run } = setupLockfileInstall(
+    t,
+    "old-layout",
   );
+  // Legacy global installs have a regular bin/pi and no lib/package-lock.json.
+  seedOwnedRuntime(runtimeDir, piLog);
 
   writeLoggingPi(templateDir, piLog, TLH_PINNED_PI_VERSION);
   writeFakeNpmCiInstaller(fakebin, { npmLog, templatePiPath: join(templateDir, "pi") });
-  writeFakeCommand(fakebin, "git", "exit 0");
-  writeFakeTk(fakebin);
 
-  const env = scrubInstallerEnv({
-    HOME: homeDir,
-    PATH: safeInstallerPath(fakebin),
-    TLH_PACKAGE_SOURCE: packageDir,
-    TLH_SKIP_GNOSIS_INSTALL: "1",
-  });
-  const result = runInstaller(
-    ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
-    env,
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { status, output } = run();
 
-  assert.equal(result.status, 0, output);
+  assert.equal(status, 0, output);
   // npm ci must have been called (no lock file → reinstall).
   assert.ok(existsSync(npmLog), "npm must be called when lib/package-lock.json is absent");
   assert.deepEqual(
@@ -203,54 +182,16 @@ test("lockfile install: global-layout runtime without lib/package-lock.json trig
 });
 
 test("lockfile install: matching version + identical lock reuses without npm", (t) => {
-  const root = makeTempDir("tlh-install-lockfile-reuse-");
-  const homeDir = join(root, "home");
-  const agentDir = join(root, "agent");
-  const binDir = join(root, "bin");
-  const fakebin = join(root, "fakebin");
-  const packageDir = join(root, "package-source");
-  const piLog = join(root, "pi.log");
-  const npmLog = join(root, "npm.log");
-  const runtimeDir = join(root, "runtime");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  mkdirSync(homeDir, { recursive: true });
-  mkdirSync(packageDir, { recursive: true });
-  // Pre-seed a valid pi at the pinned version WITH matching lock file.
-  mkdirSync(join(runtimeDir, "bin"), { recursive: true });
-  writeLoggingPi(join(runtimeDir, "bin"), piLog, TLH_PINNED_PI_VERSION);
-  seedRuntimeLock(runtimeDir);
-  linkRuntimePiToLibCli(runtimeDir);
-  const realRuntimeDir = realpathSync(runtimeDir);
-  writeFileSync(
-    join(runtimeDir, ".tlh-runtime-owned"),
-    JSON.stringify({
-      schemaVersion: 1,
-      packageName: "@earendil-works/pi-coding-agent",
-      runtimeAbsPath: realRuntimeDir,
-      origin: "created",
-    }),
-    "utf8",
-  );
+  const { fakebin, npmLog, piLog, runtimeDir, run } = setupLockfileInstall(t, "reuse");
+  seedOwnedRuntime(runtimeDir, piLog);
+  seedRuntimeLock(runtimeDir, { linkPi: true });
 
   // npm exits 97 on any call — must NOT be invoked.
   writeFakeCommand(fakebin, "npm", `printf '%s\\n' "$*" >>"${npmLog}"\nexit 97`);
-  writeFakeCommand(fakebin, "git", "exit 0");
-  writeFakeTk(fakebin);
 
-  const env = scrubInstallerEnv({
-    HOME: homeDir,
-    PATH: safeInstallerPath(fakebin),
-    TLH_PACKAGE_SOURCE: packageDir,
-    TLH_SKIP_GNOSIS_INSTALL: "1",
-  });
-  const result = runInstaller(
-    ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
-    env,
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { status, output } = run();
 
-  assert.equal(result.status, 0, output);
+  assert.equal(status, 0, output);
   // npm must NOT be called when version + lock match.
   assert.equal(
     existsSync(npmLog),
@@ -260,97 +201,25 @@ test("lockfile install: matching version + identical lock reuses without npm", (
 });
 
 test("lockfile install: failed npm ci leaves previous runtime intact and no staging dir", (t) => {
-  const root = makeTempDir("tlh-install-lockfile-npm-fail-");
-  const homeDir = join(root, "home");
-  const agentDir = join(root, "agent");
-  const binDir = join(root, "bin");
-  const fakebin = join(root, "fakebin");
-  const packageDir = join(root, "package-source");
-  const piLog = join(root, "pi.log");
-  const runtimeDir = join(root, "runtime");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { fakebin, piLog, runtimeDir, run } = setupLockfileInstall(t, "npm-fail");
+  const previousPi = seedMismatchedRuntime(runtimeDir, piLog);
 
-  mkdirSync(homeDir, { recursive: true });
-  mkdirSync(packageDir, { recursive: true });
-  // Pre-seed a valid pi at the pinned version with differing lock (triggers reinstall).
-  mkdirSync(join(runtimeDir, "bin"), { recursive: true });
-  writeLoggingPi(join(runtimeDir, "bin"), piLog, TLH_PINNED_PI_VERSION);
-  mkdirSync(join(runtimeDir, "lib"), { recursive: true });
-  writeFileSync(join(runtimeDir, "lib", "package-lock.json"), '{"different":"lock"}', "utf8");
-  const realRuntimeDir = realpathSync(runtimeDir);
-  writeFileSync(
-    join(runtimeDir, ".tlh-runtime-owned"),
-    JSON.stringify({
-      schemaVersion: 1,
-      packageName: "@earendil-works/pi-coding-agent",
-      runtimeAbsPath: realRuntimeDir,
-      origin: "created",
-    }),
-    "utf8",
-  );
-  const existingPiBinContent = `#!/bin/sh\nprintf '${TLH_PINNED_PI_VERSION}\\n'\n`;
-  // Overwrite pi with simple script to check it remains after failure.
-  writeFileSync(join(runtimeDir, "bin", "pi"), existingPiBinContent, "utf8");
-
-  // npm ci fails.
   writeFakeCommand(fakebin, "npm", "printf 'npm ci failure\\n' >&2; exit 1");
-  writeFakeCommand(fakebin, "git", "exit 0");
-  writeFakeTk(fakebin);
 
-  const env = scrubInstallerEnv({
-    HOME: homeDir,
-    PATH: safeInstallerPath(fakebin),
-    TLH_PACKAGE_SOURCE: packageDir,
-    TLH_SKIP_GNOSIS_INSTALL: "1",
-  });
-  const result = runInstaller(
-    ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
-    env,
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { status, output } = run();
 
-  // Installer must fail.
-  assert.notEqual(result.status, 0, `expected failure on npm ci failure:\n${output}`);
-  // Existing pi must still exist (rollback preserved it).
-  assert.ok(existsSync(join(runtimeDir, "bin", "pi")), "bin/pi must survive npm ci failure");
-  // No staging dir must remain.
-  const stagingDirs = existsSync(runtimeDir)
-    ? readdirSync(runtimeDir).filter((e) => e.startsWith(".tlh-runtime-staging-"))
-    : [];
-  assert.equal(stagingDirs.length, 0, `staging dirs must be cleaned up on failure: ${stagingDirs}`);
+  assert.equal(status, 1, output);
+  assert.match(output, /npm ci failure/);
+  assert.match(output, /command failed: npm ci/);
+  assertRuntimePreserved(runtimeDir, previousPi);
 });
 
 test("lockfile install: failed staged validation leaves previous runtime intact and no staging dir", (t) => {
-  const root = makeTempDir("tlh-install-lockfile-staged-validation-fail-");
-  const homeDir = join(root, "home");
-  const agentDir = join(root, "agent");
-  const binDir = join(root, "bin");
-  const fakebin = join(root, "fakebin");
-  const packageDir = join(root, "package-source");
-  const templateDir = join(root, "pi-template");
-  const piLog = join(root, "pi.log");
-  const npmLog = join(root, "npm.log");
-  const runtimeDir = join(root, "runtime");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  mkdirSync(homeDir, { recursive: true });
-  mkdirSync(packageDir, { recursive: true });
-  // Pre-seed a valid pi with differing lock (triggers reinstall).
-  mkdirSync(join(runtimeDir, "bin"), { recursive: true });
-  writeLoggingPi(join(runtimeDir, "bin"), piLog, TLH_PINNED_PI_VERSION);
-  mkdirSync(join(runtimeDir, "lib"), { recursive: true });
-  writeFileSync(join(runtimeDir, "lib", "package-lock.json"), '{"different":"lock"}', "utf8");
-  const realRuntimeDir = realpathSync(runtimeDir);
-  writeFileSync(
-    join(runtimeDir, ".tlh-runtime-owned"),
-    JSON.stringify({
-      schemaVersion: 1,
-      packageName: "@earendil-works/pi-coding-agent",
-      runtimeAbsPath: realRuntimeDir,
-      origin: "created",
-    }),
-    "utf8",
+  const { fakebin, templateDir, npmLog, piLog, runtimeDir, run } = setupLockfileInstall(
+    t,
+    "staged-validation-fail",
   );
+  const previousPi = seedMismatchedRuntime(runtimeDir, piLog);
 
   // Template pi reports wrong version (0.80.7) — staged validation will fail.
   writeFakePi(
@@ -358,53 +227,20 @@ test("lockfile install: failed staged validation leaves previous runtime intact 
     'if [[ "${1:-}" == "--version" ]]; then printf \'0.80.7\\n\'; exit 0; fi\nexit 0',
   );
   writeFakeNpmCiInstaller(fakebin, { npmLog, templatePiPath: join(templateDir, "pi") });
-  writeFakeCommand(fakebin, "git", "exit 0");
-  writeFakeTk(fakebin);
 
-  const env = scrubInstallerEnv({
-    HOME: homeDir,
-    PATH: safeInstallerPath(fakebin),
-    TLH_PACKAGE_SOURCE: packageDir,
-    TLH_SKIP_GNOSIS_INSTALL: "1",
-  });
-  const result = runInstaller(
-    ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
-    env,
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { status, output } = run();
 
-  // Installer must fail (staged validation detected wrong version).
-  assert.notEqual(result.status, 0, `expected failure on staged validation:\n${output}`);
+  assert.equal(status, 1, output);
   assert.match(output, /0\.80\.7/, "error must mention the wrong version");
-  // Existing bin/pi must survive.
-  assert.ok(
-    existsSync(join(runtimeDir, "bin", "pi")),
-    "bin/pi must survive staged validation failure",
-  );
-  // No staging dir must remain.
-  const stagingDirs = existsSync(runtimeDir)
-    ? readdirSync(runtimeDir).filter((e) => e.startsWith(".tlh-runtime-staging-"))
-    : [];
-  assert.equal(stagingDirs.length, 0, `staging dirs must be cleaned up on failure: ${stagingDirs}`);
+  assertRuntimePreserved(runtimeDir, previousPi);
 });
 
 test("lockfile install: migrated prefix with only TLH content is reconciled (swaps lib)", (t) => {
-  const root = makeTempDir("tlh-install-lockfile-migrated-ok-");
-  const homeDir = join(root, "home");
-  const agentDir = join(root, "agent");
-  const binDir = join(root, "bin");
-  const fakebin = join(root, "fakebin");
-  const packageDir = join(root, "package-source");
-  const templateDir = join(root, "pi-template");
-  const piLog = join(root, "pi.log");
-  const npmLog = join(root, "npm.log");
-  const runtimeDir = join(root, "runtime");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  mkdirSync(homeDir, { recursive: true });
-  mkdirSync(agentDir, { recursive: true });
+  const { agentDir, fakebin, templateDir, npmLog, piLog, runtimeDir, run } = setupLockfileInstall(
+    t,
+    "migrated-ok",
+  );
   mkdirSync(join(agentDir, "tlh"), { recursive: true });
-  mkdirSync(packageDir, { recursive: true });
   // Old npm -g install layout: lib/node_modules has only TLH content, no package-lock.json.
   mkdirSync(join(runtimeDir, "bin"), { recursive: true });
   writeLoggingPi(join(runtimeDir, "bin"), piLog, TLH_PINNED_PI_VERSION);
@@ -426,43 +262,20 @@ test("lockfile install: migrated prefix with only TLH content is reconciled (swa
 
   writeLoggingPi(templateDir, piLog, TLH_PINNED_PI_VERSION);
   writeFakeNpmCiInstaller(fakebin, { npmLog, templatePiPath: join(templateDir, "pi") });
-  writeFakeCommand(fakebin, "git", "exit 0");
-  writeFakeTk(fakebin);
 
-  const env = scrubInstallerEnv({
-    HOME: homeDir,
-    PATH: safeInstallerPath(fakebin),
-    TLH_PACKAGE_SOURCE: packageDir,
-    TLH_SKIP_GNOSIS_INSTALL: "1",
-  });
-  const result = runInstaller(
-    ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
-    env,
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { status, output } = run();
 
-  assert.equal(result.status, 0, output);
+  assert.equal(status, 0, output);
   // npm ci must have been called.
   assert.ok(existsSync(npmLog), "npm ci must be called for migrated prefix with TLH-only lib");
 });
 
 test("lockfile install: migrated prefix with foreign lib content refuses without changes", (t) => {
-  const root = makeTempDir("tlh-install-lockfile-migrated-foreign-");
-  const homeDir = join(root, "home");
-  const agentDir = join(root, "agent");
-  const binDir = join(root, "bin");
-  const fakebin = join(root, "fakebin");
-  const packageDir = join(root, "package-source");
-  const templateDir = join(root, "pi-template");
-  const piLog = join(root, "pi.log");
-  const npmLog = join(root, "npm.log");
-  const runtimeDir = join(root, "runtime");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  mkdirSync(homeDir, { recursive: true });
-  mkdirSync(agentDir, { recursive: true });
+  const { agentDir, fakebin, templateDir, npmLog, piLog, runtimeDir, run } = setupLockfileInstall(
+    t,
+    "migrated-foreign",
+  );
   mkdirSync(join(agentDir, "tlh"), { recursive: true });
-  mkdirSync(packageDir, { recursive: true });
   // Old npm -g install layout WITH a foreign package in lib/node_modules.
   mkdirSync(join(runtimeDir, "bin"), { recursive: true });
   writeLoggingPi(join(runtimeDir, "bin"), piLog, TLH_PINNED_PI_VERSION);
@@ -489,23 +302,11 @@ test("lockfile install: migrated prefix with foreign lib content refuses without
 
   writeLoggingPi(templateDir, piLog, TLH_PINNED_PI_VERSION);
   writeFakeNpmCiInstaller(fakebin, { npmLog, templatePiPath: join(templateDir, "pi") });
-  writeFakeCommand(fakebin, "git", "exit 0");
-  writeFakeTk(fakebin);
 
-  const env = scrubInstallerEnv({
-    HOME: homeDir,
-    PATH: safeInstallerPath(fakebin),
-    TLH_PACKAGE_SOURCE: packageDir,
-    TLH_SKIP_GNOSIS_INSTALL: "1",
-  });
-  const result = runInstaller(
-    ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
-    env,
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { status, output } = run();
 
   // Must fail with an actionable message about content TLH does not own.
-  assert.notEqual(result.status, 0, `expected failure on foreign lib content:\n${output}`);
+  assert.notEqual(status, 0, `expected failure on foreign lib content:\n${output}`);
   assert.match(output, /does not own/, "error must say entries TLH does not own");
   assert.match(output, /left.*unchanged/, "error must say prefix was left unchanged");
   assert.match(output, /some-foreign-tool/, "error must name the unrecognised entry");
@@ -519,35 +320,13 @@ test("lockfile install: migrated prefix with foreign lib content refuses without
 });
 
 test("lockfile install: dry-run prints planned actions and writes nothing", (t) => {
-  const root = makeTempDir("tlh-install-lockfile-dryrun-");
-  const homeDir = join(root, "home");
-  const agentDir = join(root, "agent");
-  const binDir = join(root, "bin");
-  const fakebin = join(root, "fakebin");
-  const packageDir = join(root, "package-source");
-  const runtimeDir = join(root, "runtime");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  mkdirSync(homeDir, { recursive: true });
-  mkdirSync(packageDir, { recursive: true });
+  const { fakebin, runtimeDir, run } = setupLockfileInstall(t, "dryrun");
   // npm exits 98 on any call — must NOT be invoked in dry-run.
   writeFakeCommand(fakebin, "npm", "printf 'npm must not run in dry-run\\n' >&2; exit 98");
-  writeFakeCommand(fakebin, "git", "exit 0");
-  writeFakeTk(fakebin);
 
-  const env = scrubInstallerEnv({
-    HOME: homeDir,
-    PATH: safeInstallerPath(fakebin),
-    TLH_PACKAGE_SOURCE: packageDir,
-    TLH_SKIP_GNOSIS_INSTALL: "1",
-  });
-  const result = runInstaller(
-    ["--dry-run", "--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
-    env,
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { status, output } = run(["--dry-run"]);
 
-  assert.equal(result.status, 0, output);
+  assert.equal(status, 0, output);
   // Dry-run must print the actual npm ci command (not the synthetic bash -c form).
   assert.match(
     output,
@@ -563,38 +342,16 @@ test("lockfile install: dry-run prints planned actions and writes nothing", (t) 
 });
 
 test("lockfile install: lib/ has no bin/ subdirectory after fresh install (Fix #2)", (t) => {
-  const root = makeTempDir("tlh-install-lockfile-no-lib-bin-");
-  const homeDir = join(root, "home");
-  const agentDir = join(root, "agent");
-  const binDir = join(root, "bin");
-  const fakebin = join(root, "fakebin");
-  const packageDir = join(root, "package-source");
-  const templateDir = join(root, "pi-template");
-  const npmLog = join(root, "npm.log");
-  const piLog = join(root, "pi.log");
-  const runtimeDir = join(root, "runtime");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  mkdirSync(homeDir, { recursive: true });
-  mkdirSync(packageDir, { recursive: true });
+  const { fakebin, templateDir, npmLog, piLog, runtimeDir, run } = setupLockfileInstall(
+    t,
+    "no-lib-bin",
+  );
   writeLoggingPi(templateDir, piLog, TLH_PINNED_PI_VERSION);
   writeFakeNpmCiInstaller(fakebin, { npmLog, templatePiPath: join(templateDir, "pi") });
-  writeFakeCommand(fakebin, "git", "exit 0");
-  writeFakeTk(fakebin);
 
-  const env = scrubInstallerEnv({
-    HOME: homeDir,
-    PATH: safeInstallerPath(fakebin),
-    TLH_PACKAGE_SOURCE: packageDir,
-    TLH_SKIP_GNOSIS_INSTALL: "1",
-  });
-  const result = runInstaller(
-    ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
-    env,
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { status, output } = run();
 
-  assert.equal(result.status, 0, output);
+  assert.equal(status, 0, output);
   // bin/pi must exist at the runtime prefix level (not inside lib/).
   assert.ok(existsSync(join(runtimeDir, "bin", "pi")), "runtime bin/pi must exist");
   // lib/bin must NOT exist — it would mean the staged bin dir leaked into lib after swap.
@@ -615,40 +372,17 @@ test("version error: required-version message has no leading capital in guidance
   // where the guidance is capitalised as a standalone sentence (capital R, single period).
   // Specifically it must NOT contain ', or Re-run' (capital R) — that would indicate the
   // guidance was incorrectly embedded mid-sentence with its old capitalisation.
-  const root = makeTempDir("tlh-install-lockfile-version-msg-");
-  const homeDir = join(root, "home");
-  const agentDir = join(root, "agent");
-  const binDir = join(root, "bin");
-  const fakebin = join(root, "fakebin");
-  const packageDir = join(root, "package-source");
-  const templateDir = join(root, "pi-template");
-  const npmLog = join(root, "npm.log");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  mkdirSync(homeDir, { recursive: true });
-  mkdirSync(packageDir, { recursive: true });
+  const { fakebin, templateDir, npmLog, run } = setupLockfileInstall(t, "version-msg");
   // Template pi reports wrong version so staged validation fails.
   writeFakePi(
     templateDir,
     'if [[ "${1:-}" == "--version" ]]; then printf \'0.80.7\\n\'; exit 0; fi\nexit 0',
   );
   writeFakeNpmCiInstaller(fakebin, { npmLog, templatePiPath: join(templateDir, "pi") });
-  writeFakeCommand(fakebin, "git", "exit 0");
-  writeFakeTk(fakebin);
 
-  const env = scrubInstallerEnv({
-    HOME: homeDir,
-    PATH: safeInstallerPath(fakebin),
-    TLH_PACKAGE_SOURCE: packageDir,
-    TLH_SKIP_GNOSIS_INSTALL: "1",
-  });
-  const result = runInstaller(
-    ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
-    env,
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { status, output } = run();
 
-  assert.notEqual(result.status, 0, `expected failure on wrong version:\n${output}`);
+  assert.notEqual(status, 0, `expected failure on wrong version:\n${output}`);
   // Exact required-version fragment (version numbers are deterministic).
   assert.ok(
     output.includes(
@@ -664,40 +398,17 @@ test("version error: unparseable-version message has lowercase guidance fragment
   // When the staged pi prints non-semver output the error must read:
   //   "unable to parse Pi version from …: not-a-semver. … or re-run the TLH installer …."
   // The guidance must be lowercase (fragment embedded mid-sentence) ending with one period.
-  const root = makeTempDir("tlh-install-lockfile-unparseable-msg-");
-  const homeDir = join(root, "home");
-  const agentDir = join(root, "agent");
-  const binDir = join(root, "bin");
-  const fakebin = join(root, "fakebin");
-  const packageDir = join(root, "package-source");
-  const templateDir = join(root, "pi-template");
-  const npmLog = join(root, "npm.log");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  mkdirSync(homeDir, { recursive: true });
-  mkdirSync(packageDir, { recursive: true });
+  const { fakebin, templateDir, npmLog, run } = setupLockfileInstall(t, "unparseable-msg");
   // Template pi prints non-semver output so the parse step fails.
   writeFakePi(
     templateDir,
     'if [[ "${1:-}" == "--version" ]]; then printf \'not-a-semver\\n\'; exit 0; fi\nexit 0',
   );
   writeFakeNpmCiInstaller(fakebin, { npmLog, templatePiPath: join(templateDir, "pi") });
-  writeFakeCommand(fakebin, "git", "exit 0");
-  writeFakeTk(fakebin);
 
-  const env = scrubInstallerEnv({
-    HOME: homeDir,
-    PATH: safeInstallerPath(fakebin),
-    TLH_PACKAGE_SOURCE: packageDir,
-    TLH_SKIP_GNOSIS_INSTALL: "1",
-  });
-  const result = runInstaller(
-    ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
-    env,
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { status, output } = run();
 
-  assert.notEqual(result.status, 0, `expected failure on unparseable version:\n${output}`);
+  assert.notEqual(status, 0, `expected failure on unparseable version:\n${output}`);
   // Must contain the unparseable-version prefix and the lowercase guidance fragment.
   assert.ok(
     output.includes("unable to parse Pi version from"),

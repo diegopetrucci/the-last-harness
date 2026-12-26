@@ -594,13 +594,13 @@ function configureFixture(versions) {
     TLH_TEST_ARCHIVE_DIR: archiveDir,
     TLH_TEST_DOWNLOAD_LOG: downloadLog,
   };
-  const configure = (version, { env = {}, extraArgs = [] } = {}) =>
+  const configure = (version, { env = {}, extraArgs = [], settings = settingsPath } = {}) =>
     runGnosis(
       [
         "--agent-dir",
         fixture.agent,
         "--settings",
-        settingsPath,
+        settings,
         "--gnosis-version",
         version,
         ...extraArgs,
@@ -642,6 +642,31 @@ test("configure-install does not download again when the pin matches", managedPi
 });
 
 test(
+  "configure-install restores the pin after another settings file replaces the shared gn",
+  managedPinTest,
+  () => {
+    const ctx = configureFixture(["1.2.3", "1.2.4"]);
+    const custom = join(ctx.fixture.agent, "custom settings.json");
+    assert.equal(ctx.configure("1.2.3").status, 0);
+    const original = readFileSync(ctx.settingsPath, "utf8");
+    const repair = ctx.configure("1.2.4", { settings: custom });
+    assert.equal(repair.status, 0, repair.stderr);
+    assert.equal(readFileSync(ctx.settingsPath, "utf8"), original);
+    assert.match(readFileSync(ctx.managedGn, "utf8"), /\/\/ 1\.2\.4/);
+
+    const preview = ctx.configure("1.2.3", { extraArgs: ["--dry-run", "--detail"] });
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.match(preview.stderr, /Would download Gnosis 1\.2\.3/);
+    assert.equal(ctx.downloads().length, 2);
+
+    const restore = ctx.configure("1.2.3");
+    assert.equal(restore.status, 0, restore.stderr);
+    assert.match(readFileSync(ctx.managedGn, "utf8"), /\/\/ 1\.2\.3/);
+    assert.equal(ctx.downloads().length, 3);
+  },
+);
+
+test(
   "configure-install reinstalls on pin upgrade and downgrade, backing up settings",
   managedPinTest,
   () => {
@@ -665,15 +690,16 @@ test(
   },
 );
 
-test(
-  "configure-install treats an existing managed gn without a record as stale",
-  managedPinTest,
-  () => {
+for (const [label, gnosis] of [
+  ["no record", undefined],
+  ["only a version", { installedVersion: "1.2.3" }],
+]) {
+  test(`configure-install replaces an existing managed gn with ${label}`, managedPinTest, () => {
     const ctx = configureFixture(["1.2.3"]);
     mkdirSync(dirname(ctx.managedGn), { recursive: true });
     writeFileSync(ctx.managedGn, `${FAKE_GN_SCRIPT}// legacy\n`);
     chmodSync(ctx.managedGn, 0o755);
-    writeFileSync(ctx.settingsPath, JSON.stringify({ theme: "dark", tlh: { other: 1 } }));
+    writeFileSync(ctx.settingsPath, JSON.stringify({ theme: "dark", tlh: { other: 1, gnosis } }));
 
     const result = ctx.configure("1.2.3");
 
@@ -684,11 +710,12 @@ test(
     assert.equal(settings.theme, "dark");
     assert.equal(settings.tlh.other, 1);
     assert.equal(settings.tlh.gnosis.installedVersion, "1.2.3");
+    assert.equal(settings.tlh.gnosis.installedSha256, sha256File(ctx.managedGn));
     assert.ok(
       readdirSync(ctx.fixture.agent).some((name) => name.startsWith("settings.json.backup-")),
     );
-  },
-);
+  });
+}
 
 test(
   "configure-install installs the managed gn even when a valid PATH gn exists",

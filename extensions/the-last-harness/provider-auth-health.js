@@ -137,17 +137,21 @@ export function classifyProviderAuthError(error) {
         return "transient-unavailable";
     return "unknown";
 }
+export function isOAuthRefreshRejection(lowercaseMessage) {
+    return (lowercaseMessage.includes("invalid_grant") ||
+        lowercaseMessage.includes("token refresh unauthorized") ||
+        lowercaseMessage.includes("token-refresh unauthorized"));
+}
 function isReauthError(message, statuses) {
     if (statuses.has(401) || statuses.has(403))
         return true;
-    return (message.includes("invalid_grant") ||
+    return (isOAuthRefreshRejection(message) ||
         message.includes("token has been revoked") ||
         message.includes("token revoked") ||
         message.includes("refresh token expired") ||
         message.includes("refresh_token_expired") ||
         message.includes("authorization has been revoked") ||
         message.includes("account has been deleted") ||
-        message.includes("token refresh unauthorized") ||
         (message.includes("user not found") && message.includes("oauth")));
 }
 function isTransientError(message, error, statuses) {

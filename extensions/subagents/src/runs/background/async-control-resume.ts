@@ -49,6 +49,7 @@ import {
   writeNormalizedLifecycleStatus,
 } from "../shared/lifecycle-state.ts";
 import {
+  CHILD_MESSAGE_ACCEPTANCE_TIMEOUT_MS,
   childMessageAckPath,
   requestAsyncResume,
   waitForChildMessageAcceptance,
@@ -158,7 +159,7 @@ function formatRevivedAsyncResponse(
   const privacySafeSupervisorResume =
     target.kind === "revive" &&
     target.state === "paused" &&
-    target.pauseKind === "awaiting_supervisor";
+    (target.pauseKind === "awaiting_supervisor" || target.pauseKind === "cohort_pause");
   const lines = [
     `Revived ${target.source} subagent from ${target.runId}.`,
     `Revived run: ${revivedId}`,
@@ -178,7 +179,7 @@ function indexedLifecycleContinuation(
   return lifecycleContinuationForIndex(status, index);
 }
 
-function isClaimedPausedLifecycle(status: AsyncStatus | null | undefined, index = 0): boolean {
+function hasReservedContinuation(status: AsyncStatus | null | undefined, index = 0): boolean {
   const continuation = indexedLifecycleContinuation(status, index);
   return Boolean(continuation?.claimToken && continuation.phase === "reserved");
 }
@@ -339,7 +340,7 @@ function claimPausedAwaitingSupervisorTarget(
       !currentStep ||
       (currentStep.status !== "paused" && currentStep.status !== "pausing")
     ) {
-      if (isClaimedPausedLifecycle(current, target.index))
+      if (hasReservedContinuation(current, target.index))
         throw new Error(
           `Paused run '${target.runId}' child ${target.index} was already claimed for continuation and cannot be resumed again.`,
         );
@@ -365,7 +366,7 @@ function claimPausedAwaitingSupervisorTarget(
           blockedMessage: `Paused run '${target.runId}' is still stopping; persisted owner pid ${persistedOwnerPid} is ${liveness}. Retry resume after cleanup completes.`,
         };
     }
-    if (isClaimedPausedLifecycle(current, target.index))
+    if (hasReservedContinuation(current, target.index))
       throw new Error(
         `Paused run '${target.runId}' child ${target.index} was already claimed for continuation and cannot be resumed again.`,
       );
@@ -513,6 +514,7 @@ async function queueLiveAsyncResume(input: {
     message: input.followUp,
     targetIndex: input.target.index,
     source: "async-resume",
+    deliveryDeadlineAt: Date.now() + CHILD_MESSAGE_ACCEPTANCE_TIMEOUT_MS,
   });
   const acceptance = await waitForChildMessageAcceptance({
     asyncDir: input.target.asyncDir,
@@ -527,11 +529,11 @@ async function queueLiveAsyncResume(input: {
       }
     },
   });
-  if (
-    acceptance.outcome !== "acknowledged" ||
-    acceptance.acceptance.status !== "accepted" ||
-    !acceptance.acceptance.acceptedIndexes.includes(input.target.index)
-  ) {
+  const ack =
+    acceptance.outcome === "acknowledged" && acceptance.acceptance.type === "resume"
+      ? acceptance.acceptance
+      : undefined;
+  if (ack?.status !== "accepted" || !ack.acceptedIndexes.includes(input.target.index)) {
     try {
       fs.rmSync(requestPath, { force: true });
     } catch {
@@ -553,17 +555,17 @@ async function queueLiveAsyncResume(input: {
     lateAckCleanup.unref?.();
     const reason =
       acceptance.outcome === "runner_gone"
-        ? "the runner disappeared before accepting it"
-        : acceptance.outcome === "timeout"
-          ? "the runner did not acknowledge it before the acceptance timeout"
-          : (acceptance.acceptance.reason ??
-            acceptance.acceptance.rejected?.[0]?.reason ??
-            "the target child rejected it");
+        ? "the runner disappeared before acknowledgement"
+        : "no matching acknowledgement was received";
+    const outcome =
+      ack?.status === "rejected"
+        ? `was not accepted: ${ack.reason ?? ack.rejected?.[0]?.reason ?? "the target child rejected it"}.`
+        : `delivery is unknown because ${reason}. It may already be queued. Check the child session before retrying.`;
     return {
       content: [
         {
           type: "text",
-          text: `Live resume follow-up for async run '${status.runId}' child ${input.target.index} was not accepted: ${reason}.`,
+          text: `Live resume follow-up for async run '${status.runId}' child ${input.target.index} ${outcome}`,
         },
       ],
       isError: true,

@@ -274,191 +274,101 @@ describe("child-location widget parallel", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Awaited compact: single result
+// Awaited results
 // ---------------------------------------------------------------------------
 
-describe("child-location awaited compact single", () => {
-  function render(loc: ChildLocationSnapshot | undefined, width = 120): string {
-    const component = renderSubagentResult(makeToolResult(loc), { expanded: false }, theme as any);
+for (const expanded of [false, true]) {
+  const layout = expanded ? "expanded" : "compact";
+
+  function render(
+    loc: ChildLocationSnapshot | undefined,
+    mode: "single" | "parallel",
+    width = 120,
+  ): string {
+    const component = renderSubagentResult(makeToolResult(loc, mode), { expanded }, theme as any);
     return component.render(width).join("\n");
   }
 
-  it("renders nothing when childLocation is absent", () => {
-    assert.doesNotMatch(render(undefined), /cwd:/);
+  describe(`child-location awaited ${layout} single`, () => {
+    it("renders nothing when childLocation is absent", () => {
+      assert.doesNotMatch(render(undefined, "single"), /cwd:/);
+    });
+
+    it("case 1: different dir, same repo — shows cwd and branch", () => {
+      const out = render(diffDirSameRepo, "single");
+      assert.match(out, /cwd: packages\/api/);
+      assert.match(out, /branch: feature-x/);
+    });
+
+    it("case 2: linked worktree — shows linked worktree and branch", () => {
+      const out = render(linkedWorktree, "single");
+      assert.match(out, /cwd: ~\/repos\/myrepo-worktree/);
+      assert.match(out, /linked worktree/);
+      assert.match(out, /branch: feature-x/);
+    });
+
+    it("case 3: different repo — shows repo and branch", () => {
+      const out = render(diffRepo, "single");
+      assert.match(out, /repo: other-service/);
+      assert.match(out, /branch: main/);
+    });
+
+    it("case 4: non-git child — shows no git repo", () => {
+      const out = render(notGit, "single");
+      assert.match(out, /no git repo/);
+      assert.doesNotMatch(out, /branch:/);
+    });
+
+    it("case 5: detached HEAD — shows branch: detached@sha", () => {
+      assert.match(render(detachedHead, "single"), /branch: detached@abc1234/);
+    });
+
+    if (!expanded) {
+      it("narrow terminal: long path wraps rather than being lost", () => {
+        assert.match(render(diffRepo, "single", 20), /cwd:/);
+      });
+
+      it("renders in terminal (exitCode=0, not running) lifecycle state", () => {
+        assert.match(render(diffDirSameRepo, "single"), /cwd: packages\/api/);
+      });
+    }
   });
 
-  it("case 1: different dir, same repo — shows cwd and branch", () => {
-    const out = render(diffDirSameRepo);
-    assert.match(out, /cwd: packages\/api/);
-    assert.match(out, /branch: feature-x/);
+  describe(`child-location awaited ${layout} multi`, () => {
+    it("renders nothing when childLocation is absent", () => {
+      assert.doesNotMatch(render(undefined, "parallel"), /cwd:/);
+    });
+
+    it("case 1: different dir, same repo — shows cwd for each result", () => {
+      const out = render(diffDirSameRepo, "parallel");
+      const matchCount = (out.match(/cwd: packages\/api/g) ?? []).length;
+      assert.equal(matchCount, 2, "expected one cwd line per result");
+      assert.match(out, /branch: feature-x/);
+    });
+
+    it("case 2: linked worktree — shows linked worktree", () => {
+      assert.match(render(linkedWorktree, "parallel"), /linked worktree/);
+    });
+
+    it("case 3: different repo — shows repo name", () => {
+      assert.match(render(diffRepo, "parallel"), /repo: other-service/);
+    });
+
+    it("case 4: non-git child — shows no git repo", () => {
+      assert.match(render(notGit, "parallel"), /no git repo/);
+    });
+
+    it("case 5: detached HEAD — shows branch: detached@sha", () => {
+      assert.match(render(detachedHead, "parallel"), /branch: detached@abc1234/);
+    });
+
+    if (!expanded) {
+      it("narrow terminal: wraps without crashing", () => {
+        assert.match(render(diffRepo, "parallel", 20), /cwd:/);
+      });
+    }
   });
-
-  it("case 2: linked worktree — shows linked worktree and branch", () => {
-    const out = render(linkedWorktree);
-    assert.match(out, /cwd: ~\/repos\/myrepo-worktree/);
-    assert.match(out, /linked worktree/);
-    assert.match(out, /branch: feature-x/);
-  });
-
-  it("case 3: different repo — shows repo and branch", () => {
-    const out = render(diffRepo);
-    assert.match(out, /repo: other-service/);
-    assert.match(out, /branch: main/);
-  });
-
-  it("case 4: non-git child — shows no git repo", () => {
-    const out = render(notGit);
-    assert.match(out, /no git repo/);
-    assert.doesNotMatch(out, /branch:/);
-  });
-
-  it("case 5: detached HEAD — shows branch: detached@sha", () => {
-    const out = render(detachedHead);
-    assert.match(out, /branch: detached@abc1234/);
-  });
-
-  it("narrow terminal: long path wraps rather than being lost", () => {
-    // At a very narrow width the line should wrap — the cwd: label must still appear
-    const out = render(diffRepo, 20);
-    assert.match(out, /cwd:/);
-  });
-
-  it("renders in terminal (exitCode=0, not running) lifecycle state", () => {
-    // The absent ticket line confirms we do NOT gate on active/running
-    const out = render(diffDirSameRepo);
-    assert.match(out, /cwd: packages\/api/);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Awaited compact: parallel results
-// ---------------------------------------------------------------------------
-
-describe("child-location awaited compact multi", () => {
-  function render(loc: ChildLocationSnapshot | undefined, width = 120): string {
-    const component = renderSubagentResult(
-      makeToolResult(loc, "parallel"),
-      { expanded: false },
-      theme as any,
-    );
-    return component.render(width).join("\n");
-  }
-
-  it("renders nothing when childLocation is absent", () => {
-    assert.doesNotMatch(render(undefined), /cwd:/);
-  });
-
-  it("case 1: different dir, same repo — shows cwd for each result", () => {
-    const out = render(diffDirSameRepo);
-    const matchCount = (out.match(/cwd: packages\/api/g) ?? []).length;
-    assert.equal(matchCount, 2, "expected one cwd line per result");
-    assert.match(out, /branch: feature-x/);
-  });
-
-  it("case 2: linked worktree — shows linked worktree", () => {
-    assert.match(render(linkedWorktree), /linked worktree/);
-  });
-
-  it("case 3: different repo — shows repo name", () => {
-    assert.match(render(diffRepo), /repo: other-service/);
-  });
-
-  it("case 4: non-git child — shows no git repo", () => {
-    assert.match(render(notGit), /no git repo/);
-  });
-
-  it("case 5: detached HEAD — shows branch: detached@sha", () => {
-    assert.match(render(detachedHead), /branch: detached@abc1234/);
-  });
-
-  it("narrow terminal: wraps without crashing", () => {
-    const out = render(diffRepo, 20);
-    assert.match(out, /cwd:/);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Awaited expanded: single result
-// ---------------------------------------------------------------------------
-
-describe("child-location awaited expanded single", () => {
-  function render(loc: ChildLocationSnapshot | undefined, width = 120): string {
-    const component = renderSubagentResult(makeToolResult(loc), { expanded: true }, theme as any);
-    return component.render(width).join("\n");
-  }
-
-  it("renders nothing when childLocation is absent", () => {
-    assert.doesNotMatch(render(undefined), /cwd:/);
-  });
-
-  it("case 1: different dir, same repo — shows cwd and branch", () => {
-    const out = render(diffDirSameRepo);
-    assert.match(out, /cwd: packages\/api/);
-    assert.match(out, /branch: feature-x/);
-  });
-
-  it("case 2: linked worktree — shows linked worktree and branch", () => {
-    const out = render(linkedWorktree);
-    assert.match(out, /linked worktree/);
-    assert.match(out, /branch: feature-x/);
-  });
-
-  it("case 3: different repo — shows repo and branch", () => {
-    const out = render(diffRepo);
-    assert.match(out, /repo: other-service/);
-    assert.match(out, /branch: main/);
-  });
-
-  it("case 4: non-git child — shows no git repo", () => {
-    assert.match(render(notGit), /no git repo/);
-  });
-
-  it("case 5: detached HEAD — shows branch: detached@sha", () => {
-    assert.match(render(detachedHead), /branch: detached@abc1234/);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Awaited expanded: parallel results
-// ---------------------------------------------------------------------------
-
-describe("child-location awaited expanded multi", () => {
-  function render(loc: ChildLocationSnapshot | undefined, width = 120): string {
-    const component = renderSubagentResult(
-      makeToolResult(loc, "parallel"),
-      { expanded: true },
-      theme as any,
-    );
-    return component.render(width).join("\n");
-  }
-
-  it("renders nothing when childLocation is absent", () => {
-    assert.doesNotMatch(render(undefined), /cwd:/);
-  });
-
-  it("case 1: different dir, same repo — shows cwd for each result", () => {
-    const out = render(diffDirSameRepo);
-    const matchCount = (out.match(/cwd: packages\/api/g) ?? []).length;
-    assert.equal(matchCount, 2, "expected one cwd line per result");
-    assert.match(out, /branch: feature-x/);
-  });
-
-  it("case 2: linked worktree — shows linked worktree", () => {
-    assert.match(render(linkedWorktree), /linked worktree/);
-  });
-
-  it("case 3: different repo — shows repo name", () => {
-    assert.match(render(diffRepo), /repo: other-service/);
-  });
-
-  it("case 4: non-git child — shows no git repo", () => {
-    assert.match(render(notGit), /no git repo/);
-  });
-
-  it("case 5: detached HEAD — shows branch: detached@sha", () => {
-    assert.match(render(detachedHead), /branch: detached@abc1234/);
-  });
-});
+}
 
 // ---------------------------------------------------------------------------
 // Widget step ordering: location line must precede activity line
@@ -476,40 +386,9 @@ describe("child-location widget step line ordering", () => {
     childLocation: ChildLocationSnapshot,
     mode: "single" | "parallel" = "single",
   ): AsyncJobState {
-    const step = {
-      index: 0,
-      agent: "test-agent",
-      status: "running" as const,
-      childLocation,
-      currentTool: "Read",
-    };
-    if (mode === "single") {
-      return {
-        asyncId: "test-run",
-        asyncDir: "/tmp/test-run",
-        status: "running",
-        mode: "single",
-        agents: ["test-agent"],
-        startedAt: 0,
-        updatedAt: 1000,
-        steps: [step],
-        stepsTotal: 1,
-      };
-    }
-    return {
-      asyncId: "test-run",
-      asyncDir: "/tmp/test-run",
-      status: "running",
-      mode: "parallel",
-      agents: ["agent-a", "agent-b"],
-      startedAt: 0,
-      updatedAt: 1000,
-      steps: [
-        { ...step, index: 0, agent: "agent-a" },
-        { ...step, index: 1, agent: "agent-b" },
-      ],
-      stepsTotal: 2,
-    };
+    const job = makeJob(childLocation, mode);
+    for (const step of job.steps!) step.currentTool = "Read";
+    return job;
   }
 
   it("location line appears before activity line in single-step widget", () => {

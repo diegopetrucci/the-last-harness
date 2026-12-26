@@ -121,9 +121,42 @@ const CHILD_UNBORN = path.join(os.tmpdir(), "tlh-test-unborn");
 const PARENT_COMMON_DIR = path.join(PARENT_CWD, ".git");
 const OTHER_COMMON_DIR = path.join(CHILD_OTHER_REPO, ".git");
 
-// A linked worktree shares the same git-common-dir as the main worktree but
-// has a different toplevel.
-const SHARED_COMMON_DIR = path.join(PARENT_CWD, ".git");
+function parentRepoResponse(): MockResponse {
+  return okResponse({
+    toplevel: PARENT_CWD,
+    commonDir: PARENT_COMMON_DIR,
+    abbrevRef: "main",
+    fullSha: "abc1234000000000000000000000000000000000",
+  });
+}
+
+function otherRepoResponse(abbrevRef: string): MockResponse {
+  return okResponse({
+    toplevel: CHILD_OTHER_REPO,
+    commonDir: OTHER_COMMON_DIR,
+    abbrevRef,
+    fullSha: "def5678000000000000000000000000000000000",
+  });
+}
+
+function detachedHeadResponse(): MockResponse {
+  return okResponse({
+    toplevel: CHILD_DETACHED,
+    commonDir: path.join(CHILD_DETACHED, ".git"),
+    abbrevRef: "HEAD",
+    fullSha: "deadbee000000000000000000000000000000000",
+  });
+}
+
+function makeMultiChildGitRunner() {
+  return makeGitRunner(
+    new Map([
+      [PARENT_CWD, parentRepoResponse()],
+      [CHILD_OTHER_REPO, otherRepoResponse("feature")],
+      [CHILD_DETACHED, detachedHeadResponse()],
+    ]),
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -150,24 +183,8 @@ describe("captureChildLocationSnapshot", () => {
 
   it("returns a snapshot with a relative displayPath when child is inside parent", () => {
     const responses = new Map([
-      [
-        PARENT_CWD,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: PARENT_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
-      [
-        CHILD_SUBDIR,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: PARENT_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
+      [PARENT_CWD, parentRepoResponse()],
+      [CHILD_SUBDIR, parentRepoResponse()],
     ]);
     const { runner, state } = makeGitRunner(responses);
 
@@ -187,24 +204,8 @@ describe("captureChildLocationSnapshot", () => {
 
   it("sets repoName to the basename of the child toplevel when child is in a different repository", () => {
     const responses = new Map([
-      [
-        PARENT_CWD,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: PARENT_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
-      [
-        CHILD_OTHER_REPO,
-        okResponse({
-          toplevel: CHILD_OTHER_REPO,
-          commonDir: OTHER_COMMON_DIR,
-          abbrevRef: "feature",
-          fullSha: "def5678000000000000000000000000000000000",
-        }),
-      ],
+      [PARENT_CWD, parentRepoResponse()],
+      [CHILD_OTHER_REPO, otherRepoResponse("feature")],
     ]);
     const { runner, state } = makeGitRunner(responses);
 
@@ -225,24 +226,14 @@ describe("captureChildLocationSnapshot", () => {
   });
 
   it("sets linkedWorktree when child is a linked worktree of the same repository", () => {
-    const worktreeCommonDir = SHARED_COMMON_DIR; // same as parent
-    const worktreeToplevel = CHILD_WORKTREE; // different toplevel
-
+    // Linked worktrees share the parent's common directory but have a different toplevel.
     const responses = new Map([
-      [
-        PARENT_CWD,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: SHARED_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
+      [PARENT_CWD, parentRepoResponse()],
       [
         CHILD_WORKTREE,
         okResponse({
-          toplevel: worktreeToplevel,
-          commonDir: worktreeCommonDir,
+          toplevel: CHILD_WORKTREE,
+          commonDir: PARENT_COMMON_DIR,
           abbrevRef: "feature-wt",
           fullSha: "abc1234000000000000000000000000000000000",
         }),
@@ -262,15 +253,7 @@ describe("captureChildLocationSnapshot", () => {
 
   it("sets notAGitRepo on positive evidence: exit 128 + 'not a git repository' in stderr", () => {
     const responses = new Map([
-      [
-        PARENT_CWD,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: PARENT_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
+      [PARENT_CWD, parentRepoResponse()],
       // Positive evidence: git ran (no process error), exited 128, canonical stderr.
       [CHILD_NO_GIT, notARepoResponse()],
     ]);
@@ -291,15 +274,7 @@ describe("captureChildLocationSnapshot", () => {
     // This is the indeterminate case: we can't distinguish "not a repo" from
     // "git is unavailable". We must not assert something false.
     const responses = new Map([
-      [
-        PARENT_CWD,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: PARENT_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
+      [PARENT_CWD, parentRepoResponse()],
       // Process error: git could not be run (e.g. binary missing, timeout).
       [CHILD_NO_GIT, processErrorResponse()],
     ]);
@@ -353,15 +328,7 @@ describe("captureChildLocationSnapshot", () => {
     // are emitted but HEAD and --abbrev-ref HEAD fail (no HEAD).
     // git exits nonzero but this is NOT a process error.
     const responses = new Map([
-      [
-        PARENT_CWD,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: PARENT_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
+      [PARENT_CWD, parentRepoResponse()],
       [
         CHILD_UNBORN,
         {
@@ -429,26 +396,9 @@ describe("captureChildLocationSnapshot", () => {
 
   it("sets detachedHead with the short SHA when child is in detached-HEAD state", () => {
     // The full 40-char SHA is truncated to 7 chars for display.
-    const fullSha = "deadbee000000000000000000000000000000000";
     const responses = new Map([
-      [
-        PARENT_CWD,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: PARENT_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
-      [
-        CHILD_DETACHED,
-        okResponse({
-          toplevel: CHILD_DETACHED,
-          commonDir: path.join(CHILD_DETACHED, ".git"),
-          abbrevRef: "HEAD",
-          fullSha,
-        }),
-      ],
+      [PARENT_CWD, parentRepoResponse()],
+      [CHILD_DETACHED, detachedHeadResponse()],
     ]);
     const { runner } = makeGitRunner(responses);
 
@@ -471,24 +421,8 @@ describe("captureChildLocationSnapshot", () => {
 
   it("each call runs git independently (no module-level cache)", () => {
     const responses = new Map([
-      [
-        PARENT_CWD,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: PARENT_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
-      [
-        CHILD_OTHER_REPO,
-        okResponse({
-          toplevel: CHILD_OTHER_REPO,
-          commonDir: OTHER_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "def5678000000000000000000000000000000000",
-        }),
-      ],
+      [PARENT_CWD, parentRepoResponse()],
+      [CHILD_OTHER_REPO, otherRepoResponse("main")],
     ]);
     const { runner, state } = makeGitRunner(responses);
 
@@ -502,15 +436,7 @@ describe("captureChildLocationSnapshot", () => {
   it("home-shortens displayPath when child cwd is not under parent cwd", () => {
     const homeChild = path.join(os.homedir(), "some-other-project");
     const responses = new Map([
-      [
-        PARENT_CWD,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: PARENT_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
+      [PARENT_CWD, parentRepoResponse()],
       [
         homeChild,
         okResponse({
@@ -557,15 +483,7 @@ describe("captureChildLocationSnapshot", () => {
 
   it("does NOT set notAGitRepo for a git-level failure that is not a missing-repo error (e.g. dubious ownership)", () => {
     const responses = new Map([
-      [
-        PARENT_CWD,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: PARENT_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
+      [PARENT_CWD, parentRepoResponse()],
       [CHILD_NO_GIT, dubiousOwnershipResponse()],
     ]);
     const { runner } = makeGitRunner(responses);
@@ -584,36 +502,7 @@ describe("captureChildLocationSnapshot", () => {
   it("makeParentGitFactsAccessor defers parent git until a child cwd differs (lazy), then caches for subsequent calls", () => {
     // The parent git runner must NOT be called until a child with a differing
     // cwd is processed. After the first triggering call it must be cached.
-    const responses = new Map([
-      [
-        PARENT_CWD,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: PARENT_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
-      [
-        CHILD_OTHER_REPO,
-        okResponse({
-          toplevel: CHILD_OTHER_REPO,
-          commonDir: OTHER_COMMON_DIR,
-          abbrevRef: "feature",
-          fullSha: "def5678000000000000000000000000000000000",
-        }),
-      ],
-      [
-        CHILD_DETACHED,
-        okResponse({
-          toplevel: CHILD_DETACHED,
-          commonDir: path.join(CHILD_DETACHED, ".git"),
-          abbrevRef: "HEAD",
-          fullSha: "deadbee000000000000000000000000000000000",
-        }),
-      ],
-    ]);
-    const { runner, state } = makeGitRunner(responses);
+    const { runner, state } = makeMultiChildGitRunner();
 
     const accessor = makeParentGitFactsAccessor(PARENT_CWD, runner);
     // Accessor created — no git calls yet (lazy).
@@ -683,36 +572,7 @@ describe("captureChildLocationSnapshot", () => {
     // When several tasks have cwds that differ from the parent the accessor
     // must trigger the parent lookup on the first such task and cache it
     // thereafter. Total calls = 1 (parent) + N (children).
-    const responses = new Map([
-      [
-        PARENT_CWD,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: PARENT_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
-      [
-        CHILD_OTHER_REPO,
-        okResponse({
-          toplevel: CHILD_OTHER_REPO,
-          commonDir: OTHER_COMMON_DIR,
-          abbrevRef: "feature",
-          fullSha: "def5678000000000000000000000000000000000",
-        }),
-      ],
-      [
-        CHILD_DETACHED,
-        okResponse({
-          toplevel: CHILD_DETACHED,
-          commonDir: path.join(CHILD_DETACHED, ".git"),
-          abbrevRef: "HEAD",
-          fullSha: "deadbee000000000000000000000000000000000",
-        }),
-      ],
-    ]);
-    const { runner, state } = makeGitRunner(responses);
+    const { runner, state } = makeMultiChildGitRunner();
     const accessor = makeParentGitFactsAccessor(PARENT_CWD, runner);
 
     assert.equal(state.callCount, 0, "accessor must not trigger git before first child call");
@@ -730,12 +590,13 @@ describe("captureChildLocationSnapshot", () => {
     );
 
     // A third task with the same-as-parent cwd must add zero calls.
-    captureChildLocationSnapshot(PARENT_CWD, PARENT_CWD, runner, accessor);
+    assert.equal(captureChildLocationSnapshot(PARENT_CWD, PARENT_CWD, runner, accessor), undefined);
     assert.equal(
       state.callCount,
       3,
       "cwd-match task must add zero calls even when accessor is in scope",
     );
+    assert.equal(state.calledWith.filter((cwd) => cwd === PARENT_CWD).length, 1);
   });
 
   // ---------------------------------------------------------------------------
@@ -749,15 +610,7 @@ describe("captureChildLocationSnapshot", () => {
     // Non-relational fields (displayPath, detachedHead) must still be reported.
     const responses = new Map([
       [PARENT_CWD, processErrorResponse()],
-      [
-        CHILD_OTHER_REPO,
-        okResponse({
-          toplevel: CHILD_OTHER_REPO,
-          commonDir: OTHER_COMMON_DIR,
-          abbrevRef: "feature",
-          fullSha: "def5678000000000000000000000000000000000",
-        }),
-      ],
+      [CHILD_OTHER_REPO, otherRepoResponse("feature")],
     ]);
     const { runner } = makeGitRunner(responses);
 
@@ -784,15 +637,7 @@ describe("captureChildLocationSnapshot", () => {
     // fields must be suppressed; cwd must still be shown.
     const responses = new Map([
       [PARENT_CWD, dubiousOwnershipResponse()],
-      [
-        CHILD_OTHER_REPO,
-        okResponse({
-          toplevel: CHILD_OTHER_REPO,
-          commonDir: OTHER_COMMON_DIR,
-          abbrevRef: "feature",
-          fullSha: "def5678000000000000000000000000000000000",
-        }),
-      ],
+      [CHILD_OTHER_REPO, otherRepoResponse("feature")],
     ]);
     const { runner } = makeGitRunner(responses);
 
@@ -809,18 +654,9 @@ describe("captureChildLocationSnapshot", () => {
     // detachedHead is a non-relational fact about the child: it does not
     // require a parent comparison and must be reported regardless of whether
     // the parent state is known.
-    const fullSha = "deadbee000000000000000000000000000000000";
     const responses = new Map([
       [PARENT_CWD, processErrorResponse()],
-      [
-        CHILD_DETACHED,
-        okResponse({
-          toplevel: CHILD_DETACHED,
-          commonDir: path.join(CHILD_DETACHED, ".git"),
-          abbrevRef: "HEAD",
-          fullSha,
-        }),
-      ],
+      [CHILD_DETACHED, detachedHeadResponse()],
     ]);
     const { runner } = makeGitRunner(responses);
 
@@ -845,15 +681,7 @@ describe("captureChildLocationSnapshot — child process error with partial topl
     // a real path. parseGitRevParseOutput will parse it, but the caller
     // must discard it when processError=true.
     const responses = new Map([
-      [
-        PARENT_CWD,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: PARENT_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
+      [PARENT_CWD, parentRepoResponse()],
       [
         CHILD_OTHER_REPO,
         {
@@ -904,15 +732,7 @@ describe("captureChildLocationSnapshot — implausible git stdout line count", (
     const CHILD_NEWLINE_PATH = path.join(os.tmpdir(), "tlh-test-newline-child");
     const topLevelWithNewline = CHILD_NEWLINE_PATH + "\ninjected";
     const responses = new Map([
-      [
-        PARENT_CWD,
-        okResponse({
-          toplevel: PARENT_CWD,
-          commonDir: PARENT_COMMON_DIR,
-          abbrevRef: "main",
-          fullSha: "abc1234000000000000000000000000000000000",
-        }),
-      ],
+      [PARENT_CWD, parentRepoResponse()],
       [
         CHILD_NEWLINE_PATH,
         {

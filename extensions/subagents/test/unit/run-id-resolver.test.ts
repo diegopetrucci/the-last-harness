@@ -129,6 +129,8 @@ describe("subagent run id resolver", () => {
   it("rejects unsafe id tokens before lookup", () => {
     assert.throws(() => resolveSubagentRunId("../run"), /safe id token/);
     assert.throws(() => resolveSubagentRunId("a/b"), /safe id token/);
-    assert.throws(() => resolveSubagentRunId(""), /safe id token/);
+    for (const id of ["", " ", ".", "a\0b", "a".repeat(129)]) {
+      assert.throws(() => resolveSubagentRunId(id), /safe id token/);
+    }
   });
 });

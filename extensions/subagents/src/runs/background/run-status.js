@@ -7,6 +7,7 @@ import { formatActivityLabel } from "../../shared/status-format.js";
 import { ASYNC_DIR, RESULTS_DIR, normalizeSubagentRunMode, } from "../../shared/types.js";
 import { asyncRunOwnerRejectionMessage, authorizeAsyncRunOwner, } from "./async-owner-authorization.js";
 import { continuationResumeBlock, resolveAsyncRunLocation } from "./async-resume.js";
+import { asyncRunIdError, BUDGET_EXHAUSTION_GUIDANCE, hasExistingSessionFile, isRoleBudgetExhausted, } from "./resume-evidence.js";
 import { resolveSubagentRunId } from "./run-id-resolver.js";
 import { reconcileAsyncRun } from "./stale-run-reconciler.js";
 import { formatOwnedProcessGroupCleanup } from "../shared/process-group-cleanup.js";
@@ -20,14 +21,6 @@ function statusErrorMessage(error) {
         return formatUnreadableStatus(error.statusPath);
     return error instanceof Error ? error.message : String(error);
 }
-const BUDGET_EXHAUSTION_GUIDANCE = "Budget exhausted: this child instance is permanently expired. Inspect partial output, artifacts, and files before deciding on a fresh dispatch; do not resume or mechanically redispatch the unchanged task.";
-function isRoleBudgetExhausted(value) {
-    return (value.timeoutOwner === "role" &&
-        (value.timedOut === true || value.terminationReason === "timed_out"));
-}
-function hasExistingSessionFile(value) {
-    return typeof value === "string" && fs.existsSync(value);
-}
 function formatResumeGuidance(runId, children, fallbackSessionFile, runExhausted = false) {
     const exhaustedChildren = children.filter(isRoleBudgetExhausted);
     const knownChildren = children
@@ -38,18 +31,20 @@ function formatResumeGuidance(runId, children, fallbackSessionFile, runExhausted
         return exhausted
             ? `Resume: unavailable; ${BUDGET_EXHAUSTION_GUIDANCE}`
             : "Resume: unavailable; no child session file was persisted.";
-    const safeRunId = safeTerminalText(runId);
+    if (asyncRunIdError(runId))
+        return "Resume: unavailable; invalid run id.";
+    const idLiteral = JSON.stringify(safeTerminalText(runId));
     const singleSessionFile = knownChildren[0]?.child.sessionFile ?? fallbackSessionFile;
     if (children.length === 1 &&
         knownChildren.length === 1 &&
         hasExistingSessionFile(singleSessionFile)) {
         if (runExhausted)
             return `Resume: unavailable; ${BUDGET_EXHAUSTION_GUIDANCE}`;
-        return `Revive: subagent({ action: "resume", id: "${safeRunId}", message: "..." })`;
+        return `Revive: subagent({ action: "resume", id: ${idLiteral}, message: "..." })`;
     }
     const childWithSession = knownChildren.find(({ child }) => hasExistingSessionFile(child.sessionFile));
     if (childWithSession) {
-        return `Revive child: subagent({ action: "resume", id: "${safeRunId}", index: ${childWithSession.index}, message: "..." })`;
+        return `Revive child: subagent({ action: "resume", id: ${idLiteral}, index: ${childWithSession.index}, message: "..." })`;
     }
     return exhausted
         ? `Resume: unavailable; ${BUDGET_EXHAUSTION_GUIDANCE}`
@@ -228,7 +223,8 @@ function formatDetailedAsyncStatus(status, asyncDir, outputPath, reconciliation,
             index: requestedIndex,
         }).split("\n"));
     }
-    else if (pausedAwaitingSupervisor) {
+    else if (pausedAwaitingSupervisor ||
+        status.steps?.some((step) => isPausedCohortStep(status, step))) {
         lines.push("Paused lifecycle actions are listed per child above.");
     }
     else if (resumeBlocked) {

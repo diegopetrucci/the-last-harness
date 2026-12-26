@@ -102,7 +102,8 @@ function npmIdentity(spec: string): string {
 }
 
 function gitIdentity(source: string): string {
-  const parsed = parseGitSource(source);
+  // Normalize only identity. Preserve the original checkout URL and on-disk path.
+  const parsed = parseGitSource(source.replace(/\.git(?=$|[@#])/i, ".git"));
   if (parsed) return `git:${parsed.host.toLowerCase()}/${parsed.path.toLowerCase()}`;
 
   let value = source.trim();
@@ -112,8 +113,8 @@ function gitIdentity(source: string): string {
   value = value.replace(/^git:\/\//i, "");
   value = value.replace(/^git@([^:]+):/, "$1/");
   value = value.replace(/#.*$/, "");
-  value = value.replace(/\.git$/, "");
-  value = value.replace(/\.git(?=@)/, "");
+  value = value.replace(/\.git$/i, "");
+  value = value.replace(/\.git(?=@)/i, "");
 
   const firstAt = value.indexOf("@");
   if (firstAt !== -1) value = value.slice(0, firstAt);

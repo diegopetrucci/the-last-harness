@@ -1359,98 +1359,82 @@ test("merge force-removes legacy pi-rtk packages (stale rtk opt-outs are preserv
   );
 });
 
-// ── Librarian retirement tests ────────────────────────────────────────────────
-
 const retiredLibrarianPackage = "npm:@diegopetrucci/pi-librarian";
 
-test("merge removes the TLH-managed librarian package from isolated settings and logs it", () => {
-  // A profile with NO defaultExtensionProvenance is treated as a legacy install
-  // where the librarian package was TLH-seeded. The carry-over logic in
-  // withLegacyRetiredDefaultPackageIdentities adds it to managedPackageIdentities,
-  // causing applyRetiredTlhDefaultPackageCleanup to remove it.
-  const fixture = tempFixture(
-    { packages: [] },
-    {
-      packages: [harnessPackage, retiredLibrarianPackage, "npm:unrelated-package"],
-    },
-  );
+for (const [name, source, packageLabel = name] of [
+  ["librarian", retiredLibrarianPackage],
+  ["fff", "npm:@ff-labs/pi-fff"],
+  ["subagents", "npm:@diegopetrucci/pi-subagents", "subagents npm"],
+]) {
+  const removalMessage = `Will remove retired TLH default package: ${source}`;
 
-  const output = runMerge(fixture, { quiet: false });
-  const settings = readJson(fixture.settings);
+  test(`merge removes the TLH-managed ${packageLabel} package from isolated settings and logs it`, () => {
+    // Without provenance, legacy profiles treat these retired packages as TLH defaults.
+    const fixture = tempFixture(
+      { packages: [] },
+      { packages: [harnessPackage, source, "npm:unrelated-package"] },
+    );
 
-  assert.match(output, /Will remove retired TLH default package: npm:@diegopetrucci\/pi-librarian/);
-  assert.deepEqual(settings.packages, [harnessPackage, "npm:unrelated-package"]);
-  assert.deepEqual(settings.tlh?.defaultExtensionProvenance?.managedPackageIdentities, []);
-});
+    const output = runMerge(fixture, { quiet: false });
+    const settings = readJson(fixture.settings);
 
-test("merge preserves a user-added librarian package that TLH did not install", () => {
-  // A profile WITH defaultExtensionProvenance set causes withLegacyRetiredDefaultPackageIdentities
-  // to skip the legacy carry-over path, so a librarian package not in managedPackageIdentities
-  // is treated as user-added and must be preserved.
-  const fixture = tempFixture(
-    { packages: [] },
-    {
-      packages: [harnessPackage, retiredLibrarianPackage],
-      tlh: {
-        defaultExtensionProvenance: {
-          managedPackageIdentities: [], // provenance exists but librarian is NOT managed
-        },
+    assert.ok(output.split(/\r?\n/).includes(removalMessage), output);
+    assert.deepEqual(settings.packages, [harnessPackage, "npm:unrelated-package"]);
+    assert.deepEqual(settings.tlh?.defaultExtensionProvenance?.managedPackageIdentities, []);
+  });
+
+  test(`merge preserves a user-added ${packageLabel} package that TLH did not install`, () => {
+    const fixture = tempFixture(
+      { packages: [] },
+      {
+        packages: [harnessPackage, source],
+        tlh: { defaultExtensionProvenance: { managedPackageIdentities: [] } },
       },
-    },
-  );
+    );
 
-  const output = runMerge(fixture, { quiet: false });
-  const settings = readJson(fixture.settings);
+    const output = runMerge(fixture, { quiet: false });
 
-  assert.ok(
-    settings.packages.includes(retiredLibrarianPackage),
-    "user-added librarian package must be preserved",
-  );
-  assert.doesNotMatch(output, /pi-librarian/);
-});
+    assert.ok(readJson(fixture.settings).packages.includes(source));
+    assert.equal(output.includes(`pi-${name}`), false, output);
+  });
 
-test("merge removes TLH-managed librarian from a modern profile where provenance already records it as managed", () => {
-  // Dominant real-world migration case: a user who received librarian as a TLH
-  // default before retirement. Their profile is MODERN (defaultExtensionProvenance
-  // exists) and the librarian identity IS already in managedPackageIdentities.
-  // withLegacyRetiredDefaultPackageIdentities skips the legacy carry-over path
-  // (because provenance exists) but the identity is already present in the set,
-  // so applyRetiredTlhDefaultPackageCleanup must still remove the package.
-  const fixture = tempFixture(
-    { packages: [] },
-    {
-      packages: [harnessPackage, retiredLibrarianPackage, "npm:unrelated-package"],
-      tlh: {
-        defaultExtensionProvenance: {
-          managedPackageIdentities: [retiredLibrarianPackage],
-        },
+  test(`merge removes TLH-managed ${name} from a modern profile where provenance already records it as managed`, () => {
+    const fixture = tempFixture(
+      { packages: [] },
+      {
+        packages: [harnessPackage, source, "npm:unrelated-package"],
+        tlh: { defaultExtensionProvenance: { managedPackageIdentities: [source] } },
       },
-    },
-  );
+    );
 
-  const output = runMerge(fixture, { quiet: false });
-  const settings = readJson(fixture.settings);
+    const output = runMerge(fixture, { quiet: false });
+    const settings = readJson(fixture.settings);
 
-  // Package must be removed and the change logged
-  assert.match(output, /Will remove retired TLH default package: npm:@diegopetrucci\/pi-librarian/);
-  assert.ok(
-    !settings.packages.some(
-      (entry) => (typeof entry === "string" ? entry : entry.source) === retiredLibrarianPackage,
-    ),
-    "librarian must be removed from packages",
-  );
-  assert.ok(
-    settings.packages.includes("npm:unrelated-package"),
-    "unrelated package must be preserved",
-  );
+    assert.ok(output.split(/\r?\n/).includes(removalMessage), output);
+    assert.deepEqual(settings.packages, [harnessPackage, "npm:unrelated-package"]);
+    assert.deepEqual(settings.tlh?.defaultExtensionProvenance?.managedPackageIdentities, []);
+  });
 
-  // Resynced provenance must NOT contain the retired librarian identity
-  const resynced = settings.tlh?.defaultExtensionProvenance?.managedPackageIdentities ?? [];
-  assert.ok(
-    !resynced.includes(retiredLibrarianPackage),
-    "resynced provenance must not list the retired librarian identity",
-  );
-});
+  test(`merge ${name} retirement cleanup is idempotent after first run`, () => {
+    const fixture = tempFixture({ packages: [] }, { packages: [harnessPackage, source] });
+
+    runMerge(fixture);
+
+    const afterFirst = readFileSync(fixture.settings, "utf8");
+    assert.ok(
+      !readJson(fixture.settings).packages.includes(source),
+      `${name} removed on first run`,
+    );
+
+    const secondOutput = runMerge(fixture, { quiet: false });
+    assert.match(secondOutput, /No settings changes needed\./);
+    assert.equal(
+      readFileSync(fixture.settings, "utf8"),
+      afterFirst,
+      "settings unchanged on second run",
+    );
+  });
+}
 
 test("merge dry-run reports retired librarian cleanup without writing settings", () => {
   const fixture = tempFixture(
@@ -1468,239 +1452,6 @@ test("merge dry-run reports retired librarian cleanup without writing settings",
     /Would remove retired TLH default package: npm:@diegopetrucci\/pi-librarian/,
   );
   assert.equal(readFileSync(fixture.settings, "utf8"), before);
-});
-
-test("merge librarian retirement cleanup is idempotent after first run", () => {
-  const fixture = tempFixture(
-    { packages: [] },
-    {
-      packages: [harnessPackage, retiredLibrarianPackage],
-    },
-  );
-
-  runMerge(fixture);
-
-  const afterFirst = readFileSync(fixture.settings, "utf8");
-  const firstSettings = readJson(fixture.settings);
-  assert.ok(
-    !firstSettings.packages.includes(retiredLibrarianPackage),
-    "librarian removed on first run",
-  );
-
-  const secondOutput = runMerge(fixture, { quiet: false });
-  assert.match(secondOutput, /No settings changes needed\./);
-  assert.equal(
-    readFileSync(fixture.settings, "utf8"),
-    afterFirst,
-    "settings unchanged on second run",
-  );
-});
-
-// ── fff retirement tests ───────────────────────────────────────────────────
-
-const retiredFffPackage = "npm:@ff-labs/pi-fff";
-
-test("merge removes the TLH-managed fff package from isolated settings and logs it", () => {
-  // A profile with NO defaultExtensionProvenance is treated as a legacy install
-  // where fff was TLH-seeded. withLegacyRetiredDefaultPackageIdentities adds it
-  // to managedPackageIdentities, causing applyRetiredTlhDefaultPackageCleanup to remove it.
-  const fixture = tempFixture(
-    { packages: [] },
-    {
-      packages: [harnessPackage, retiredFffPackage, "npm:unrelated-package"],
-    },
-  );
-
-  const output = runMerge(fixture, { quiet: false });
-  const settings = readJson(fixture.settings);
-
-  assert.match(output, /Will remove retired TLH default package: npm:@ff-labs\/pi-fff/);
-  assert.deepEqual(settings.packages, [harnessPackage, "npm:unrelated-package"]);
-  assert.deepEqual(settings.tlh?.defaultExtensionProvenance?.managedPackageIdentities, []);
-});
-
-test("merge preserves a user-added fff package that TLH did not install", () => {
-  // A profile WITH defaultExtensionProvenance set causes withLegacyRetiredDefaultPackageIdentities
-  // to skip the legacy carry-over path, so a fff package not in managedPackageIdentities
-  // is treated as user-added and must be preserved.
-  const fixture = tempFixture(
-    { packages: [] },
-    {
-      packages: [harnessPackage, retiredFffPackage],
-      tlh: {
-        defaultExtensionProvenance: {
-          managedPackageIdentities: [], // provenance exists but fff is NOT managed
-        },
-      },
-    },
-  );
-
-  const output = runMerge(fixture, { quiet: false });
-  const settings = readJson(fixture.settings);
-
-  assert.ok(
-    settings.packages.includes(retiredFffPackage),
-    "user-added fff package must be preserved",
-  );
-  assert.doesNotMatch(output, /pi-fff/);
-});
-
-test("merge removes TLH-managed fff from a modern profile where provenance already records it as managed", () => {
-  // Dominant real-world migration case: a user who received fff as a TLH default
-  // before retirement. Their profile is MODERN (defaultExtensionProvenance exists)
-  // and the fff identity IS already in managedPackageIdentities.
-  const fixture = tempFixture(
-    { packages: [] },
-    {
-      packages: [harnessPackage, retiredFffPackage, "npm:unrelated-package"],
-      tlh: {
-        defaultExtensionProvenance: {
-          managedPackageIdentities: [retiredFffPackage],
-        },
-      },
-    },
-  );
-
-  const output = runMerge(fixture, { quiet: false });
-  const settings = readJson(fixture.settings);
-
-  assert.match(output, /Will remove retired TLH default package: npm:@ff-labs\/pi-fff/);
-  assert.ok(
-    !settings.packages.some(
-      (entry) => (typeof entry === "string" ? entry : entry.source) === retiredFffPackage,
-    ),
-    "fff must be removed from packages",
-  );
-  assert.ok(
-    settings.packages.includes("npm:unrelated-package"),
-    "unrelated package must be preserved",
-  );
-
-  const resynced = settings.tlh?.defaultExtensionProvenance?.managedPackageIdentities ?? [];
-  assert.ok(
-    !resynced.includes(retiredFffPackage),
-    "resynced provenance must not list the retired fff identity",
-  );
-});
-
-test("merge fff retirement cleanup is idempotent after first run", () => {
-  const fixture = tempFixture(
-    { packages: [] },
-    {
-      packages: [harnessPackage, retiredFffPackage],
-    },
-  );
-
-  runMerge(fixture);
-
-  const afterFirst = readFileSync(fixture.settings, "utf8");
-  const firstSettings = readJson(fixture.settings);
-  assert.ok(!firstSettings.packages.includes(retiredFffPackage), "fff removed on first run");
-
-  const secondOutput = runMerge(fixture, { quiet: false });
-  assert.match(secondOutput, /No settings changes needed\./);
-  assert.equal(
-    readFileSync(fixture.settings, "utf8"),
-    afterFirst,
-    "settings unchanged on second run",
-  );
-});
-
-// ── subagents retirement tests ──────────────────────────────────────────────
-
-const retiredSubagentsNpmPackage = "npm:@diegopetrucci/pi-subagents";
-
-test("merge removes the TLH-managed subagents npm package from isolated settings and logs it", () => {
-  // A profile with NO defaultExtensionProvenance is treated as a legacy install
-  // where the external npm subagents package was TLH-seeded.
-  // withLegacyRetiredDefaultPackageIdentities adds it to managedPackageIdentities,
-  // causing applyRetiredTlhDefaultPackageCleanup to remove it.
-  const fixture = tempFixture(
-    { packages: [] },
-    {
-      packages: [harnessPackage, retiredSubagentsNpmPackage, "npm:unrelated-package"],
-    },
-  );
-
-  const output = runMerge(fixture, { quiet: false });
-  const settings = readJson(fixture.settings);
-
-  assert.match(output, /Will remove retired TLH default package: npm:@diegopetrucci\/pi-subagents/);
-  assert.ok(
-    !settings.packages.some(
-      (entry) => (typeof entry === "string" ? entry : entry.source) === retiredSubagentsNpmPackage,
-    ),
-    "TLH-managed subagents npm package must be removed",
-  );
-  assert.ok(
-    settings.packages.includes("npm:unrelated-package"),
-    "unrelated package must be preserved",
-  );
-  assert.deepEqual(settings.tlh?.defaultExtensionProvenance?.managedPackageIdentities, []);
-});
-
-test("merge preserves a user-added subagents npm package that TLH did not install", () => {
-  // A profile WITH defaultExtensionProvenance set and the subagents identity NOT
-  // in managedPackageIdentities: the package is user-added and must be preserved.
-  const fixture = tempFixture(
-    { packages: [] },
-    {
-      packages: [harnessPackage, retiredSubagentsNpmPackage],
-      tlh: {
-        defaultExtensionProvenance: {
-          managedPackageIdentities: [], // provenance exists but subagents is NOT managed
-        },
-      },
-    },
-  );
-
-  const output = runMerge(fixture, { quiet: false });
-  const settings = readJson(fixture.settings);
-
-  assert.ok(
-    settings.packages.includes(retiredSubagentsNpmPackage),
-    "user-added subagents npm package must be preserved",
-  );
-  assert.doesNotMatch(output, /pi-subagents/);
-});
-
-test("merge removes TLH-managed subagents from a modern profile where provenance already records it as managed", () => {
-  // Dominant real-world migration case: a user who received the subagents external
-  // package as a TLH default before retirement. Their profile is MODERN
-  // (defaultExtensionProvenance exists) and the subagents identity IS already
-  // in managedPackageIdentities.
-  const fixture = tempFixture(
-    { packages: [] },
-    {
-      packages: [harnessPackage, retiredSubagentsNpmPackage, "npm:unrelated-package"],
-      tlh: {
-        defaultExtensionProvenance: {
-          managedPackageIdentities: [retiredSubagentsNpmPackage],
-        },
-      },
-    },
-  );
-
-  const output = runMerge(fixture, { quiet: false });
-  const settings = readJson(fixture.settings);
-
-  assert.match(output, /Will remove retired TLH default package: npm:@diegopetrucci\/pi-subagents/);
-  assert.ok(
-    !settings.packages.some(
-      (entry) => (typeof entry === "string" ? entry : entry.source) === retiredSubagentsNpmPackage,
-    ),
-    "TLH-managed subagents npm package must be removed",
-  );
-  assert.ok(
-    settings.packages.includes("npm:unrelated-package"),
-    "unrelated package must be preserved",
-  );
-
-  const resynced = settings.tlh?.defaultExtensionProvenance?.managedPackageIdentities ?? [];
-  assert.ok(
-    !resynced.includes(retiredSubagentsNpmPackage),
-    "resynced provenance must not list the retired subagents npm identity",
-  );
 });
 
 // ── mandatory quiet-tools critical-default migration tests ─────────────────
@@ -1790,30 +1541,4 @@ test("merge enforces quiet-tools loading on filtered objects while preserving me
   const secondOutput = runMerge(fixture, { quiet: false });
   assert.match(secondOutput, /No settings changes needed\./);
   assert.equal(readFileSync(fixture.settings, "utf8"), afterFirst);
-});
-
-test("merge subagents retirement cleanup is idempotent after first run", () => {
-  const fixture = tempFixture(
-    { packages: [] },
-    {
-      packages: [harnessPackage, retiredSubagentsNpmPackage],
-    },
-  );
-
-  runMerge(fixture);
-
-  const afterFirst = readFileSync(fixture.settings, "utf8");
-  const firstSettings = readJson(fixture.settings);
-  assert.ok(
-    !firstSettings.packages.includes(retiredSubagentsNpmPackage),
-    "subagents npm package removed on first run",
-  );
-
-  const secondOutput = runMerge(fixture, { quiet: false });
-  assert.match(secondOutput, /No settings changes needed\./);
-  assert.equal(
-    readFileSync(fixture.settings, "utf8"),
-    afterFirst,
-    "settings unchanged on second run",
-  );
 });

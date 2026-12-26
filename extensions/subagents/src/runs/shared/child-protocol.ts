@@ -242,19 +242,6 @@ export function appendBoundedChildMessage(
   }
 }
 
-/**
- * Read a finite usage number. The legacy aliases are retained only for older
- * persisted session/status records; the child protocol predicate accepts the
- * current pi-ai Usage shape above.
- */
-export function childUsageNumber(value: unknown, ...keys: string[]): number {
-  if (!isRecord(value)) return 0;
-  for (const key of keys) {
-    if (isFiniteNumber(value[key])) return value[key];
-  }
-  return 0;
-}
-
 /** Validate the exact event shapes consumed by the subagent runner. */
 export function isChildProtocolEvent(value: unknown): value is ChildProtocolEvent {
   if (!isRecord(value) || typeof value.type !== "string") return false;

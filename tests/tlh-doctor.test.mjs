@@ -66,6 +66,28 @@ function runDoctor(args, options = {}) {
   });
 }
 
+function runFixtureDoctor(fixture, { packageRoot = repoRoot, repair = false, cwd, extraEnv } = {}) {
+  const result = runDoctor(
+    [
+      ...(repair ? ["--repair"] : []),
+      "--agent-dir",
+      fixture.agentDir,
+      "--package-root",
+      packageRoot,
+    ],
+    {
+      cwd,
+      env: {
+        HOME: fixture.home,
+        PATH: `${fixture.fakebin}:${process.env.PATH}`,
+        EXA_API_KEY: "hidden",
+        ...extraEnv,
+      },
+    },
+  );
+  return { result, output: `${result.stdout}\n${result.stderr}` };
+}
+
 function configureHealthyFixture(t) {
   const fixture = tempFixture(t);
   const settingsPath = join(fixture.agentDir, "settings.json");
@@ -109,7 +131,7 @@ function configureHealthyFixture(t) {
       {
         schemaVersion: 1,
         packageName: "@earendil-works/pi-coding-agent",
-        runtimeAbsPath: fixture.runtimeDir,
+        runtimeAbsPath: realpathSync(fixture.runtimeDir),
         origin: "created",
       },
       null,
@@ -206,7 +228,7 @@ const args = process.argv.slice(2);
 const command = args[0];
 const agentDir = args[args.indexOf("--agent-dir") + 1];
 const marker = ${JSON.stringify(join(root, "gnosis-helper.log"))};
-appendFileSync(marker, command + "\\n");
+appendFileSync(marker, JSON.stringify(args) + "\\n");
 if (command === "configure-install") {
   await delay(${JSON.stringify(gnosisDelayMs)});
   mkdirSync(join(agentDir, "bin"), { recursive: true });
@@ -371,16 +393,36 @@ test("generated wrapper doctor preserves an explicit --settings override", (t) =
   ]);
 });
 
+test("tlh doctor warns when a matching package has invalid runtime ownership evidence", (t) => {
+  const fixture = configureHealthyFixture(t);
+  const markerPath = join(fixture.runtimeDir, ".tlh-runtime-owned");
+  const marker = JSON.parse(readFileSync(markerPath, "utf8"));
+  for (const change of [
+    { schemaVersion: 2 },
+    { origin: "foreign" },
+    { runtimeAbsPath: fixture.home },
+  ]) {
+    writeFileSync(markerPath, JSON.stringify({ ...marker, ...change }));
+    const { result, output } = runFixtureDoctor(fixture);
+    assert.equal(result.status, 0, output);
+    assert.match(
+      output,
+      /WARN\s+private runtime marker\/version hints: .*invalid \.tlh-runtime-owned/,
+    );
+  }
+  const otherMarker = join(fixture.root, "other-marker");
+  writeFileSync(otherMarker, JSON.stringify(marker));
+  rmSync(markerPath);
+  symlinkSync(otherMarker, markerPath);
+  assert.match(
+    runFixtureDoctor(fixture).output,
+    /WARN\s+private runtime marker\/version hints: .*invalid \.tlh-runtime-owned/,
+  );
+});
+
 test("tlh doctor returns success for a healthy isolated profile", (t) => {
   const fixture = configureHealthyFixture(t);
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture);
 
   assert.equal(result.status, 0, output);
   assert.match(output, /OK\s+profile isolation\/settings:/);
@@ -413,15 +455,7 @@ test("tlh doctor recognizes global and selected project adapter configs without 
     JSON.stringify({ imports: ["./shared.json"] }, null, 2),
   );
 
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    cwd: fixture.root,
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture, { cwd: fixture.root });
 
   assert.equal(result.status, 0, output);
   assert.match(output, /MCP config present \(3; 2 adapter-owned\)/);
@@ -453,14 +487,7 @@ test("tlh doctor reports a held pre-v5 adapter with sanitized versions and no wr
     entry.startsWith("settings.json.backup-"),
   ).length;
 
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture);
 
   assert.equal(result.status, 0, output);
   assert.match(
@@ -489,14 +516,7 @@ test("tlh doctor does not label a newer native adapter as held", (t) => {
   settings.packages[adapterIndex] = `${bundledMcporterIdentity}@${bundledMcporterNewerVersion}`;
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
 
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture);
 
   assert.equal(result.status, 0, output);
   assert.match(
@@ -533,15 +553,7 @@ function legacyProjectLine(
     writeFileSync(join(fixture.root, ".pi", "settings.json"), JSON.stringify(projectSettings));
   }
   const before = readFileSync(join(fixture.root, ".pi", "mcp.json"), "utf8");
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    cwd: fixture.root,
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { output } = runFixtureDoctor(fixture, { cwd: fixture.root });
   assert.equal(readFileSync(join(fixture.root, ".pi", "mcp.json"), "utf8"), before);
   assert.doesNotMatch(output, /secret-token|secret-server|example\.invalid|secret-cmd/);
   return output.match(/project MCP config format:.*$/m)?.[0];
@@ -650,14 +662,7 @@ for (const [name, installed, hint] of [
   test(`tlh doctor reports installed adapter version and repair hint for ${name}`, (t) => {
     const fixture = configureHealthyFixture(t);
     writeInstalledAdapter(fixture, installed);
-    const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-      env: {
-        HOME: fixture.home,
-        PATH: `${fixture.fakebin}:${process.env.PATH}`,
-        EXA_API_KEY: "hidden",
-      },
-    });
-    const output = `${result.stdout}\n${result.stderr}`;
+    const { result, output } = runFixtureDoctor(fixture);
     assert.equal(result.status, 0, output);
     const line = output.match(/MCP adapter cutover:.*$/m)?.[0] ?? "";
     assert.ok(
@@ -671,15 +676,8 @@ for (const [name, installed, hint] of [
 }
 
 function doctorLine(fixture, extraEnv = {}) {
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-      ...extraEnv,
-    },
-  });
-  return `${result.stdout}\n${result.stderr}`.match(/MCP adapter cutover:.*$/m)?.[0] ?? "";
+  const { output } = runFixtureDoctor(fixture, { extraEnv });
+  return output.match(/MCP adapter cutover:.*$/m)?.[0] ?? "";
 }
 
 test("tlh doctor suppresses the repair hint when PI_OFFLINE is set", (t) => {
@@ -717,14 +715,7 @@ test("tlh doctor gives no repair hint when the project layer holds a legacy adap
   writeInstalledAdapter(fixture, "5.1.0");
   mkdirSync(join(fixture.agentDir, ".pi"), { recursive: true });
   writeFileSync(join(fixture.agentDir, ".pi", "settings.json"), "{ not json");
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const line = `${result.stdout}\n${result.stderr}`.match(/MCP adapter cutover:.*$/m)?.[0] ?? "";
+  const line = doctorLine(fixture);
   assert.ok(line.includes("installed=5.1.0"), line);
   assert.ok(!line.includes("tlh update"), line);
 });
@@ -740,14 +731,7 @@ test("tlh doctor holds an unresolved adapter selector without exposing its sourc
   settings.packages[adapterIndex] = "npm:@diegopetrucci/pi-mcp-adapter@^5";
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
 
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture);
 
   assert.equal(result.status, 0, output);
   assert.match(
@@ -770,14 +754,7 @@ exit 97
 `,
   );
 
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture);
 
   assert.equal(result.status, 0, output);
   assert.equal(existsSync(rtkMarkerPath), false, "doctor must not execute RTK from PATH");
@@ -888,14 +865,7 @@ test("tlh doctor reports repairable settings drift without mutating settings or 
     entry.startsWith("settings.json.backup-"),
   ).length;
 
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture);
   const settingsAfterDoctor = readFileSync(settingsPath, "utf8");
   const backupsAfterDoctor = readdirSync(fixture.agentDir).filter((entry) =>
     entry.startsWith("settings.json.backup-"),
@@ -923,17 +893,7 @@ test("tlh doctor --repair reports malformed settings and continues its summary",
   const settingsPath = join(fixture.agentDir, "settings.json");
   writeFileSync(settingsPath, "{ not valid json\n", "utf8");
 
-  const result = runDoctor(
-    ["--repair", "--agent-dir", fixture.agentDir, "--package-root", packageRoot],
-    {
-      env: {
-        HOME: fixture.home,
-        PATH: `${fixture.fakebin}:${process.env.PATH}`,
-        EXA_API_KEY: "hidden",
-      },
-    },
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture, { packageRoot, repair: true });
 
   assert.equal(result.status, 1, output);
   assert.match(output, /Repair actions:/);
@@ -997,17 +957,7 @@ test("tlh doctor --repair never echoes settings content from a malformed-setting
   const packageRoot = createFakeDoctorPackageRoot(fixture.root);
   const settingsPath = join(fixture.agentDir, "settings.json");
   writeFileSync(settingsPath, "sk-SECRET123-sentinel\n", "utf8");
-  const result = runDoctor(
-    ["--repair", "--agent-dir", fixture.agentDir, "--package-root", packageRoot],
-    {
-      env: {
-        HOME: fixture.home,
-        PATH: `${fixture.fakebin}:${process.env.PATH}`,
-        EXA_API_KEY: "hidden",
-      },
-    },
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { output } = runFixtureDoctor(fixture, { packageRoot, repair: true });
   assert.match(output, /FAIL\s+settings drift:/);
   assert.equal(output.includes("SECRET123"), false, output);
 });
@@ -1016,14 +966,7 @@ test("plain tlh doctor never echoes malformed settings content", (t) => {
   const fixture = configureHealthyFixture(t);
   const packageRoot = createFakeDoctorPackageRoot(fixture.root);
   writeFileSync(join(fixture.agentDir, "settings.json"), "sk-SECRET123-sentinel\n", "utf8");
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", packageRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { output } = runFixtureDoctor(fixture, { packageRoot });
   assert.match(output, /not valid JSON/);
   assert.equal(output.includes("SECRET123"), false, output);
 });
@@ -1059,14 +1002,7 @@ test("tlh doctor drift checks preserve selected TLH package sources", (t) => {
       entry.startsWith("settings.json.backup-"),
     ).length;
 
-    const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-      env: {
-        HOME: fixture.home,
-        PATH: `${fixture.fakebin}:${process.env.PATH}`,
-        EXA_API_KEY: "hidden",
-      },
-    });
-    const output = `${result.stdout}\n${result.stderr}`;
+    const { result, output } = runFixtureDoctor(fixture);
 
     assert.equal(result.status, 0, output);
     assert.match(output, /WARN\s+settings drift:/);
@@ -1094,14 +1030,7 @@ test("tlh doctor drift summary does not disclose credential-like package sources
     entry.startsWith("settings.json.backup-"),
   ).length;
 
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture);
   const settingsAfterDoctor = readFileSync(settingsPath, "utf8");
   const backupsAfterDoctor = readdirSync(fixture.agentDir).filter((entry) =>
     entry.startsWith("settings.json.backup-"),
@@ -1128,14 +1057,7 @@ test("tlh doctor reports stale bundled subagent prompts as repairable drift", (t
   const stalePromptPath = join(fixture.agentDir, "tlh", "agents", "subagents", "contrarian.md");
   writeFileSync(stalePromptPath, "stale contrarian prompt\n", "utf8");
 
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture);
 
   assert.equal(result.status, 1, output);
   assert.match(
@@ -1191,17 +1113,7 @@ test("tlh doctor --repair restores isolated settings drift, preserves user value
     entry.startsWith("config.json.backup-"),
   ).length;
 
-  const result = runDoctor(
-    ["--repair", "--agent-dir", fixture.agentDir, "--package-root", packageRoot],
-    {
-      env: {
-        HOME: fixture.home,
-        PATH: `${fixture.fakebin}:${process.env.PATH}`,
-        EXA_API_KEY: "hidden",
-      },
-    },
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture, { packageRoot, repair: true });
   const repairedSettings = JSON.parse(readFileSync(settingsPath, "utf8"));
   const repairedSubagentConfig = JSON.parse(readFileSync(subagentConfigPath, "utf8"));
   assert.equal(repairedSettings.compaction.reserveTokens, 1234);
@@ -1405,17 +1317,7 @@ rmSync(join(installRoot, "node_modules", packageName), { recursive: true, force:
 `,
   );
 
-  const result = runDoctor(
-    ["--repair", "--agent-dir", fixture.agentDir, "--package-root", packageRoot],
-    {
-      env: {
-        HOME: fixture.home,
-        PATH: `${fixture.fakebin}:${process.env.PATH}`,
-        EXA_API_KEY: "hidden",
-      },
-    },
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture, { packageRoot, repair: true });
   assert.equal(result.status, 0, output);
   assert.match(output, /OK\s+settings drift:.*uninstalled 1 retired TLH subagent npm package\(s\)/);
   assert.equal(existsSync(installedPackageDir), false);
@@ -1452,17 +1354,7 @@ test("tlh doctor --repair ignores malformed npmCommand when no retired subagents
   settings.npmCommand = "npm";
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
 
-  const result = runDoctor(
-    ["--repair", "--agent-dir", fixture.agentDir, "--package-root", packageRoot],
-    {
-      env: {
-        HOME: fixture.home,
-        PATH: `${fixture.fakebin}:${process.env.PATH}`,
-        EXA_API_KEY: "hidden",
-      },
-    },
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture, { packageRoot, repair: true });
   assert.equal(result.status, 0, output);
   assert.doesNotMatch(output, /invalid npmCommand/);
   assert.equal(JSON.parse(readFileSync(settingsPath, "utf8")).npmCommand, "npm");
@@ -1485,17 +1377,7 @@ test("tlh doctor --repair repairs malformed subagents containers without --force
     ),
   );
 
-  const result = runDoctor(
-    ["--repair", "--agent-dir", fixture.agentDir, "--package-root", packageRoot],
-    {
-      env: {
-        HOME: fixture.home,
-        PATH: `${fixture.fakebin}:${process.env.PATH}`,
-        EXA_API_KEY: "hidden",
-      },
-    },
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture, { packageRoot, repair: true });
   const repairedSettings = JSON.parse(readFileSync(settingsPath, "utf8"));
 
   assert.equal(result.status, 0, output);
@@ -1509,22 +1391,46 @@ test("tlh doctor --repair allows managed helper repairs to run longer than diagn
   const fixture = configureHealthyFixture(t);
   const packageRoot = createFakeDoctorPackageRoot(fixture.root, { gnosisDelayMs: 5500 });
 
-  const result = runDoctor(
-    ["--repair", "--agent-dir", fixture.agentDir, "--package-root", packageRoot],
-    {
-      env: {
-        HOME: fixture.home,
-        PATH: `${fixture.fakebin}:${process.env.PATH}`,
-        EXA_API_KEY: "hidden",
-      },
-    },
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture, { packageRoot, repair: true });
 
   assert.equal(result.status, 0, output);
   assert.match(readFileSync(join(fixture.root, "gnosis-helper.log"), "utf8"), /configure-install/);
   assert.match(output, /OK\s+managed gn install:/);
   assert.doesNotMatch(output, /ETIMEDOUT|timed out|spawnSync .*timeout/i);
+});
+
+test("tlh doctor --repair passes the selected settings path to Gnosis and preserves default settings", (t) => {
+  const fixture = configureHealthyFixture(t);
+  const packageRoot = createFakeDoctorPackageRoot(fixture.root);
+  const defaultSettings = join(fixture.agentDir, "settings.json");
+  const customSettings = join(fixture.agentDir, "custom settings.json");
+  const original = '{"theme":"preserve"}\n';
+  writeFileSync(defaultSettings, original);
+  writeFileSync(customSettings, "{}\n");
+
+  const result = runDoctor(
+    [
+      "--repair",
+      "--agent-dir",
+      fixture.agentDir,
+      "--settings",
+      customSettings,
+      "--package-root",
+      packageRoot,
+    ],
+    { env: { HOME: fixture.home, PATH: `${fixture.fakebin}:${process.env.PATH}` } },
+  );
+
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  const calls = readFileSync(join(fixture.root, "gnosis-helper.log"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    calls.find(([command]) => command === "configure-install"),
+    ["configure-install", "--agent-dir", fixture.agentDir, "--settings", customSettings],
+  );
+  assert.equal(readFileSync(defaultSettings, "utf8"), original);
 });
 
 test("tlh doctor --repair refuses settings paths outside the isolated profile before reading or invoking helpers", (t) => {
@@ -1593,14 +1499,7 @@ test("tlh doctor warns when runtime lib/package-lock.json is missing", (t) => {
   const runtimeLock = join(fixture.runtimeDir, "lib", "package-lock.json");
   rmSync(runtimeLock, { force: true });
 
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture);
 
   assert.equal(result.status, 0, output);
   assert.match(output, /WARN\s+runtime lockfile:.*missing.*tlh update/);
@@ -1612,14 +1511,7 @@ test("tlh doctor warns when runtime lib/package-lock.json differs from shipped l
   const runtimeLock = join(fixture.runtimeDir, "lib", "package-lock.json");
   writeFileSync(runtimeLock, '{"name":"tlh-pi-runtime","version":"0.0.0","modified":true}\n');
 
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", repoRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { result, output } = runFixtureDoctor(fixture);
 
   assert.equal(result.status, 0, output);
   assert.match(output, /WARN\s+runtime lockfile:.*differs.*tlh update/);
@@ -1634,14 +1526,7 @@ test("tlh doctor skips lockfile check when shipped config/pi-runtime/package-loc
   cpSync(settingsDefaultsPath, join(barePackageRoot, "config", "settings.defaults.json"));
   cpSync(defaultExtensionsPath, join(barePackageRoot, "config", "default-extensions.json"));
 
-  const result = runDoctor(["--agent-dir", fixture.agentDir, "--package-root", barePackageRoot], {
-    env: {
-      HOME: fixture.home,
-      PATH: `${fixture.fakebin}:${process.env.PATH}`,
-      EXA_API_KEY: "hidden",
-    },
-  });
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { output } = runFixtureDoctor(fixture, { packageRoot: barePackageRoot });
 
   // Status may be non-zero due to other missing helpers, but no FAIL for lockfile.
   assert.match(output, /OK\s+runtime lockfile:.*skipping lockfile check/);
@@ -1888,17 +1773,7 @@ console.error("sk-SECRET123-sentinel");
 process.exit(1);
 `,
   );
-  const result = runDoctor(
-    ["--repair", "--agent-dir", fixture.agentDir, "--package-root", packageRoot],
-    {
-      env: {
-        HOME: fixture.home,
-        PATH: `${fixture.fakebin}:${process.env.PATH}`,
-        EXA_API_KEY: "hidden",
-      },
-    },
-  );
-  const output = `${result.stdout}\n${result.stderr}`;
+  const { output } = runFixtureDoctor(fixture, { packageRoot, repair: true });
   assert.match(output, /settings lock is held by another process/);
   assert.ok(output.includes(`(${lockPath})`), output);
   assert.doesNotMatch(output, /sk-SECRET123-sentinel/);

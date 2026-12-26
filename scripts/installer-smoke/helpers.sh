@@ -229,20 +229,24 @@ write_tlh_runtime_marker() {
 }
 
 assert_pi_commands_isolated() {
-  local file="$1"
-  local agent_dir="$2"
-  local bad_file="${file}.unisolated-pi"
+  node --input-type=module - "$1" "$2" <<'NODE_PI_COMMANDS'
+import { readFileSync } from "node:fs";
+import { shellQuote, shellWord } from "./scripts/lib/tlh-install-utils.mjs";
 
-  assert_contains "${file}" "PI_CODING_AGENT_DIR=${agent_dir}"
-  : >"${bad_file}"
-  grep -E '(^\+|^Would).*(^|[[:space:]])pi[[:space:]]+(install|update)([[:space:]]|$)' "${file}" \
-    | grep -F -v -- "PI_CODING_AGENT_DIR=${agent_dir}" >"${bad_file}" || true
-  if [[ -s "${bad_file}" ]]; then
-    printf '%s\n' "---- unisolated pi commands in ${file} ----" >&2
-    cat "${bad_file}" >&2 || true
-    printf '%s\n' '---- end ----' >&2
-    fail "dry-run output contained an unisolated pi command"
-  fi
+const [, , file, agent] = process.argv;
+const assignment = "PI_CODING_AGENT_DIR=" + agent;
+const direct = "env " + shellWord(assignment);
+// bash -c quotes the entire command a second time.
+const nested = shellQuote(direct).slice(1, -1);
+const commands = readFileSync(file, "utf8").split("\n").filter((line) =>
+  /^(\+|Would).*(?:\s|\/)pi\s+(?:install|update)(?:\s|$)/.test(line.replace(/['"\\]/g, "")),
+);
+if (!commands.length) throw new Error("No Pi install or update command found in " + file);
+for (const line of commands) {
+  const expected = line.startsWith("Would") ? assignment : line.startsWith("+ bash -c ") ? nested : direct;
+  if (!line.includes(" " + expected + " ")) throw new Error("Unisolated Pi command: " + line);
+}
+NODE_PI_COMMANDS
 }
 
 combine_output() {
@@ -510,6 +514,25 @@ printf 'fake npm: private runtime install blocked for smoke test\n' >&2
 exit 1
 EOF_FAKE_NPM
   chmod +x "${fakebin}/npm"
+}
+
+make_dry_run_tools() {
+  local fakebin="$1"
+  cat >"${fakebin}/sh" <<'EOF_FAKE_SH'
+#!/bin/sh
+exec /bin/sh "$@"
+EOF_FAKE_SH
+  cat >"${fakebin}/npm" <<'EOF_FAKE_NPM'
+#!/bin/sh
+printf 'fake npm should not run during dry-run\n' >&2
+exit 98
+EOF_FAKE_NPM
+  cat >"${fakebin}/git" <<'EOF_FAKE_GIT'
+#!/bin/sh
+printf 'fake git should not run during dry-run\n' >&2
+exit 98
+EOF_FAKE_GIT
+  chmod +x "${fakebin}/sh" "${fakebin}/npm" "${fakebin}/git"
 }
 
 make_fake_present_pi() {

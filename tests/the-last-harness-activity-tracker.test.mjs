@@ -958,7 +958,7 @@ function makeAsyncDir(root, dirName, status) {
 test("drain: drops job whose status.json reports a terminal state", () => {
   const root = mkdtempSync(join(tmpdir(), "tlh-drain-terminal-"));
   try {
-    for (const terminalState of ["complete", "failed", "cancelled", "continued"]) {
+    for (const terminalState of ["complete", "completed", "failed", "cancelled", "continued"]) {
       const asyncDir = makeAsyncDir(root, terminalState, {
         runId: `run-${terminalState}`,
         state: terminalState,

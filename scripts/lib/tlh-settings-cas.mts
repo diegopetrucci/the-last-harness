@@ -94,6 +94,10 @@ export interface SettingsLockOptions {
 export interface SettingsCommitOptions extends SettingsLockOptions {
   /** true = timestamped backup beside the target; string = explicit base path in the same directory. */
   backup?: boolean | string;
+  /** Applies only when the target is absent. Existing file permissions are preserved. */
+  createMode?: number;
+  /** Require the original file to be writable and singly linked before publishing a backup. */
+  requireWritableSingleLink?: boolean;
   label?: string;
   /** When set, the current file must have exactly this dev/ino under the commit lock, else SettingsConflictError. */
   expectedIdentity?: FileIdentity;
@@ -517,7 +521,11 @@ function withLock<T>(
 }
 
 /** lstat first (never open a FIFO/device), then a nonblocking nofollow open validated by fstat. */
-function readTarget(target: string, label: string): SettingsSnapshot {
+function readTarget(
+  target: string,
+  label: string,
+  requireWritableSingleLink = false,
+): SettingsSnapshot {
   const pathStats = lstatOrUndefined(target);
   if (pathStats === undefined) return { path: target, state: "absent" };
   if (pathStats.isSymbolicLink())
@@ -528,7 +536,7 @@ function readTarget(target: string, label: string): SettingsSnapshot {
   try {
     fd = openSync(
       target,
-      constants.O_RDONLY |
+      (requireWritableSingleLink ? constants.O_RDWR : constants.O_RDONLY) |
         (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0) |
         (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0),
     );
@@ -544,6 +552,9 @@ function readTarget(target: string, label: string): SettingsSnapshot {
     if (!stats.isFile()) throw new Error(`refusing to read non-regular ${label} source: ${target}`);
     if (!sameFile(stats, pathStats)) {
       throw new Error(`refusing to read changed ${label} during read: ${target}`);
+    }
+    if (requireWritableSingleLink && stats.nlink !== 1) {
+      throw new Error(`refusing to write ${label} with ${stats.nlink} hard links: ${target}`);
     }
     return {
       path: target,
@@ -647,6 +658,8 @@ function publishBackup(
     );
     created = true;
     try {
+      // The parent could have been redirected during open. Check before writing any bytes.
+      assertLive();
       fchmodSync(fd, mode);
       let offset = 0;
       while (offset < content.length) offset += writeSync(fd, content, offset);
@@ -736,7 +749,7 @@ function commitSettingsUnchecked(
       timing,
       (lock) => {
         try {
-          const current = readTarget(opPath, label);
+          const current = readTarget(opPath, label, options.requireWritableSingleLink);
           if (!sameState(current, snapshot)) throw new SettingsConflictError(path);
           if (
             options.expectedIdentity !== undefined &&
@@ -766,7 +779,7 @@ function commitSettingsUnchecked(
 
           let stagedIdentity: FileIdentity | undefined;
           writeSafeProfileFile({ agentDir: parent }, basename(path), content, label, {
-            ...(current.state === "present" ? { mode: current.mode } : {}),
+            mode: current.state === "present" ? current.mode : options.createMode,
             homeDir,
             // Before any staging file or directory is created.
             beforeStage: () => assertLockLive(lock),

@@ -10,7 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { constants as osConstants, tmpdir } from "node:os";
+import { constants as osConstants, devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -297,31 +297,29 @@ test("runWithTmpdirGuard runs subagent suites in order with fail-fast semantics"
   );
 });
 
-test("runWithTmpdirGuard sets TMPDIR/TMP/TEMP in child env", async () => {
+test("runWithTmpdirGuard isolates temporary files, Herdr home and Git configuration for each suite", async () => {
   /** @type {Array<{ cmd: string; args: string[]; env?: Record<string, string | undefined> }>} */
   const calls = [];
   function spawn(cmd, args, opts) {
     calls.push({ cmd, args, env: opts?.env });
     return fakeChild(0);
   }
-  await runWithTmpdirGuard({ spawn });
+  await runWithTmpdirGuard({
+    spawn,
+    env: {
+      ...process.env,
+      HERDR_APP_HOME: "/real/herdr-app",
+      GIT_CONFIG_GLOBAL: "/real/gitconfig",
+    },
+  });
   assert.equal(calls.length, 4);
-  for (const call of calls) {
-    assert.ok(typeof call.env?.TMPDIR === "string" && call.env.TMPDIR.length > 0);
-    assert.equal(call.env?.TMPDIR, call.env?.TMP);
-    assert.equal(call.env?.TMPDIR, call.env?.TEMP);
-  }
-});
-
-test("runWithTmpdirGuard pins HERDR_APP_HOME under the per-run TMPDIR", async () => {
-  const calls = [];
-  function spawn(cmd, args, opts) {
-    calls.push(opts?.env);
-    return fakeChild(0);
-  }
-  await runWithTmpdirGuard({ spawn, env: { ...process.env, HERDR_APP_HOME: "/real/herdr-app" } });
-  for (const env of calls) {
-    assert.equal(env?.HERDR_APP_HOME, join(env?.TMPDIR ?? "", "herdr-app-home"));
+  for (const { env } of calls) {
+    assert.ok(typeof env.TMPDIR === "string" && env.TMPDIR.length > 0);
+    assert.equal(env.TMPDIR, env.TMP);
+    assert.equal(env.TMPDIR, env.TEMP);
+    assert.equal(env.HERDR_APP_HOME, join(env.TMPDIR, "herdr-app-home"));
+    assert.equal(env.GIT_CONFIG_GLOBAL, devNull);
+    assert.equal(env.GIT_CONFIG_NOSYSTEM, "1");
   }
 });
 
@@ -747,15 +745,16 @@ async function runHarnessTest(expectedCode, harnessCode, signalFn) {
     });
 
     await signalFn(harness);
+    let closeTimeout;
     const closeResult = await Promise.race([
       closePromise,
       new Promise((_, reject) => {
-        setTimeout(
+        closeTimeout = setTimeout(
           () => reject(new Error(`Timed out waiting for harness close.\nstderr:\n${stderrBuf}`)),
           closeWaitMs,
         );
       }),
-    ]);
+    ]).finally(() => clearTimeout(closeTimeout));
     assert.equal(
       closeResult.code,
       expectedCode,

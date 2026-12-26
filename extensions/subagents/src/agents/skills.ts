@@ -1,7 +1,3 @@
-/**
- * Skill resolution and caching for subagent extension
- */
-
 import { execSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -87,7 +83,6 @@ export const SOURCE_PRIORITY: Record<SkillSource, number> = {
   user: 300,
   "user-settings": 250,
   "user-package": 200,
-  // Both Claude sources rank below every non-Claude source (see comment above).
   // project-claude is intentionally above user-claude so that if two .claude/skills
   // collide with each other, the project-local one wins over the user-home one.
   "project-claude": 180,
@@ -394,8 +389,6 @@ function buildSkillPaths(cwd: string, agentDir: string): SkillSearchPath[] {
     ...collectSettingsPackageSkillPaths(cwd, agentDir),
     ...extractSkillPathsFromPackageRoot(cwd, "project-package"),
     ...collectSettingsSkillPaths(cwd, agentDir),
-    // .claude/skills roots — ranked below their non-Claude equivalents so that a
-    // same-named skill in .pi/skills or .agents/skills always wins.
     { path: path.join(cwd, ".claude", "skills"), source: "project-claude" },
     { path: path.join(os.homedir(), ".claude", "skills"), source: "user-claude" },
   ];
@@ -669,7 +662,6 @@ export function resolveSkills(
   for (const name of skillNames) {
     const trimmed = name.trim();
     if (!trimmed) continue;
-    // Guard: pi-subagents must never be injected into a child (see SUBAGENT_ORCHESTRATION_SKILL).
     if (trimmed === SUBAGENT_ORCHESTRATION_SKILL) {
       missing.push(trimmed);
       continue;
@@ -738,17 +730,14 @@ export function discoverAvailableSkills(cwd: string): Array<{
   description?: string;
 }> {
   const skills = getCachedSkills(cwd);
-  return (
-    skills
-      // pi-subagents must never appear as injectable to children (see SUBAGENT_ORCHESTRATION_SKILL).
-      .filter((s) => s.name !== SUBAGENT_ORCHESTRATION_SKILL)
-      .map((s) => ({
-        name: s.name,
-        source: s.source,
-        description: s.description,
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name))
-  );
+  return skills
+    .filter((s) => s.name !== SUBAGENT_ORCHESTRATION_SKILL)
+    .map((s) => ({
+      name: s.name,
+      source: s.source,
+      description: s.description,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function clearSkillCache(): void {

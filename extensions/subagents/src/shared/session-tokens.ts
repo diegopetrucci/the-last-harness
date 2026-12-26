@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { usageTokens } from "../../../shared/usage.ts";
 import type { TokenUsage } from "./types.ts";
 
 /** Requested child tools included in the terminal-result evidence. */
@@ -166,15 +167,6 @@ function readSessionRange(
   }
 }
 
-function finiteNonNegativeNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
-function usageNumber(value: unknown): number {
-  const number = finiteNonNegativeNumber(value);
-  return number === undefined ? 0 : number;
-}
-
 function usageFromEntry(entry: Record<string, unknown>): {
   input: number;
   output: number;
@@ -182,11 +174,8 @@ function usageFromEntry(entry: Record<string, unknown>): {
 } {
   const usageValue = entry.usage ?? (isRecord(entry.message) ? entry.message.usage : undefined);
   if (!isRecord(usageValue)) return { input: 0, output: 0, present: false };
-  return {
-    input: usageNumber(usageValue.inputTokens ?? usageValue.input),
-    output: usageNumber(usageValue.outputTokens ?? usageValue.output),
-    present: true,
-  };
+  const { input, output } = usageTokens(usageValue);
+  return { input, output, present: true };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

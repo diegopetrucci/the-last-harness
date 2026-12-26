@@ -273,20 +273,30 @@ function isSupportedTlhSubscriptionUsageProvider(provider) {
     return (typeof provider === "string" &&
         SUPPORTED_PROVIDERS.has(provider));
 }
-export function normalizeOpenAICodexUsage(data, options = {}) {
-    const nowMs = options.nowMs ?? Date.now();
+export function normalizeCodexWindows(data, nowMs) {
     const root = asObject(data);
     const rateLimit = asObject(root?.rate_limit);
-    const session = normalizeUsageWindow(rateLimit?.primary_window ?? root?.primary_window, "primary_window", "session", nowMs);
-    const weekly = normalizeUsageWindow(rateLimit?.secondary_window ?? root?.secondary_window, "secondary_window", "weekly", nowMs);
-    return createSnapshot("openai-codex", session, weekly, nowMs);
+    return {
+        primary: normalizeUsageWindow(rateLimit?.primary_window ?? root?.primary_window, "primary_window", "session", nowMs),
+        secondary: normalizeUsageWindow(rateLimit?.secondary_window ?? root?.secondary_window, "secondary_window", "weekly", nowMs),
+    };
+}
+export function normalizeAnthropicWindows(data, nowMs) {
+    const root = asObject(data);
+    return {
+        fiveHour: normalizeUsageWindow(root?.five_hour, "five_hour", "session", nowMs),
+        sevenDay: normalizeUsageWindow(root?.seven_day, "seven_day", "weekly", nowMs),
+    };
+}
+export function normalizeOpenAICodexUsage(data, options = {}) {
+    const nowMs = options.nowMs ?? Date.now();
+    const { primary, secondary } = normalizeCodexWindows(data, nowMs);
+    return createSnapshot("openai-codex", primary, secondary, nowMs);
 }
 export function normalizeAnthropicUsage(data, options = {}) {
     const nowMs = options.nowMs ?? Date.now();
-    const root = asObject(data);
-    const session = normalizeUsageWindow(root?.five_hour, "five_hour", "session", nowMs);
-    const weekly = normalizeUsageWindow(root?.seven_day, "seven_day", "weekly", nowMs);
-    return createSnapshot("anthropic", session, weekly, nowMs);
+    const { fiveHour, sevenDay } = normalizeAnthropicWindows(data, nowMs);
+    return createSnapshot("anthropic", fiveHour, sevenDay, nowMs);
 }
 function timeoutSignal(timeoutMs) {
     if (!Number.isFinite(timeoutMs) ||

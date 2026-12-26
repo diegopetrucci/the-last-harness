@@ -798,6 +798,97 @@ describe("result watcher to native notify", () => {
     }
   });
 
+  for (const remaining of [0, 1]) {
+    it(`notifies only the still-paused sibling at original index ${remaining}`, async (t) => {
+      const id = "sibling-" + remaining;
+      const fixture = createPausedFixture(id, true);
+      const { pi, state, sent, emitted } = createHarness();
+      const watcher = createResultWatcher(pi, state, fixture.resultsDir);
+      t.after(() => {
+        watcher.stopResultWatcher();
+        fs.rmSync(fixture.root, { recursive: true, force: true });
+      });
+      const children = ["a", "b"].map((agent, index) => ({
+        agent,
+        success: false,
+        interrupted: true,
+        sessionFile: fixture.sessionPath,
+        output: "PRIVATE-" + index,
+        pause: { kind: index === 0 ? "awaiting_supervisor" : "cohort_pause" },
+      }));
+      writePausedLifecycle(
+        fixture,
+        "paused",
+        children.map(({ agent, pause }, index) =>
+          index === remaining
+            ? { agent, status: "paused", pause, sessionFile: fixture.sessionPath }
+            : { agent, status: "cancelled" },
+        ),
+        { generation: 1 },
+      );
+      writeResult(fixture.resultsDir, id + ".json", {
+        ...fixture.pausedResult,
+        generation: 0,
+        results: children,
+      });
+      watcher.primeExistingResults();
+      watcher.primeExistingResults();
+      await waitUntil(() => !fs.existsSync(fixture.resultPath));
+      assert.equal(sent.length, 1);
+      assert.match(sent[0]!.content, new RegExp("index: " + remaining));
+      assert.doesNotMatch(JSON.stringify(sent), /PRIVATE-|session\.jsonl/);
+      if (remaining === 1) {
+        assert.doesNotMatch(
+          sent[0]!.content,
+          /awaiting supervisor|Resume unchanged|Supervisor replied/i,
+        );
+        assert.match(sent[0]!.content, /Resume child: .*index: 1, message:/);
+        assert.match(sent[0]!.content, /Cancel: .*index: 1/);
+      }
+      const event = emitted.find((e) => e.event === "subagent:async-complete")?.data as {
+        results: { index: number }[];
+      };
+      assert.deepEqual(
+        event.results.map((child) => child.index),
+        [remaining],
+      );
+      assert.equal(fs.existsSync(fixture.resultPath), false);
+    });
+  }
+
+  it("holds the entire pause notice until a later sibling's continuation claim settles", async (t) => {
+    const fixture = createPausedFixture("sibling-claim", true);
+    const { pi, state, sent } = createHarness();
+    const watcher = createResultWatcher(pi, state, fixture.resultsDir);
+    t.after(() => {
+      watcher.stopResultWatcher();
+      fs.rmSync(fixture.root, { recursive: true, force: true });
+    });
+    const steps = ["cohort_pause", "awaiting_supervisor"].map((kind, index) => ({
+      agent: String(index),
+      status: "paused",
+      pause: { kind },
+      sessionFile: fixture.sessionPath,
+    }));
+    writePausedLifecycle(fixture, "paused", steps, {
+      generation: 1,
+      continuationsByIndex: { "1": { phase: "claimed", claimToken: "in-flight" } },
+    });
+    writeResult(fixture.resultsDir, "sibling-claim.json", {
+      ...fixture.pausedResult,
+      results: steps.map((step) => ({ ...step, success: false, interrupted: true })),
+    });
+    watcher.primeExistingResults();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(sent.length, 0);
+    assert.equal(fs.existsSync(fixture.resultPath), true);
+    writePausedLifecycle(fixture, "paused", steps, { generation: 2 });
+    watcher.primeExistingResults();
+    await waitUntil(() => sent.length === 1);
+    assert.match(sent[0]!.content, /Resume unchanged: .*index: 1/);
+    assert.equal(fs.existsSync(fixture.resultPath), false);
+  });
+
   it("discards stale paused artifacts when resume wins before the watcher decision", async () => {
     const fixture = createPausedFixture("resume-first", true);
     const { pi, state, sent } = createHarness();

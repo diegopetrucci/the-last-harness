@@ -2,6 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { usageCostUsd, usageTokens } from "../../../shared/usage.js";
 import { boundChildError } from "../runs/shared/child-protocol.js";
 import { extractTextFromContent, extractToolArgsPreview } from "./utils.js";
 export const CHILD_TRANSCRIPT_ARTIFACT_VERSION = 1;
@@ -12,24 +13,11 @@ const CHILD_TRANSCRIPT_ARGS_PREVIEW_MARKER = " … [truncated for child transcri
 function errorMessage(error) {
     return boundChildError(error instanceof Error ? error.message : String(error)) ?? "unknown error";
 }
-function finiteNumber(value) {
-    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
 function normalizeUsage(value) {
     if (!value || typeof value !== "object")
         return undefined;
     const raw = value;
-    const rawCost = raw.cost;
-    const cost = rawCost && typeof rawCost === "object"
-        ? (finiteNumber(rawCost.total) ?? 0)
-        : (finiteNumber(rawCost) ?? 0);
-    return {
-        input: finiteNumber(raw.input) ?? finiteNumber(raw.inputTokens) ?? 0,
-        output: finiteNumber(raw.output) ?? finiteNumber(raw.outputTokens) ?? 0,
-        cacheRead: finiteNumber(raw.cacheRead) ?? 0,
-        cacheWrite: finiteNumber(raw.cacheWrite) ?? 0,
-        cost,
-    };
+    return { ...usageTokens(raw), cost: usageCostUsd(raw) };
 }
 function eventArgs(event) {
     return event.args && typeof event.args === "object" && !Array.isArray(event.args)

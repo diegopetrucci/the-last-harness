@@ -19,11 +19,17 @@
  * result cannot crowd the recovery pointers out of the message.
  */
 
-import * as fs from "node:fs";
-import * as path from "node:path";
+import {
+  asyncRunIdError,
+  BUDGET_EXHAUSTION_GUIDANCE,
+  hasExistingSessionFile,
+  isRoleBudgetExhausted,
+  normalizeSessionPath,
+} from "./resume-evidence.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   SUBAGENT_ASYNC_COMPLETE_EVENT,
+  type AsyncPauseState,
   type SubagentState,
   type SubagentTerminalResult,
 } from "../../shared/types.ts";
@@ -42,11 +48,7 @@ const MAX_REFERENCE_CHARS = 500;
 const MAX_ARTIFACT_REFERENCES = 8;
 const MAX_SESSION_REFERENCES = 8;
 const MAX_LABEL_CHARS = 160;
-const MAX_ASYNC_ID_CHARS = 200;
-const MAX_SESSION_PATH_CHARS = 4_096;
-
-export const BUDGET_EXHAUSTION_GUIDANCE =
-  "Budget exhausted: this child instance is permanently expired. Inspect partial output, artifacts, and files before deciding on a fresh dispatch; do not resume or mechanically redispatch the unchanged task.";
+export { BUDGET_EXHAUSTION_GUIDANCE };
 
 interface SubagentChildResult {
   agent: string;
@@ -88,6 +90,8 @@ export interface SubagentNotifyDetails {
   resumeTarget?: ResumeTarget;
   sessionLabel?: string;
   sessionValue?: string;
+  pauseKind?: AsyncPauseState;
+  /** Older persisted messages only distinguished supervisor requests. */
   awaitingSupervisor?: boolean;
   /** True when this notice represents an exhausted, permanently expired instance. */
   budgetExhausted?: boolean;
@@ -111,6 +115,7 @@ interface SubagentResult {
   gistUrl?: string;
   shareError?: string;
   results?: SubagentChildResult[];
+  pausedChildCount?: number;
   taskIndex?: number;
   totalTasks?: number;
   sessionId?: string | null;
@@ -175,50 +180,13 @@ function formatSessionLine(details: SubagentNotifyDetails): string | undefined {
   return label ? `${label}: ${value}` : value;
 }
 
-function hasUnsafeIdentifierCharacters(value: string): boolean {
-  return [...value].some((character) => {
-    const code = character.codePointAt(0) ?? 0;
-    return code <= 0x1f || code === 0x7f || code === 0x2028 || code === 0x2029;
-  });
-}
-
 function normalizeAsyncIdentifier(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  if (
-    value.trim() === "" ||
-    value.length > MAX_ASYNC_ID_CHARS ||
-    hasUnsafeIdentifierCharacters(value)
-  )
-    return undefined;
-  if (path.isAbsolute(value) || /[\\/]/.test(value) || value.includes("..")) return undefined;
-  return value;
-}
-
-function isRoleBudgetExhausted(value: {
-  timedOut?: unknown;
-  timeoutOwner?: unknown;
-  terminationReason?: unknown;
-}): boolean {
-  return (
-    value.timeoutOwner === "role" &&
-    (value.timedOut === true || value.terminationReason === "timed_out")
-  );
+  return typeof value === "string" && !asyncRunIdError(value) ? value : undefined;
 }
 
 function formatAsyncIdLine(details: SubagentNotifyDetails): string | undefined {
   const asyncId = normalizeAsyncIdentifier(details.asyncId);
   return asyncId ? `Async id: ${asyncId}` : undefined;
-}
-
-function normalizeSessionPath(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 && value.length <= MAX_SESSION_PATH_CHARS
-    ? value
-    : undefined;
-}
-
-function hasExistingSessionFile(value: unknown): value is string {
-  const sessionPath = normalizeSessionPath(value);
-  return sessionPath !== undefined && fs.existsSync(sessionPath);
 }
 
 function formatResumeLine(details: SubagentNotifyDetails): string | undefined {
@@ -239,37 +207,34 @@ function formatResumeLine(details: SubagentNotifyDetails): string | undefined {
     : `Revive child: subagent({ action: "resume", id: ${idLiteral}, index: ${target.index}, message: "..." })`;
 }
 
-function formatPausedSupervisorActionLines(details: SubagentNotifyDetails): string[] {
+/** Shared with the expanded renderer, where protected session paths have been removed. */
+export function formatPausedActionLines(details: SubagentNotifyDetails): string[] {
   const asyncId = normalizeAsyncIdentifier(details.asyncId);
   const target = details.resumeTarget;
+  const kind =
+    details.pauseKind ?? (details.awaitingSupervisor ? "awaiting_supervisor" : undefined);
+  if (!kind || details.budgetExhausted || !asyncId || !target) return [];
   if (
-    !details.awaitingSupervisor ||
-    details.budgetExhausted ||
-    !asyncId ||
-    !target ||
-    !hasExistingSessionFile(target.sessionPath)
+    target.index !== undefined &&
+    (typeof target.childCount !== "number" ||
+      !Number.isInteger(target.childCount) ||
+      !isValidChildIndex(target.index, target.childCount))
   )
     return [];
-  const idLiteral = JSON.stringify(asyncId);
-  if (target.index === undefined) {
-    return [
-      "No child process is running.",
-      `Resume unchanged: subagent({ action: "resume", id: ${idLiteral} })`,
-      `Resume with guidance: subagent({ action: "resume", id: ${idLiteral}, message: "Supervisor replied: ..." })`,
-      `Cancel: subagent({ action: "interrupt", id: ${idLiteral} })`,
-    ];
-  }
-  if (
-    typeof target.childCount !== "number" ||
-    !Number.isInteger(target.childCount) ||
-    !isValidChildIndex(target.index, target.childCount)
-  )
-    return [];
+  const args =
+    `id: ${JSON.stringify(asyncId)}` +
+    (target.index === undefined ? "" : `, index: ${target.index}`);
+  const resume =
+    kind === "awaiting_supervisor"
+      ? [
+          `Resume unchanged: subagent({ action: "resume", ${args} })`,
+          `Resume with guidance: subagent({ action: "resume", ${args}, message: "Supervisor replied: ..." })`,
+        ]
+      : [`Resume child: subagent({ action: "resume", ${args}, message: "..." })`];
   return [
     "No child process is running.",
-    `Resume unchanged: subagent({ action: "resume", id: ${idLiteral}, index: ${target.index} })`,
-    `Resume with guidance: subagent({ action: "resume", id: ${idLiteral}, index: ${target.index}, message: "Supervisor replied: ..." })`,
-    `Cancel: subagent({ action: "interrupt", id: ${idLiteral}, index: ${target.index} })`,
+    ...resume,
+    `Cancel: subagent({ action: "interrupt", ${args} })`,
   ];
 }
 
@@ -347,7 +312,10 @@ function childSummarySource(child: SubagentChildResult): string {
 }
 
 function buildSummary(result: SubagentResult, children: SubagentChildResult[]): string {
-  if (isProtectedPausedLifecycle(result)) return "Paused awaiting supervisor.";
+  if (isProtectedPausedLifecycle(result))
+    return result.pause?.kind === "cohort_pause"
+      ? "Paused with the cohort."
+      : "Paused awaiting supervisor.";
   const pieces = children.length
     ? children.map((child) => {
         const label = boundedLabel(child.agent || "worker");
@@ -387,13 +355,20 @@ function resolveResumeTarget(
   const children = Array.isArray(result.results) ? result.results : [];
   if (children.length === 0) {
     if (isRoleBudgetExhausted(result)) return undefined;
-    const sessionPath = normalizeSessionPath(result.sessionFile);
-    return sessionPath && fs.existsSync(sessionPath) ? { sessionPath } : undefined;
+    const sessionPath = result.sessionFile;
+    return hasExistingSessionFile(sessionPath) ? { sessionPath } : undefined;
   }
-  if (children.length === 1) {
+  const childCount =
+    result.state === "paused" &&
+    typeof result.pausedChildCount === "number" &&
+    Number.isSafeInteger(result.pausedChildCount) &&
+    result.pausedChildCount >= children.length
+      ? result.pausedChildCount
+      : children.length;
+  if (childCount === 1) {
     if (isRoleBudgetExhausted(result) || isRoleBudgetExhausted(children[0])) return undefined;
-    const sessionPath = normalizeSessionPath(children[0].sessionPath ?? result.sessionFile);
-    return sessionPath && fs.existsSync(sessionPath) ? { sessionPath } : undefined;
+    const sessionPath = children[0].sessionPath ?? result.sessionFile;
+    return hasExistingSessionFile(sessionPath) ? { sessionPath } : undefined;
   }
   const statusPriority: Array<NonNullable<SubagentChildResult["status"]>> = [
     "failed",
@@ -406,7 +381,7 @@ function resolveResumeTarget(
         (child) =>
           !isRoleBudgetExhausted(child) &&
           resolveChildStatus(child) === status &&
-          isValidChildIndex(child.index, children.length) &&
+          isValidChildIndex(child.index, childCount) &&
           hasExistingSessionFile(child.sessionPath),
       ),
     )
@@ -415,10 +390,10 @@ function resolveResumeTarget(
   if (
     !resumableChild ||
     sessionPath === undefined ||
-    !isValidChildIndex(resumableChild.index, children.length)
+    !isValidChildIndex(resumableChild.index, childCount)
   )
     return undefined;
-  return { sessionPath, index: resumableChild.index, childCount: children.length };
+  return { sessionPath, index: resumableChild.index, childCount };
 }
 
 function collectArtifactPaths(
@@ -458,7 +433,7 @@ export function formatSingleCompletion(details: SubagentNotifyDetails): string {
   const facts = details.factsPreview ? boundedFacts(details.factsPreview) : undefined;
   const asyncIdLine = formatAsyncIdLine(details);
   const resumeLine = formatResumeLine(details);
-  const pausedSupervisorActionLines = formatPausedSupervisorActionLines(details);
+  const pausedSupervisorActionLines = resumeLine ? formatPausedActionLines(details) : [];
   const sessionLine = formatSessionLine(details);
   const lines: string[] = [
     `Background task ${details.status}: **${boundedLabel(details.agent)}**${details.taskInfo ?? ""}`,
@@ -483,7 +458,7 @@ export function formatSingleCompletion(details: SubagentNotifyDetails): string {
 function serializableDetails(details: SubagentNotifyDetails): Record<string, unknown> {
   const asyncId = normalizeAsyncIdentifier(details.asyncId);
   const resumeTarget = details.resumeTarget
-    ? details.awaitingSupervisor
+    ? details.pauseKind || details.awaitingSupervisor
       ? {
           ...(details.resumeTarget.index !== undefined
             ? { index: details.resumeTarget.index }
@@ -592,7 +567,7 @@ export function buildCompletionDetails(result: SubagentResult): SubagentNotifyDe
     agent,
     status,
     ...(taskInfo ? { taskInfo } : {}),
-    resultPreview: privacySafe ? "Paused awaiting supervisor." : buildSummary(result, children),
+    resultPreview: buildSummary(result, children),
     ...(factsPreview ? { factsPreview } : {}),
     ...(artifactPaths ? { artifactPaths } : {}),
     ...(sessionPaths ? { sessionPaths } : {}),
@@ -604,8 +579,9 @@ export function buildCompletionDetails(result: SubagentResult): SubagentNotifyDe
     ...(session
       ? { sessionLabel: session.label, sessionValue: boundedReference(session.value) }
       : {}),
-    ...(result.state === "paused" && result.pause?.kind === "awaiting_supervisor"
-      ? { awaitingSupervisor: true }
+    ...(result.state === "paused" &&
+    (result.pause?.kind === "awaiting_supervisor" || result.pause?.kind === "cohort_pause")
+      ? { pauseKind: result.pause.kind }
       : {}),
     ...(budgetExhausted ? { budgetExhausted: true } : {}),
     ...(normalizeSubagentRunTelemetry(result.telemetry)

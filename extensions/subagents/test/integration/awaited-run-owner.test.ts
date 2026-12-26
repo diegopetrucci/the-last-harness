@@ -4,6 +4,7 @@ import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { setImmediate as nextTask } from "node:timers/promises";
 import {
   createEventBus,
   createMockPi,
@@ -1358,17 +1359,17 @@ describe("awaited async-run owner", () => {
     }
   });
 
-  it("does not return from timeout until injected cleanup has finalized", async () => {
+  it("does not return from timeout until injected cleanup has finalized", async (t) => {
     const id = `awaited-timeout-order-${Date.now().toString(36)}`;
     const asyncDir = path.join(ASYNC_DIR, id);
     const resultPath = path.join(RESULTS_DIR, `${id}.json`);
     const startedAt = Date.now();
+    // The owner arms its deadline on creation, before markSpawned registers the PID.
+    t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: startedAt });
     const deadlineAt = startedAt + 25;
+    const pollIntervalMs = 5;
     const order: string[] = [];
-    let releaseCleanup!: () => void;
-    const cleanupFinished = new Promise<void>((resolve) => {
-      releaseCleanup = resolve;
-    });
+    const cleanupFinished = Promise.withResolvers<void>();
     fs.mkdirSync(asyncDir, { recursive: true });
     fs.mkdirSync(RESULTS_DIR, { recursive: true });
     fs.writeFileSync(
@@ -1394,13 +1395,13 @@ describe("awaited async-run owner", () => {
       events: recordEvents().bus,
       expectedGeneration: 0,
       deadlineAt,
-      pollIntervalMs: 5,
+      pollIntervalMs,
       artifactGraceMs: 0,
       cleanupGraceMs: 250,
       platform: "linux",
       cleanup: async (processGroupId) => {
         order.push(`cleanup-start:${processGroupId}`);
-        await cleanupFinished;
+        await cleanupFinished.promise;
         order.push("cleanup-end");
         return {
           supported: true,
@@ -1413,22 +1414,24 @@ describe("awaited async-run owner", () => {
     });
     owner.markSpawned(999_995);
     try {
-      await sleep(60);
-      assert.deepEqual(order, ["cleanup-start:999995"]);
-      let returned = false;
-      void owner.promise.then(() => {
-        returned = true;
+      const completion = owner.promise.then((result) => {
+        order.push("returned");
+        return result;
       });
-      await sleep(20);
-      assert.equal(returned, false);
+      t.mock.timers.tick(deadlineAt - startedAt);
+      await nextTask();
+      // Let the owner poll once while cleanup is still blocked.
+      t.mock.timers.tick(pollIntervalMs);
+      await nextTask();
+      assert.deepEqual(order, ["cleanup-start:999995"]);
 
-      releaseCleanup();
-      const result = await owner.promise;
-      assert.deepEqual(order, ["cleanup-start:999995", "cleanup-end"]);
+      cleanupFinished.resolve();
+      const result = await completion;
+      assert.deepEqual(order, ["cleanup-start:999995", "cleanup-end", "returned"]);
       assert.equal(result.details.timedOut, true);
       assert.equal(result.details.results[0]?.processCleanup?.terminated, true);
     } finally {
-      releaseCleanup();
+      cleanupFinished.resolve();
       owner.dispose();
       fs.rmSync(asyncDir, { recursive: true, force: true });
       try {
