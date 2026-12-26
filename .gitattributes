@@ -187,6 +187,7 @@ extensions/subagents/src/runs/background/result-artifact-consumer.js linguist-ge
 extensions/subagents/src/runs/background/result-watcher.js linguist-generated=true
 extensions/subagents/src/runs/background/run-control-owner.js linguist-generated=true
 extensions/subagents/src/runs/background/run-id-resolver.js linguist-generated=true
+extensions/subagents/src/runs/background/resume-evidence.js linguist-generated=true
 extensions/subagents/src/runs/background/run-status.js linguist-generated=true
 extensions/subagents/src/runs/background/live-async-runs.js linguist-generated=true
 extensions/subagents/src/runs/background/run-status-owner.js linguist-generated=true
@@ -239,6 +240,7 @@ extensions/subagents/src/shared/settings.js linguist-generated=true
 extensions/subagents/src/shared/status-format.js linguist-generated=true
 extensions/subagents/src/shared/string-utils.js linguist-generated=true
 extensions/subagents/src/shared/telemetry.js linguist-generated=true
+extensions/subagents/src/shared/termination-reasons.js linguist-generated=true
 extensions/subagents/src/shared/subagent-shortcuts.js linguist-generated=true
 extensions/subagents/src/shared/terminal-result.js linguist-generated=true
 extensions/subagents/src/shared/types.js linguist-generated=true

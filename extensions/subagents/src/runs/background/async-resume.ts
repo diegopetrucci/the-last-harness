@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { asyncRunIdError, isPathFreeRunId } from "./resume-evidence.ts";
 import {
   ASYNC_DIR,
   RESULTS_DIR,
@@ -533,21 +534,15 @@ function readResultFile(resultPath: string): AsyncResultFile {
   }
 }
 
-function isPathFreeRunId(value: string): boolean {
-  return !path.isAbsolute(value) && !/[\\/]/.test(value) && !value.includes("..");
-}
-
 function isInsideRoot(root: string, target: string): boolean {
   const relative = path.relative(path.resolve(root), path.resolve(target));
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-function assertRunId(value: string | undefined, field: "id"): string | undefined {
+function assertRunId(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
-  if (value.trim() === "") throw new Error(`${field} must not be empty.`);
-  if (!isPathFreeRunId(value)) {
-    throw new Error(`${field} must be an async run id or prefix, not a path.`);
-  }
+  const error = asyncRunIdError(value);
+  if (error) throw new Error(error);
   return value;
 }
 
@@ -586,7 +581,7 @@ export function findAsyncRunPrefixMatches(
   resultsDir: string,
   callerKey: string | undefined,
 ): Array<{ id: string; location: AsyncRunLocation }> {
-  const requestedId = assertRunId(prefix, "id");
+  const requestedId = assertRunId(prefix);
   if (!requestedId) return [];
   if (typeof callerKey !== "string" || callerKey.length === 0) return [];
   const asyncRoot = path.resolve(asyncDirRoot);
@@ -599,6 +594,7 @@ export function findAsyncRunPrefixMatches(
   ].sort();
   const matches: Array<{ id: string; location: AsyncRunLocation }> = [];
   for (const id of matchingIds) {
+    if (asyncRunIdError(id)) continue;
     const asyncDir = path.join(asyncRoot, id);
     assertInsideRoot(asyncRoot, asyncDir, "Async run directory");
     const location: AsyncRunLocation = {
@@ -626,7 +622,7 @@ export function resolveAsyncRunLocation(
 ): AsyncRunLocation {
   const asyncRoot = path.resolve(asyncDirRoot);
   const resultRoot = path.resolve(resultsDir);
-  const requestedId = assertRunId(params.id, "id");
+  const requestedId = assertRunId(params.id);
   if (params.dir) {
     const asyncDir = path.resolve(params.dir);
     assertInsideRoot(asyncRoot, asyncDir, "Async run directory");

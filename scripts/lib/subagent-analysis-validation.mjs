@@ -1,5 +1,7 @@
 // Generated from scripts/lib/subagent-analysis-validation.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
 /** Strict validation for persisted subagent telemetry before normalization. */
+import { TERMINATION_REASONS } from "../../extensions/subagents/src/shared/termination-reasons.js";
+export { TERMINATION_REASONS };
 function isObject(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -33,19 +35,6 @@ export const OUTCOME_STATES = new Set([
     "paused",
     "cancelled",
     "continued",
-]);
-export const TERMINATION_REASONS = new Set([
-    "completed",
-    "output_limit",
-    "model_error",
-    "interrupted",
-    "timed_out",
-    "tool_budget_blocked",
-    "paused",
-    "cancelled",
-    "process_exit",
-    "context_exhausted",
-    "unknown",
 ]);
 export const ACCEPTANCE_STATUSES = new Set([
     "not-required",

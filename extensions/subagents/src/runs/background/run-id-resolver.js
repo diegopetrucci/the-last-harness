@@ -1,21 +1,9 @@
 // Generated from extensions/subagents/src/runs/background/run-id-resolver.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { asyncRunIdError } from "./resume-evidence.js";
 import { ASYNC_DIR, RESULTS_DIR } from "../../shared/types.js";
 import { findAsyncRunPrefixMatches } from "./async-resume.js";
-function isSafeRunId(value) {
-    return (typeof value === "string" &&
-        value.length > 0 &&
-        value.length <= 128 &&
-        !path.isAbsolute(value) &&
-        !value.includes("/") &&
-        !value.includes("\\") &&
-        !value.includes(".."));
-}
-function assertSafeRunId(label, value) {
-    if (!isSafeRunId(value))
-        throw new Error(`${label} must be a non-empty safe id token.`);
-}
 function exactAsyncLocation(id, asyncDirRoot, resultsDir) {
     const asyncDir = path.join(asyncDirRoot, id);
     const resultPath = path.join(resultsDir, `${id}.json`);
@@ -28,7 +16,8 @@ function exactAsyncLocation(id, asyncDirRoot, resultsDir) {
     };
 }
 export function resolveSubagentRunId(id, deps = {}) {
-    assertSafeRunId("id", id);
+    if (asyncRunIdError(id))
+        throw new Error("id must be a non-empty safe id token.");
     const asyncDirRoot = deps.asyncDirRoot ?? ASYNC_DIR;
     const resultsDir = deps.resultsDir ?? RESULTS_DIR;
     const exactAsync = exactAsyncLocation(id, asyncDirRoot, resultsDir);

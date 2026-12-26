@@ -22,6 +22,12 @@ import {
   authorizeAsyncRunOwner,
 } from "./async-owner-authorization.ts";
 import { continuationResumeBlock, resolveAsyncRunLocation } from "./async-resume.ts";
+import {
+  asyncRunIdError,
+  BUDGET_EXHAUSTION_GUIDANCE,
+  hasExistingSessionFile,
+  isRoleBudgetExhausted,
+} from "./resume-evidence.ts";
 import { resolveSubagentRunId } from "./run-id-resolver.ts";
 import { reconcileAsyncRun } from "./stale-run-reconciler.ts";
 import { formatOwnedProcessGroupCleanup } from "../shared/process-group-cleanup.ts";
@@ -94,24 +100,6 @@ function statusErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const BUDGET_EXHAUSTION_GUIDANCE =
-  "Budget exhausted: this child instance is permanently expired. Inspect partial output, artifacts, and files before deciding on a fresh dispatch; do not resume or mechanically redispatch the unchanged task.";
-
-function isRoleBudgetExhausted(value: {
-  timedOut?: unknown;
-  timeoutOwner?: unknown;
-  terminationReason?: unknown;
-}): boolean {
-  return (
-    value.timeoutOwner === "role" &&
-    (value.timedOut === true || value.terminationReason === "timed_out")
-  );
-}
-
-function hasExistingSessionFile(value: unknown): value is string {
-  return typeof value === "string" && fs.existsSync(value);
-}
-
 function formatResumeGuidance(
   runId: string | undefined,
   children: Array<{
@@ -133,7 +121,8 @@ function formatResumeGuidance(
     return exhausted
       ? `Resume: unavailable; ${BUDGET_EXHAUSTION_GUIDANCE}`
       : "Resume: unavailable; no child session file was persisted.";
-  const safeRunId = safeTerminalText(runId);
+  if (asyncRunIdError(runId)) return "Resume: unavailable; invalid run id.";
+  const idLiteral = JSON.stringify(safeTerminalText(runId));
   const singleSessionFile = knownChildren[0]?.child.sessionFile ?? fallbackSessionFile;
   if (
     children.length === 1 &&
@@ -141,13 +130,13 @@ function formatResumeGuidance(
     hasExistingSessionFile(singleSessionFile)
   ) {
     if (runExhausted) return `Resume: unavailable; ${BUDGET_EXHAUSTION_GUIDANCE}`;
-    return `Revive: subagent({ action: "resume", id: "${safeRunId}", message: "..." })`;
+    return `Revive: subagent({ action: "resume", id: ${idLiteral}, message: "..." })`;
   }
   const childWithSession = knownChildren.find(({ child }) =>
     hasExistingSessionFile(child.sessionFile),
   );
   if (childWithSession) {
-    return `Revive child: subagent({ action: "resume", id: "${safeRunId}", index: ${childWithSession.index}, message: "..." })`;
+    return `Revive child: subagent({ action: "resume", id: ${idLiteral}, index: ${childWithSession.index}, message: "..." })`;
   }
   return exhausted
     ? `Resume: unavailable; ${BUDGET_EXHAUSTION_GUIDANCE}`

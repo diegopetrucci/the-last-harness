@@ -5,7 +5,7 @@ import { asyncRunOwnerRejectionMessage, authorizeAsyncRunOwner, } from "./async-
 import { SUPERVISOR_LIFECYCLE_ERROR_MESSAGE } from "../../shared/pause-messages.js";
 import { ASYNC_SUPERVISOR_LIFECYCLE_ERROR_MESSAGE } from "./cancellation-projection.js";
 import { isCompletedLifecycleStepState, lifecycleContinuationForIndex, lifecycleGeneration, recoverStaleLifecycleContinuationClaim, transitionLifecycleStatus, withLifecycleContinuation, } from "../shared/lifecycle-state.js";
-function isClaimedPausedLifecycle(status, index = 0) {
+function hasPausedClaimToken(status, index = 0) {
     const continuation = lifecycleContinuationForIndex(status, index);
     return Boolean(status?.state === "paused" &&
         typeof continuation?.claimToken === "string" &&
@@ -109,7 +109,7 @@ export function cancelPersistedPausedAsyncRun(asyncDir, runId, index, callerKey)
                 details: { mode: "management", results: [] },
             };
         }
-        if (alreadyClaimed || isClaimedPausedLifecycle(current, targetIndex)) {
+        if (alreadyClaimed || hasPausedClaimToken(current, targetIndex)) {
             return {
                 content: [
                     {
