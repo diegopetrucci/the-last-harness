@@ -1327,19 +1327,24 @@ async function executeSingleStep(
     const attemptTimeoutMessage = attemptOwnsDeadline
       ? `Subagent timed out after ${step.timeoutMs}ms.`
       : stepCtx.timeoutMessage;
+    let timeoutRecorded = false;
+    const recordTimeout = () => {
+      if (timeoutRecorded) return;
+      timeoutRecorded = true;
+      try {
+        stepCtx.onTimeout?.(attemptTimeoutMessage);
+      } catch (error) {
+        console.error(
+          `Failed to record timeout status for run '${stepCtx.id}' step ${stepCtx.flatIndex}; continuing timeout cleanup:`,
+          error,
+        );
+      }
+    };
     const attemptTimeoutTimer =
       childDeadlineAt !== undefined
         ? scheduleDeadline(childDeadlineAt, () => {
-            // Record the timeout before signaling or reaping the child so later
-            // terminal signals cannot replace its canonical classification.
-            try {
-              stepCtx.onTimeout?.(attemptTimeoutMessage);
-            } catch (error) {
-              console.error(
-                `Failed to record timeout status for run '${stepCtx.id}' step ${stepCtx.flatIndex}; continuing timeout cleanup:`,
-                error,
-              );
-            }
+            // Record before signaling so later terminal signals cannot replace it.
+            recordTimeout();
             setup.triggerTimeout();
           })
         : undefined;
@@ -1413,6 +1418,10 @@ async function executeSingleStep(
         {
           restored: setup.restoredSession,
           configuredModel: candidate,
+          roleDeadline:
+            attemptDeadlineAt !== undefined && childDeadlineAt !== undefined
+              ? { at: childDeadlineAt, recordTimeout }
+              : undefined,
           contextWindow: contextWindowForModel(candidate, step.contextWindows),
           contextWindows: step.contextWindows,
           ...(stepCtx.onLiveness ? { onLiveness: stepCtx.onLiveness } : {}),

@@ -80,12 +80,23 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
             ...(piArgv1 ? { argv1: piArgv1 } : {}),
         });
         const ownsProcessGroup = supportsOwnedProcessGroupCleanup();
+        const deadline = context?.roleDeadline;
+        const observeExit = deadline &&
+            spawnSpec.command === process.execPath &&
+            !process.env.PI_SUBAGENT_PI_BINARY?.trim() &&
+            spawnSpec.args[0] !== "-e";
+        if (observeExit) {
+            const extension = import.meta.url.endsWith(".ts") ? "ts" : "js";
+            const preload = new URL(`./child-exit-deadline.${extension}`, import.meta.url);
+            preload.searchParams.set("deadline", String(deadline.at));
+            spawnSpec.args.unshift(`--import=${preload.href}`);
+        }
         const outputStream = fs.createWriteStream(outputFile, { flags: "w" });
         let child;
         try {
             child = spawn(spawnSpec.command, spawnSpec.args, {
                 cwd,
-                stdio: ["ignore", "pipe", "pipe"],
+                stdio: observeExit ? ["ignore", "pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe"],
                 env: spawnEnv,
                 windowsHide: true,
                 ...(ownsProcessGroup ? { detached: true } : {}),
@@ -96,6 +107,13 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
             outputStream.destroy();
             throw spawnError;
         }
+        let lateExit = false;
+        const exitPipe = child.stdio[3];
+        exitPipe?.on("error", () => { });
+        exitPipe?.on("data", (chunk) => {
+            if (chunk[0] === 1)
+                lateExit = true;
+        });
         const outputWait = new AbortController();
         const outputDone = finished(outputStream, { signal: outputWait.signal, cleanup: true }).catch((cause) => {
             failOnChildPersistence("Failed to write child output", outputWait.signal.aborted ? outputWait.signal.reason : cause);
@@ -366,6 +384,14 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
             clearStdioGuard();
             stdoutReader.end();
             stderrLineReader.end();
+            exitPipe?.destroy();
+            if (lateExit &&
+                deadline &&
+                Date.now() >= deadline.at &&
+                claimChildTerminalReason(terminalReason, "timed_out")) {
+                timedOut = true;
+                deadline.recordTimeout();
+            }
             transcriptWriter?.finishStderr();
             const stderrText = formatBoundedStderr(stderrTail);
             const finalOutput = getFinalOutput(messages) || formatBoundedRawStdout(rawStdout).trim();

@@ -208,6 +208,7 @@ export function runPiStreaming(
     configuredModel?: string;
     contextWindow?: number;
     contextWindows?: Record<string, number>;
+    roleDeadline?: { at: number; recordTimeout: () => void };
     /**
      * Called synchronously right after a successful spawn with the detached
      * child's process-group id, before this function yields. A throw stops the
@@ -227,22 +228,42 @@ export function runPiStreaming(
       ...(piArgv1 ? { argv1: piArgv1 } : {}),
     });
     const ownsProcessGroup = supportsOwnedProcessGroupCleanup();
+    // Only the managed Node CLI accepts Node preload flags. Never change the
+    // command line or descriptors of a user-supplied executable.
+    const deadline = context?.roleDeadline;
+    const observeExit =
+      deadline &&
+      spawnSpec.command === process.execPath &&
+      !process.env.PI_SUBAGENT_PI_BINARY?.trim() &&
+      spawnSpec.args[0] !== "-e";
+    if (observeExit) {
+      const extension = import.meta.url.endsWith(".ts") ? "ts" : "js";
+      const preload = new URL(`./child-exit-deadline.${extension}`, import.meta.url);
+      preload.searchParams.set("deadline", String(deadline.at));
+      spawnSpec.args.unshift(`--import=${preload.href}`);
+    }
     const outputStream = fs.createWriteStream(outputFile, { flags: "w" });
     let child: ChildProcessByStdio<null, Readable, Readable>;
     try {
       child = spawn(spawnSpec.command, spawnSpec.args, {
         cwd,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: observeExit ? ["ignore", "pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe"],
         env: spawnEnv,
         windowsHide: true,
         ...(ownsProcessGroup ? { detached: true } : {}),
-      });
+      }) as ChildProcessByStdio<null, Readable, Readable>;
     } catch (spawnError) {
       // An outstanding log open can still fail. Preserve the synchronous spawn error.
       outputStream.on("error", () => {});
       outputStream.destroy();
       throw spawnError;
     }
+    let lateExit = false;
+    const exitPipe = child.stdio[3];
+    exitPipe?.on("error", () => {});
+    exitPipe?.on("data", (chunk: Buffer) => {
+      if (chunk[0] === 1) lateExit = true;
+    });
     const outputWait = new AbortController();
     const outputDone = finished(outputStream, { signal: outputWait.signal, cleanup: true }).catch(
       (cause: unknown) => {
@@ -550,6 +571,16 @@ export function runPiStreaming(
       clearStdioGuard();
       stdoutReader.end();
       stderrLineReader.end();
+      exitPipe?.destroy();
+      if (
+        lateExit &&
+        deadline &&
+        Date.now() >= deadline.at &&
+        claimChildTerminalReason(terminalReason, "timed_out")
+      ) {
+        timedOut = true;
+        deadline.recordTimeout();
+      }
       transcriptWriter?.finishStderr();
       const stderrText = formatBoundedStderr(stderrTail);
       const finalOutput = getFinalOutput(messages) || formatBoundedRawStdout(rawStdout).trim();
