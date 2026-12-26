@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { isDeepStrictEqual } from "node:util";
 import { backupPathWithTimestamp, defaultTlhSettingsPath, expandHomePath, invalidJsonMessage, readOptionValue, resolveTlhAgentDir, } from "./lib/tlh-install-utils.mjs";
-import { commitSettings, SettingsConflictError, settingsSnapshotText, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
+import { commitSettings, MAX_CONFLICT_RETRIES, SettingsConflictError, settingsSnapshotText, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
 const VALIDATION_TIMEOUT_MS = 5000;
 const DOWNLOAD_TIMEOUT_MS = 30_000;
 const DEFAULT_TICKET_VERSION = "0.3.2";
@@ -16,7 +16,6 @@ const DEFAULT_TICKET_SOURCE_URL = `https://github.com/wedow/ticket/archive/refs/
 const DEFAULT_TICKET_SHA256 = "5d4c82ed1c5cb4a2aeb63b47c3c8931738c3287e555f43bf831d3d323687db0f";
 const DEFAULT_TICKET_ARCHIVE_ENTRY = `ticket-${DEFAULT_TICKET_VERSION}/ticket`;
 const NEW_SETTINGS_FILE_MODE = 0o600;
-const MAX_CONFLICT_RETRIES = 2;
 const SAFE_HELPER_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter);
 function assignCliOptionValue(args, key, argv, index, flags) {
     const match = readOptionValue(argv, index, flags);

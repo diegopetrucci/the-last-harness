@@ -47,6 +47,7 @@ import {
 import { parseMcpMigrationArgs, runMcpAdapterMigration } from "./lib/mcp-adapter-migration.mjs";
 import {
   commitSettings,
+  MAX_CONFLICT_RETRIES,
   SettingsConflictError,
   SettingsWriteError,
   settingsSnapshotText,
@@ -471,8 +472,6 @@ function loadSettingsAdvisory(settingsPath: string): Settings {
     return parseSettingsText(settingsPath, undefined);
   return parseSettingsText(settingsPath, readFileSync(settingsPath, "utf8").replace(/^\uFEFF/, ""));
 }
-
-const MAX_CONFLICT_RETRIES = 2;
 
 interface MutationPlan {
   /** Whether the settings content changed. */

@@ -38,6 +38,7 @@ import {
 } from "./lib/tlh-install-utils.mjs";
 import {
   commitSettings,
+  MAX_CONFLICT_RETRIES,
   SettingsConflictError,
   settingsSnapshotText,
   snapshotSettings,
@@ -51,7 +52,6 @@ const DEFAULT_TICKET_SOURCE_URL = `https://github.com/wedow/ticket/archive/refs/
 const DEFAULT_TICKET_SHA256 = "5d4c82ed1c5cb4a2aeb63b47c3c8931738c3287e555f43bf831d3d323687db0f";
 const DEFAULT_TICKET_ARCHIVE_ENTRY = `ticket-${DEFAULT_TICKET_VERSION}/ticket`;
 const NEW_SETTINGS_FILE_MODE = 0o600;
-const MAX_CONFLICT_RETRIES = 2;
 const SAFE_HELPER_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter);
 
 type JsonObject = Record<string, unknown>;

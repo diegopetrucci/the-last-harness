@@ -9,7 +9,7 @@ import { ANTHROPIC_AUTH_EXTENSION_ID, MCPORTER_EXTENSION_ID, RETIRED_TLH_DEFAULT
 import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, } from "./lib/tlh-install-utils.mjs";
 import { evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
 import { parseMcpMigrationArgs, runMcpAdapterMigration } from "./lib/mcp-adapter-migration.mjs";
-import { commitSettings, SettingsConflictError, SettingsWriteError, settingsSnapshotText, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
+import { commitSettings, MAX_CONFLICT_RETRIES, SettingsConflictError, SettingsWriteError, settingsSnapshotText, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const RETIRED_DEFAULT_PACKAGE_IDENTITIES = new Set(RETIRED_TLH_DEFAULT_PACKAGE_SOURCES.map(packageIdentity).filter((value) => Boolean(value)));
@@ -329,7 +329,6 @@ function loadSettingsAdvisory(settingsPath) {
         return parseSettingsText(settingsPath, undefined);
     return parseSettingsText(settingsPath, readFileSync(settingsPath, "utf8").replace(/^\uFEFF/, ""));
 }
-const MAX_CONFLICT_RETRIES = 2;
 function planMutation(args, settings, settingsPath, defaultExtensions) {
     ensureMutableSettings(settings);
     const before = JSON.stringify(settings);

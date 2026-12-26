@@ -57,6 +57,7 @@ import {
 } from "./lib/tlh-install-utils.mjs";
 import {
   commitSettings,
+  MAX_CONFLICT_RETRIES,
   SettingsConflictError,
   settingsSnapshotText,
   SettingsWriteError,
@@ -1218,8 +1219,6 @@ interface MergePlan {
   changes: string[];
   notice: string | undefined;
 }
-
-const MAX_CONFLICT_RETRIES = 2;
 
 function parseSnapshot(settingsPath: string, snapshot: SettingsSnapshot): JsonObject {
   const text = settingsSnapshotText(snapshot);

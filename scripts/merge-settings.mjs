@@ -9,7 +9,7 @@ import { ANTHROPIC_AUTH_EXTENSION_ID, criticalDefaultExtensionOptOutIds, default
 import { cloneMcpAdapterEntries, evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterLegacyFloorSource, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterPackageIdentities, sameMcpAdapterEntries, } from "./lib/mcp-adapter-cutover.mjs";
 import { isLocalPackageSource, packageSourceInstallDir, packageSourcePiSource, } from "./lib/tlh-install-package-source.mjs";
 import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, readJsonFile, } from "./lib/tlh-install-utils.mjs";
-import { commitSettings, SettingsConflictError, settingsSnapshotText, SettingsWriteError, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
+import { commitSettings, MAX_CONFLICT_RETRIES, SettingsConflictError, settingsSnapshotText, SettingsWriteError, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const DEFAULT_PACKAGE_SOURCE = "git:github.com/diegopetrucci/the-last-harness";
@@ -860,7 +860,6 @@ function main() {
         return;
     }
 }
-const MAX_CONFLICT_RETRIES = 2;
 function parseSnapshot(settingsPath, snapshot) {
     const text = settingsSnapshotText(snapshot);
     if (text === undefined || !text.trim())
