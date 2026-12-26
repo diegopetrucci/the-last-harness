@@ -46,10 +46,16 @@ function isStrictTelemetryUsage(value) {
         finiteNonNegativeNumber(value.cacheWriteTokens) &&
         finiteNonNegativeNumber(value.costUsd));
 }
+export const TELEMETRY_TIMING_FIELDS = [
+    "startedAt",
+    "endedAt",
+    "durationMs",
+    "activeRuntimeMs",
+];
 function isStrictTelemetryTiming(value) {
     return (isObject(value) &&
-        strictOptionalFiniteFields(value, ["startedAt", "endedAt", "durationMs", "activeRuntimeMs"]) &&
-        ["startedAt", "endedAt", "durationMs", "activeRuntimeMs"].some((field) => hasOwn(value, field)));
+        strictOptionalFiniteFields(value, TELEMETRY_TIMING_FIELDS) &&
+        TELEMETRY_TIMING_FIELDS.some((field) => hasOwn(value, field)));
 }
 function isStrictTelemetryModel(value) {
     return (isObject(value) &&

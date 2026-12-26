@@ -36,6 +36,7 @@ import {
 import {
   ACCEPTANCE_STATUSES,
   safeOpaqueString,
+  TELEMETRY_TIMING_FIELDS,
   OUTCOME_STATES,
   TERMINATION_REASONS,
 } from "./subagent-analysis-validation.mjs";
@@ -431,12 +432,7 @@ function projectTelemetryTiming(value: unknown): {
   invalid: boolean;
 } {
   if (!isObject(value)) return { invalid: true };
-  const fields = projectFiniteFields(value, [
-    "startedAt",
-    "endedAt",
-    "durationMs",
-    "activeRuntimeMs",
-  ]);
+  const fields = projectFiniteFields(value, TELEMETRY_TIMING_FIELDS);
   return { value: fields.value, invalid: fields.invalid };
 }
 

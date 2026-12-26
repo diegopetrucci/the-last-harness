@@ -75,11 +75,17 @@ function isStrictTelemetryUsage(value: unknown): boolean {
   );
 }
 
+export const TELEMETRY_TIMING_FIELDS = [
+  "startedAt",
+  "endedAt",
+  "durationMs",
+  "activeRuntimeMs",
+] as const;
 function isStrictTelemetryTiming(value: unknown): boolean {
   return (
     isObject(value) &&
-    strictOptionalFiniteFields(value, ["startedAt", "endedAt", "durationMs", "activeRuntimeMs"]) &&
-    ["startedAt", "endedAt", "durationMs", "activeRuntimeMs"].some((field) => hasOwn(value, field))
+    strictOptionalFiniteFields(value, TELEMETRY_TIMING_FIELDS) &&
+    TELEMETRY_TIMING_FIELDS.some((field) => hasOwn(value, field))
   );
 }
 
