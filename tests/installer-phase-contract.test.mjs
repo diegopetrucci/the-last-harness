@@ -31,3 +31,18 @@ function compareDryRun(t, ref, args) {
 test("offline bootstrap and installer select the same main and tagged profiles", (t) => {
   for (const ref of ["main", "v1.2.3"]) compareDryRun(t, ref, []);
 });
+
+test("bootstrap and stage one accept split and equals forms for explicit targets", (t) => {
+  const dir = makeTempDir("tlh-explicit-paths-", t);
+  const flags = {
+    "--agent-dir": join(dir, "custom profile"),
+    "--bin-dir": join(dir, "commands"),
+    "--wrapper-name": "tlh-test",
+  };
+  compareDryRun(t, "main", Object.entries(flags).flat());
+  compareDryRun(
+    t,
+    "main",
+    Object.entries(flags).map(([k, v]) => k + "=" + v),
+  );
+});
