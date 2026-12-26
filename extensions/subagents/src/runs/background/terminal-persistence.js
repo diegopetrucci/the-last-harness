@@ -131,29 +131,6 @@ function applyTerminalStatus(input) {
     if (telemetry)
         statusPayload.telemetry = telemetry;
     input.statusOwner.writeStatusPayload();
-    return statusPayload.telemetry ?? telemetry;
-}
-function resultState(input, resultPausedAwaitingSupervisor) {
-    if (input.statusOwner.concurrentTerminalStatusAdopted)
-        return input.statusPayload.state;
-    if (input.statusOwner.terminalReason.reason === "output_limit")
-        return "failed";
-    if (input.statusOwner.timedOut)
-        return "failed";
-    if (resultPausedAwaitingSupervisor)
-        return "paused";
-    if (input.statusOwner.supervisorPauseTransitionFailed)
-        return "failed";
-    if (input.statusPayload.state === "failed" ||
-        input.statusPayload.state === "paused" ||
-        input.statusPayload.state === "cancelled" ||
-        input.statusPayload.state === "continued")
-        return input.statusPayload.state;
-    if (input.statusOwner.interrupted)
-        return "paused";
-    if (canonicalTimedOut(input))
-        return "failed";
-    return input.results.every((result) => result.success) ? "complete" : "failed";
 }
 function resultSummary(input, state, paused) {
     if (state === "failed" && timeoutWonRun(input))
@@ -444,32 +421,29 @@ export function persistContinuationGateRejection(input) {
     }
 }
 export function persistRunnerTerminalRun(input) {
-    let finalTelemetry;
-    if (!input.pausedAwaitingSupervisor &&
-        !input.skipFinalStatusWrite &&
-        !input.statusOwner.concurrentTerminalStatusAdopted) {
-        finalTelemetry = applyTerminalStatus(input);
-    }
     const preWritePaused = resultPauseBeforeTerminalWrite(input);
-    let state = resultState(input, preWritePaused);
-    const preWriteEndedAt = input.statusPayload.endedAt ?? input.runEndedAt;
-    finalTelemetry ??=
-        (input.statusOwner.concurrentTerminalStatusAdopted
-            ? input.statusPayload.telemetry
-            : undefined) ?? buildRunnerTelemetry(input, state, preWriteEndedAt, state === "complete");
-    if (input.pausedAwaitingSupervisor &&
-        finalTelemetry &&
-        !input.statusOwner.concurrentTerminalStatusAdopted) {
-        input.statusPayload.telemetry = finalTelemetry;
-        input.statusOwner.writeStatusPayload();
+    if (!input.statusOwner.concurrentTerminalStatusAdopted) {
+        if (input.pausedAwaitingSupervisor) {
+            const telemetry = buildRunnerTelemetry(input, "paused", input.statusPayload.endedAt ?? input.runEndedAt, false);
+            if (telemetry) {
+                input.statusPayload.telemetry = telemetry;
+                input.statusOwner.writeStatusPayload();
+            }
+        }
+        else if (!input.skipFinalStatusWrite) {
+            applyTerminalStatus(input);
+        }
+    }
+    const { state } = input.statusPayload;
+    if (!isTerminalLifecycleState(state)) {
+        console.error(`No terminal status committed for run '${input.config.id}'. Deferring to reconciliation.`);
+        return;
     }
     const resultPaused = resultPauseFromCanonicalStatus(input, preWritePaused);
-    state = resultState(input, resultPaused);
     const startedAt = input.statusPayload.startedAt ?? input.overallStartTime;
     const endedAt = input.statusPayload.endedAt ?? input.runEndedAt;
-    finalTelemetry =
-        input.statusPayload.telemetry ??
-            buildRunnerTelemetry(input, state, endedAt, state === "complete");
+    const finalTelemetry = input.statusPayload.telemetry ??
+        buildRunnerTelemetry(input, state, endedAt, state === "complete");
     const totalCost = canonicalStatusValue(input, input.statusPayload.totalCost, input.finalTotalCost);
     const artifactsDir = canonicalStatusValue(input, input.statusPayload.artifactsDir, input.artifactsDir);
     const cwd = canonicalStatusValue(input, input.statusPayload.cwd, input.cwd) ?? input.cwd;

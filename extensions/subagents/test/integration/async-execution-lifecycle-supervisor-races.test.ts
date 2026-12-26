@@ -144,7 +144,7 @@ describe("async execution lifecycle supervisor races", () => {
   });
 
   it(
-    "reconciles a post-checkpoint supervisor finalization lock failure to the paused awaiting-supervisor outcome",
+    "publishes only the reconciled outcome after a post-checkpoint supervisor lock failure",
     {
       skip:
         process.platform === "win32"
@@ -193,17 +193,12 @@ describe("async execution lifecycle supervisor races", () => {
         fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8"),
       ) as AsyncStatusPayload;
       assert.equal(lockedStatus.state, "pausing");
-      const payload = await readAsyncPayload(id);
-      // The result artifact is private and can report the failed in-memory
-      // supervisor attempt, but the incomplete lock keeps canonical status
-      // untouched until an owner is proven dead.
-      assert.equal(payload.state, "failed");
       assert.equal(lockedStatus.pause?.kind, "awaiting_supervisor");
-      assert.equal(fs.readdirSync(RESULTS_DIR).filter((name) => name === `${id}.json`).length, 1);
       await waitForPidsToExit(
         [pausingStatus.pid as number | undefined, ...childPids],
         `paused async supervisor finalization ${id}`,
       );
+      assert.equal(fs.existsSync(path.join(RESULTS_DIR, `${id}.json`)), false);
       removeLifecycleLock(asyncDir);
       const repaired = reconcileAsyncRun(asyncDir, {
         resultsDir: RESULTS_DIR,
@@ -211,6 +206,7 @@ describe("async execution lifecycle supervisor races", () => {
       });
       assert.equal(repaired.repaired, true);
       assert.equal(repaired.status?.state, "failed");
+      assert.equal((await readAsyncPayload(id)).state, repaired.status.state);
       assert.equal(repaired.status?.lifecycle?.resumeBlockedReason, undefined);
       const reconciledStatus = JSON.parse(
         fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8"),

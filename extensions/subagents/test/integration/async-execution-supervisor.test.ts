@@ -21,6 +21,7 @@ import { discoverAgents } from "../../src/agents/agents.ts";
 import { type ScaledMs, scaleTestTimeout } from "../support/scale-timeout.ts";
 import { deliverInterruptRequest } from "../../src/runs/background/control-channel.ts";
 import { resolveAsyncResumeTarget } from "../../src/runs/background/async-resume.ts";
+import { reconcileAsyncRun } from "../../src/runs/background/stale-run-reconciler.ts";
 import type { ProjectAgentIdentity } from "../../src/agents/project-agent-loader.ts";
 import {
   SUBAGENT_CHILD_AGENT_ENV,
@@ -861,7 +862,7 @@ describe("async execution supervisor", () => {
   );
 
   it(
-    "publishes privacy-safe failed state after a pre-checkpoint supervisor lifecycle lock failure",
+    "publishes only the reconciled failure after a pre-checkpoint supervisor lock failure",
     {
       skip:
         process.platform === "win32"
@@ -911,29 +912,29 @@ describe("async execution supervisor", () => {
       const childPids = startedMockPiPids(mockPi);
       assert.equal(childPids.length, 1);
       await writeLifecycleLock(asyncDir);
-      const payload = await readAsyncPayload(id);
+      await waitForPidsToExit(
+        [runningStatus.pid as number | undefined, ...childPids],
+        `failed async supervisor lock contention ${id}`,
+      );
       const lockedStatus = JSON.parse(
         fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8"),
       ) as AsyncStatusPayload;
       // The contender only created the lock directory; without a complete
       // owner record, lock exhaustion must not rewrite the active status.
-      // The result artifact captures the failed in-memory attempt; status.json
-      // remains the authoritative running snapshot while the lock is unknown.
-      assert.equal(payload.state, "failed");
+      assert.equal(fs.existsSync(path.join(RESULTS_DIR, `${id}.json`)), false);
       assert.equal(lockedStatus.state, "running");
-      assert.match(payload.error ?? "", /supervisor lifecycle update failed/i);
       assert.equal(typeof (lockedStatus as AsyncStatusPayload & { pid?: number }).pid, "number");
       assert.equal(lockedStatus.pause, undefined);
       assert.equal(lockedStatus.lifecycle?.resumeBlockedReason, undefined);
-      assert.equal(payload.pause, undefined);
       const resumeTarget = resolveAsyncResumeTarget({ id });
       assert.equal(resumeTarget.kind, "live");
-      assert.equal(fs.readdirSync(RESULTS_DIR).filter((name) => name === `${id}.json`).length, 1);
-      await waitForPidsToExit(
-        [runningStatus.pid as number | undefined, ...childPids],
-        `failed async supervisor lock contention ${id}`,
-      );
       removeLifecycleLock(asyncDir);
+      const repaired = reconcileAsyncRun(asyncDir, { resultsDir: RESULTS_DIR });
+      assert.equal(repaired.status?.state, "failed");
+      const payload = await readAsyncPayload(id);
+      assert.equal(payload.state, repaired.status.state);
+      assert.equal(payload.error, repaired.status.error);
+      assert.equal(payload.pause, undefined);
     },
   );
 

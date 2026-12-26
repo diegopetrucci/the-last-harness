@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import {
+  LifecycleLockExhaustedError,
   isTerminalLifecycleState,
   lifecycleGeneration,
   mergeAndWriteSourceRunnerStatus,
@@ -1628,6 +1629,27 @@ describe("lifecycle state helpers", () => {
       error: "runner crashed",
       steps: [{ agent: "worker", status: "failed" as const }],
       lifecycle: { generation: 0 },
+    });
+
+    it("never substitutes a local terminal outcome for a missing status under contention", () => {
+      const root = tempRoot("pi-lifecycle-fallback-missing-");
+      try {
+        withLifecycleStatusLock(root, () => {
+          for (const state of ["complete", "failed"] as const) {
+            assert.throws(
+              () =>
+                mergeAndWriteSourceRunnerStatus(
+                  root,
+                  { runId: "missing", mode: "single", startedAt: 100, state },
+                  { retryDelaysMs: [] },
+                ),
+              LifecycleLockExhaustedError,
+            );
+          }
+        });
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
     });
 
     it("does not write status.json while another writer still owns the lock", () => {
