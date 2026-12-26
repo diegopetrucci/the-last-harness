@@ -25,6 +25,8 @@ import {
 import {
   PI_PACKAGE_NAME,
   RUNTIME_MARKER_FILENAME,
+  runtimeDirForAgent,
+  runtimePiPath,
   readRuntimeMarker,
 } from "./lib/tlh-install-runtime.mjs";
 import { pathWithinOrEqual, realpathForCompare } from "./lib/tlh-install-paths.mjs";
@@ -290,10 +292,6 @@ function ticketsScript(packageRoot: string): string {
   return join(packageRoot, "scripts", "tlh-tickets.mjs");
 }
 
-function runtimeDirForAgent(agentDir: string): string {
-  return join(dirname(agentDir), "runtime");
-}
-
 function addProfileChecks(
   results: CheckResult[],
   agentDir: string,
@@ -513,7 +511,7 @@ function addRuntimeCheck(
   expectedPiVersion: string,
 ): void {
   const runtimeDir = runtimeDirForAgent(agentDir);
-  const piPath = join(runtimeDir, "bin", "pi");
+  const piPath = runtimePiPath(runtimeDir);
   if (!existsSync(piPath)) {
     recordCheck(
       results,

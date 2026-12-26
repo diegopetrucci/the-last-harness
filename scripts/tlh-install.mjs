@@ -22,7 +22,7 @@ import { configureHerdrPrograms } from "./lib/tlh-install-herdr-app.mjs";
 import * as gitInstall from "./lib/tlh-install-git.mjs";
 import { findLocalRepoDir, ensureSupportFilesPrepared, installableSupportFilesArePrepared, preflightRuntimeSupportFiles, } from "./lib/tlh-install-support-files.mjs";
 import { formatSupportFileManifest, installableSupportFiles, supportFileManifest, } from "./lib/tlh-install-support-manifest.mjs";
-import { PI_PACKAGE_NAME, RUNTIME_MARKER_FILENAME, RUNTIME_MARKER_SCHEMA_VERSION, provisionPiRuntime, readRuntimeMarker, } from "./lib/tlh-install-runtime.mjs";
+import { PI_PACKAGE_NAME, RUNTIME_MARKER_FILENAME, runtimeDirForAgent, runtimePiPath, RUNTIME_MARKER_SCHEMA_VERSION, provisionPiRuntime, readRuntimeMarker, } from "./lib/tlh-install-runtime.mjs";
 const DEFAULT_REF = "main";
 const PINNED_PI_VERSION = "1.12.0";
 // Keep in sync with TLH_PINNED_PI_VERSION in install.sh.
@@ -591,7 +591,7 @@ function runtimePrefix(config) {
     // The pinned pi binary lives at <runtimePrefix>/bin/pi.
     // Invariant: always derived from the agent dir's parent so the runtime stays
     // co-located with the isolated profile regardless of --agent-dir customisation.
-    return join(dirname(config.agentDir), "runtime");
+    return runtimeDirForAgent(config.agentDir);
 }
 function piInstallPrefix(config) {
     // Always install the pinned pi into the private TLH runtime prefix (no ~/.local).
@@ -603,7 +603,7 @@ function absolutePiCmd(config) {
     // config.piCmd is populated by installPiIfNeeded in non-dry-run; in dry-run it
     // is "" so we fall back to deriving the intended path from runtimePrefix for
     // sensible display output without breaking the dry-run flow.
-    return config.piCmd || join(runtimePrefix(config), "bin", "pi");
+    return config.piCmd || runtimePiPath(runtimePrefix(config));
 }
 /** Assert a fresh prefix or affirmative ownership; reject foreign leftovers. */
 function assertRuntimePrefixOwnedOrEmpty(config) {
@@ -1308,7 +1308,7 @@ function printSummary(config) {
         detailLog(config, `Wrapper: ${config.wrapperPath}`);
     }
     else {
-        log(config, `\`PI_CODING_AGENT_DIR="${config.agentDir}" "${dirname(config.agentDir)}/runtime/bin/pi"\``);
+        log(config, `\`PI_CODING_AGENT_DIR="${config.agentDir}" "${runtimePiPath(runtimePrefix(config))}"\``);
     }
     detailLog(config, `Settings: ${config.settingsPath}`);
     if (config.gnosisSummary)

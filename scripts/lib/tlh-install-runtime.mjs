@@ -35,6 +35,12 @@ import process from "node:process";
 export const RUNTIME_MARKER_FILENAME = ".tlh-runtime-owned";
 export const RUNTIME_MARKER_SCHEMA_VERSION = 1;
 export const PI_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
+export function runtimeDirForAgent(agentDir) {
+    return join(dirname(agentDir), "runtime");
+}
+export function runtimePiPath(prefix) {
+    return join(prefix, "bin", "pi");
+}
 /** Installer and doctor require a valid marker bound to this exact private runtime.
  * Uninstall additionally requires the installer's exact serialization before deleting files. */
 export function readRuntimeMarker(prefix) {
@@ -90,7 +96,7 @@ const JITI_LOCK_ENTRY = "node_modules/@earendil-works/pi-coding-agent/node_modul
 export function piBinResolvesToCurrentRuntimeCli(prefix) {
     try {
         const expected = realpathSync(join(prefix, "lib", PI_BIN_SYMLINK_TARGET.slice("../lib/".length)));
-        return realpathSync(join(prefix, "bin", "pi")) === expected;
+        return realpathSync(runtimePiPath(prefix)) === expected;
     }
     catch {
         return false;
@@ -693,7 +699,7 @@ function tryJitiCacheStep(io, step) {
  */
 export function provisionPiRuntime(config, io) {
     const { prefix, shippedPackageJsonPath, shippedLockPath, pinnedVersion, dryRun, origin } = config;
-    const piBin = join(prefix, "bin", "pi");
+    const piBin = runtimePiPath(prefix);
     const piBinDir = join(prefix, "bin");
     const libDir = join(prefix, "lib");
     // ── Symlink safety (before any read or mutation) ────────────────────────
@@ -863,7 +869,7 @@ export function provisionPiRuntime(config, io) {
             io.printCommand(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]);
             io.verboseLog(`[dry-run] Would create ${jitiCacheDir(libDir)}`);
             io.verboseLog(`[dry-run] Would swap ${stagingDir} → ${libDir}`);
-            io.printCommand(["ln", "-sf", PI_BIN_SYMLINK_TARGET, join(prefix, "bin", "pi")]);
+            io.printCommand(["ln", "-sf", PI_BIN_SYMLINK_TARGET, runtimePiPath(prefix)]);
             return { installed: true };
         }
         // ── Validate shipped support files are present (real run only) ───────────

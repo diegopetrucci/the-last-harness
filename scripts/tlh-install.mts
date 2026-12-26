@@ -102,6 +102,8 @@ import {
 import {
   PI_PACKAGE_NAME,
   RUNTIME_MARKER_FILENAME,
+  runtimeDirForAgent,
+  runtimePiPath,
   RUNTIME_MARKER_SCHEMA_VERSION,
   provisionPiRuntime,
   readRuntimeMarker,
@@ -887,7 +889,7 @@ function runtimePrefix(config: InstallConfig): string {
   // The pinned pi binary lives at <runtimePrefix>/bin/pi.
   // Invariant: always derived from the agent dir's parent so the runtime stays
   // co-located with the isolated profile regardless of --agent-dir customisation.
-  return join(dirname(config.agentDir), "runtime");
+  return runtimeDirForAgent(config.agentDir);
 }
 
 function piInstallPrefix(config: InstallConfig): string {
@@ -901,7 +903,7 @@ function absolutePiCmd(config: InstallConfig): string {
   // config.piCmd is populated by installPiIfNeeded in non-dry-run; in dry-run it
   // is "" so we fall back to deriving the intended path from runtimePrefix for
   // sensible display output without breaking the dry-run flow.
-  return config.piCmd || join(runtimePrefix(config), "bin", "pi");
+  return config.piCmd || runtimePiPath(runtimePrefix(config));
 }
 
 /** Assert a fresh prefix or affirmative ownership; reject foreign leftovers. */
@@ -1771,7 +1773,7 @@ function printSummary(config: InstallConfig): void {
   } else {
     log(
       config,
-      `\`PI_CODING_AGENT_DIR="${config.agentDir}" "${dirname(config.agentDir)}/runtime/bin/pi"\``,
+      `\`PI_CODING_AGENT_DIR="${config.agentDir}" "${runtimePiPath(runtimePrefix(config))}"\``,
     );
   }
   detailLog(config, `Settings: ${config.settingsPath}`);
