@@ -7,6 +7,7 @@ import {
   assertNotInNormalPiConfig,
   assignOptionValue,
   readOptionValue,
+  validateUpdateTarget,
 } from "./lib/tlh-install-utils.mjs";
 import { writeSafeProfileFile } from "./lib/tlh-safe-profile-write.mjs";
 
@@ -201,6 +202,7 @@ function validateArgs(args) {
   ]) {
     if (!args[key]) throw new Error(`${flag} is required`);
   }
+  validateUpdateTarget(args.repo, args.track, args.ref);
 }
 
 function parseBoolean(value, flag) {

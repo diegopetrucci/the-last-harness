@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // Generated from scripts/tlh-install.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { DEFAULT_VALID_UPDATE_TRACKS as VALID_UPDATE_TRACKS } from "./lib/tlh-install-paths.mjs";
 import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -15,7 +14,7 @@ import { mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "
 import { assertSafeSettingsTarget, copySafeProfileFile, ensureSafeProfileDir, isSymlink, RUNTIME_COMPILE_CACHE, isManagedWrapperFile, validateInstallerTargets, } from "./lib/tlh-install-paths.mjs";
 import { LEGACY_MANAGED_PROFILE_ARTIFACTS, cleanupLegacyManagedProfileArtifacts as cleanupLegacyManagedProfileArtifactsImpl, cleanupOldSettingsBackups as cleanupOldSettingsBackupsImpl, backupExistingSettingsBeforePiInstall as backupExistingSettingsBeforePiInstallImpl, reclaimRetiredExtensionResidues as reclaimRetiredExtensionResiduesImpl, pruneAndPrewarmRuntimeCompileCache as pruneRuntimeCache, } from "./lib/tlh-install-profile-cleanup.mjs";
 import { mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, } from "./lib/tlh-install-npm.mjs";
-import { MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, nodeVersionMeetsMinimum, isPinnedTagRef, outputLines, readConfiguredNpmCommand, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
+import { MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, nodeVersionMeetsMinimum, isPinnedTagRef, validateUpdateTarget, verifyPinnedInstaller, outputLines, readConfiguredNpmCommand, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
 import { TLH_SUBAGENT_PROMPTS, captureManagedRetiredSubagentPackages, captureRetiredSubagentNpmCommand, cleanupManagedRetiredSubagentPackages, copyTlhSubagentPrompts, defaultExtensionsRequireCriticalInstall as defaultExtensionsFileRequiresCriticalInstall, findTlhSubagentsDir as findTlhSubagentsDirFromSources, formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, missingTlhSubagentPrompts, } from "./lib/tlh-install-subagents.mjs";
 import { applyMcpAdapterAutoCutover, captureMcpAdapterAutoCutover, repairMcpAdapterExactPin, } from "./lib/mcp-adapter-repair.mjs";
 import { configureHerdrPrograms } from "./lib/tlh-install-herdr-app.mjs";
@@ -316,7 +315,8 @@ function buildInstallConfig(parsedArgs, env = process.env) {
     };
 }
 function validateInputs(config) {
-    validateInstallerTargets(config, { validUpdateTracks: VALID_UPDATE_TRACKS });
+    validateInstallerTargets(config);
+    validateUpdateTarget(config.repo, config.updateTrack, config.ref);
 }
 function log(config, message = "") {
     if (!config.quiet)
@@ -1360,6 +1360,8 @@ async function runInstallFlow(config) {
     verboseLog(config, `Repository: ${config.repo}`);
     verboseLog(config, `Update track: ${config.updateTrack}`);
     validateInputs(config);
+    if (!config.dryRun && config.updateTrack === "pinned-tag")
+        await verifyPinnedInstaller(config.repo, config.ref);
     requireCommand(config, "npm");
     requireCommand(config, "git");
     await preflightRuntimeSupportFiles(config, supportFileIo(config));

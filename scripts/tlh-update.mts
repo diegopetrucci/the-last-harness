@@ -32,6 +32,8 @@ import {
   defaultTlhBinDir,
   expandHomePath,
   isPinnedTagRef,
+  pinnedInstallerUrl,
+  validateUpdateTarget,
 } from "./lib/tlh-install-utils.mjs";
 import { packageSourceOf, readDefaultExtensions } from "./lib/default-extensions.mjs";
 import {
@@ -535,9 +537,7 @@ function resolvePlan(
     throw new Error(`Update track '${track}' requires a ref. Pass --ref <ref>.`);
   }
   const requiredRef = ref!;
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
-    throw new Error(`Unsupported GitHub repo value: ${repo}`);
-  }
+  validateUpdateTarget(repo, track, ref);
 
   if (track === "latest-release") {
     return {
@@ -556,7 +556,7 @@ function resolvePlan(
       ref: requiredRef,
       packageSource,
       packageSourceIsDefault,
-      url: `https://github.com/${repo}/releases/download/${encodeURIComponent(requiredRef)}/install.sh`,
+      url: pinnedInstallerUrl(repo, requiredRef),
     };
   }
   return {

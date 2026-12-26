@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { DEFAULT_VALID_UPDATE_TRACKS as VALID_UPDATE_TRACKS } from "./lib/tlh-install-paths.mjs";
 import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
 import { randomUUID } from "node:crypto";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
@@ -30,6 +29,7 @@ import {
   MCP_ADAPTER_CUTOVER_EXTENSION_ID,
 } from "./lib/mcp-adapter-cutover.mjs";
 import {
+  type DEFAULT_VALID_UPDATE_TRACKS as VALID_UPDATE_TRACKS,
   assertSafeSettingsTarget,
   copySafeProfileFile,
   ensureSafeProfileDir,
@@ -61,6 +61,8 @@ import {
   assignRequiredEqualsValue,
   nodeVersionMeetsMinimum,
   isPinnedTagRef,
+  validateUpdateTarget,
+  verifyPinnedInstaller,
   outputLines,
   readConfiguredNpmCommand,
   renderShellWords,
@@ -526,7 +528,8 @@ function buildInstallConfig(
 }
 
 function validateInputs(config: InstallConfig): void {
-  validateInstallerTargets(config, { validUpdateTracks: VALID_UPDATE_TRACKS });
+  validateInstallerTargets(config);
+  validateUpdateTarget(config.repo, config.updateTrack, config.ref);
 }
 
 function log(config: Pick<InstallConfig, "quiet">, message = ""): void {
@@ -1830,6 +1833,8 @@ async function runInstallFlow(config: InstallConfig): Promise<void> {
   verboseLog(config, `Update track: ${config.updateTrack}`);
 
   validateInputs(config);
+  if (!config.dryRun && config.updateTrack === "pinned-tag")
+    await verifyPinnedInstaller(config.repo, config.ref);
   requireCommand(config, "npm");
   requireCommand(config, "git");
   await preflightRuntimeSupportFiles(config, supportFileIo(config));

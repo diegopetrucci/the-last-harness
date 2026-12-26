@@ -9,7 +9,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig } from "./lib/tlh-install-paths.mjs";
 import { formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, } from "./lib/tlh-install-subagents.mjs";
-import { assignOptionValue, defaultTlhAgentDir, defaultTlhBinDir, expandHomePath, isPinnedTagRef, } from "./lib/tlh-install-utils.mjs";
+import { assignOptionValue, defaultTlhAgentDir, defaultTlhBinDir, expandHomePath, isPinnedTagRef, pinnedInstallerUrl, validateUpdateTarget, } from "./lib/tlh-install-utils.mjs";
 import { packageSourceOf, readDefaultExtensions } from "./lib/default-extensions.mjs";
 import { evaluateMcpAdapterCutover, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
 const DEFAULT_WRAPPER_NAME = "tlh";
@@ -431,9 +431,7 @@ function resolvePlan(state, args) {
         throw new Error(`Update track '${track}' requires a ref. Pass --ref <ref>.`);
     }
     const requiredRef = ref;
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
-        throw new Error(`Unsupported GitHub repo value: ${repo}`);
-    }
+    validateUpdateTarget(repo, track, ref);
     if (track === "latest-release") {
         return {
             repo,
@@ -451,7 +449,7 @@ function resolvePlan(state, args) {
             ref: requiredRef,
             packageSource,
             packageSourceIsDefault,
-            url: `https://github.com/${repo}/releases/download/${encodeURIComponent(requiredRef)}/install.sh`,
+            url: pinnedInstallerUrl(repo, requiredRef),
         };
     }
     return {
