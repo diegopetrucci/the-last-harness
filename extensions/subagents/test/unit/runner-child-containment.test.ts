@@ -1,9 +1,12 @@
 import { DISABLED_COMPACT_ARTIFACT_CONFIG as artifactConfig } from "../support/artifact-config-fixtures.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import * as fs from "node:fs";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
+import { Writable } from "node:stream";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { runPiStreaming } from "../../src/runs/background/pi-streaming.ts";
 import { runSingleStep } from "../../src/runs/background/single-step-execution.ts";
 import { startedMockPiPids, waitForMockPiCall } from "../support/async-execution-helpers.ts";
 import {
@@ -50,6 +53,45 @@ describe("runner containment of live child process groups", () => {
   });
   afterEach(() => {
     for (const dir of tempDirs.splice(0)) removeTempDir(dir);
+  });
+
+  it("stops the child when the output log cannot be opened", async () => {
+    const root = createTempDir("tlh-log-open-");
+    tempDirs.push(root);
+    mockPi.onCall({ delay: 30_000 });
+    const result = await runPiStreaming([], root, path.join(root, "missing", "out.log"), () => {});
+
+    assert.equal(result.exitCode, 1);
+    assert.match(result.error ?? "", /Failed to write child output: ENOENT/);
+    if (process.platform !== "win32") {
+      assert.ok(result.processGroupId);
+      await waitForGroupGone(result.processGroupId, "child process group");
+    }
+  });
+
+  it("reports a failed output log flush even when the child succeeds", async (t) => {
+    const root = createTempDir("tlh-log-flush-");
+    tempDirs.push(root);
+    mockPi.onCall({ output: "done" });
+    const sink = new Writable({
+      write(_chunk, _encoding, callback) {
+        callback();
+      },
+      final(callback) {
+        setImmediate(callback, new Error("ENOSPC"));
+      },
+    });
+    const mock = t.mock.method(fs, "createWriteStream", () => sink);
+    syncBuiltinESMExports();
+    t.after(() => {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    });
+
+    const result = await runPiStreaming([], root, path.join(root, "out.log"), () => {});
+    assert.equal(result.finalOutput, "done");
+    assert.equal(result.exitCode, 1);
+    assert.match(result.error ?? "", /Failed to write child output: ENOSPC/);
   });
 
   it(
