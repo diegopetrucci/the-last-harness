@@ -796,7 +796,7 @@ function shouldStopSingleStepAttempt(input: {
   index: number;
   candidateCount: number;
 }): boolean {
-  if (input.run.protocolOutputLimit) return true;
+  if (input.run.protocolOutputLimit || input.run.persistenceFailed) return true;
   if (input.run.timedOut || input.ctx.timeoutSignal?.aborted) return true;
   if (input.attempt.success) return true;
   return !isRetryableModelFailure(input.attempt.error) || input.index === input.candidateCount - 1;

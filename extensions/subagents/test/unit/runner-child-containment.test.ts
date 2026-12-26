@@ -94,6 +94,65 @@ describe("runner containment of live child process groups", () => {
     assert.match(result.error ?? "", /Failed to write child output: ENOSPC/);
   });
 
+  for (const { failure, childError } of [
+    { failure: "EDQUOT: disk quota exceeded, write" },
+    { failure: "ETIMEDOUT: connection timed out, write" },
+    { failure: "ENOSPC", childError: "provider quota exceeded" },
+  ]) {
+    it(`does not retry a model after a log flush failure (${failure})`, async (t) => {
+      const root = createTempDir("tlh-log-retry-");
+      tempDirs.push(root);
+      const outputFile = path.join(root, "output.log");
+      mockPi.onCall(childError ? { stderr: childError, exitCode: 1 } : { output: "done" });
+      mockPi.onCall({ output: "unexpected retry" });
+      const original = fs.createWriteStream;
+      let opens = 0;
+      const mock = t.mock.method(
+        fs,
+        "createWriteStream",
+        (...[file, options]: Parameters<typeof fs.createWriteStream>) => {
+          if (file !== outputFile || ++opens > 1) return original(file, options);
+          return new Writable({
+            write(_chunk, _encoding, callback) {
+              callback();
+            },
+            final(callback) {
+              setImmediate(callback, new Error(failure));
+            },
+          });
+        },
+      );
+      syncBuiltinESMExports();
+      t.after(() => {
+        mock.mock.restore();
+        syncBuiltinESMExports();
+      });
+
+      const result = await runSingleStep(
+        makeRunnerStep("worker", "Do the work once.", {
+          modelCandidates: ["test/primary", "test/backup"],
+        }),
+        {
+          cwd: root,
+          sessionEnabled: false,
+          artifactConfig,
+          id: "log-retry",
+          flatIndex: 0,
+          flatStepCount: 1,
+          outputFile,
+        },
+        () => {},
+      );
+
+      assert.equal(mockPi.callCount(), 1);
+      assert.equal(opens, 1);
+      assert.deepEqual(result.attemptedModels, ["test/primary"]);
+      assert.equal(result.exitCode, 1);
+      assert.equal(result.error, childError ?? `Failed to write child output: ${failure}`);
+      if (!childError) assert.equal(result.finalOutput, "done");
+    });
+  }
+
   it(
     "fails the run and kills the child group when a child-event status write throws ENOSPC",
     { timeout: scaleTestTimeout(30_000) },
