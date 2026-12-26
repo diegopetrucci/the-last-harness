@@ -438,12 +438,36 @@ describe("loadProjectAgent", () => {
     );
   });
 
-  it("keeps execution cwd inside the canonical Git root", () => {
+  it("loads an agent from an execution cwd named ..build", async () => {
+    const root = createProject();
+    const child = path.join(root, "..build");
+    fs.mkdirSync(child);
+    const loaded = await load(child);
+    assert.equal(loaded.identity.cwd, fs.realpathSync(child));
+  });
+
+  it("accepts a relative task cwd named ..build", () => {
+    const root = createProject();
+    const child = path.join(root, "..build");
+    fs.mkdirSync(child);
+    const result = validateProjectAgentCwdContainment(root, root, ["..build"]);
+    assert.ok(result.valid);
+    assert.deepEqual(result.canonicalTaskCwds, [fs.realpathSync(child)]);
+  });
+
+  it("rejects parent, sibling and symlink escapes for execution and task cwds", () => {
     const root = createProject();
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "tlh-project-agent-outside-"));
     temporaryProjects.push(outside);
-    const result = validateProjectAgentCwdContainment(root, outside);
-    assert.equal(result.valid, false);
-    if (!result.valid) assert.match(result.reason, /outside/);
+    fs.symlinkSync(outside, path.join(root, "escape"), "dir");
+    for (const cwd of ["..", path.relative(root, outside), "escape"]) {
+      const execution = validateProjectAgentCwdContainment(root, path.resolve(root, cwd));
+      assert.ok(!execution.valid, cwd);
+      assert.match(execution.reason, /Execution cwd is outside/);
+
+      const task = validateProjectAgentCwdContainment(root, root, [cwd]);
+      assert.ok(!task.valid, cwd);
+      assert.match(task.reason, /Task 1 cwd is outside/);
+    }
   });
 });

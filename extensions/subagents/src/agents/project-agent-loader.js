@@ -40,7 +40,9 @@ function isErrno(error, code) {
 }
 function isPathWithin(parentPath, childPath) {
     const relativePath = path.relative(parentPath, childPath);
-    return relativePath === "" || (!relativePath.startsWith("..") && !path.isAbsolute(relativePath));
+    return (relativePath !== ".." &&
+        !relativePath.startsWith(`..${path.sep}`) &&
+        !path.isAbsolute(relativePath));
 }
 function positiveIdentity(stat) {
     return (Number.isSafeInteger(stat.dev) && Number.isSafeInteger(stat.ino) && stat.dev > 0 && stat.ino > 0);
