@@ -54,3 +54,8 @@ export function isCanonicalPackagedMinorAgent(agent: unknown): boolean {
     return false;
   }
 }
+
+/** Name-only policy. Authorization must also establish the installed file's provenance. */
+export function isBundledDeveloperName(name: unknown): boolean {
+  return name === "developer";
+}

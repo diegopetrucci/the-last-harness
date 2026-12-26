@@ -46,3 +46,6 @@ export function isCanonicalPackagedMinorAgent(agent) {
         return false;
     }
 }
+export function isBundledDeveloperName(name) {
+    return name === "developer";
+}
