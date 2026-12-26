@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 
 import { PRIMARY_AGENT_SESSION_STATE_ENTRY } from "../extensions/the-last-harness-primary-agent.mjs";
 import { getTlhProjectAgentAccess } from "../extensions/the-last-harness/project-agent-access.mjs";
@@ -15,6 +15,10 @@ import {
   rushLikePrimary,
   createCommandContext,
 } from "./the-last-harness-primary-agent-runtime-test-helpers.mjs";
+
+const defaultProfile = createIsolatedProfileFixture("tlh-primary-runtime-test-");
+process.env.PI_CODING_AGENT_DIR = defaultProfile.agent;
+after(() => cleanupTempDir(defaultProfile));
 
 test("no-developer captures one session policy across startup reasons, role switches, and preference writes", async (t) => {
   const fixture = createIsolatedProfileFixture("tlh-primary-runtime-test-", { cwd: true, test: t });

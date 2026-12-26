@@ -1034,6 +1034,8 @@ async function withUsageEnv(run) {
   } finally {
     try {
       await session.dispose();
+      // session_start postpones work with setImmediate; let it run before the profile is restored.
+      await new Promise((resolve) => setImmediate(resolve));
     } finally {
       globalThis.fetch = previousFetch;
       restoreEnv(previousEnv);
