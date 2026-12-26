@@ -941,6 +941,17 @@ const continuationDone = (continuation?: AsyncLifecycleContinuationMetadata): bo
   continuation?.completedAt !== undefined ||
   continuation?.continuedAt !== undefined;
 
+/** Only a still-paused requester can keep the supervisor request active. */
+export function remainingLifecyclePause(
+  steps: AsyncStatus["steps"],
+): AsyncPauseMetadata | undefined {
+  const paused = steps?.filter((step) => step.status === "paused" || step.status === "pausing");
+  return (
+    paused?.find((step) => step.pause?.kind === "awaiting_supervisor")?.pause ??
+    paused?.find((step) => step.pause?.kind === "cohort_pause")?.pause
+  );
+}
+
 function continuationResult(
   status: AsyncStatus,
   index: number,
@@ -972,7 +983,7 @@ function continuationResult(
     pid: undefined,
     endedAt: at,
     lastUpdate: at,
-    pause: actionable ? status.pause : undefined,
+    pause: remainingLifecyclePause(steps),
     lifecycle: withLifecycleContinuation(status, index, {
       ...continuation,
       phase: "completed",

@@ -80,6 +80,7 @@ import { disposeAwaitedRuns } from "../runs/background/awaited-run-registry.ts";
 import { registerSlashCommands } from "../slash/slash-commands.ts";
 import { createNativeSupervisorChannel } from "../supervisor/native-supervisor-channel.ts";
 import registerSubagentNotify, {
+  formatPausedActionLines,
   boundedReference,
   MAX_DISPLAY_SUMMARY_CHARS,
   type SubagentNotifyDetails,
@@ -449,24 +450,11 @@ function structuredNotifyReferenceLines(details: SubagentNotifyDetails): string[
     Number.isInteger(target.childCount) &&
     target.index < target.childCount;
   if (hasIndex && !validIndex) return lines;
-  if (!details.awaitingSupervisor && !target.sessionPath) return lines;
+  if (details.pauseKind || details.awaitingSupervisor)
+    return [...lines, ...formatPausedActionLines(details)];
+  if (!target.sessionPath) return lines;
   const idLiteral = JSON.stringify(asyncId);
-  if (details.awaitingSupervisor) {
-    lines.push("No child process is running.");
-    if (!hasIndex) {
-      lines.push(
-        `Resume unchanged: subagent({ action: "resume", id: ${idLiteral} })`,
-        `Resume with guidance: subagent({ action: "resume", id: ${idLiteral}, message: "Supervisor replied: ..." })`,
-        `Cancel: subagent({ action: "interrupt", id: ${idLiteral} })`,
-      );
-    } else {
-      lines.push(
-        `Resume unchanged: subagent({ action: "resume", id: ${idLiteral}, index: ${target.index} })`,
-        `Resume with guidance: subagent({ action: "resume", id: ${idLiteral}, index: ${target.index}, message: "Supervisor replied: ..." })`,
-        `Cancel: subagent({ action: "interrupt", id: ${idLiteral}, index: ${target.index} })`,
-      );
-    }
-  } else if (!hasIndex) {
+  if (!hasIndex) {
     lines.push(`Revive: subagent({ action: "resume", id: ${idLiteral}, message: "..." })`);
   } else {
     lines.push(

@@ -4,13 +4,21 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { makeSubagentState } from "../support/helpers.ts";
-import { writeAsyncArtifactJson as writeJson } from "../support/async-artifact-fixtures.ts";
+import {
+  type AsyncStatusArtifactFixture,
+  writeAsyncArtifactJson as writeJson,
+} from "../support/async-artifact-fixtures.ts";
 import {
   consumeChildMessageRequests,
+  consumeChildMessageRequestsFromDir,
+  enqueueStepChildMessage,
+  stepSteerInboxDir,
   steerRequestsDir,
   writeChildMessageAcceptance,
 } from "../../src/runs/background/control-channel.ts";
 import { createSubagentExecutor } from "../../src/extension/subagent-executor.ts";
+import { readStatus } from "../../src/shared/utils.ts";
+import { buildSubagentRunTelemetry } from "../../src/shared/telemetry.ts";
 import { ASYNC_DIR, RESULTS_DIR, type SubagentState } from "../../src/shared/types.ts";
 function createState(): SubagentState {
   return makeSubagentState({
@@ -365,7 +373,32 @@ describe("async interrupt action", () => {
     }
   });
 
-  it("returns a clear error when the runner disappears before acceptance", async () => {
+  it("reports unknown delivery after a live resume is queued without an acknowledgement", async (t) => {
+    const state = createState();
+    const runId = `resume-lost-ack-${Date.now().toString(36)}`;
+    const asyncDir = createRunningAsync(state, runId);
+    t.after(() => cleanup(runId, asyncDir));
+    const result = await executorWithKill(state, () => {
+      for (const request of consumeChildMessageRequests(asyncDir)) {
+        enqueueStepChildMessage(asyncDir, 0, request);
+      }
+      return true;
+    }).execute(
+      "resume",
+      { action: "resume", id: runId, message: "Continue." },
+      new AbortController().signal,
+      undefined,
+      ctx(),
+    );
+    const queued = consumeChildMessageRequestsFromDir(stepSteerInboxDir(asyncDir, 0));
+    assert.equal(queued.length, 1);
+    assert.equal(result.isError, true);
+    assert.match(text(result), /delivery is unknown/i);
+    assert.doesNotMatch(text(result), /not accepted/i);
+    assert.ok(queued[0]!.deliveryDeadlineAt! > queued[0]!.ts);
+  });
+
+  it("reports unknown delivery when the runner disappears before acknowledgement", async () => {
     const state = createState();
     const runId = `resume-ack-gone-${Date.now().toString(36)}`;
     const asyncDir = createRunningAsync(state, runId);
@@ -387,7 +420,7 @@ describe("async interrupt action", () => {
         ctx(),
       );
       assert.equal(result.isError, true);
-      assert.match(text(result), /runner disappeared before accepting it/);
+      assert.match(text(result), /delivery is unknown.*runner disappeared/i);
       assert.equal(
         fs.existsSync(steerRequestsDir(asyncDir)) &&
           fs.readdirSync(steerRequestsDir(asyncDir)).length > 0,
@@ -546,6 +579,94 @@ describe("async interrupt action", () => {
       assert.equal(fs.existsSync(steerRequestsDir(asyncDir)), false);
     } finally {
       cleanup(runId, asyncDir);
+    }
+  });
+
+  it("cancels a soft pause on a second interrupt only after the owner has stopped", async (t) => {
+    const runId = `soft-interrupt-${Date.now().toString(36)}`;
+    const asyncDir = writeInterruptStatus(runId, "paused");
+    t.after(() => cleanup(runId, asyncDir));
+    const status: AsyncStatusArtifactFixture = {
+      runId,
+      mode: "single",
+      sessionId: "session",
+      state: "paused",
+      startedAt: 100,
+      steps: [{ agent: "worker", status: "paused", terminationReason: "paused" }],
+    };
+    const file = path.join(asyncDir, "status.json");
+    const executor = executorWithKill(createState(), () => true);
+    const interrupt = () =>
+      executor.execute(
+        "interrupt",
+        { action: "interrupt", id: runId },
+        new AbortController().signal,
+        undefined,
+        ctx(),
+      );
+    writeJson(file, { ...status, pid: process.pid });
+    assert.equal((await interrupt()).isError, true);
+    assert.equal(readStatus(asyncDir)?.state, "paused");
+    writeJson(file, status);
+    const result = await interrupt();
+    assert.equal(result.isError, undefined, text(result));
+    assert.equal(readStatus(asyncDir)?.steps?.[0]?.status, "cancelled");
+    assert.match(readStatus(asyncDir)?.cancel?.summary ?? "", /interrupt/i);
+    assert.match(text(await interrupt()), /already cancelled/);
+  });
+
+  it("commits cancellation telemetry with the child and remaining cohort", async (t) => {
+    const runId = `cancel-telemetry-${Date.now().toString(36)}`;
+    const asyncDir = writeInterruptStatus(runId, "paused");
+    t.after(() => cleanup(runId, asyncDir));
+    const pause = { kind: "awaiting_supervisor" as const };
+    const steps: AsyncStatusArtifactFixture["steps"] = [
+      { agent: "worker", status: "paused", pause },
+      { agent: "peer", status: "paused", pause: { kind: "cohort_pause" } },
+    ];
+    writeJson(path.join(asyncDir, "status.json"), {
+      runId,
+      mode: "parallel",
+      sessionId: "session",
+      state: "paused",
+      startedAt: 100,
+      steps,
+      pause,
+      telemetry: buildSubagentRunTelemetry({
+        runId,
+        execution: "async",
+        mode: "parallel",
+        provenance: { tlhVersion: "test", piVersion: "test", loadedAt: 100 },
+        controls: {
+          needsAttentionAfterMs: 2000,
+          failedToolAttemptsBeforeAttention: 0,
+          notifyOn: [],
+          notifyChannels: [],
+        },
+        steps: steps.map(({ agent }, index) => ({
+          agent,
+          index,
+          outcome: { state: "paused" as const },
+        })),
+        outcome: { state: "paused" },
+      }),
+    });
+    const executor = executorWithKill(createState(), () => true);
+    for (const index of [0, 1]) {
+      const result = await executor.execute(
+        "interrupt",
+        { action: "interrupt", id: runId, index },
+        new AbortController().signal,
+        undefined,
+        ctx(),
+      );
+      assert.equal(result.isError, undefined, text(result));
+      const status = readStatus(asyncDir)!;
+      assert.equal(status.state, index === 0 ? "paused" : "cancelled");
+      assert.equal(status.telemetry?.outcome?.state, status.state);
+      assert.equal(status.telemetry?.steps[index]?.outcome?.state, "cancelled");
+      assert.equal(status.steps?.[index]?.pause, undefined);
+      assert.equal(status.pause?.kind, index === 0 ? "cohort_pause" : undefined);
     }
   });
 

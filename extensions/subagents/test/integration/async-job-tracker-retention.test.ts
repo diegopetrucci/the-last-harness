@@ -47,9 +47,13 @@ describe("async job tracker", () => {
   });
 
   it("canonicalizes historical completion events before polling", async () => {
-    for (const [eventState, expectedState] of [
-      ["continued", "complete"],
-      ["cancelled", "cancelled"],
+    for (const [eventState, expectedState, success] of [
+      [undefined, "complete", true],
+      [undefined, "failed", false],
+      ["paused", "paused", false],
+      ["failed", "failed", true],
+      ["continued", "complete", false],
+      ["cancelled", "cancelled", false],
     ] as const) {
       const asyncRoot = createTempDir(`pi-async-job-event-${eventState}-`);
       let tracker: ReturnType<AsyncJobTrackerModule["createAsyncJobTracker"]> | undefined;
@@ -68,7 +72,7 @@ describe("async job tracker", () => {
         });
         tracker.handleComplete({
           id: `run-${eventState}`,
-          success: false,
+          success,
           state: eventState,
         });
 

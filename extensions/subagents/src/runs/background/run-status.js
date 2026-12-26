@@ -223,7 +223,8 @@ function formatDetailedAsyncStatus(status, asyncDir, outputPath, reconciliation,
             index: requestedIndex,
         }).split("\n"));
     }
-    else if (pausedAwaitingSupervisor) {
+    else if (pausedAwaitingSupervisor ||
+        status.steps?.some((step) => isPausedCohortStep(status, step))) {
         lines.push("Paused lifecycle actions are listed per child above.");
     }
     else if (resumeBlocked) {

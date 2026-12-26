@@ -60,6 +60,7 @@ export type ChildMessageRequest = SteerRequest | ResumeRequest;
 
 const STEER_REQUESTS_DIR = "steer-requests";
 const STEER_TARGETS_DIR = "steer-targets";
+export const CHILD_MESSAGE_ACCEPTANCE_TIMEOUT_MS = 2_000;
 const CHILD_MESSAGE_ACKS_DIR = "message-acks";
 
 interface ChildMessageAcceptance {
@@ -85,6 +86,10 @@ function controlInboxDir(asyncDir: string): string {
 /** Path of the portable interrupt request file. */
 export function interruptRequestPath(asyncDir: string): string {
   return path.join(controlInboxDir(asyncDir), "interrupt.json");
+}
+
+function parentAbortPath(asyncDir: string): string {
+  return path.join(controlInboxDir(asyncDir), "parent-abort.json");
 }
 
 /** Path of the portable timeout request file. */
@@ -133,7 +138,8 @@ export function requestAsyncInterrupt(
   payload: Omit<InterruptRequest, "type"> = {},
   deps: { now?: () => number } = {},
 ): string {
-  const requestPath = interruptRequestPath(asyncDir);
+  const requestPath =
+    payload.reason === "parent_abort" ? parentAbortPath(asyncDir) : interruptRequestPath(asyncDir);
   const request: InterruptRequest = {
     ...payload,
     ts: payload.ts ?? deps.now?.() ?? Date.now(),
@@ -388,7 +394,7 @@ export async function waitForChildMessageAcceptance(input: {
 }): Promise<ChildMessageAcceptanceWaitResult> {
   const now = input.now ?? Date.now;
   const startedAt = now();
-  const timeoutMs = input.timeoutMs ?? 2_000;
+  const timeoutMs = input.timeoutMs ?? CHILD_MESSAGE_ACCEPTANCE_TIMEOUT_MS;
   const delay =
     input.delay ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   while (now() - startedAt < timeoutMs) {
@@ -504,15 +510,15 @@ export function readInterruptRequest(
   asyncDir: string,
   fsImpl: Pick<typeof fs, "readFileSync"> = fs,
 ): InterruptRequest | undefined {
-  try {
-    return parseInterruptRequest(
-      JSON.parse(fsImpl.readFileSync(interruptRequestPath(asyncDir), "utf-8")),
-    );
-  } catch {
-    // A partially-written or corrupt interrupt is ignored by read-only status
-    // inspection. The consuming watcher still removes it below.
-    return undefined;
+  for (const file of [parentAbortPath(asyncDir), interruptRequestPath(asyncDir)]) {
+    try {
+      const request = parseInterruptRequest(JSON.parse(fsImpl.readFileSync(file, "utf-8")));
+      if (request) return request;
+    } catch {
+      // Missing or corrupt requests are ignored by read-only status inspection.
+    }
   }
+  return undefined;
 }
 
 type ConsumedInterruptRequest = {
@@ -528,11 +534,10 @@ type ConsumedInterruptRequest = {
  * inbox path after the rename leaves a new request for the next poll rather
  * than losing it between a read and remove.
  */
-function consumeInterruptRequestPayload(
-  asyncDir: string,
-  fsImpl: Pick<typeof fs, "readFileSync" | "rmSync" | "renameSync"> = fs,
+function claimInterrupt(
+  requestPath: string,
+  fsImpl: Pick<typeof fs, "readFileSync" | "rmSync" | "renameSync">,
 ): ConsumedInterruptRequest {
-  const requestPath = interruptRequestPath(asyncDir);
   const claimedPath = `${requestPath}.claim-${randomUUID()}`;
   try {
     fsImpl.renameSync(requestPath, claimedPath);
@@ -560,6 +565,17 @@ function consumeInterruptRequestPayload(
     // dropping a valid interrupt because its claim file could not be removed.
   }
   return { present: true, claimed: true, ...(request ? { request } : {}) };
+}
+
+function consumeInterruptRequestPayload(
+  asyncDir: string,
+  fsImpl: Pick<typeof fs, "readFileSync" | "rmSync" | "renameSync">,
+): ConsumedInterruptRequest {
+  // Claim the soft request first so a pending parent abort supersedes it
+  // even when the abort arrives during the claim. Retry a busy abort slot.
+  const interrupt = claimInterrupt(interruptRequestPath(asyncDir), fsImpl);
+  const abort = claimInterrupt(parentAbortPath(asyncDir), fsImpl);
+  return abort.present ? abort : interrupt;
 }
 
 export function consumeInterruptRequest(

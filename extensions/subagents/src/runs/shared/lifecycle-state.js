@@ -683,6 +683,11 @@ const continuationDone = (continuation) => continuation?.phase === "completed" |
     continuation?.phase === "continued" ||
     continuation?.completedAt !== undefined ||
     continuation?.continuedAt !== undefined;
+export function remainingLifecyclePause(steps) {
+    const paused = steps?.filter((step) => step.status === "paused" || step.status === "pausing");
+    return (paused?.find((step) => step.pause?.kind === "awaiting_supervisor")?.pause ??
+        paused?.find((step) => step.pause?.kind === "cohort_pause")?.pause);
+}
 function continuationResult(status, index, continuation, at, runId) {
     const steps = status.steps?.map((step, stepIndex) => stepIndex === index
         ? { ...step, status: "complete", endedAt: at, exitCode: 0, pause: undefined }
@@ -701,7 +706,7 @@ function continuationResult(status, index, continuation, at, runId) {
         pid: undefined,
         endedAt: at,
         lastUpdate: at,
-        pause: actionable ? status.pause : undefined,
+        pause: remainingLifecyclePause(steps),
         lifecycle: withLifecycleContinuation(status, index, {
             ...continuation,
             phase: "completed",
