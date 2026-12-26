@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/shared/model-info.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { modelIdentityKey } from "../../../shared/model-context-window-policy-keys.js";
 import { SAFE_PROVIDER_ID as SAFE_RUNTIME_PROVIDER, SAFE_MODEL_ID as SAFE_RUNTIME_MODEL, } from "../../../shared/model-identifiers.js";
 import { THINKING_LEVELS, splitKnownThinkingSuffix } from "../../../shared/thinking-levels.js";
 const MODEL_CONTEXT_WINDOW_POLICY_KEY = Symbol.for("the-last-harness.model-context-window-policy");
@@ -43,14 +44,6 @@ function getSharedContextWindowPolicyState() {
     const globalState = globalValue;
     const state = globalState[MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY];
     return isSharedContextWindowPolicyState(state) && state.active ? state : undefined;
-}
-function modelIdentityKey(model) {
-    if (typeof model.provider !== "string" ||
-        typeof model.id !== "string" ||
-        model.provider.length === 0 ||
-        model.id.length === 0)
-        return undefined;
-    return JSON.stringify([model.provider, model.id]);
 }
 function getGlobalContextWindowPolicy(model) {
     const state = getSharedContextWindowPolicyState();

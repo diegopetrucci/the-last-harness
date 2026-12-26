@@ -1,3 +1,4 @@
+import { modelIdentityKey } from "../../../shared/model-context-window-policy-keys.ts";
 import {
   SAFE_PROVIDER_ID as SAFE_RUNTIME_PROVIDER,
   SAFE_MODEL_ID as SAFE_RUNTIME_MODEL,
@@ -77,17 +78,6 @@ function getSharedContextWindowPolicyState(): SharedContextWindowPolicyState | u
   const globalState = globalValue as Record<PropertyKey, unknown>;
   const state = globalState[MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY];
   return isSharedContextWindowPolicyState(state) && state.active ? state : undefined;
-}
-
-function modelIdentityKey(model: { provider?: unknown; id?: unknown }): string | undefined {
-  if (
-    typeof model.provider !== "string" ||
-    typeof model.id !== "string" ||
-    model.provider.length === 0 ||
-    model.id.length === 0
-  )
-    return undefined;
-  return JSON.stringify([model.provider, model.id]);
 }
 
 function getGlobalContextWindowPolicy(
