@@ -12,7 +12,6 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -35,6 +34,7 @@ import {
   copySafeProfileFile,
   ensureSafeProfileDir,
   isSymlink,
+  isManagedWrapperFile,
   validateInstallerTargets,
 } from "./lib/tlh-install-paths.mjs";
 import {
@@ -1683,16 +1683,6 @@ function configureTickets(config: InstallConfig): void {
   }).trimEnd();
 }
 
-function wrapperIsManaged(config: InstallConfig): boolean {
-  try {
-    if (!statSync(config.wrapperPath).isFile()) return false;
-    const line = readFileSync(config.wrapperPath, "utf8").split(/\r?\n/)[2] || "";
-    return line === "# Managed by The Last Harness installer";
-  } catch {
-    return false;
-  }
-}
-
 /** lstat-based: true for any entry at the path, including dangling symlinks. */
 function wrapperEntryExists(config: InstallConfig): boolean {
   try {
@@ -1704,7 +1694,7 @@ function wrapperEntryExists(config: InstallConfig): boolean {
 }
 
 function writeWrapperDryRunWithoutHelper(config: InstallConfig): void {
-  if (wrapperEntryExists(config) && !wrapperIsManaged(config) && !config.force) {
+  if (wrapperEntryExists(config) && !isManagedWrapperFile(config.wrapperPath) && !config.force) {
     warn(`would not overwrite unmanaged existing wrapper: ${config.wrapperPath}`);
     return;
   }

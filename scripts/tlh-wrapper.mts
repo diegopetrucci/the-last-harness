@@ -3,11 +3,9 @@ import {
   chmodSync,
   lstatSync,
   mkdirSync,
-  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -15,13 +13,15 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+  DEFAULT_WRAPPER_MARKER as DEFAULT_MARKER,
+  isManagedWrapperFile,
+} from "./lib/tlh-install-paths.mjs";
+import {
   assertNotInNormalPiConfig,
   assignOptionValue,
   renderShellWords,
   shellQuote,
 } from "./lib/tlh-install-utils.mjs";
-
-const DEFAULT_MARKER = "Managed by The Last Harness installer";
 
 interface WrapperRenderArgs {
   agentDir: string;
@@ -180,17 +180,6 @@ function entryExists(path: string): boolean {
 }
 
 /** Follows symlinks: a live link to a managed wrapper is managed; dangling/non-file entries are not. */
-function wrapperIsManaged(path: string, marker = DEFAULT_MARKER): boolean {
-  try {
-    // Never open FIFOs/devices (or symlinks to them): reading could block forever.
-    if (!statSync(path).isFile()) return false;
-    const line = readFileSync(path, "utf8").split(/\r?\n/)[2] || "";
-    return line === `# ${marker}`;
-  } catch {
-    return false;
-  }
-}
-
 function renderWrapper(args: WrapperRenderArgs): string {
   // Only absolute roots get a URL, so the checked path and the imported URL cannot
   // resolve against different directories; empty makes the bridge ineligible.
@@ -681,7 +670,7 @@ function renderWrapper(args: WrapperRenderArgs): string {
 }
 
 function dryRun(args: ValidatedCliArgs, path: string): void {
-  if (entryExists(path) && !wrapperIsManaged(path) && !args.force) {
+  if (entryExists(path) && !isManagedWrapperFile(path) && !args.force) {
     warn(`would not overwrite unmanaged existing wrapper: ${path}`);
     return;
   }
@@ -694,7 +683,7 @@ function dryRun(args: ValidatedCliArgs, path: string): void {
 }
 
 function writeWrapper(args: ValidatedCliArgs, path: string): void {
-  if (entryExists(path) && !wrapperIsManaged(path) && !args.force) {
+  if (entryExists(path) && !isManagedWrapperFile(path) && !args.force) {
     throw new Error(
       `${path} already exists and is not managed by this installer; use --force or --bin-dir`,
     );

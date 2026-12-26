@@ -956,3 +956,8 @@ test("rendered wrapper: ordinary args and --agent-dir substrings or after -- rea
     );
   }
 });
+
+test("the standalone uninstaller recognizes the rendered ownership marker", () => {
+  const uninstall = readFileSync(join(REPO_ROOT, "uninstall.sh"), "utf8");
+  assert.ok(uninstall.includes(`TLH_WRAPPER_MARKER_LINE="# ${DEFAULT_MARKER}"`));
+});

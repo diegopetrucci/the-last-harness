@@ -4,7 +4,7 @@ import { DEFAULT_VALID_UPDATE_TRACKS as VALID_UPDATE_TRACKS } from "./lib/tlh-in
 import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import process from "node:process";
@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { criticalGitSourceSpec, packageSourceInstallDir, packageSourcePiSource, } from "./lib/tlh-install-package-source.mjs";
 import { packageIdentity, readDefaultExtensions } from "./lib/default-extensions.mjs";
 import { mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
-import { assertSafeSettingsTarget, copySafeProfileFile, ensureSafeProfileDir, isSymlink, validateInstallerTargets, } from "./lib/tlh-install-paths.mjs";
+import { assertSafeSettingsTarget, copySafeProfileFile, ensureSafeProfileDir, isSymlink, isManagedWrapperFile, validateInstallerTargets, } from "./lib/tlh-install-paths.mjs";
 import { LEGACY_MANAGED_PROFILE_ARTIFACTS, cleanupLegacyManagedProfileArtifacts as cleanupLegacyManagedProfileArtifactsImpl, cleanupOldSettingsBackups as cleanupOldSettingsBackupsImpl, backupExistingSettingsBeforePiInstall as backupExistingSettingsBeforePiInstallImpl, reclaimRetiredExtensionResidues as reclaimRetiredExtensionResiduesImpl, pruneAndPrewarmRuntimeCompileCache as pruneRuntimeCache, } from "./lib/tlh-install-profile-cleanup.mjs";
 import { mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, } from "./lib/tlh-install-npm.mjs";
 import { MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, nodeVersionMeetsMinimum, isPinnedTagRef, outputLines, readConfiguredNpmCommand, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
@@ -1226,17 +1226,6 @@ function configureTickets(config) {
         captureStdout: true,
     }).trimEnd();
 }
-function wrapperIsManaged(config) {
-    try {
-        if (!statSync(config.wrapperPath).isFile())
-            return false;
-        const line = readFileSync(config.wrapperPath, "utf8").split(/\r?\n/)[2] || "";
-        return line === "# Managed by The Last Harness installer";
-    }
-    catch {
-        return false;
-    }
-}
 /** lstat-based: true for any entry at the path, including dangling symlinks. */
 function wrapperEntryExists(config) {
     try {
@@ -1248,7 +1237,7 @@ function wrapperEntryExists(config) {
     }
 }
 function writeWrapperDryRunWithoutHelper(config) {
-    if (wrapperEntryExists(config) && !wrapperIsManaged(config) && !config.force) {
+    if (wrapperEntryExists(config) && !isManagedWrapperFile(config.wrapperPath) && !config.force) {
         warn(`would not overwrite unmanaged existing wrapper: ${config.wrapperPath}`);
         return;
     }
