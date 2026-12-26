@@ -30,6 +30,7 @@ import {
 } from "./lib/mcp-adapter-cutover.mjs";
 import {
   type DEFAULT_VALID_UPDATE_TRACKS as VALID_UPDATE_TRACKS,
+  acquireProfileOperation,
   assertSafeSettingsTarget,
   copySafeProfileFile,
   ensureSafeProfileDir,
@@ -1839,6 +1840,15 @@ async function runInstallFlow(config: InstallConfig): Promise<void> {
   requireCommand(config, "git");
   await preflightRuntimeSupportFiles(config, supportFileIo(config));
 
+  const release = config.dryRun ? undefined : acquireProfileOperation(config.agentDir);
+  try {
+    await applyInstall(config);
+  } finally {
+    release?.();
+  }
+}
+
+async function applyInstall(config: InstallConfig): Promise<void> {
   const piInstalledByTlhPreference = readPiInstalledByTlhPreference(config);
   invalidatePreviousReadiness(config);
   const { installed: piInstalledByTlh, piCmd, runtimePrefix } = installPiIfNeeded(config);

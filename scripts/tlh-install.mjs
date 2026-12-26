@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { criticalGitSourceSpec, packageSourceInstallDir, packageSourcePiSource, } from "./lib/tlh-install-package-source.mjs";
 import { packageIdentity, readDefaultExtensions } from "./lib/default-extensions.mjs";
 import { mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
-import { assertSafeSettingsTarget, copySafeProfileFile, ensureSafeProfileDir, isSymlink, RUNTIME_COMPILE_CACHE, isManagedWrapperFile, validateInstallerTargets, } from "./lib/tlh-install-paths.mjs";
+import { acquireProfileOperation, assertSafeSettingsTarget, copySafeProfileFile, ensureSafeProfileDir, isSymlink, RUNTIME_COMPILE_CACHE, isManagedWrapperFile, validateInstallerTargets, } from "./lib/tlh-install-paths.mjs";
 import { LEGACY_MANAGED_PROFILE_ARTIFACTS, cleanupLegacyManagedProfileArtifacts as cleanupLegacyManagedProfileArtifactsImpl, cleanupOldSettingsBackups as cleanupOldSettingsBackupsImpl, backupExistingSettingsBeforePiInstall as backupExistingSettingsBeforePiInstallImpl, reclaimRetiredExtensionResidues as reclaimRetiredExtensionResiduesImpl, pruneAndPrewarmRuntimeCompileCache as pruneRuntimeCache, } from "./lib/tlh-install-profile-cleanup.mjs";
 import { mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, } from "./lib/tlh-install-npm.mjs";
 import { MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, nodeVersionMeetsMinimum, isPinnedTagRef, validateUpdateTarget, verifyPinnedInstaller, outputLines, readConfiguredNpmCommand, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
@@ -1365,6 +1365,15 @@ async function runInstallFlow(config) {
     requireCommand(config, "npm");
     requireCommand(config, "git");
     await preflightRuntimeSupportFiles(config, supportFileIo(config));
+    const release = config.dryRun ? undefined : acquireProfileOperation(config.agentDir);
+    try {
+        await applyInstall(config);
+    }
+    finally {
+        release?.();
+    }
+}
+async function applyInstall(config) {
     const piInstalledByTlhPreference = readPiInstalledByTlhPreference(config);
     invalidatePreviousReadiness(config);
     const { installed: piInstalledByTlh, piCmd, runtimePrefix } = installPiIfNeeded(config);

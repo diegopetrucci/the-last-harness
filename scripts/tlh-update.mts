@@ -21,7 +21,11 @@ import { fileURLToPath } from "node:url";
 
 import type { JsonValue } from "@earendil-works/pi-ai";
 
-import { DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig } from "./lib/tlh-install-paths.mjs";
+import {
+  acquireProfileOperation,
+  DEFAULT_VALID_UPDATE_TRACKS,
+  pathIsProtectedPiConfig,
+} from "./lib/tlh-install-paths.mjs";
 import {
   formatSubagentExtensionConfigMigration,
   migrateSubagentExtensionConfig,
@@ -757,6 +761,14 @@ function reportSubagentExtensionConfigMigration(
 function runPackageUpdate(args: CliArgs): void {
   assertPackageUpdateTargetSafe(args.agentDir);
   assertPackageUpdateArgs(args);
+  const release = args.dryRun ? undefined : acquireProfileOperation(args.agentDir);
+  try {
+    applyPackageUpdate(args);
+  } finally {
+    release?.();
+  }
+}
+function applyPackageUpdate(args: CliArgs): void {
   assertMcpAdapterExtensionUpdateSafe(args.agentDir);
   const sanitizedEnv = envWithSanitizedPath(process.env, args.agentDir);
   // Always use the absolute private TLH runtime pi binary rather than resolving

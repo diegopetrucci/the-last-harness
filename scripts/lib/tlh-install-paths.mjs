@@ -1,6 +1,7 @@
 // Generated from scripts/lib/tlh-install-paths.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, renameSync, rmSync, } from "node:fs";
-import { homedir } from "node:os";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, renameSync, rmSync, rmdirSync, } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 const DEFAULT_VALID_UPDATE_TRACKS = Object.freeze([
     "latest-release",
@@ -191,4 +192,63 @@ export function assertSafeSettingsTarget(config, options = {}) {
     if (settingsBase !== "settings.json") {
         throw new Error(`unexpected Pi settings filename: ${config.settingsPath}`);
     }
+}
+// Shared with uninstall.sh. Neither operation may erase the other one's
+// lock, even when removing the whole runtime or replacing an agent tree.
+export function acquireProfileOperation(agentDir) {
+    const root = dirname(resolve(agentDir));
+    if (pathIsProtectedPiConfig(root) || pathIsProtectedPiConfig(agentDir))
+        throw new Error("Cannot lock normal Pi config");
+    mkdirSync(root, { recursive: true });
+    const lock = join(root, ".tlh-profile-operation.lock");
+    const host = Buffer.from(hostname()).toString("hex");
+    const owner = join(lock, host + "-" + process.pid + "-" + randomUUID());
+    try {
+        mkdirSync(lock, { mode: 0o700 });
+    }
+    catch (error) {
+        if (!isErrnoException(error) || error.code !== "EEXIST")
+            throw error;
+        if (!recoverProfileOperation(lock, host))
+            throw new Error("Another TLH install, update or uninstall may be running. Check " +
+                lock +
+                " before retrying.");
+        mkdirSync(lock, { mode: 0o700 });
+    }
+    try {
+        mkdirSync(owner);
+    }
+    catch (error) {
+        rmdirSync(lock);
+        throw error;
+    }
+    return () => {
+        rmdirSync(owner);
+        rmdirSync(lock);
+    };
+}
+// Only a dead same-host installer can be reclaimed. An uninstaller,
+// malformed marker or uncertain liveness always blocks. Only the contender
+// that removes this exact unique owner name may remove the empty parent.
+function recoverProfileOperation(lock, host) {
+    if (!lstatSync(lock).isDirectory())
+        return false;
+    const entries = readdirSync(lock);
+    if (entries.length !== 1)
+        return false;
+    const token = entries[0];
+    const match = /^([a-f0-9]+)-([1-9][0-9]*)-([a-f0-9-]{36})$/.exec(token);
+    if (!match || match[1] !== host)
+        return false;
+    try {
+        process.kill(Number(match[2]), 0);
+        return false;
+    }
+    catch (error) {
+        if (!isErrnoException(error) || error.code !== "ESRCH")
+            return false;
+    }
+    rmdirSync(join(lock, token));
+    rmdirSync(lock);
+    return true;
 }

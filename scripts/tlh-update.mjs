@@ -7,7 +7,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig } from "./lib/tlh-install-paths.mjs";
+import { acquireProfileOperation, DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig, } from "./lib/tlh-install-paths.mjs";
 import { formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, } from "./lib/tlh-install-subagents.mjs";
 import { assignOptionValue, defaultTlhAgentDir, defaultTlhBinDir, expandHomePath, isPinnedTagRef, pinnedInstallerUrl, validateUpdateTarget, } from "./lib/tlh-install-utils.mjs";
 import { packageSourceOf, readDefaultExtensions } from "./lib/default-extensions.mjs";
@@ -608,6 +608,15 @@ function reportSubagentExtensionConfigMigration(args, result) {
 function runPackageUpdate(args) {
     assertPackageUpdateTargetSafe(args.agentDir);
     assertPackageUpdateArgs(args);
+    const release = args.dryRun ? undefined : acquireProfileOperation(args.agentDir);
+    try {
+        applyPackageUpdate(args);
+    }
+    finally {
+        release?.();
+    }
+}
+function applyPackageUpdate(args) {
     assertMcpAdapterExtensionUpdateSafe(args.agentDir);
     const sanitizedEnv = envWithSanitizedPath(process.env, args.agentDir);
     // Always use the absolute private TLH runtime pi binary rather than resolving
