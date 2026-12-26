@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { ANTHROPIC_AUTH_EXTENSION_ID, MCPORTER_EXTENSION_ID, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, defaultExtensionPackageFilterDisables, replacementPackageIdentities, disabledDefaultExtensionIds as disabledIdsFromSettings, managedDefaultExtensionPackageIdentities, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
+import { ANTHROPIC_AUTH_EXTENSION_ID, MCPORTER_EXTENSION_ID, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, defaultExtensionPackageFilterDisables, defaultExtensionDisabled, replacementPackageIdentities, disabledDefaultExtensionIds as disabledIdsFromSettings, managedDefaultExtensionPackageIdentities, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
 import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, } from "./lib/tlh-install-utils.mjs";
 import { evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
 import { parseMcpMigrationArgs, runMcpAdapterMigration } from "./lib/mcp-adapter-migration.mjs";
@@ -161,9 +161,7 @@ function isDefaultSourceDeferred(settings, extension) {
         Boolean(replacedPackageSource(settings, extension)));
 }
 function isDefaultDisabled(settings, extension, defaultExtensions) {
-    if (disabledIdsFromSettings(settings, defaultExtensions).has(extension.id))
-        return true;
-    return defaultExtensionPackageFilterDisables(settings, extension);
+    return defaultExtensionDisabled(settings, extension, disabledIdsFromSettings(settings, defaultExtensions));
 }
 function disablePackage(settings, extension) {
     for (const source of [extension.source, ...extension.replaces]) {

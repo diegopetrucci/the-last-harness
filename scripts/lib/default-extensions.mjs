@@ -359,3 +359,7 @@ export function replacementPackageIdentities(extension, canonicalIdentity = pack
         .map(packageIdentity)
         .filter((identity) => Boolean(identity && identity !== canonicalIdentity)));
 }
+/** A user package filter can opt out without creating a persistent disabled marker. */
+export function defaultExtensionDisabled(settings, extension, disabledIds) {
+    return (disabledIds.has(extension.id) || defaultExtensionPackageFilterDisables(settings, extension));
+}

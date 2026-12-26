@@ -449,3 +449,14 @@ export function replacementPackageIdentities(
       ),
   );
 }
+
+/** A user package filter can opt out without creating a persistent disabled marker. */
+export function defaultExtensionDisabled(
+  settings: unknown,
+  extension: DefaultExtensionEntry,
+  disabledIds: ReadonlySet<string>,
+): boolean {
+  return (
+    disabledIds.has(extension.id) || defaultExtensionPackageFilterDisables(settings, extension)
+  );
+}

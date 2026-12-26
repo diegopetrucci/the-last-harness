@@ -9,6 +9,7 @@ import {
   ANTHROPIC_AUTH_EXTENSION_ID,
   criticalDefaultExtensionOptOutIds,
   defaultExtensionPackageFilterDisables,
+  defaultExtensionDisabled,
   replacementPackageIdentities,
   defaultExtensionPackageIdentities,
   disabledDefaultExtensionIds,
@@ -298,11 +299,7 @@ function prepareDefaults(
   // applyBuiltinMcpExclusionSync. A missing manifest entry also means there is
   // no adapter to coordinate with, so do not introduce the exclusion.
   const mcporterEntry = defaultExtensions.find((e) => e.id === MCPORTER_EXTENSION_ID);
-  if (
-    !mcporterEntry ||
-    disabledIds.has(MCPORTER_EXTENSION_ID) ||
-    defaultExtensionPackageFilterDisables(existingSettings, mcporterEntry)
-  ) {
+  if (!mcporterEntry || defaultExtensionDisabled(existingSettings, mcporterEntry, disabledIds)) {
     if (Array.isArray(next.extensions)) {
       const filtered = (next.extensions as unknown[]).filter(
         (e: unknown) => e !== BUILTIN_MCP_EXCLUSION,
@@ -647,8 +644,7 @@ function applyDefaultExtensionPackageDedupes(
       !sourceUpdatedIdentities.has(identity || "")
     )
       continue;
-    if (disabledIds.has(extension.id)) continue;
-    if (isUnpersistedPackageFilter(settings, extension, disabledIds)) continue;
+    if (defaultExtensionDisabled(settings, extension, disabledIds)) continue;
     const removedSources = removeDuplicatePackagesByIdentity(settings, identity);
     for (const removedSource of removedSources) {
       changes.push(
@@ -678,8 +674,7 @@ function applyDefaultExtensionSourceUpdates(
 
   for (const extension of defaultExtensions) {
     if (mcpAdapterMigrationFrozen(extension, mcpCutover)) continue;
-    if (disabledIds.has(extension.id)) continue;
-    if (isUnpersistedPackageFilter(settings, extension, disabledIds)) continue;
+    if (defaultExtensionDisabled(settings, extension, disabledIds)) continue;
     if (extension.critical !== true && hasCanonicalEntryWithReplacementObject(settings, extension))
       continue;
     const identity = packageIdentity(extension.source);

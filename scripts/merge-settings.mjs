@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
-import { ANTHROPIC_AUTH_EXTENSION_ID, criticalDefaultExtensionOptOutIds, defaultExtensionPackageFilterDisables, replacementPackageIdentities, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES, managedDefaultExtensionPackageIdentities, MCPORTER_EXTENSION_ID, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
+import { ANTHROPIC_AUTH_EXTENSION_ID, criticalDefaultExtensionOptOutIds, defaultExtensionPackageFilterDisables, defaultExtensionDisabled, replacementPackageIdentities, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES, managedDefaultExtensionPackageIdentities, MCPORTER_EXTENSION_ID, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
 import { cloneMcpAdapterEntries, evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterLegacyFloorSource, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterPackageIdentities, sameMcpAdapterEntries, } from "./lib/mcp-adapter-cutover.mjs";
 import { isLocalPackageSource, packageSourceInstallDir, packageSourcePiSource, } from "./lib/tlh-install-package-source.mjs";
 import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, readJsonFile, } from "./lib/tlh-install-utils.mjs";
@@ -165,9 +165,7 @@ function prepareDefaults(defaults, packageSource, defaultExtensions, disabledIds
     // applyBuiltinMcpExclusionSync. A missing manifest entry also means there is
     // no adapter to coordinate with, so do not introduce the exclusion.
     const mcporterEntry = defaultExtensions.find((e) => e.id === MCPORTER_EXTENSION_ID);
-    if (!mcporterEntry ||
-        disabledIds.has(MCPORTER_EXTENSION_ID) ||
-        defaultExtensionPackageFilterDisables(existingSettings, mcporterEntry)) {
+    if (!mcporterEntry || defaultExtensionDisabled(existingSettings, mcporterEntry, disabledIds)) {
         if (Array.isArray(next.extensions)) {
             const filtered = next.extensions.filter((e) => e !== BUILTIN_MCP_EXCLUSION);
             if (filtered.length === 0) {
@@ -428,9 +426,7 @@ function applyDefaultExtensionPackageDedupes(settings, defaultExtensions, disabl
         if (!shouldMigrateDefaultExtensionReplacements(extension, { force }) &&
             !sourceUpdatedIdentities.has(identity || ""))
             continue;
-        if (disabledIds.has(extension.id))
-            continue;
-        if (isUnpersistedPackageFilter(settings, extension, disabledIds))
+        if (defaultExtensionDisabled(settings, extension, disabledIds))
             continue;
         const removedSources = removeDuplicatePackagesByIdentity(settings, identity);
         for (const removedSource of removedSources) {
@@ -445,9 +441,7 @@ function applyDefaultExtensionSourceUpdates(settings, defaultExtensions, disable
     for (const extension of defaultExtensions) {
         if (mcpAdapterMigrationFrozen(extension, mcpCutover))
             continue;
-        if (disabledIds.has(extension.id))
-            continue;
-        if (isUnpersistedPackageFilter(settings, extension, disabledIds))
+        if (defaultExtensionDisabled(settings, extension, disabledIds))
             continue;
         if (extension.critical !== true && hasCanonicalEntryWithReplacementObject(settings, extension))
             continue;

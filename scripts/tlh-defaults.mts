@@ -10,6 +10,7 @@ import {
   MCPORTER_EXTENSION_ID,
   RETIRED_TLH_DEFAULT_PACKAGE_SOURCES,
   defaultExtensionPackageFilterDisables,
+  defaultExtensionDisabled,
   replacementPackageIdentities,
   disabledDefaultExtensionIds as disabledIdsFromSettings,
   managedDefaultExtensionPackageIdentities,
@@ -265,8 +266,11 @@ function isDefaultDisabled(
   extension: DefaultExtensionEntry,
   defaultExtensions: readonly DefaultExtensionEntry[],
 ): boolean {
-  if (disabledIdsFromSettings(settings, defaultExtensions).has(extension.id)) return true;
-  return defaultExtensionPackageFilterDisables(settings, extension);
+  return defaultExtensionDisabled(
+    settings,
+    extension,
+    disabledIdsFromSettings(settings, defaultExtensions),
+  );
 }
 
 function disablePackage(settings: Settings, extension: DefaultExtensionEntry): void {
