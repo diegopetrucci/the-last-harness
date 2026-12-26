@@ -771,3 +771,42 @@ test("PI_OFFLINE=1 without --dry-run refuses with 'PI_OFFLINE is set' error", (t
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /PI_OFFLINE is set/);
 });
+
+test("normal and standalone updaters agree on stored and overridden targets", (t) => {
+  const { agentDir } = createFixture(t);
+  for (const custom of [false, true]) {
+    writeInstallState(agentDir, {
+      repo: "owner/example",
+      ref: "main",
+      track: "ref",
+      packageSourceIsDefault: !custom,
+      packageSource: custom ? "npm:example" : "git:github.com/owner/example@main",
+    });
+    for (const overrides of [
+      [],
+      ["--ref", "feature/one"],
+      ["--ref", "feature/one", "--package-source", "npm:alternate"],
+    ]) {
+      const args = ["--dry-run", ...overrides];
+      const normal = spawnUpdate(agentDir, args);
+      const recovery = spawnRecovery(agentDir, args);
+      const blocked = custom && overrides.length === 2;
+      for (const result of [normal, recovery]) {
+        if (blocked) {
+          assert.notEqual(result.status, 0);
+          assert.match(result.stderr, /custom package source/);
+        } else {
+          assert.equal(result.status, 0, result.stderr);
+          assert.match(result.stdout, /Installer:/);
+        }
+      }
+      if (!blocked) {
+        // Only the normal updater previews the post-install settings changes.
+        const plan = (output) =>
+          output.split("\n").filter((line) => /^(Track|Installer|Would run):/.test(line));
+        assert.equal(plan(normal.stdout).length, 3);
+        assert.deepEqual(plan(recovery.stdout), plan(normal.stdout));
+      }
+    }
+  }
+});
