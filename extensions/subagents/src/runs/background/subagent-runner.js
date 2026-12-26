@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/runs/background/subagent-runner.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { formatDuration } from "../../shared/formatters.js";
 import { appendRecentStepOutput } from "../../shared/recent-progress.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -48,15 +49,6 @@ function resetStepLiveDetail(step) {
     step.currentPath = undefined;
     step.recentTools = [];
     step.recentOutput = [];
-}
-function formatDuration(ms) {
-    if (ms < 1000)
-        return `${ms}ms`;
-    if (ms < 60000)
-        return `${(ms / 1000).toFixed(1)}s`;
-    const minutes = Math.floor(ms / 60000);
-    const seconds = Math.floor((ms % 60000) / 1000);
-    return `${minutes}m${seconds}s`;
 }
 function writeRunLog(logPath, input) {
     const lines = [];
