@@ -407,7 +407,8 @@ export function parseFrontmatter(content: string): ParsedFrontmatter {
   const frontmatter: Record<string, string> = {};
   let modelDefaultsRaw: string | undefined;
   let hasModelDefaults = false;
-  const lines = content.slice(3, end).split(/\r?\n/);
+  // The closing delimiter starts at LF, leaving the last header’s CR in CRLF files.
+  const lines = content.slice(3, end).replace(/\r$/, "").split(/\r?\n/);
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     const match = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);

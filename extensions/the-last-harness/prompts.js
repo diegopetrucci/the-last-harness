@@ -298,7 +298,7 @@ export function parseFrontmatter(content) {
     const frontmatter = {};
     let modelDefaultsRaw;
     let hasModelDefaults = false;
-    const lines = content.slice(3, end).split(/\r?\n/);
+    const lines = content.slice(3, end).replace(/\r$/, "").split(/\r?\n/);
     for (let index = 0; index < lines.length; index += 1) {
         const line = lines[index];
         const match = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
