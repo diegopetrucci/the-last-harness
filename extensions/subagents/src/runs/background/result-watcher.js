@@ -70,8 +70,10 @@ function resolvePausedArtifactDecision(data) {
         return "compat";
     try {
         return withLifecycleStatusLock(data.asyncDir, (status) => {
-            if (!status || status.state === "pausing")
+            if (!status)
                 return "retry";
+            if (status.state === "pausing")
+                return "wait";
             if (isCompletedLifecycleState(status.state) || status.state === "cancelled")
                 return "discard";
             if (status.state !== "paused")
@@ -94,7 +96,9 @@ function resolvePausedArtifactDecision(data) {
                     step?.status === "cancelled" ||
                     block === "completed")
                     continue;
-                if (block || (step ? step.status !== "paused" : children.length > 1))
+                if (block || step?.status === "pausing")
+                    return "wait";
+                if (step ? step.status !== "paused" : children.length > 1)
                     return "retry";
                 if (step?.pause?.kind === "awaiting_supervisor")
                     indexes.unshift(index);
@@ -300,6 +304,11 @@ export function createResultWatcher(pi, state, resultsDir, deps = {}) {
                 }
                 const runId = data.runId ?? data.id ?? file.replace(/\.json$/i, "");
                 const pausedDecision = resolvePausedArtifactDecision(data);
+                if (pausedDecision === "wait") {
+                    resetResultRetry(resultPath);
+                    state.resultFileCoalescer.schedule(file, 500);
+                    return;
+                }
                 if (pausedDecision === "retry") {
                     scheduleResultRetry(file, "wait for lifecycle decision");
                     return;
