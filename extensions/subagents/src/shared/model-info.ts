@@ -1,3 +1,7 @@
+import {
+  SAFE_PROVIDER_ID as SAFE_RUNTIME_PROVIDER,
+  SAFE_MODEL_ID as SAFE_RUNTIME_MODEL,
+} from "../../../shared/model-identifiers.ts";
 import { THINKING_LEVELS, splitKnownThinkingSuffix } from "../../../shared/thinking-levels.ts";
 import type { SubagentModelIdentity } from "./types.ts";
 
@@ -246,12 +250,6 @@ export interface RuntimeModelContextResolution {
   identity: SubagentModelIdentity;
   contextWindow: number;
 }
-
-const SAFE_RUNTIME_PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-// Model ids are registry-owned values. Keep the boundary conservative without
-// treating `/` or `:` as separators: providers such as OpenRouter and Ollama
-// legitimately report those characters in the model id itself.
-const SAFE_RUNTIME_MODEL = /^(?!\/)(?!.*\/$)[^\s\0]+$/;
 
 function runtimeIdentityFromFullId(
   fullId: string,

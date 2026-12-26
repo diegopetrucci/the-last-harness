@@ -22,11 +22,12 @@ import type {
   TlhPrimaryAgentSelection,
 } from "./types.js";
 
-const SAFE_PROVIDER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const SAFE_MODEL_ID = /^(?!\/)(?!.*\/$)[^\s\0]+$/;
-const LEGACY_OPENAI_PROVIDERS = new Set(["openai", "openai-codex"]);
-const LEGACY_ANTHROPIC_PROVIDERS = new Set(["anthropic"]);
-
+import {
+  SAFE_PROVIDER_ID,
+  SAFE_MODEL_ID,
+  OPENAI_PROVIDERS as LEGACY_OPENAI_PROVIDERS,
+  ANTHROPIC_PROVIDERS as LEGACY_ANTHROPIC_PROVIDERS,
+} from "../shared/model-identifiers.js";
 export type TlhPromptVariant = "normal" | "ticket-free";
 
 const PROMPT_VARIANT_MARKER =

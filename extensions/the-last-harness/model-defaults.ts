@@ -63,8 +63,7 @@ type ApplyProviderAwareSubagentModelOptions = {
 
 type ReasoningProviderModelReference = ProviderModelReference & Partial<ReasoningModel>;
 
-const OPENAI_PROVIDERS = new Set(["openai-codex", "openai"]);
-const ANTHROPIC_PROVIDERS = new Set(["anthropic"]);
+import { OPENAI_PROVIDERS, ANTHROPIC_PROVIDERS } from "../shared/model-identifiers.js";
 const XAI_PROVIDERS = new Set(["xai"]);
 const OPENROUTER_PROVIDERS = new Set(["openrouter"]);
 const OPPOSITE_PROVIDER_FALLBACK_NOTICE =

@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/shared/model-info.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { SAFE_PROVIDER_ID as SAFE_RUNTIME_PROVIDER, SAFE_MODEL_ID as SAFE_RUNTIME_MODEL, } from "../../../shared/model-identifiers.js";
 import { THINKING_LEVELS, splitKnownThinkingSuffix } from "../../../shared/thinking-levels.js";
 const MODEL_CONTEXT_WINDOW_POLICY_KEY = Symbol.for("the-last-harness.model-context-window-policy");
 const MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY = Symbol.for("the-last-harness.model-context-window-policy-state");
@@ -154,8 +155,6 @@ export function findModelInfo(model, availableModels, preferredProvider) {
     }
     return matches.length === 1 ? matches[0] : undefined;
 }
-const SAFE_RUNTIME_PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const SAFE_RUNTIME_MODEL = /^(?!\/)(?!.*\/$)[^\s\0]+$/;
 function runtimeIdentityFromFullId(fullId, thinkingSuffix) {
     const separator = fullId.indexOf("/");
     if (separator <= 0 || separator === fullId.length - 1)
