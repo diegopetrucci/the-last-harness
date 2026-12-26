@@ -6,7 +6,7 @@ import type {
   TlhLaunchContextTokenAllocation,
 } from "./types.js";
 
-const CHARS_PER_TOKEN = 4;
+import { estimateTokensFromChars } from "./tool-token-estimates.js";
 
 type TlhLaunchContextCharacterAllocation = Record<keyof TlhLaunchContextTokenAllocation, number>;
 
@@ -18,10 +18,6 @@ type EstimateTlhLaunchContextAllocationOptions = {
   activeToolNames: readonly string[];
   allTools: readonly ToolInfo[];
 };
-
-function estimateTokensFromChars(charCount: number): number {
-  return charCount > 0 ? Math.ceil(charCount / CHARS_PER_TOKEN) : 0;
-}
 
 function escapeXml(value: string): string {
   return value

@@ -9,7 +9,11 @@ import {
   type Theme,
   type ToolInfo,
 } from "@earendil-works/pi-coding-agent";
-import { estimateToolResultTokens, estimateTokensFromChars } from "./tool-token-estimates.js";
+import {
+  safeJsonLength,
+  estimateToolResultTokens,
+  estimateTokensFromChars,
+} from "./tool-token-estimates.js";
 import { usageCostUsd } from "../shared/usage.js";
 import { DEFAULT_PRIMARY_AGENT } from "../the-last-harness-primary-agent.mjs";
 import { formatCompactTokenCount, formatHomePath, sanitizeStatusText } from "./common.js";
@@ -109,17 +113,6 @@ function getSessionStats(
     return cache;
   }
   return { key, totals: collectUsageTotals(ctx), contextUsage: ctx.getContextUsage() };
-}
-
-function safeJsonLength(value: unknown): number {
-  if (value == null) {
-    return 0;
-  }
-  try {
-    return JSON.stringify(value).length;
-  } catch {
-    return 0;
-  }
 }
 
 function estimateMcpDefinitionTokens(toolInfo: ToolInfo): number {

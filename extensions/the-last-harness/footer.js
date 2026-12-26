@@ -2,7 +2,7 @@
 import { hasStandaloneUsage } from "../shared/usage.js";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { keyText, } from "@earendil-works/pi-coding-agent";
-import { estimateToolResultTokens, estimateTokensFromChars } from "./tool-token-estimates.js";
+import { safeJsonLength, estimateToolResultTokens, estimateTokensFromChars, } from "./tool-token-estimates.js";
 import { usageCostUsd } from "../shared/usage.js";
 import { DEFAULT_PRIMARY_AGENT } from "../the-last-harness-primary-agent.mjs";
 import { formatCompactTokenCount, formatHomePath, sanitizeStatusText } from "./common.js";
@@ -58,17 +58,6 @@ function getSessionStats(ctx, model, cache) {
         return cache;
     }
     return { key, totals: collectUsageTotals(ctx), contextUsage: ctx.getContextUsage() };
-}
-function safeJsonLength(value) {
-    if (value == null) {
-        return 0;
-    }
-    try {
-        return JSON.stringify(value).length;
-    }
-    catch {
-        return 0;
-    }
 }
 function estimateMcpDefinitionTokens(toolInfo) {
     return estimateTokensFromChars(safeJsonLength({
