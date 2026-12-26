@@ -732,6 +732,13 @@ test("pinned-runtime: ModelsError(oauth) wrapping OpenAI Codex ETIMEDOUT → tra
   assert.equal(classifyProviderAuthError(error), "transient-unavailable");
 });
 
+test("recognizes the hyphenated refresh rejection from attempt errors", () => {
+  assert.equal(
+    classifyProviderAuthError(new Error("Token-refresh unauthorized")),
+    "reauth-required",
+  );
+});
+
 test("pinned-runtime: Kimi 'token refresh unauthorized (status 401)' → reauth-required", () => {
   // Mirrors: pi-ai/dist/auth/oauth/kimi-coding.js:222-224
   //   throw new Error(`Kimi Code token refresh unauthorized (status ${res.status})`)

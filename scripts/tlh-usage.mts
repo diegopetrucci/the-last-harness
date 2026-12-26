@@ -26,7 +26,8 @@ import {
   TLH_SUBSCRIPTION_USAGE_OPENAI_CODEX_URL,
   anthropicHeaders,
   decodeJwtPayload,
-  normalizeUsageWindow,
+  normalizeAnthropicWindows,
+  normalizeCodexWindows,
   openAiHeaders,
 } from "../extensions/the-last-harness/subscription-usage.js";
 import type { TlhSubscriptionUsageWindow } from "../extensions/the-last-harness/types.js";
@@ -433,24 +434,17 @@ function sortWindows(windows: UsageWindowReport[]): UsageWindowReport[] {
 function anthropicWindows(body: JsonObject, nowMs: number): UsageWindowReport[] {
   // Anthropic names its windows: the kind follows the key and never the body's
   // limit_window_seconds metadata.
-  const windows = [
-    windowReport(
-      normalizeUsageWindow(body.five_hour, "five_hour", "five_hour", nowMs),
-      "five-hour",
-    ),
-    windowReport(normalizeUsageWindow(body.seven_day, "seven_day", "seven_day", nowMs), "weekly"),
-  ].filter((window): window is UsageWindowReport => window !== null);
+  const { fiveHour, sevenDay } = normalizeAnthropicWindows(body, nowMs);
+  const windows = [windowReport(fiveHour, "five-hour"), windowReport(sevenDay, "weekly")].filter(
+    (window): window is UsageWindowReport => window !== null,
+  );
   return sortWindows(windows);
 }
 
 function codexWindows(body: JsonObject, nowMs: number): UsageWindowReport[] {
-  const rateLimit = asObject(body.rate_limit);
-  const windows = ["primary_window", "secondary_window"]
-    .map((key) =>
-      durationKindWindowReport(
-        normalizeUsageWindow(rateLimit?.[key] ?? body[key], key, key, nowMs),
-      ),
-    )
+  const { primary, secondary } = normalizeCodexWindows(body, nowMs);
+  const windows = [primary, secondary]
+    .map(durationKindWindowReport)
     .filter((window): window is UsageWindowReport => window !== null);
   return sortWindows(windows);
 }

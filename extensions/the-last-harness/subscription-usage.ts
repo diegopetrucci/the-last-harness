@@ -407,26 +407,42 @@ function isSupportedTlhSubscriptionUsageProvider(
   );
 }
 
+/** Read each provider slot independently. The CLI can show a secondary-only response. */
+export function normalizeCodexWindows(data: unknown, nowMs: number) {
+  const root = asObject(data);
+  const rateLimit = asObject(root?.rate_limit);
+  return {
+    primary: normalizeUsageWindow(
+      rateLimit?.primary_window ?? root?.primary_window,
+      "primary_window",
+      "session",
+      nowMs,
+    ),
+    secondary: normalizeUsageWindow(
+      rateLimit?.secondary_window ?? root?.secondary_window,
+      "secondary_window",
+      "weekly",
+      nowMs,
+    ),
+  };
+}
+
+export function normalizeAnthropicWindows(data: unknown, nowMs: number) {
+  const root = asObject(data);
+  return {
+    fiveHour: normalizeUsageWindow(root?.five_hour, "five_hour", "session", nowMs),
+    sevenDay: normalizeUsageWindow(root?.seven_day, "seven_day", "weekly", nowMs),
+  };
+}
+
 export function normalizeOpenAICodexUsage(
   data: unknown,
   options: { nowMs?: number } = {},
 ): TlhSubscriptionUsageSnapshot | undefined {
   const nowMs = options.nowMs ?? Date.now();
-  const root = asObject(data);
-  const rateLimit = asObject(root?.rate_limit);
-  const session = normalizeUsageWindow(
-    rateLimit?.primary_window ?? root?.primary_window,
-    "primary_window",
-    "session",
-    nowMs,
-  );
-  const weekly = normalizeUsageWindow(
-    rateLimit?.secondary_window ?? root?.secondary_window,
-    "secondary_window",
-    "weekly",
-    nowMs,
-  );
-  return createSnapshot("openai-codex", session, weekly, nowMs);
+  // The footer uses fixed provider slots. The CLI labels Codex windows by reported duration.
+  const { primary, secondary } = normalizeCodexWindows(data, nowMs);
+  return createSnapshot("openai-codex", primary, secondary, nowMs);
 }
 
 export function normalizeAnthropicUsage(
@@ -434,10 +450,8 @@ export function normalizeAnthropicUsage(
   options: { nowMs?: number } = {},
 ): TlhSubscriptionUsageSnapshot | undefined {
   const nowMs = options.nowMs ?? Date.now();
-  const root = asObject(data);
-  const session = normalizeUsageWindow(root?.five_hour, "five_hour", "session", nowMs);
-  const weekly = normalizeUsageWindow(root?.seven_day, "seven_day", "weekly", nowMs);
-  return createSnapshot("anthropic", session, weekly, nowMs);
+  const { fiveHour, sevenDay } = normalizeAnthropicWindows(data, nowMs);
+  return createSnapshot("anthropic", fiveHour, sevenDay, nowMs);
 }
 
 function timeoutSignal(timeoutMs: number): AbortSignal | undefined {
