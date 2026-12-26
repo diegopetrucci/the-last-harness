@@ -831,10 +831,17 @@ export async function runSingleStep(step, ctx, appendDiagnosticJsonl) {
         const leaseEntry = sessionLease
             ? {
                 lease: sessionLease,
-                progress: () => ({
-                    activeRuntimeMs: state.runtimeTracker.checkpoint(),
-                    ...(latestLeaseContext ? { contextUsage: latestLeaseContext } : {}),
-                }),
+                progress: (activeRuntimeMs = state.runtimeTracker.checkpoint()) => {
+                    const contextUsage = completedRun?.contextUsage ?? latestLeaseContext;
+                    const retire = step.timeoutOwner !== "run" &&
+                        step.timeoutMs !== undefined &&
+                        (completedRun?.timedOut || stepCtx.isStepTimedOut?.());
+                    return {
+                        activeRuntimeMs,
+                        ...(contextUsage ? { contextUsage } : {}),
+                        ...(retire ? { retireReason: "role-timeout" } : {}),
+                    };
+                },
             }
             : undefined;
         if (leaseEntry) {
@@ -872,6 +879,11 @@ export async function runSingleStep(step, ctx, appendDiagnosticJsonl) {
                     }
                     : {}),
             });
+            if (stepCtx.isStepTimedOut?.() && !run.timedOut && !run.protocolOutputLimit) {
+                run.timedOut = true;
+                run.exitCode = 1;
+                run.error = attemptTimeoutMessage ?? "Subagent timed out.";
+            }
             completedRun = run;
             const assessment = assessSingleStepAttempt({
                 step,
@@ -905,19 +917,10 @@ export async function runSingleStep(step, ctx, appendDiagnosticJsonl) {
         finally {
             state.activeRuntimeMs = state.runtimeTracker.checkpoint();
             attemptTimeoutTimer?.cancel();
-            if (leaseEntry)
+            if (leaseEntry) {
                 activeAttemptLeases.delete(leaseEntry);
-            if (sessionLease) {
                 stepCtx.registerLeaseCheckpoint?.(undefined);
-                const finished = sessionLease.finish({
-                    activeRuntimeMs: state.activeRuntimeMs,
-                    ...(completedRun?.contextUsage ? { contextUsage: completedRun.contextUsage } : {}),
-                    ...(completedRun?.timedOut === true &&
-                        step.timeoutOwner !== "run" &&
-                        step.timeoutMs !== undefined
-                        ? { retireReason: "role-timeout" }
-                        : {}),
-                });
+                const finished = leaseEntry.lease.finish(leaseEntry.progress(state.activeRuntimeMs));
                 if (!finished.released) {
                     console.error(`Session lease for run '${stepCtx.id}' step ${stepCtx.flatIndex} stays held: ${finished.reason}`);
                 }
