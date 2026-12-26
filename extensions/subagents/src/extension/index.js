@@ -23,7 +23,7 @@ import { createResultWatcher } from "../runs/background/result-watcher.js";
 import { disposeAwaitedRuns } from "../runs/background/awaited-run-registry.js";
 import { registerSlashCommands } from "../slash/slash-commands.js";
 import { createNativeSupervisorChannel } from "../supervisor/native-supervisor-channel.js";
-import registerSubagentNotify, { boundedReference, MAX_DISPLAY_SUMMARY_CHARS, } from "../runs/background/notify.js";
+import registerSubagentNotify, { formatPausedActionLines, boundedReference, MAX_DISPLAY_SUMMARY_CHARS, } from "../runs/background/notify.js";
 import { SUBAGENT_CHILD_ENV, SUBAGENT_PARENT_SESSION_ENV } from "../runs/shared/pi-args.js";
 import { formatDuration, shortenPath } from "../shared/formatters.js";
 import { loadConfig } from "./config.js";
@@ -273,19 +273,12 @@ function structuredNotifyReferenceLines(details) {
         target.index < target.childCount;
     if (hasIndex && !validIndex)
         return lines;
-    if (!details.awaitingSupervisor && !target.sessionPath)
+    if (details.pauseKind || details.awaitingSupervisor)
+        return [...lines, ...formatPausedActionLines(details)];
+    if (!target.sessionPath)
         return lines;
     const idLiteral = JSON.stringify(asyncId);
-    if (details.awaitingSupervisor) {
-        lines.push("No child process is running.");
-        if (!hasIndex) {
-            lines.push(`Resume unchanged: subagent({ action: "resume", id: ${idLiteral} })`, `Resume with guidance: subagent({ action: "resume", id: ${idLiteral}, message: "Supervisor replied: ..." })`, `Cancel: subagent({ action: "interrupt", id: ${idLiteral} })`);
-        }
-        else {
-            lines.push(`Resume unchanged: subagent({ action: "resume", id: ${idLiteral}, index: ${target.index} })`, `Resume with guidance: subagent({ action: "resume", id: ${idLiteral}, index: ${target.index}, message: "Supervisor replied: ..." })`, `Cancel: subagent({ action: "interrupt", id: ${idLiteral}, index: ${target.index} })`);
-        }
-    }
-    else if (!hasIndex) {
+    if (!hasIndex) {
         lines.push(`Revive: subagent({ action: "resume", id: ${idLiteral}, message: "..." })`);
     }
     else {

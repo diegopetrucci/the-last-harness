@@ -1,15 +1,23 @@
 // Generated from extensions/subagents/src/runs/background/async-cancellation.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { transitionSubagentRunTelemetryLifecycle } from "../../shared/telemetry.js";
 import { readStatus } from "../../shared/utils.js";
 import { continuationResumeBlock } from "./async-resume.js";
 import { asyncRunOwnerRejectionMessage, authorizeAsyncRunOwner, } from "./async-owner-authorization.js";
 import { SUPERVISOR_LIFECYCLE_ERROR_MESSAGE } from "../../shared/pause-messages.js";
 import { ASYNC_SUPERVISOR_LIFECYCLE_ERROR_MESSAGE } from "./cancellation-projection.js";
-import { isCompletedLifecycleStepState, lifecycleContinuationForIndex, lifecycleGeneration, recoverStaleLifecycleContinuationClaim, transitionLifecycleStatus, withLifecycleContinuation, } from "../shared/lifecycle-state.js";
-function hasPausedClaimToken(status, index = 0) {
-    const continuation = lifecycleContinuationForIndex(status, index);
-    return Boolean(status?.state === "paused" &&
-        typeof continuation?.claimToken === "string" &&
-        continuation.claimToken.length > 0);
+import { checkPidLiveness, remainingLifecyclePause, isCompletedLifecycleStepState, lifecycleContinuationForIndex, lifecycleGeneration, recoverStaleLifecycleContinuationClaim, transitionLifecycleStatus, withLifecycleContinuation, } from "../shared/lifecycle-state.js";
+function pausedCancellationSummary(status, index) {
+    const step = status.steps?.[index];
+    if (status.state !== "paused" || !step || (step.status !== "paused" && step.status !== "pausing"))
+        return undefined;
+    const pause = step.pause ?? (status.steps?.length === 1 ? status.pause : undefined);
+    if (pause?.kind === "awaiting_supervisor")
+        return "Cancelled while paused awaiting supervisor.";
+    if (pause?.kind === "cohort_pause")
+        return "Cancelled while paused with the cohort.";
+    if (step.status === "paused" && step.terminationReason === "paused")
+        return "Cancelled after interrupt.";
+    return undefined;
 }
 function hasResumableSiblingStep(steps, targetIndex) {
     return (steps?.some((step, stepIndex) => stepIndex !== targetIndex &&
@@ -82,7 +90,6 @@ export function cancelPersistedPausedAsyncRun(asyncDir, runId, index, callerKey)
         if (recovered.recovered && recovered.status)
             current = recovered.status;
         const targetStep = current.steps?.[targetIndex];
-        const targetPause = targetStep?.pause ?? (stepCount <= 1 ? current.pause : undefined);
         if (targetStep?.status === "cancelled") {
             return {
                 content: [
@@ -109,7 +116,7 @@ export function cancelPersistedPausedAsyncRun(asyncDir, runId, index, callerKey)
                 details: { mode: "management", results: [] },
             };
         }
-        if (alreadyClaimed || hasPausedClaimToken(current, targetIndex)) {
+        if (alreadyClaimed) {
             return {
                 content: [
                     {
@@ -121,10 +128,7 @@ export function cancelPersistedPausedAsyncRun(asyncDir, runId, index, callerKey)
                 details: { mode: "management", results: [] },
             };
         }
-        if (current.state !== "paused" ||
-            !targetStep ||
-            (targetStep.status !== "paused" && targetStep.status !== "pausing") ||
-            !targetPause) {
+        if (!pausedCancellationSummary(current, targetIndex)) {
             return {
                 content: [
                     {
@@ -137,9 +141,6 @@ export function cancelPersistedPausedAsyncRun(asyncDir, runId, index, callerKey)
             };
         }
         const cancelledAt = Date.now();
-        const summary = targetPause.kind === "awaiting_supervisor"
-            ? "Cancelled while paused awaiting supervisor."
-            : "Cancelled while paused with the cohort.";
         transitionLifecycleStatus({
             asyncDir,
             expectedGeneration: lifecycleGeneration(current),
@@ -147,29 +148,44 @@ export function cancelPersistedPausedAsyncRun(asyncDir, runId, index, callerKey)
                 const recheck = authorizeAsyncRunOwner({ callerKey, asyncDir, runId, status });
                 if (recheck.outcome !== "owned")
                     throw new OwnerRejection(recheck);
+                const summary = pausedCancellationSummary(status, targetIndex);
+                if (!summary ||
+                    status.lifecycle?.resumeBlockedReason === "supervisor_lifecycle_failure" ||
+                    continuationResumeBlock(lifecycleContinuationForIndex(status, targetIndex)))
+                    throw new Error("Paused child is no longer available for cancellation.");
+                for (const pid of [
+                    status.pid,
+                    status.pause?.ownerPid,
+                    status.steps?.[targetIndex]?.pause?.ownerPid,
+                ]) {
+                    if (pid && checkPidLiveness(pid) !== "dead")
+                        throw new Error("Paused owner is still stopping.");
+                }
                 const nextSteps = status.steps?.map((step, stepIndex) => stepIndex === targetIndex
                     ? {
                         ...step,
                         status: "cancelled",
                         endedAt: cancelledAt,
                         exitCode: 0,
+                        pause: undefined,
                         cancel: { summary, cancelledAt },
                         terminationReason: "cancelled",
                     }
                     : step);
-                const remainingActionable = nextSteps?.some((step) => step.status === "paused" || step.status === "pausing" || step.status === "pending") ?? false;
-                const remainingResumable = hasResumableSiblingStep(nextSteps, targetIndex);
+                const state = hasResumableSiblingStep(nextSteps, targetIndex) ? "paused" : "cancelled";
                 return {
                     ...status,
-                    state: remainingActionable || remainingResumable ? "paused" : "cancelled",
+                    state,
                     pid: undefined,
-                    ...(remainingActionable || remainingResumable
-                        ? {}
-                        : { cancel: { summary, cancelledAt } }),
-                    pause: remainingActionable
-                        ? nextSteps?.find((step) => step.pause?.kind === "awaiting_supervisor" &&
-                            (step.status === "paused" || step.status === "pausing"))?.pause
-                        : undefined,
+                    cancel: state === "cancelled" ? { summary, cancelledAt } : undefined,
+                    pause: remainingLifecyclePause(nextSteps),
+                    telemetry: transitionSubagentRunTelemetryLifecycle({
+                        telemetry: status.telemetry,
+                        runState: state,
+                        stepIndex: targetIndex,
+                        stepState: "cancelled",
+                        endedAt: cancelledAt,
+                    }),
                     lastUpdate: cancelledAt,
                     endedAt: cancelledAt,
                     lifecycle: withLifecycleContinuation(status, targetIndex, undefined),

@@ -144,6 +144,13 @@ describe("native completion notification renderer", () => {
       const expanded = renderer(message, { expanded: true }, theme).render(200).join("\n");
       if (!collapsed.includes("trusted summary")) throw new Error("trusted summary was replaced: " + collapsed);
       if (collapsed.includes("forged summary")) throw new Error("forged preview leaked: " + collapsed);
+      const cohort = renderer({
+        content: "",
+        details: { agent: "peer", status: "paused", resultPreview: "Paused with the cohort.",
+          asyncId: "trusted-id", pauseKind: "cohort_pause", resumeTarget: {index: 1, childCount: 2} },
+      }, {expanded: true}, theme).render(200).join("\n");
+      if (!cohort.includes('index: 1, message: "..."') || !cohort.includes("Cancel:") || cohort.includes("Resume unchanged"))
+        throw new Error("incorrect paused sibling actions: " + cohort);
       if (!expanded.includes("Output artifact: /safe-artifact")) throw new Error("trusted artifact lost: " + expanded);
       if (!expanded.includes("Facts: trusted-facts")) throw new Error("trusted facts lost: " + expanded);
       if (!expanded.includes("Async id: trusted-id")) throw new Error("trusted async id lost: " + expanded);

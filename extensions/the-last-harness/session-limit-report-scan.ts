@@ -1,5 +1,4 @@
-import { type Dirent, readdirSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { createReadStream, type Dirent, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import type { TlhSubscriptionUsageSnapshot } from "./types.js";
@@ -215,43 +214,54 @@ function collectIfFresh(
  * parse to a value that is not a plain object with a `type` string field, are
  * counted as malformed and skipped.
  *
- * This function reads the entire file into memory; it is suitable for session
- * files of typical size (up to a few MB). Very large files will incur higher
- * memory usage but will not throw.
+ * By default keep raw entries. The report projects each valid entry before
+ * retaining it, discarding transcript payloads and skipping unneeded entries.
  */
-export async function parseSessionJsonl(filePath: string): Promise<ParsedSessionFile> {
-  let raw: string;
-  try {
-    raw = await readFile(filePath, "utf8");
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Could not read session file ${filePath}: ${message}`, { cause: error });
-  }
-
+export async function parseSessionJsonl(
+  filePath: string,
+  project: (entry: RawSessionEntry) => RawSessionEntry | undefined = (entry) => entry,
+): Promise<ParsedSessionFile> {
   const entries: RawSessionEntry[] = [];
   let malformedLineCount = 0;
 
-  for (const line of raw.split("\n")) {
+  function parseLine(line: string): void {
     const trimmed = line.trim();
-    if (trimmed.length === 0) {
-      // Empty lines are not counted as malformed.
-      continue;
-    }
+    if (!trimmed) return;
+
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (
-        parsed !== null &&
-        typeof parsed === "object" &&
-        !Array.isArray(parsed) &&
-        typeof (parsed as Record<string, unknown>).type === "string"
-      ) {
-        entries.push(parsed as RawSessionEntry);
-      } else {
-        malformedLineCount += 1;
-      }
+      parsed = JSON.parse(trimmed);
     } catch {
       malformedLineCount += 1;
+      return;
     }
+    if (
+      parsed === null ||
+      typeof parsed !== "object" ||
+      Array.isArray(parsed) ||
+      typeof (parsed as Record<string, unknown>).type !== "string"
+    ) {
+      malformedLineCount += 1;
+      return;
+    }
+    const entry = project(parsed as RawSessionEntry);
+    if (entry) entries.push(entry);
+  }
+
+  let pending = "";
+  try {
+    for await (const chunk of createReadStream(filePath, { encoding: "utf8" })) {
+      // Split only new text so a long line is never repeatedly rescanned.
+      // A bare CR is JSON whitespace, not a record separator.
+      const lines = chunk.split("\n");
+      lines[0] = pending + lines[0];
+      pending = lines.pop() ?? "";
+      for (const line of lines) parseLine(line);
+    }
+    parseLine(pending);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Could not read session file ${filePath}: ${message}`, { cause: error });
   }
 
   return { entries, malformedLineCount };

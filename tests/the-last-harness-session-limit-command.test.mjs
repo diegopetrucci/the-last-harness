@@ -518,7 +518,18 @@ test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} cwd-derived project label appears in
 
 test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} slimming: transcript content does not survive to HTML`, async (t) => {
   const baseDir = makeTempDir("tlh-slr-slim-", t);
-  const { sessionsRoot } = createSessionsFixture(baseDir, { includeTranscript: true });
+  const { sessionsRoot, sessionFile } = createSessionsFixture(baseDir, { includeTranscript: true });
+  const timestamp = "2026-05-01T12:00:00.000Z";
+  const usage = { input: 5, totalTokens: 5 };
+  const secret = "SECRET TOOL OUTPUT".repeat(10_000);
+  const extra = [
+    { type: "message", timestamp, message: { role: "user", content: secret } },
+    { type: "message", timestamp, message: { role: "toolResult", content: secret, usage } },
+    { type: "compaction", timestamp, summary: secret, usage },
+  ];
+  writeFileSync(sessionFile, extra.map((e) => JSON.stringify(e)).join("\n") + "\n{bad", {
+    flag: "a",
+  });
   const currentProjectSessionDir = join(sessionsRoot, "--Users-foo-my-project--");
   const sessionDir = join(baseDir, "current-session");
   mkdirSync(sessionDir, { recursive: true });
@@ -538,11 +549,19 @@ test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} slimming: transcript content does no
     },
   });
 
+  const { parseSessionJsonl } = await jiti.import(
+    "../extensions/the-last-harness/session-limit-report-scan.ts",
+  );
+  let parsed;
   let openedPath;
   const pi = createPiHarness();
   const handler = createSessionLimitReportCommandHandler(pi, {
     openReport: async (p) => {
       openedPath = p;
+    },
+    parseSession: async (...args) => {
+      parsed = await parseSessionJsonl(...args);
+      return parsed;
     },
     now: () => nowDate,
     getSnapshot: () => snapshot,
@@ -559,10 +578,13 @@ test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} slimming: transcript content does no
   await handler("", ctx);
   assert.ok(openedPath, "report was generated");
   const html = readFileSync(openedPath, "utf8");
-  // slimEntries must have stripped content payloads before aggregation
+  assert.equal(parsed.malformedLineCount, 1, "discarded user messages are valid entries");
+  assert.ok(!JSON.stringify(parsed.entries).includes("SECRET"), "drop payloads before aggregation");
+  assert.doesNotMatch(html, /SECRET TOOL OUTPUT/);
+  assert.match(html, /1 malformed line/);
   assert.doesNotMatch(html, /SECRET TRANSCRIPT TEXT/, "slimmed content must not appear in HTML");
   // Usage data (token counts) must still be present
-  assert.match(html, /8,934/, "usage totals must survive slimming");
+  assert.match(html, /8,944/, "usage totals must survive slimming");
 });
 
 // ---------------------------------------------------------------------------

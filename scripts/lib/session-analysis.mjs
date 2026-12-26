@@ -53,19 +53,31 @@ async function* readJsonlLines(filePath) {
     assertNotRunHistory(filePath);
     const stream = createReadStream(filePath, { encoding: "utf8" });
     const rl = createInterface({ input: stream, crlfDelay: Infinity });
-    for await (const line of rl) {
-        const trimmed = line.trim();
-        if (!trimmed)
-            continue; // blank / trailing newline
-        let parsed;
-        try {
-            parsed = JSON.parse(trimmed);
+    try {
+        for await (const line of rl) {
+            const trimmed = line.trim();
+            if (!trimmed)
+                continue; // blank / trailing newline
+            let parsed;
+            try {
+                parsed = JSON.parse(trimmed);
+            }
+            catch {
+                yield { __malformed: true };
+                continue;
+            }
+            yield parsed;
         }
-        catch {
-            yield { __malformed: true };
-            continue;
+    }
+    finally {
+        // Returning after a header closes readline but can leave its input paused.
+        rl.close();
+        if (!stream.closed) {
+            await new Promise((resolve) => {
+                stream.once("close", resolve);
+                stream.destroy();
+            });
         }
-        yield parsed;
     }
 }
 /** Safely read the file size; returns -1 on any error. */
@@ -1639,8 +1651,7 @@ export async function extractSubagentCorrelationsWithStatus(scanResult, sessions
         rescan = await readCorrelationEvidence(scanResult.filePath, pairedSubagentToolCallIds);
     }
     catch {
-        // The source may have disappeared or become unreadable after the scan.
-        return empty;
+        return { correlations: [], failureReasons: ["rescanReadFailed"] };
     }
     if (rescan.overflow)
         return {
@@ -1655,7 +1666,8 @@ export async function extractSubagentCorrelationsWithStatus(scanResult, sessions
     if (failureReasons.length > 0)
         return { correlations: [], failureReasons };
     const children = rescan.evidence.flatMap(({ toolCallId, details }) => (details.results ?? []).map((r) => ({ toolCallId, details, r })));
-    const correlations = await mapWithConcurrency(children, SESSION_FILE_CONCURRENCY, async ({ toolCallId, details, r }) => {
+    // Each concurrent parent worker reuses its file slot for one child at a time.
+    const correlations = await mapWithConcurrency(children, 1, async ({ toolCallId, details, r }) => {
         // Resolve child paths only after canonicalizing them beneath sessionsDir.
         let underSessionsDir = false;
         if (sessionsDir !== undefined) {

@@ -186,6 +186,84 @@ test("tlh-sessions: reports correlation evidence overflow in every mode", (t) =>
   }
 });
 
+function observeSessionReads(agentDir, args, failRescan = "") {
+  const hook = join(repoRoot, "tests", "support", "session-read-observer.mjs");
+  const result = spawnSync(
+    process.execPath,
+    ["--import", hook, sessionsScript, "--agent-dir", agentDir, ...args],
+    {
+      encoding: "utf8",
+      cwd: repoRoot,
+      env: { ...process.env, TLH_TEST_FAIL_RESCAN: failRescan },
+    },
+  );
+  return { output: parseJsonOutput(result), observed: JSON.parse(result.stderr) };
+}
+
+function writeParent(sessionsDir, id, children) {
+  return writeSessionFile(sessionsDir, "project", `${id}.jsonl`, [
+    sessionHeaderLine(id),
+    assistantLine("2026-01-01T00:00:00.000Z", [{ toolCallId: "call", toolName: "subagent" }]),
+    toolResultLine("2026-01-01T00:00:01.000Z", "call", {
+      toolName: "subagent",
+      details: { runId: "private-run", results: children.map((sessionFile) => ({ sessionFile })) },
+    }),
+  ]);
+}
+
+for (const includePaths of [false, true]) {
+  test(`tlh-sessions: bounds parent rescans and child reads (includePaths=${includePaths})`, (t) => {
+    const { agentDir, sessionsDir } = makeAgentFixture(t);
+    const children = Array.from({ length: 4 }, (_, i) =>
+      writeSessionFile(sessionsDir, "project", `child-${i}.jsonl`, [
+        sessionHeaderLine(`child-${i}`),
+      ]),
+    );
+    for (let i = 0; i < 16; i++) writeParent(sessionsDir, `parent-${i}`, children);
+
+    const { output, observed } = observeSessionReads(
+      agentDir,
+      includePaths ? ["--include-paths"] : [],
+    );
+    assert.ok(observed.peak <= 8, `peak concurrent reads: ${observed.peak}`);
+    assert.equal(output.coverage.filesScanned, 20);
+    assert.equal(output.coverage.totalCorrelationEvidenceFailures, 0);
+    const parents = output.sessions.filter((session) => session.sessionId.startsWith("parent-"));
+    assert.equal(parents.length, 16);
+    for (const parent of parents) {
+      assert.equal(parent.subagentCorrelationCount, children.length);
+      if (includePaths) {
+        assert.deepEqual(
+          parent.subagentCorrelations.map((c) => c.childSessionFile),
+          children,
+        );
+        assert.ok(parent.subagentCorrelations.every((c) => c.childResolved));
+      } else {
+        assert.equal(parent.subagentCorrelations, undefined);
+      }
+    }
+    if (!includePaths) assert.equal(observed.reads, 20 + 16, "counts need no child header reads");
+  });
+}
+
+test("tlh-sessions: reports failed parent rescans without exposing private data", (t) => {
+  const { agentDir, sessionsDir } = makeAgentFixture(t);
+  const children = [join(sessionsDir, "missing.jsonl")];
+  const target = writeParent(sessionsDir, "failed", children);
+  writeParent(sessionsDir, "ok", children);
+  const { output, observed } = observeSessionReads(agentDir, [], target);
+  assert.equal(observed.failed, true);
+  assert.equal(output.coverage.filesScanned, 2);
+  assert.equal(output.coverage.failedScans, 0);
+  assert.equal(output.coverage.totalCorrelationEvidenceFailures, 1);
+  assert.equal(output.coverage.correlationEvidenceFailures.rescanReadFailed, 1);
+  assert.equal(output.sessions.find((s) => s.sessionId === "failed").subagentCorrelationCount, 0);
+  assert.equal(output.sessions.find((s) => s.sessionId === "ok").subagentCorrelationCount, 1);
+  const serialized = JSON.stringify(output);
+  assert.ok(!serialized.includes(sessionsDir));
+  assert.doesNotMatch(serialized, /EMFILE|private fixture|private-run/);
+});
+
 test("tlh-sessions: emits privacy-safe mismatch coverage for same-toolCallId replacement", (t) => {
   const { agentDir, root, sessionsDir } = makeAgentFixture(t);
   const toolCallId = "call_same_tool|fc_same_tool";
