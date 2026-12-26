@@ -14,7 +14,15 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cleanupRuntimeDirs } from "./runtime-cleanup.ts";
-import { RUNTIME_CLEANUP_MARKER_NAME } from "./runtime-cleanup-constants.ts";
+import {
+  acquireDirectoryLock,
+  LifecycleLockExhaustedError,
+} from "../runs/shared/lifecycle-state.ts";
+import { writeAtomicJson } from "../shared/atomic-json.ts";
+import {
+  RUNTIME_CLEANUP_MARKER_NAME,
+  CLEANUP_MARKER_FRESH_WINDOW_MS,
+} from "./runtime-cleanup-constants.ts";
 import { TEMP_ROOT_DIR } from "../shared/types.ts";
 
 export interface RuntimeCleanupRunnerDeps {
@@ -30,23 +38,48 @@ export function runCleanupRunner(deps: RuntimeCleanupRunnerDeps = {}): void {
   const now = deps.now ?? (() => Date.now());
   const exit = deps.exit ?? ((code: number) => process.exit(code) as never);
 
+  let release: () => void;
   try {
+    release = acquireDirectoryLock(
+      markerPath + ".lock",
+      { retryDelaysMs: [] },
+      () => "Cleanup already running",
+    );
+  } catch (error) {
+    if (error instanceof LifecycleLockExhaustedError) return;
+    throw error;
+  }
+  let failed = false;
+  try {
+    try {
+      // Schedulers backdate the mtime for their spawn lease. Only a sweep
+      // that actually completed can publish the timestamp in the file.
+      const last: unknown = JSON.parse(fs.readFileSync(markerPath, "utf8"))?.completed;
+      if (typeof last === "number") {
+        const age = now() - last;
+        if (age >= 0 && age < CLEANUP_MARKER_FRESH_WINDOW_MS) return;
+      }
+    } catch {
+      // First launch or a legacy empty marker.
+    }
     cleanup();
+    try {
+      const completed = now();
+      writeAtomicJson(markerPath, { completed });
+      const ts = new Date(completed);
+      fs.utimesSync(markerPath, ts, ts);
+    } catch {
+      // A missed throttle update is best effort.
+    }
   } catch (error) {
     process.stderr.write(
       `[pi-subagents] runtime-cleanup-runner: cleanupRuntimeDirs failed: ${error instanceof Error ? error.message : String(error)}\n`,
     );
-    exit(1);
-    return;
+    failed = true;
+  } finally {
+    release();
   }
-
-  // Refresh marker to now to reset the 24h throttle window.
-  try {
-    const ts = new Date(now());
-    fs.utimesSync(markerPath, ts, ts);
-  } catch {
-    // Best-effort: a missing marker is recoverable; the next launch will retry.
-  }
+  if (failed) exit(1);
 }
 
 // ---------------------------------------------------------------------------
