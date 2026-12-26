@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { formatHomePath } from "./common.js";
+import { formatHomePath, isRecord } from "./common.js";
 import {
   aggregateSessionUsage,
   type SessionAggregateResult,
@@ -146,10 +146,10 @@ export function createSessionLimitReportCommandHandler(
         SESSION_PARSE_CONCURRENCY,
         async (filePath) => {
           try {
-            const parsed = await parseSession(filePath);
+            const parsed = await parseSession(filePath, slimEntry);
             return {
               filePath,
-              entries: slimEntries(parsed.entries),
+              entries: parsed.entries,
               malformedLineCount: parsed.malformedLineCount,
             };
           } catch (error) {
@@ -198,66 +198,23 @@ export function createSessionLimitReportCommandHandler(
 // Entry slimming
 // ---------------------------------------------------------------------------
 
-/**
- * Slim parsed session entries before retaining them in memory.
- *
- * Keeps only the entry types needed for aggregation:
- *   - `"session"` and `"session_info"`: header metadata (id, name, cwd, timestamp).
- *   - `"model_change"`: provider / model tracking.
- *   - `"message"` with `role === "assistant"`: usage accounting only; content and
- *     thinking payloads are stripped, keeping just
- *     `{ type, timestamp, message: { role, usage, provider, model } }`.  `provider`
- *     and `model` are short identifier strings retained for authoritative per-turn
- *     attribution (they are not transcript content).
- *   - `"message"` with `role === "toolResult"`: same slim shape (usage only), counted
- *     as non-turn spend.
- *   - `"usage"`, `"branch_summary"`, `"compaction"`: `{ type, timestamp, usage,
- *     provider, model }` only (summary text is dropped), counted as non-turn spend.
- *
- * All other entry types (user messages, tool calls, etc.) are discarded.
- * This bounds peak memory and guarantees that no transcript text reaches later stages.
- */
-function slimEntries(entries: RawSessionEntry[]): RawSessionEntry[] {
-  const result: RawSessionEntry[] = [];
-  for (const entry of entries) {
-    if (
-      entry.type === "session" ||
-      entry.type === "session_info" ||
-      entry.type === "model_change"
-    ) {
-      result.push(entry);
-      continue;
-    }
-    if (entry.type === "message") {
-      const message = entry.message;
-      if (
-        message !== null &&
-        typeof message === "object" &&
-        !Array.isArray(message) &&
-        ((message as Record<string, unknown>).role === "assistant" ||
-          (message as Record<string, unknown>).role === "toolResult")
-      ) {
-        const msg = message as Record<string, unknown>;
-        result.push({
-          type: entry.type,
-          timestamp: entry.timestamp,
-          message: { role: msg.role, usage: msg.usage, provider: msg.provider, model: msg.model },
-        } as RawSessionEntry);
-      }
-      continue;
-    }
-    if (entry.type === "usage" || entry.type === "branch_summary" || entry.type === "compaction") {
-      // Non-turn spend (cache_warm, summaries): keep only usage + attribution.
-      result.push({
-        type: entry.type,
-        timestamp: entry.timestamp,
-        usage: entry.usage,
-        provider: entry.provider,
-        model: entry.model,
-      } as RawSessionEntry);
+/** Keep only session metadata and usage attribution, never transcript or summary text. */
+function slimEntry(entry: RawSessionEntry): RawSessionEntry | undefined {
+  const { type, timestamp } = entry;
+  if (type === "session" || type === "session_info" || type === "model_change") {
+    return entry;
+  }
+  if (type === "message" && isRecord(entry.message)) {
+    const { role, usage, provider, model } = entry.message;
+    // Keep assistants without usage for coverage, but tools only contribute spend.
+    if (role === "assistant" || (role === "toolResult" && usage != null)) {
+      return { type, timestamp, message: { role, usage, provider, model } };
     }
   }
-  return result;
+  if (type === "usage" || type === "branch_summary" || type === "compaction") {
+    return { type, timestamp, usage: entry.usage, provider: entry.provider, model: entry.model };
+  }
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------
