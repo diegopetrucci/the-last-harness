@@ -1,5 +1,6 @@
 /** Strict validation for persisted subagent telemetry before normalization. */
 
+import type { TelemetryUsage } from "./subagent-analysis-aggregation.mjs";
 import {
   TELEMETRY_STATES as OUTCOME_STATES,
   ACCEPTANCE_STATUSES,
@@ -64,17 +65,28 @@ function strictOptionalNonEmptyStrings(
   );
 }
 
-function isStrictTelemetryUsage(value: unknown): boolean {
-  return (
-    isObject(value) &&
-    finiteNonNegativeNumber(value.inputTokens) &&
-    finiteNonNegativeNumber(value.outputTokens) &&
-    finiteNonNegativeNumber(value.cacheReadTokens) &&
-    finiteNonNegativeNumber(value.cacheWriteTokens) &&
-    finiteNonNegativeNumber(value.costUsd)
-  );
+export function parseTelemetryUsage(value: unknown): TelemetryUsage | undefined {
+  if (!isObject(value)) return undefined;
+  if (
+    !finiteNonNegativeNumber(value.inputTokens) ||
+    !finiteNonNegativeNumber(value.outputTokens) ||
+    !finiteNonNegativeNumber(value.cacheReadTokens) ||
+    !finiteNonNegativeNumber(value.cacheWriteTokens) ||
+    !finiteNonNegativeNumber(value.costUsd)
+  )
+    return undefined;
+  return {
+    inputTokens: value.inputTokens,
+    outputTokens: value.outputTokens,
+    cacheReadTokens: value.cacheReadTokens,
+    cacheWriteTokens: value.cacheWriteTokens,
+    costUsd: value.costUsd,
+  };
 }
 
+function isStrictTelemetryUsage(value: unknown): boolean {
+  return parseTelemetryUsage(value) !== undefined;
+}
 export const TELEMETRY_TIMING_FIELDS = [
   "startedAt",
   "endedAt",

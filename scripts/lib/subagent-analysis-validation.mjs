@@ -38,13 +38,25 @@ function strictOptionalFiniteFields(value, fields) {
 function strictOptionalNonEmptyStrings(value, fields) {
     return fields.every((field) => !hasOwn(value, field) || (typeof value[field] === "string" && value[field].trim() !== ""));
 }
+export function parseTelemetryUsage(value) {
+    if (!isObject(value))
+        return undefined;
+    if (!finiteNonNegativeNumber(value.inputTokens) ||
+        !finiteNonNegativeNumber(value.outputTokens) ||
+        !finiteNonNegativeNumber(value.cacheReadTokens) ||
+        !finiteNonNegativeNumber(value.cacheWriteTokens) ||
+        !finiteNonNegativeNumber(value.costUsd))
+        return undefined;
+    return {
+        inputTokens: value.inputTokens,
+        outputTokens: value.outputTokens,
+        cacheReadTokens: value.cacheReadTokens,
+        cacheWriteTokens: value.cacheWriteTokens,
+        costUsd: value.costUsd,
+    };
+}
 function isStrictTelemetryUsage(value) {
-    return (isObject(value) &&
-        finiteNonNegativeNumber(value.inputTokens) &&
-        finiteNonNegativeNumber(value.outputTokens) &&
-        finiteNonNegativeNumber(value.cacheReadTokens) &&
-        finiteNonNegativeNumber(value.cacheWriteTokens) &&
-        finiteNonNegativeNumber(value.costUsd));
+    return parseTelemetryUsage(value) !== undefined;
 }
 export const TELEMETRY_TIMING_FIELDS = [
     "startedAt",

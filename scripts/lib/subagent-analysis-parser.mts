@@ -8,6 +8,7 @@ import {
   OUTCOME_STATES,
   TERMINATION_REASONS,
   safeOpaqueString,
+  parseTelemetryUsage,
   isStrictTelemetryEnvelope,
 } from "./subagent-analysis-validation.mjs";
 import { tupleKey } from "./subagent-analysis-keys.mjs";
@@ -317,25 +318,7 @@ export function parseTelemetryModel(value: unknown): TelemetryModel | undefined 
   };
 }
 
-export function parseTelemetryUsage(value: unknown): TelemetryUsage | undefined {
-  if (!isObject(value)) return undefined;
-  if (
-    !finiteNonNegativeNumber(value.inputTokens) ||
-    !finiteNonNegativeNumber(value.outputTokens) ||
-    !finiteNonNegativeNumber(value.cacheReadTokens) ||
-    !finiteNonNegativeNumber(value.cacheWriteTokens) ||
-    !finiteNonNegativeNumber(value.costUsd)
-  )
-    return undefined;
-  return {
-    inputTokens: value.inputTokens,
-    outputTokens: value.outputTokens,
-    cacheReadTokens: value.cacheReadTokens,
-    cacheWriteTokens: value.cacheWriteTokens,
-    costUsd: value.costUsd,
-  };
-}
-
+export { parseTelemetryUsage };
 export function parseLegacyUsage(value: unknown): TelemetryUsage | undefined {
   if (!isObject(value)) return undefined;
   const hasTelemetryCounters =

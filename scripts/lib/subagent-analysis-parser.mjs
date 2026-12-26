@@ -3,7 +3,7 @@ import { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION } from "../../extensions/subagent
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { parseProviderModelReference } from "../../extensions/the-last-harness/model-defaults.js";
-import { ACCEPTANCE_STATUSES, OUTCOME_STATES, TERMINATION_REASONS, safeOpaqueString, isStrictTelemetryEnvelope, } from "./subagent-analysis-validation.mjs";
+import { ACCEPTANCE_STATUSES, OUTCOME_STATES, TERMINATION_REASONS, safeOpaqueString, parseTelemetryUsage, isStrictTelemetryEnvelope, } from "./subagent-analysis-validation.mjs";
 import { tupleKey } from "./subagent-analysis-keys.mjs";
 const require = createRequire(import.meta.url);
 const { normalizeSubagentRunTelemetry, resolveParallelSubagentTelemetryOutcome: resolveRuntimeParallelSubagentTelemetryOutcome, } = require("../../extensions/subagents/src/shared/telemetry.js");
@@ -217,23 +217,7 @@ export function parseTelemetryModel(value) {
         ...(thinking ? { thinking } : {}),
     };
 }
-export function parseTelemetryUsage(value) {
-    if (!isObject(value))
-        return undefined;
-    if (!finiteNonNegativeNumber(value.inputTokens) ||
-        !finiteNonNegativeNumber(value.outputTokens) ||
-        !finiteNonNegativeNumber(value.cacheReadTokens) ||
-        !finiteNonNegativeNumber(value.cacheWriteTokens) ||
-        !finiteNonNegativeNumber(value.costUsd))
-        return undefined;
-    return {
-        inputTokens: value.inputTokens,
-        outputTokens: value.outputTokens,
-        cacheReadTokens: value.cacheReadTokens,
-        cacheWriteTokens: value.cacheWriteTokens,
-        costUsd: value.costUsd,
-    };
-}
+export { parseTelemetryUsage };
 export function parseLegacyUsage(value) {
     if (!isObject(value))
         return undefined;
