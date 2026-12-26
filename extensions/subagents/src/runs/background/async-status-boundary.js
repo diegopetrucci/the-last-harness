@@ -43,8 +43,7 @@ export function formatUnreadableStatus(statusPath) {
 function isRecordValue(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-export const ROOT_STATES = new Set([
-    "queued",
+const sharedStates = [
     "running",
     "pausing",
     "complete",
@@ -53,27 +52,21 @@ export const ROOT_STATES = new Set([
     "paused",
     "continued",
     "cancelled",
-]);
-const STEP_STATES = new Set([
-    "pending",
-    "running",
-    "pausing",
-    "complete",
-    "completed",
-    "failed",
-    "paused",
-    "continued",
-    "cancelled",
-]);
+];
+export const ROOT_STATES = new Set(["queued", ...sharedStates]);
+const STEP_STATES = new Set(["pending", ...sharedStates]);
+function isCompletion(value) {
+    return value === "complete" || value === "completed" || value === "continued";
+}
 export function canonicalLifecycleState(value) {
-    if (value === "complete" || value === "completed" || value === "continued")
+    if (isCompletion(value))
         return "complete";
     return typeof value === "string" && ROOT_STATES.has(value)
         ? value
         : "failed";
 }
 export function canonicalLifecycleStepState(value) {
-    if (value === "complete" || value === "completed" || value === "continued")
+    if (isCompletion(value))
         return "complete";
     return typeof value === "string" && STEP_STATES.has(value)
         ? value

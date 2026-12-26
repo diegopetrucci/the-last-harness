@@ -75,8 +75,7 @@ function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export const ROOT_STATES = new Set([
-  "queued",
+const sharedStates = [
   "running",
   "pausing",
   "complete",
@@ -85,18 +84,12 @@ export const ROOT_STATES = new Set([
   "paused",
   "continued",
   "cancelled",
-]);
-const STEP_STATES = new Set([
-  "pending",
-  "running",
-  "pausing",
-  "complete",
-  "completed",
-  "failed",
-  "paused",
-  "continued",
-  "cancelled",
-]);
+] as const;
+export const ROOT_STATES = new Set<string>(["queued", ...sharedStates]);
+const STEP_STATES = new Set<string>(["pending", ...sharedStates]);
+function isCompletion(value: unknown): boolean {
+  return value === "complete" || value === "completed" || value === "continued";
+}
 
 export type CanonicalLifecycleState = Exclude<AsyncStatus["state"], "completed" | "continued">;
 export type CanonicalLifecycleStepState = Exclude<
@@ -105,14 +98,14 @@ export type CanonicalLifecycleStepState = Exclude<
 >;
 
 export function canonicalLifecycleState(value: unknown): CanonicalLifecycleState {
-  if (value === "complete" || value === "completed" || value === "continued") return "complete";
+  if (isCompletion(value)) return "complete";
   return typeof value === "string" && ROOT_STATES.has(value)
     ? (value as CanonicalLifecycleState)
     : "failed";
 }
 
 export function canonicalLifecycleStepState(value: unknown): CanonicalLifecycleStepState {
-  if (value === "complete" || value === "completed" || value === "continued") return "complete";
+  if (isCompletion(value)) return "complete";
   return typeof value === "string" && STEP_STATES.has(value)
     ? (value as CanonicalLifecycleStepState)
     : "failed";
