@@ -2,19 +2,16 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  escapeInlineScriptSource,
+  inlineJson,
+  renderAnnotationHtml,
+} from "../shared/annotation-html.js";
 import type { ReviewWindowData } from "./types.js";
 
 const require = createRequire(import.meta.url);
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const webDir = join(__dirname, "web");
-
-function escapeForInlineScript(value: string): string {
-  return value.replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
-}
-
-function escapeInlineScriptSource(value: string): string {
-  return value.replace(/<\/(script)/gi, "<\\/$1");
-}
 
 function escapeInlineStyleSource(value: string): string {
   return value.replace(/<\/(style)/gi, "<\\/$1");
@@ -143,60 +140,25 @@ export function buildReviewHtml(data: ReviewWindowData): string {
   );
   const appJs = escapeInlineScriptSource(readFileSync(join(webDir, "app.js"), "utf8"));
   const assets = resolveReviewUiAssets();
-  const payload = escapeForInlineScript(JSON.stringify(data));
-  const assetConfig = escapeForInlineScript(
-    JSON.stringify({
-      bootstrapError: assets.bootstrapError,
-    }),
-  );
-  // Use function-form replacements throughout so that `$` in the replacement text
-  // is treated as a literal character rather than a special `String.replace` pattern
-  // (e.g. `$&`, `$'`, `$``, `$1` are all live in minified Monaco JS).
-  const safeReplace = (source: string, marker: string, replacement: string): string =>
-    source.replace(marker, () => replacement);
-
-  let html = templateHtml;
-  html = safeReplace(html, '"__INLINE_DATA__"', payload);
-  html = safeReplace(html, "__INLINE_ASSET_CONFIG__", assetConfig);
-  html = safeReplace(
-    html,
-    "__INLINE_TAILWIND_JS__",
-    escapeInlineScriptSource(assets.tailwindBrowserJs),
-  );
-  html = safeReplace(
-    html,
-    "__INLINE_MONACO_LOADER_JS__",
-    escapeInlineScriptSource(assets.monacoLoaderJs),
-  );
-  html = safeReplace(
-    html,
-    "__INLINE_MONACO_EDITOR_CSS__",
-    escapeInlineStyleSource(assets.monacoEditorCss),
-  );
-  html = safeReplace(
-    html,
-    "__INLINE_MONACO_WORKER_SOURCE_JSON__",
-    escapeForInlineScript(JSON.stringify(assets.monacoWorkerJs)),
-  );
   // Emit require.config({ baseUrl }) immediately before the inlined Monaco entry
   // module. On about:blank, new URL(require.toUrl("./assets/..."), document.baseURI)
   // throws because document.baseURI resolves to "about:blank". Providing an absolute
   // file:// baseUrl makes toUrl() return absolute URLs that AMD resolves safely.
   const monacoBaseUrlConfig = assets.monacoBaseUrl
-    ? `require.config({baseUrl:${escapeForInlineScript(JSON.stringify(assets.monacoBaseUrl))}});\n`
+    ? `require.config({baseUrl:${inlineJson(assets.monacoBaseUrl)}});\n`
     : "";
-  html = safeReplace(
-    html,
-    "__INLINE_MONACO_ENTRY_JS__",
-    monacoBaseUrlConfig + escapeInlineScriptSource(assets.monacoEntryJs),
-  );
-  html = safeReplace(
-    html,
-    "__INLINE_MONACO_RUNTIME_JS__",
-    escapeInlineScriptSource(assets.monacoRuntimeJs),
-  );
-  html = safeReplace(html, "__INLINE_REVIEW_STATE_JS__", reviewStateJs);
-  html = safeReplace(html, "__INLINE_REVIEW_NAVIGATION_JS__", reviewNavigationJs);
-  html = safeReplace(html, "__INLINE_JS__", appJs);
-  return html;
+  return renderAnnotationHtml(templateHtml, {
+    '"__INLINE_DATA__"': inlineJson(data),
+    __INLINE_ASSET_CONFIG__: inlineJson({ bootstrapError: assets.bootstrapError }),
+    __INLINE_TAILWIND_JS__: escapeInlineScriptSource(assets.tailwindBrowserJs),
+    __INLINE_MONACO_EDITOR_CSS__: escapeInlineStyleSource(assets.monacoEditorCss),
+    __INLINE_MONACO_LOADER_JS__: escapeInlineScriptSource(assets.monacoLoaderJs),
+    __INLINE_MONACO_ENTRY_JS__:
+      monacoBaseUrlConfig + escapeInlineScriptSource(assets.monacoEntryJs),
+    __INLINE_MONACO_RUNTIME_JS__: escapeInlineScriptSource(assets.monacoRuntimeJs),
+    __INLINE_MONACO_WORKER_SOURCE_JSON__: inlineJson(assets.monacoWorkerJs),
+    __INLINE_REVIEW_STATE_JS__: reviewStateJs,
+    __INLINE_REVIEW_NAVIGATION_JS__: reviewNavigationJs,
+    __INLINE_JS__: appJs,
+  });
 }

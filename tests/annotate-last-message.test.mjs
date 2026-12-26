@@ -639,11 +639,9 @@ test("buildAnnotateLastMessageHtml: existing inline-data escaping behaviour is u
   assert.match(html, /\\u003cscript\\u003e/);
 });
 
-test("buildAnnotateLastMessageHtml: $-pattern sequences in assistant text are inlined literally without corruption", () => {
-  // Regression: String.replace(token, string) interprets $& $` $' $$ as
-  // replacement patterns, corrupting the injected JSON payload when the
-  // assistant message contains those sequences.
-  const specialText = "cost is $& and $` plus $' and $$";
+test("buildAnnotateLastMessageHtml: assistant text preserves literal markers and $ patterns", () => {
+  const specialText =
+    "cost is $& and $` plus $' and $$ __INLINE_MD_RENDERER_JS__ __INLINE_JS__ __INLINE_THEME__";
   const data = {
     text: specialText,
     lines: [{ number: 1, text: specialText }],
@@ -656,18 +654,8 @@ test("buildAnnotateLastMessageHtml: $-pattern sequences in assistant text are in
     /<script[^>]*\bid="annotate-last-message-data"[^>]*>([\s\S]*?)<\/script>/,
   );
   assert.ok(scriptMatch, "could not find inline-data script element in built HTML");
-  const inlinedText = scriptMatch[1].trim();
-
-  // The payload must be valid JSON that round-trips the original text.
-  let parsed;
-  assert.doesNotThrow(() => {
-    parsed = JSON.parse(inlinedText);
-  }, "inlined JSON payload must be parseable ($ patterns must not corrupt it)");
-  assert.equal(
-    parsed.text,
-    specialText,
-    "parsed text must round-trip back to the original, including $& $` $' $$ sequences",
-  );
+  assert.deepEqual(JSON.parse(scriptMatch[1]), data);
+  assert.ok(html.indexOf("const messageData = JSON.parse(") > scriptMatch.index);
 });
 
 test("buildAnnotateLastMessageHtml: markdown-content CSS classes are defined in the output", () => {
