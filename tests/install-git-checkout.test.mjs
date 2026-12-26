@@ -681,6 +681,61 @@ test("managed checkout lifecycle lets Pi perform one fresh repair and reuses its
   assert.equal(listBackupRefs(targetDir).length, 0);
 });
 
+for (const kind of [
+  "existing FIFO",
+  "FIFO swapped in at open",
+  "regular file swapped in at open",
+]) {
+  test(`managed checkout refuses an unsafe Git index, ${kind}`, (t) => {
+    const { agentDir, originDir, targetDir } = createManagedGitCheckout(t);
+    const index = checkoutIndexPath(targetDir);
+    const replacement = index + ".replacement";
+    const fifo = kind.includes("FIFO");
+    if (fifo) {
+      const made = spawnSync("mkfifo", [replacement]);
+      if (made.error?.code === "ENOENT") return t.skip("mkfifo unavailable");
+      assert.equal(made.status, 0, made.stderr?.toString());
+    } else {
+      writeFileSync(replacement, readFileSync(index));
+    }
+    const identity = lstatSync(replacement).ino;
+    if (kind === "existing FIFO") fs.renameSync(replacement, index);
+    // Keep a blocking open in a killable child. A path check alone misses a swap at open.
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import fs from "node:fs";
+         import { syncBuiltinESMExports } from "node:module";
+         import { prepareGitCheckout } from "./scripts/lib/tlh-install-git.mjs";
+         import { gitCheckoutIo } from "./tests/install-git-test-helpers.mjs";
+         const [index, replacement, agentDir, options] = process.argv.slice(1);
+         const open = fs.openSync;
+         fs.openSync = (path, ...args) => {
+           if (path === index && fs.existsSync(replacement)) fs.renameSync(replacement, index);
+           return open(path, ...args);
+         };
+         syncBuiltinESMExports();
+         prepareGitCheckout({ agentDir }, JSON.parse(options), gitCheckoutIo([]));`,
+        index,
+        replacement,
+        agentDir,
+        JSON.stringify(checkoutOptions(targetDir, originDir)),
+      ],
+      { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(
+      result.stderr,
+      fifo ? /non-regular test checkout Git index/ : /changed test checkout Git index/,
+    );
+    assert.equal(lstatSync(index).ino, identity);
+    assert.equal(lstatSync(index).isFIFO(), fifo);
+  });
+}
+
 test("managed checkout restores the real index bytes and mode after Pi success", (t) => {
   const { agentDir, originDir, targetDir } = createManagedGitCheckout(t);
   addDependencyPackage(targetDir, originDir);
