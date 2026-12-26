@@ -3,9 +3,9 @@ import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { defaultExtensionPackageIdentities, packageIdentity, packageSourceOf, readDefaultExtensions, } from "./default-extensions.mjs";
+import { MCPORTER_EXTENSION_ID, defaultExtensionPackageIdentities, packageIdentity, packageSourceOf, readDefaultExtensions, } from "./default-extensions.mjs";
 import { criticalGitSourceSpec, parseGitSource, packageSourceInstallDir, } from "./tlh-install-package-source.mjs";
-export const MCP_ADAPTER_CUTOVER_EXTENSION_ID = "mcporter";
+export const MCP_ADAPTER_CUTOVER_EXTENSION_ID = MCPORTER_EXTENSION_ID;
 export const MCP_ADAPTER_NATIVE_MAJOR = 5;
 // Last pre-v5 adapter release. It moved host packages (@earendil-works/*,
 // typebox) from dependencies to optional peers, so held profiles on older

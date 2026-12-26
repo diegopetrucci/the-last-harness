@@ -30,7 +30,11 @@ import {
   readDefaultExtensionProvenance,
   type DefaultExtensionEntry,
 } from "./default-extensions.mjs";
-import { evaluateMcpAdapterCutover } from "./mcp-adapter-cutover.mjs";
+import {
+  MCP_ADAPTER_NATIVE_MAJOR,
+  MCP_ADAPTER_CUTOVER_EXTENSION_ID as MCP_ADAPTER_ID,
+  evaluateMcpAdapterCutover,
+} from "./mcp-adapter-cutover.mjs";
 import { backupPathWithTimestamp, defaultTlhSettingsPath } from "./tlh-install-utils.mjs";
 import {
   commitSettings,
@@ -186,7 +190,6 @@ export interface McpMigrationOptions {
 const ACK_FLAG = "--acknowledge-unverified-mcp-configs";
 const MCP_CONFIG_NAME = "mcp.json";
 const MCP_ADAPTER_CONFIG_NAME = "mcp-adapter.json";
-const MCP_ADAPTER_ID = "mcporter";
 const BUILTIN_MCP_EXCLUSION = "-builtin:mcp";
 const O_NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 const O_NONBLOCK = constants.O_NONBLOCK ?? 0;
@@ -736,7 +739,7 @@ function selectionForSettings(
       settingsPath,
     };
   }
-  if (match.version.major >= 5) {
+  if (match.version.major >= MCP_ADAPTER_NATIVE_MAJOR) {
     return { kind: "manual", reason: "adapter-native", settingsPath };
   }
   return { kind: "manual", reason: "adapter-version-unsupported", settingsPath };
