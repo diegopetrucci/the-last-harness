@@ -1,3 +1,4 @@
+import { splitKnownThinkingSuffix as splitSuffix } from "../shared/thinking-levels.js";
 import { THINKING_LEVELS } from "./constants.js";
 import { getAvailableThinkingLevels, isThinkingLevel } from "./thinking.js";
 import type {
@@ -151,28 +152,8 @@ export function formatResolvedProviderModelReference(
   return `${formatProviderModelReference(model)}:${thinking}`;
 }
 
-/**
- * Split a model string into a base model and a known thinking suffix.
- * If the last colon-delimited segment is a level in THINKING_LEVELS, it is treated
- * as a suffix; otherwise the entire string is the base model. This mirrors
- * `splitKnownThinkingSuffix` in the subagents runtime (shared/model-info.ts).
- */
-export function splitKnownThinkingSuffix(model: string | undefined): {
-  baseModel: string | undefined;
-  thinkingSuffix: string;
-} {
-  if (!model) {
-    return { baseModel: model, thinkingSuffix: "" };
-  }
-  const colon = model.lastIndexOf(":");
-  if (colon === -1) {
-    return { baseModel: model, thinkingSuffix: "" };
-  }
-  const suffix = model.slice(colon + 1);
-  if (!THINKING_LEVELS.includes(suffix as ThinkingLevel)) {
-    return { baseModel: model, thinkingSuffix: "" };
-  }
-  return { baseModel: model.slice(0, colon), thinkingSuffix: `:${suffix}` };
+export function splitKnownThinkingSuffix(model: string | undefined) {
+  return model === undefined ? { baseModel: undefined, thinkingSuffix: "" } : splitSuffix(model);
 }
 
 export function applyThinkingSuffix(model: string, thinking: ThinkingLevel | undefined): string {

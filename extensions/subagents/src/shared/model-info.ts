@@ -1,3 +1,4 @@
+import { THINKING_LEVELS, splitKnownThinkingSuffix } from "../../../shared/thinking-levels.ts";
 import type { SubagentModelIdentity } from "./types.ts";
 
 const MODEL_CONTEXT_WINDOW_POLICY_KEY = Symbol.for("the-last-harness.model-context-window-policy");
@@ -132,7 +133,7 @@ function getModelContextWindowPolicy(model: unknown): ModelContextWindowPolicy |
   };
 }
 
-export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export { THINKING_LEVELS, splitKnownThinkingSuffix };
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 /** Parse a persisted thinking level against the canonical runtime vocabulary. */
 export function parseThinkingLevel(value: unknown): ThinkingLevel | undefined {
@@ -220,20 +221,6 @@ export function resolveEffectiveThinking(
   const { thinkingSuffix } = splitKnownThinkingSuffix(model);
   if (thinkingSuffix) return thinkingSuffix.slice(1);
   return THINKING_LEVELS.find((level) => level === configThinking);
-}
-
-export function splitKnownThinkingSuffix(model: string): {
-  baseModel: string;
-  thinkingSuffix: string;
-} {
-  const colonIdx = model.lastIndexOf(":");
-  if (colonIdx === -1) return { baseModel: model, thinkingSuffix: "" };
-  const suffix = THINKING_LEVELS.find((level) => level === model.substring(colonIdx + 1));
-  if (!suffix) return { baseModel: model, thinkingSuffix: "" };
-  return {
-    baseModel: model.substring(0, colonIdx),
-    thinkingSuffix: `:${suffix}`,
-  };
 }
 
 export function findModelInfo(

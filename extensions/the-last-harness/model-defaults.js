@@ -1,4 +1,5 @@
 // Generated from extensions/the-last-harness/model-defaults.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { splitKnownThinkingSuffix as splitSuffix } from "../shared/thinking-levels.js";
 import { THINKING_LEVELS } from "./constants.js";
 import { getAvailableThinkingLevels, isThinkingLevel } from "./thinking.js";
 import { isRecord } from "./common.js";
@@ -57,18 +58,7 @@ export function formatResolvedProviderModelReference(model, thinking) {
     return `${formatProviderModelReference(model)}:${thinking}`;
 }
 export function splitKnownThinkingSuffix(model) {
-    if (!model) {
-        return { baseModel: model, thinkingSuffix: "" };
-    }
-    const colon = model.lastIndexOf(":");
-    if (colon === -1) {
-        return { baseModel: model, thinkingSuffix: "" };
-    }
-    const suffix = model.slice(colon + 1);
-    if (!THINKING_LEVELS.includes(suffix)) {
-        return { baseModel: model, thinkingSuffix: "" };
-    }
-    return { baseModel: model.slice(0, colon), thinkingSuffix: `:${suffix}` };
+    return model === undefined ? { baseModel: undefined, thinkingSuffix: "" } : splitSuffix(model);
 }
 export function applyThinkingSuffix(model, thinking) {
     if (!model || !thinking) {
