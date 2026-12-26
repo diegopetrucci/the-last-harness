@@ -174,17 +174,28 @@ async function* readJsonlLines(filePath: string): AsyncGenerator<unknown> {
   assertNotRunHistory(filePath);
   const stream = createReadStream(filePath, { encoding: "utf8" });
   const rl = createInterface({ input: stream, crlfDelay: Infinity });
-  for await (const line of rl) {
-    const trimmed = line.trim();
-    if (!trimmed) continue; // blank / trailing newline
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      yield { __malformed: true };
-      continue;
+  try {
+    for await (const line of rl) {
+      const trimmed = line.trim();
+      if (!trimmed) continue; // blank / trailing newline
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        yield { __malformed: true };
+        continue;
+      }
+      yield parsed;
     }
-    yield parsed;
+  } finally {
+    // Returning after a header closes readline but can leave its input paused.
+    rl.close();
+    if (!stream.closed) {
+      await new Promise<void>((resolve) => {
+        stream.once("close", resolve);
+        stream.destroy();
+      });
+    }
   }
 }
 
@@ -1881,8 +1892,7 @@ export async function extractSubagentCorrelationsWithStatus(
   try {
     rescan = await readCorrelationEvidence(scanResult.filePath, pairedSubagentToolCallIds);
   } catch {
-    // The source may have disappeared or become unreadable after the scan.
-    return empty;
+    return { correlations: [], failureReasons: ["rescanReadFailed"] };
   }
   if (rescan.overflow)
     return {
@@ -1897,9 +1907,10 @@ export async function extractSubagentCorrelationsWithStatus(
   const children = rescan.evidence.flatMap(({ toolCallId, details }) =>
     (details.results ?? []).map((r) => ({ toolCallId, details, r })),
   );
+  // Each concurrent parent worker reuses its file slot for one child at a time.
   const correlations = await mapWithConcurrency(
     children,
-    SESSION_FILE_CONCURRENCY,
+    1,
     async ({ toolCallId, details, r }): Promise<SubagentCorrelation> => {
       // Resolve child paths only after canonicalizing them beneath sessionsDir.
       let underSessionsDir = false;

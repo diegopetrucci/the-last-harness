@@ -273,9 +273,9 @@ An asynchronous receipt includes an `asyncId` and `asyncDir`. Status and lifecyc
 The runtime distinguishes these controls:
 
 - `steer` queues guidance to a currently live async child without first pausing it.
-- `resume` with a live child is an acknowledged follow-up/nudge path; the live child is interrupted before the follow-up is delivered.
-- `interrupt` is a soft, resumable interruption for active work. Applied to an already durable paused child, it cancels that continuation.
-- A blocking supervisor decision pauses durably. No child process remains alive while paused; persisted lifecycle/session data is used when the parent later chooses unchanged resume, guided resume, or cancellation.
+- `resume` interrupts a live child before delivering the follow-up. The runner must queue the message before its deadline. If the acknowledgement never arrives, delivery is unknown. Check the child session before retrying because the message may already be queued.
+- `interrupt` pauses active work. Once the runner stops, a second interrupt cancels that child's continuation. A pending parent abort takes priority over a queued soft interrupt.
+- A blocking supervisor decision pauses the cohort durably. After cleanup, the parent can resume the requester unchanged. Any paused child can receive guidance on resume or be cancelled. Resolving the requester leaves its paused siblings at their original indexes without creating another supervisor request.
 
 **Supervisor lifecycle finalization failure.** If TLH cannot durably finalize that pause, it marks the run `failed` and persists the internal `lifecycle.resumeBlockedReason: supervisor_lifecycle_failure`. Status shows `Resume: unavailable`; resume, and cancel are permanently rejected for that run to avoid duplicate or unowned work. Ordinary failed runs without this marker remain revivable.
 
