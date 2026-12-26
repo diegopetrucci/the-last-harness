@@ -15,18 +15,21 @@ function finiteNonNegativeNumber(value) {
 function safeStepIndex(value) {
     return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
-const MAX_OPAQUE_ID_LENGTH = 512;
-/** Structured telemetry IDs are opaque, bounded map keys (not file paths). */
-function boundedOpaqueId(value) {
+export function safeOpaqueString(value, maxLength = 512) {
     if (typeof value !== "string")
-        return false;
+        return undefined;
     const normalized = value.trim();
-    if (!normalized || [...normalized].length > MAX_OPAQUE_ID_LENGTH)
-        return false;
-    return ![...normalized].some((character) => {
-        const codePoint = character.codePointAt(0) ?? 0;
+    if (!normalized || [...normalized].length > maxLength)
+        return undefined;
+    if ([...normalized].some((char) => {
+        const codePoint = char.codePointAt(0) ?? 0;
         return codePoint < 0x20 || codePoint === 0x7f;
-    });
+    }))
+        return undefined;
+    return normalized;
+}
+function boundedOpaqueId(value) {
+    return safeOpaqueString(value) !== undefined;
 }
 export { TELEMETRY_STATES as OUTCOME_STATES, ACCEPTANCE_STATUSES, } from "../../extensions/subagents/src/shared/telemetry-contract.js";
 function strictOptionalFiniteFields(value, fields) {

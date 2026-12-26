@@ -7,6 +7,7 @@ import {
   ACCEPTANCE_STATUSES,
   OUTCOME_STATES,
   TERMINATION_REASONS,
+  safeOpaqueString,
   isStrictTelemetryEnvelope,
 } from "./subagent-analysis-validation.mjs";
 import { tupleKey } from "./subagent-analysis-keys.mjs";
@@ -129,42 +130,21 @@ export function finiteNonNegativeNumber(value: unknown): value is number {
 
 /** Legacy metadata excludes path separators; it is also used for legacy IDs. */
 export function safeMetadataString(value: unknown, maxLength = 128): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  if (!trimmed || [...trimmed].length > maxLength) return undefined;
-  if (
-    [...trimmed].some((char) => {
-      const codePoint = char.codePointAt(0) ?? 0;
-      return codePoint < 0x20 || codePoint === 0x7f;
-    })
-  )
-    return undefined;
+  const trimmed = safeOpaqueString(value, maxLength);
+  if (!trimmed) return undefined;
   if (trimmed.includes("/") || trimmed.includes("\\")) return undefined;
   return trimmed;
 }
 
 /** Structured IDs and model components are bounded opaque values. */
-export function safeOpaqueString(value: unknown, maxLength = 512): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const normalized = value.trim();
-  if (!normalized || [...normalized].length > maxLength) return undefined;
-  if (
-    [...normalized].some((char) => {
-      const codePoint = char.codePointAt(0) ?? 0;
-      return codePoint < 0x20 || codePoint === 0x7f;
-    })
-  )
-    return undefined;
-  return normalized;
-}
-
+export { safeOpaqueString };
 export function safeRunId(value: unknown): string | undefined {
   const normalized = safeMetadataString(value, 128);
   return normalized && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(normalized) ? normalized : undefined;
 }
 
 export function safeOpaqueRunId(value: unknown): string | undefined {
-  return safeOpaqueString(value, 512);
+  return safeOpaqueString(value);
 }
 
 /** Project optional overall-flush metadata without retaining its raw identity. */

@@ -35,6 +35,7 @@ import {
 } from "./subagent-analysis-parser.mjs";
 import {
   ACCEPTANCE_STATUSES,
+  safeOpaqueString,
   OUTCOME_STATES,
   TERMINATION_REASONS,
 } from "./subagent-analysis-validation.mjs";
@@ -217,11 +218,9 @@ function safeFileSize(filePath: string): number {
  * intentionally generous for ordinary Pi metadata while preventing one
  * malformed line from retaining an unbounded string or array.
  */
-const MAX_PROJECTION_STRING_LENGTH = 512;
 const MAX_PROJECTION_PATH_LENGTH = 4096;
 const MAX_PROJECTION_ITEMS = 64;
 const MAX_NOTIFICATION_TEXT_LENGTH = 4096;
-const MAX_OPAQUE_ID_LENGTH = 512;
 const MAX_CORRELATION_TRACKED_IDS = 4096;
 const MAX_CORRELATION_OCCURRENCES_PER_ID = 128;
 const LEGACY_OUTCOME_STATES = new Set([...OUTCOME_STATES, "complete"]);
@@ -255,24 +254,7 @@ function safeIndex(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-/** Copy a bounded string while rejecting control characters. */
-function projectionString(
-  value: unknown,
-  maxLength = MAX_PROJECTION_STRING_LENGTH,
-): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  if (!trimmed || [...trimmed].length > maxLength) return undefined;
-  if (
-    [...trimmed].some((char) => {
-      const codePoint = char.codePointAt(0) ?? 0;
-      return codePoint < 0x20 || codePoint === 0x7f;
-    })
-  )
-    return undefined;
-  return trimmed;
-}
-
+const projectionString = safeOpaqueString;
 /** Legacy IDs use the stricter path-safe grammar. */
 function projectionLegacyId(value: unknown): string | undefined {
   const normalized = projectionString(value);
@@ -281,7 +263,7 @@ function projectionLegacyId(value: unknown): string | undefined {
 
 /** Structured telemetry IDs are opaque map inputs; slash and spaces are valid. */
 function projectionOpaqueId(value: unknown): string | undefined {
-  return projectionString(value, MAX_OPAQUE_ID_LENGTH);
+  return projectionString(value);
 }
 
 function projectionMetadata(value: unknown): string | undefined {

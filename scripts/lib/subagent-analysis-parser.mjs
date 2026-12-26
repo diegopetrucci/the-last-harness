@@ -3,7 +3,7 @@ import { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION } from "../../extensions/subagent
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { parseProviderModelReference } from "../../extensions/the-last-harness/model-defaults.js";
-import { ACCEPTANCE_STATUSES, OUTCOME_STATES, TERMINATION_REASONS, isStrictTelemetryEnvelope, } from "./subagent-analysis-validation.mjs";
+import { ACCEPTANCE_STATUSES, OUTCOME_STATES, TERMINATION_REASONS, safeOpaqueString, isStrictTelemetryEnvelope, } from "./subagent-analysis-validation.mjs";
 import { tupleKey } from "./subagent-analysis-keys.mjs";
 const require = createRequire(import.meta.url);
 const { normalizeSubagentRunTelemetry, resolveParallelSubagentTelemetryOutcome: resolveRuntimeParallelSubagentTelemetryOutcome, } = require("../../extensions/subagents/src/shared/telemetry.js");
@@ -46,40 +46,21 @@ export function finiteNonNegativeNumber(value) {
 }
 /** Legacy metadata excludes path separators; it is also used for legacy IDs. */
 export function safeMetadataString(value, maxLength = 128) {
-    if (typeof value !== "string")
-        return undefined;
-    const trimmed = value.trim();
-    if (!trimmed || [...trimmed].length > maxLength)
-        return undefined;
-    if ([...trimmed].some((char) => {
-        const codePoint = char.codePointAt(0) ?? 0;
-        return codePoint < 0x20 || codePoint === 0x7f;
-    }))
+    const trimmed = safeOpaqueString(value, maxLength);
+    if (!trimmed)
         return undefined;
     if (trimmed.includes("/") || trimmed.includes("\\"))
         return undefined;
     return trimmed;
 }
 /** Structured IDs and model components are bounded opaque values. */
-export function safeOpaqueString(value, maxLength = 512) {
-    if (typeof value !== "string")
-        return undefined;
-    const normalized = value.trim();
-    if (!normalized || [...normalized].length > maxLength)
-        return undefined;
-    if ([...normalized].some((char) => {
-        const codePoint = char.codePointAt(0) ?? 0;
-        return codePoint < 0x20 || codePoint === 0x7f;
-    }))
-        return undefined;
-    return normalized;
-}
+export { safeOpaqueString };
 export function safeRunId(value) {
     const normalized = safeMetadataString(value, 128);
     return normalized && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(normalized) ? normalized : undefined;
 }
 export function safeOpaqueRunId(value) {
-    return safeOpaqueString(value, 512);
+    return safeOpaqueString(value);
 }
 /** Project optional overall-flush metadata without retaining its raw identity. */
 export function projectCompletionBatchFlushFields(value) {

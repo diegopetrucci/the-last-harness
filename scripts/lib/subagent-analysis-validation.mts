@@ -25,17 +25,22 @@ function safeStepIndex(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-const MAX_OPAQUE_ID_LENGTH = 512;
-
-/** Structured telemetry IDs are opaque, bounded map keys (not file paths). */
-function boundedOpaqueId(value: unknown): boolean {
-  if (typeof value !== "string") return false;
+export function safeOpaqueString(value: unknown, maxLength = 512): string | undefined {
+  if (typeof value !== "string") return undefined;
   const normalized = value.trim();
-  if (!normalized || [...normalized].length > MAX_OPAQUE_ID_LENGTH) return false;
-  return ![...normalized].some((character) => {
-    const codePoint = character.codePointAt(0) ?? 0;
-    return codePoint < 0x20 || codePoint === 0x7f;
-  });
+  if (!normalized || [...normalized].length > maxLength) return undefined;
+  if (
+    [...normalized].some((char) => {
+      const codePoint = char.codePointAt(0) ?? 0;
+      return codePoint < 0x20 || codePoint === 0x7f;
+    })
+  )
+    return undefined;
+  return normalized;
+}
+
+function boundedOpaqueId(value: unknown): boolean {
+  return safeOpaqueString(value) !== undefined;
 }
 
 export {
