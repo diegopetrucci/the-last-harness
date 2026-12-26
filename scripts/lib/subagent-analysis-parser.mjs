@@ -1,4 +1,5 @@
 // Generated from scripts/lib/subagent-analysis-parser.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION } from "../../extensions/subagents/src/shared/telemetry-contract.js";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { parseProviderModelReference } from "../../extensions/the-last-harness/model-defaults.js";
@@ -423,7 +424,7 @@ export function parseNormalizedTelemetry(value) {
     if (!normalized)
         return undefined;
     const candidate = normalized;
-    if (candidate.schemaVersion !== 1 ||
+    if (candidate.schemaVersion !== SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION ||
         !isObject(candidate.run) ||
         (candidate.run.execution !== "foreground" && candidate.run.execution !== "async") ||
         (candidate.run.mode !== "single" && candidate.run.mode !== "parallel") ||

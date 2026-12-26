@@ -1,7 +1,8 @@
 // Generated from extensions/subagents/src/shared/telemetry.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { isSubagentTerminationReason } from "./termination-reasons.js";
 import { splitKnownThinkingSuffix } from "./model-info.js";
-export const SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION = 1;
+import { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION } from "./telemetry-contract.js";
+export { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION };
 const TELEMETRY_STATES = new Set([
     "queued",
     "running",

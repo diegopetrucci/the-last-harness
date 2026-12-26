@@ -243,6 +243,7 @@ extensions/subagents/src/shared/settings.js linguist-generated=true
 extensions/subagents/src/shared/status-format.js linguist-generated=true
 extensions/subagents/src/shared/string-utils.js linguist-generated=true
 extensions/subagents/src/shared/telemetry.js linguist-generated=true
+extensions/subagents/src/shared/telemetry-contract.js linguist-generated=true
 extensions/subagents/src/shared/termination-reasons.js linguist-generated=true
 extensions/subagents/src/shared/subagent-shortcuts.js linguist-generated=true
 extensions/subagents/src/shared/terminal-result.js linguist-generated=true

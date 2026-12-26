@@ -1,3 +1,4 @@
+import { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION } from "../../extensions/subagents/src/shared/telemetry-contract.js";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 
@@ -527,7 +528,7 @@ export function parseNormalizedTelemetry(value: unknown): NormalizedTelemetry | 
   if (!normalized) return undefined;
   const candidate = normalized;
   if (
-    candidate.schemaVersion !== 1 ||
+    candidate.schemaVersion !== SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION ||
     !isObject(candidate.run) ||
     (candidate.run.execution !== "foreground" && candidate.run.execution !== "async") ||
     (candidate.run.mode !== "single" && candidate.run.mode !== "parallel") ||

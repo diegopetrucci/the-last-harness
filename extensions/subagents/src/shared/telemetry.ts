@@ -9,9 +9,8 @@ import type {
   Usage,
 } from "./types.ts";
 
-/** The version of the local, privacy-safe telemetry envelope. */
-export const SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION = 1 as const;
-
+import { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION } from "./telemetry-contract.ts";
+export { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION };
 export type SubagentTelemetryExecution = "foreground" | "async";
 export type SubagentTelemetryState =
   | "queued"

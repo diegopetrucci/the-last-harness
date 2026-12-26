@@ -1,5 +1,6 @@
 /** Strict validation for persisted subagent telemetry before normalization. */
 
+import { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION } from "../../extensions/subagents/src/shared/telemetry-contract.js";
 import { TERMINATION_REASONS } from "../../extensions/subagents/src/shared/termination-reasons.js";
 
 export { TERMINATION_REASONS };
@@ -216,7 +217,12 @@ function isStrictTelemetryControls(value: unknown): boolean {
 }
 
 export function isStrictTelemetryEnvelope(value: unknown): boolean {
-  if (!isObject(value) || value.schemaVersion !== 1 || !isObject(value.run)) return false;
+  if (
+    !isObject(value) ||
+    value.schemaVersion !== SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION ||
+    !isObject(value.run)
+  )
+    return false;
   if (
     !boundedOpaqueId(value.run.id) ||
     (value.run.execution !== "foreground" && value.run.execution !== "async") ||

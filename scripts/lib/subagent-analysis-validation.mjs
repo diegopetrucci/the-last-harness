@@ -1,5 +1,6 @@
 // Generated from scripts/lib/subagent-analysis-validation.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
 /** Strict validation for persisted subagent telemetry before normalization. */
+import { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION } from "../../extensions/subagents/src/shared/telemetry-contract.js";
 import { TERMINATION_REASONS } from "../../extensions/subagents/src/shared/termination-reasons.js";
 export { TERMINATION_REASONS };
 function isObject(value) {
@@ -167,7 +168,9 @@ function isStrictTelemetryControls(value) {
         value.notifyChannels.every((entry) => entry === "event" || entry === "async"));
 }
 export function isStrictTelemetryEnvelope(value) {
-    if (!isObject(value) || value.schemaVersion !== 1 || !isObject(value.run))
+    if (!isObject(value) ||
+        value.schemaVersion !== SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION ||
+        !isObject(value.run))
         return false;
     if (!boundedOpaqueId(value.run.id) ||
         (value.run.execution !== "foreground" && value.run.execution !== "async") ||
