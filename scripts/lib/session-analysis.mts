@@ -22,6 +22,8 @@ import type { ToolPair } from "../../extensions/the-last-harness/tool-pairing.js
 import {
   BACKGROUND_COMPLETION_NUDGE,
   CONTROL_NOTICE_NUDGE,
+  isLegacyCompletionText,
+  isLegacyControlText,
   isCompletionBatchCandidate,
   MAX_COMPLETION_BATCH_COUNT,
   MAX_COMPLETION_CHUNK_ENTRIES,
@@ -1239,17 +1241,9 @@ function projectMessageEntry(
   if (customType === SUBAGENT_NOTIFY_TYPE || customType === SUBAGENT_CONTROL_TYPE) {
     projected.customType = customType;
     const text = messageTextForProjection(message.content);
-    if (
-      customType === SUBAGENT_NOTIFY_TYPE &&
-      text !== undefined &&
-      /^Background tasks? (?:completed|failed|paused)(?:\s*\([^)]*\))?:/.test(text)
-    )
+    if (customType === SUBAGENT_NOTIFY_TYPE && isLegacyCompletionText(text))
       projected.legacyNotification = "completion";
-    if (
-      customType === SUBAGENT_CONTROL_TYPE &&
-      text !== undefined &&
-      /^Subagent(?: run)? needs attention\b/.test(text)
-    )
+    if (customType === SUBAGENT_CONTROL_TYPE && isLegacyControlText(text))
       projected.legacyNotification = "control";
     if (hasOwn(message, "details")) {
       const details = isCompletionBatchCandidate(message.details)

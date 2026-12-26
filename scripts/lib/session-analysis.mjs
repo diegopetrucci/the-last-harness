@@ -18,7 +18,7 @@ import { createReadStream, realpathSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { createInterface } from "node:readline";
 import { pairToolCalls } from "../../extensions/the-last-harness/tool-pairing.js";
-import { BACKGROUND_COMPLETION_NUDGE, CONTROL_NOTICE_NUDGE, isCompletionBatchCandidate, MAX_COMPLETION_BATCH_COUNT, MAX_COMPLETION_CHUNK_ENTRIES, MAX_COMPLETION_BATCH_ID_LENGTH, projectCompletionBatchFlushFields, SUBAGENT_ACTIONS, SUBAGENT_COMPLETION_BATCH_KIND, SUBAGENT_COMPLETION_BATCH_SCHEMA_VERSION, SUBAGENT_CONTROL_TYPE, SUBAGENT_NOTIFY_TYPE, } from "./subagent-analysis-parser.mjs";
+import { BACKGROUND_COMPLETION_NUDGE, CONTROL_NOTICE_NUDGE, isLegacyCompletionText, isLegacyControlText, isCompletionBatchCandidate, MAX_COMPLETION_BATCH_COUNT, MAX_COMPLETION_CHUNK_ENTRIES, MAX_COMPLETION_BATCH_ID_LENGTH, projectCompletionBatchFlushFields, SUBAGENT_ACTIONS, SUBAGENT_COMPLETION_BATCH_KIND, SUBAGENT_COMPLETION_BATCH_SCHEMA_VERSION, SUBAGENT_CONTROL_TYPE, SUBAGENT_NOTIFY_TYPE, } from "./subagent-analysis-parser.mjs";
 import { ACCEPTANCE_STATUSES, safeOpaqueString, TELEMETRY_TIMING_FIELDS, OUTCOME_STATES, TERMINATION_REASONS, } from "./subagent-analysis-validation.mjs";
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -1133,13 +1133,9 @@ function projectMessageEntry(entry, message) {
     if (customType === SUBAGENT_NOTIFY_TYPE || customType === SUBAGENT_CONTROL_TYPE) {
         projected.customType = customType;
         const text = messageTextForProjection(message.content);
-        if (customType === SUBAGENT_NOTIFY_TYPE &&
-            text !== undefined &&
-            /^Background tasks? (?:completed|failed|paused)(?:\s*\([^)]*\))?:/.test(text))
+        if (customType === SUBAGENT_NOTIFY_TYPE && isLegacyCompletionText(text))
             projected.legacyNotification = "completion";
-        if (customType === SUBAGENT_CONTROL_TYPE &&
-            text !== undefined &&
-            /^Subagent(?: run)? needs attention\b/.test(text))
+        if (customType === SUBAGENT_CONTROL_TYPE && isLegacyControlText(text))
             projected.legacyNotification = "control";
         if (hasOwn(message, "details")) {
             const details = isCompletionBatchCandidate(message.details)
