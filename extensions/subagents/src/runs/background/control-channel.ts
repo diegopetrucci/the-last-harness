@@ -426,46 +426,53 @@ function parseChildMessageRequest(raw: unknown): ChildMessageRequest | undefined
   };
 }
 
-function consumeMatchingChildMessageRequestsFromDir<T extends ChildMessageRequest>(
+/** Read in timestamp order, taking ownership only as each handler is reached. */
+export function* takeChildMessageRequests(
   dir: string,
-  matches: (request: ChildMessageRequest) => request is T,
   fsImpl: InboxFileSystem = fs,
-): T[] {
-  if (!fsImpl.existsSync(dir)) return [];
-  const requests: T[] = [];
-  for (const entry of fsImpl
-    .readdirSync(dir)
-    .filter((name) => name.endsWith(".json"))
-    .sort()) {
-    const requestPath = path.join(dir, entry);
-    let parsed: ChildMessageRequest | undefined;
+): Generator<ChildMessageRequest> {
+  if (!fsImpl.existsSync(dir)) return;
+  const requests: { file: string; request: ChildMessageRequest }[] = [];
+  for (const entry of fsImpl.readdirSync(dir)) {
+    if (!entry.endsWith(".json")) continue;
+    const file = path.join(dir, entry);
+    let raw: string;
     try {
-      parsed = parseChildMessageRequest(JSON.parse(fsImpl.readFileSync(requestPath, "utf-8")));
+      raw = fsImpl.readFileSync(file, "utf-8");
     } catch {
-      parsed = undefined;
-    }
-    if (parsed && !matches(parsed)) continue;
-    try {
-      fsImpl.rmSync(requestPath, { recursive: true });
-    } catch {
-      // Already removed by a concurrent check — do not execute it twice.
       continue;
     }
-    if (parsed) requests.push(parsed as T);
+    let request: ChildMessageRequest | undefined;
+    try {
+      request = parseChildMessageRequest(JSON.parse(raw));
+    } catch {
+      // Invalid JSON cannot be delivered.
+    }
+    if (request) requests.push({ file, request });
+    else {
+      try {
+        fsImpl.rmSync(file);
+      } catch {
+        /* Another consumer may own it. */
+      }
+    }
   }
-  return requests.sort((left, right) => left.ts - right.ts || left.id.localeCompare(right.id));
+  requests.sort(({ request: a }, { request: b }) => a.ts - b.ts || a.id.localeCompare(b.id));
+  for (const { file, request } of requests) {
+    try {
+      fsImpl.rmSync(file);
+    } catch {
+      continue;
+    }
+    yield request;
+  }
 }
 
 export function consumeChildMessageRequestsFromDir(
   dir: string,
   fsImpl: InboxFileSystem = fs,
 ): ChildMessageRequest[] {
-  return consumeMatchingChildMessageRequestsFromDir(
-    dir,
-    (request): request is ChildMessageRequest =>
-      request.type === "steer" || request.type === "resume",
-    fsImpl,
-  );
+  return [...takeChildMessageRequests(dir, fsImpl)];
 }
 
 export function consumeChildMessageRequests(
@@ -645,7 +652,7 @@ export function watchAsyncControlInbox(
       // undefined request tells the runner to use its normal interrupt path,
       // while an unclaimed rename failure remains retryable and is not fired.
       if (interruptRequest.claimed) opts.onInterrupt(interruptRequest.request);
-      for (const request of consumeChildMessageRequests(asyncDir, fsImpl)) {
+      for (const request of takeChildMessageRequests(steerRequestsDir(asyncDir), fsImpl)) {
         if (request.type === "resume") opts.onResume?.(request);
         else opts.onSteer?.(request);
       }
