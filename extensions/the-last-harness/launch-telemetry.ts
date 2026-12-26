@@ -16,6 +16,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   PACKAGED_PRIMARY_AGENT_ROLES,
+  packagedMinorAgentDir,
   PACKAGED_MINOR_AGENT_ROLES,
 } from "../shared/project-agent-provenance.js";
 import {
@@ -528,7 +529,7 @@ function readSubagentFrontmatterConfig(
   currentModel: ProviderModelReference | undefined,
   availableModels: readonly ProviderModelReference[],
 ): { thinking?: string; model?: string } {
-  const filePath = join(agentDir, "tlh", "agents", "subagents", `${name}.md`);
+  const filePath = join(packagedMinorAgentDir(agentDir), `${name}.md`);
   const content = readText(filePath);
   if (!content) return {};
   const { frontmatter, tlhModelDefaults } = parseFrontmatter(content);

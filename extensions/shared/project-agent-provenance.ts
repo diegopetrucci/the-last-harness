@@ -32,6 +32,10 @@ function agentDir(): string {
   return path.join(os.homedir(), ".pi", "agent");
 }
 
+export function packagedMinorAgentDir(profile: string): string {
+  return path.join(profile, "tlh", "agents", "subagents");
+}
+
 /** Return whether a config is the exact installer-managed TLH minor-agent file. */
 export function isCanonicalPackagedMinorAgent(agent: unknown): boolean {
   if (typeof agent !== "object" || agent === null || Array.isArray(agent)) return false;
@@ -44,13 +48,7 @@ export function isCanonicalPackagedMinorAgent(agent: unknown): boolean {
     return false;
   }
   try {
-    const canonicalPath = path.join(
-      agentDir(),
-      "tlh",
-      "agents",
-      "subagents",
-      `${candidate.name}.md`,
-    );
+    const canonicalPath = path.join(packagedMinorAgentDir(agentDir()), `${candidate.name}.md`);
     return path.resolve(candidate.filePath) === path.resolve(canonicalPath);
   } catch {
     return false;

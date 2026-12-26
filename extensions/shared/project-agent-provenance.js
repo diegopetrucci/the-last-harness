@@ -26,6 +26,9 @@ function agentDir() {
     }
     return path.join(os.homedir(), ".pi", "agent");
 }
+export function packagedMinorAgentDir(profile) {
+    return path.join(profile, "tlh", "agents", "subagents");
+}
 export function isCanonicalPackagedMinorAgent(agent) {
     if (typeof agent !== "object" || agent === null || Array.isArray(agent))
         return false;
@@ -36,7 +39,7 @@ export function isCanonicalPackagedMinorAgent(agent) {
         return false;
     }
     try {
-        const canonicalPath = path.join(agentDir(), "tlh", "agents", "subagents", `${candidate.name}.md`);
+        const canonicalPath = path.join(packagedMinorAgentDir(agentDir()), `${candidate.name}.md`);
         return path.resolve(candidate.filePath) === path.resolve(canonicalPath);
     }
     catch {
