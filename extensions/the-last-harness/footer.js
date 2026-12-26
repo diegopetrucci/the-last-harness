@@ -1,4 +1,5 @@
 // Generated from extensions/the-last-harness/footer.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { hasStandaloneUsage } from "../shared/usage.js";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { keyText, } from "@earendil-works/pi-coding-agent";
 import { estimateToolResultTokens, estimateTokensFromChars } from "./tool-token-estimates.js";
@@ -29,7 +30,7 @@ function collectUsageTotals(ctx) {
     for (const entry of ctx.sessionManager.getEntries()) {
         const raw = entry;
         let usage;
-        if (raw.type === "usage" || raw.type === "branch_summary" || raw.type === "compaction") {
+        if (hasStandaloneUsage(raw.type)) {
             usage = raw.usage;
         }
         else if (raw.type === "message" &&

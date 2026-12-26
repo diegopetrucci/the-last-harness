@@ -1,3 +1,4 @@
+import { hasStandaloneUsage } from "../shared/usage.js";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import {
   keyText,
@@ -62,7 +63,7 @@ function collectUsageTotals(ctx: ExtensionContext) {
       usage?: unknown;
     };
     let usage: unknown;
-    if (raw.type === "usage" || raw.type === "branch_summary" || raw.type === "compaction") {
+    if (hasStandaloneUsage(raw.type)) {
       usage = raw.usage;
     } else if (
       raw.type === "message" &&
