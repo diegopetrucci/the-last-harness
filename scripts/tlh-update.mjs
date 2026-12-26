@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Generated from scripts/tlh-update.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
 import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -11,7 +12,6 @@ import { formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig,
 import { assignOptionValue, defaultTlhAgentDir, defaultTlhBinDir, expandHomePath, isPinnedTagRef, } from "./lib/tlh-install-utils.mjs";
 import { readDefaultExtensions } from "./lib/default-extensions.mjs";
 import { evaluateMcpAdapterCutover, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
-const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 const DEFAULT_WRAPPER_NAME = "tlh";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);

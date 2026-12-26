@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
 import {
   accessSync,
   chmodSync,
@@ -38,7 +39,6 @@ import {
   MCP_ADAPTER_CUTOVER_EXTENSION_ID,
 } from "./lib/mcp-adapter-cutover.mjs";
 
-const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 const DEFAULT_WRAPPER_NAME = "tlh";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);

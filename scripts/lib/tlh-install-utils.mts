@@ -13,6 +13,8 @@ import process from "node:process";
 
 import { pathWithinOrEqual, realpathForCompare } from "./tlh-install-paths.mjs";
 
+export const DEFAULT_REPO = "diegopetrucci/the-last-harness";
+
 /** Install/update track inference accepts historical ref spellings beyond published vX.Y.Z releases. */
 export function isPinnedTagRef(ref: string): boolean {
   return /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(ref);

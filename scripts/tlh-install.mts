@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
 import { randomUUID } from "node:crypto";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
@@ -106,7 +107,6 @@ import {
   type RuntimeMarkerOrigin,
 } from "./lib/tlh-install-runtime.mjs";
 
-const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 const DEFAULT_REF = "main";
 const PINNED_PI_VERSION = "1.12.0";
 // Keep in sync with TLH_PINNED_PI_VERSION in install.sh.
@@ -269,7 +269,7 @@ Environment overrides:
   TLH_AGENT_DIR        Isolated Pi agent dir (explicit; overrides the ref-derived default)
   TLH_BIN_DIR          Wrapper install dir
   TLH_WRAPPER_NAME     Wrapper command name (explicit; overrides the ref-derived default)
-  TLH_REPO             GitHub repo, owner/name (default: diegopetrucci/the-last-harness)
+  TLH_REPO             GitHub repo, owner/name (default: ${DEFAULT_REPO})
   TLH_REF              Raw-file ref and package ref (default: main in source; release assets pin this to their tag)
   TLH_UPDATE_TRACK     Update track for future tlh update
   TLH_PACKAGE_SOURCE   Package source passed to \`pi install\`
