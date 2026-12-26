@@ -1,6 +1,6 @@
 // Generated from extensions/the-last-harness/tickets.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { spawnSync } from "node:child_process";
-import { statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { expandHomePath } from "./common.js";
 const TK_VALIDATION_TIMEOUT_MS = 5000;
@@ -96,10 +96,21 @@ function resolveGitWorktreeRoot(cwd) {
     const root = (result.stdout || "").trim();
     return root ? resolve(root) : undefined;
 }
-function resolveDefaultTicketsDir(cwd) {
-    return join(resolveGitWorktreeRoot(cwd) ?? resolve(cwd), ".tickets");
-}
 let lastAutoScope;
+function stillInWorktree(cwd, root) {
+    try {
+        let dir = realpathSync(cwd);
+        while (!existsSync(join(dir, ".git"))) {
+            if (dir === root || dirname(dir) === dir)
+                return false;
+            dir = dirname(dir);
+        }
+        return dir === root;
+    }
+    catch {
+        return false;
+    }
+}
 export function activateTlhTicketSessionScope(cwd) {
     const current = process.env.TICKETS_DIR?.trim();
     const marker = process.env[TICKETS_DIR_AUTO_MARKER]?.trim();
@@ -108,16 +119,15 @@ export function activateTlhTicketSessionScope(cwd) {
         return current;
     }
     const resolvedCwd = resolve(cwd);
-    if (current &&
-        lastAutoScope &&
-        current === lastAutoScope.dir &&
-        resolvedCwd === lastAutoScope.cwd) {
+    if (lastAutoScope?.cwd === resolvedCwd &&
+        current === join(lastAutoScope.root, ".tickets") &&
+        stillInWorktree(resolvedCwd, lastAutoScope.root))
         return current;
-    }
-    const scopedDir = resolveDefaultTicketsDir(resolvedCwd);
+    const root = resolveGitWorktreeRoot(resolvedCwd);
+    lastAutoScope = root ? { cwd: resolvedCwd, root } : undefined;
+    const scopedDir = join(root ?? resolvedCwd, ".tickets");
     process.env.TICKETS_DIR = scopedDir;
     process.env[TICKETS_DIR_AUTO_MARKER] = scopedDir;
-    lastAutoScope = { cwd: resolvedCwd, dir: scopedDir };
     return scopedDir;
 }
 export function findValidTlhTicketCommand(settings, agentDir, options = {}) {

@@ -825,3 +825,10 @@ test(
     });
   },
 );
+
+test("auto ticket scope discovers a new parent worktree at the same cwd", () => {
+  const { dir, agent } = tempFixture();
+  assert.equal(activateTlhTicketSessionScope(agent), join(agent, ".tickets"));
+  runGit(dir, "init");
+  assert.equal(activateTlhTicketSessionScope(agent), join(realpathSync(dir), ".tickets"));
+});
