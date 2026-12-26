@@ -5,6 +5,7 @@
  * never opens session files, async artifacts, or run-history.jsonl itself.
  */
 
+import { analysisToolName } from "./subagent-analysis-parser.mjs";
 import { aggregateCoverage, type ScanCoverage } from "./session-analysis-coverage.mjs";
 import type { SessionScanResult } from "./session-analysis.mjs";
 import {
@@ -364,12 +365,7 @@ export function analyzeSubagentSessions(
       for (let itemIndex = 0; itemIndex < message.content.length; itemIndex++) {
         const rawItem = message.content[itemIndex];
         if (!isObject(rawItem) || rawItem.type !== "toolCall") continue;
-        const toolName =
-          typeof rawItem.toolName === "string"
-            ? rawItem.toolName
-            : typeof rawItem.name === "string"
-              ? rawItem.name
-              : undefined;
+        const toolName = analysisToolName(rawItem);
         if (toolName !== "subagent") continue;
         const callId =
           typeof rawItem.toolCallId === "string"

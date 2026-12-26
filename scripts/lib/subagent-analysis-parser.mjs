@@ -726,3 +726,10 @@ export function telemetryExecutionFromRaw(value) {
         ? value.run.execution
         : "unknown";
 }
+export function analysisToolName(item) {
+    return typeof item.toolName === "string"
+        ? item.toolName
+        : typeof item.name === "string"
+            ? item.name
+            : undefined;
+}

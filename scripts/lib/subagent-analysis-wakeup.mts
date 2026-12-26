@@ -1,3 +1,4 @@
+import { analysisToolName } from "./subagent-analysis-parser.mjs";
 import { createHash } from "node:crypto";
 import type { SessionScanResult } from "./session-analysis.mjs";
 import {
@@ -168,12 +169,7 @@ function managementCallsForWakeup(
   if (runIds.size === 0 || !Array.isArray(message.content)) return managementCalls;
   for (const rawItem of message.content) {
     if (!isObject(rawItem) || rawItem.type !== "toolCall") continue;
-    const toolName =
-      typeof rawItem.toolName === "string"
-        ? rawItem.toolName
-        : typeof rawItem.name === "string"
-          ? rawItem.name
-          : undefined;
+    const toolName = analysisToolName(rawItem);
     if (toolName !== "subagent") continue;
     const operation = parsedCallOperation(rawItem);
     const action = operation.action;

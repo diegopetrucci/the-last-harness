@@ -892,3 +892,11 @@ export function telemetryExecutionFromRaw(value: unknown): SubagentExecution {
     ? value.run.execution
     : "unknown";
 }
+
+export function analysisToolName(item: Record<string, unknown>): string | undefined {
+  return typeof item.toolName === "string"
+    ? item.toolName
+    : typeof item.name === "string"
+      ? item.name
+      : undefined;
+}
