@@ -178,6 +178,7 @@ extensions/subagents/src/runs/background/async-status.js linguist-generated=true
 extensions/subagents/src/runs/background/async-status-boundary.js linguist-generated=true
 extensions/subagents/src/runs/background/awaited-progress.js linguist-generated=true
 extensions/subagents/src/runs/background/awaited-run-deadline.js linguist-generated=true
+extensions/subagents/src/runs/background/child-exit-deadline.js linguist-generated=true
 extensions/subagents/src/runs/background/awaited-run-owner.js linguist-generated=true
 extensions/subagents/src/runs/background/awaited-run-registry.js linguist-generated=true
 extensions/subagents/src/runs/background/cancellation-projection.js linguist-generated=true

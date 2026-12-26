@@ -56,6 +56,82 @@ describe("runner containment of live child process groups", () => {
     for (const dir of tempDirs.splice(0)) removeTempDir(dir);
   });
 
+  for (const { label, late, role, response } of [
+    { label: "retires a late child with empty output", late: true, role: true, response: {} },
+    {
+      label: "retires a late child with output",
+      late: true,
+      role: true,
+      response: { output: "late" },
+    },
+    {
+      label: "blocks model fallback on a late provider failure",
+      late: true,
+      role: true,
+      response: { stderr: "provider quota exceeded", exitCode: 1 },
+    },
+    { label: "preserves a timely exit", late: false, role: true, response: { output: "on time" } },
+    {
+      label: "does not retire for a run-owned deadline",
+      late: true,
+      role: false,
+      response: { output: "done" },
+    },
+  ]) {
+    it(`${label} when settlement beats deadline delivery`, async (t) => {
+      const root = createTempDir("tlh-delayed-deadline-");
+      tempDirs.push(root);
+      const sessionFile = path.join(root, "sessions", "child.jsonl");
+      // Only the runner's clock moves. The real child's exit falls either
+      // side of the deadline, but the runner sees both closes after it.
+      const start = Date.now() - (late ? 120_000 : 0);
+      t.mock.timers.enable({ apis: ["Date"], now: start });
+      mockPi.onCall(response);
+      mockPi.onCall({ output: "unexpected retry" });
+      let recorded = 0;
+      const pending = runSingleStep(
+        makeRunnerStep("worker", "Report once.", {
+          sessionFile,
+          timeoutOwner: role ? "role" : "run",
+          timeoutMs: 120_000,
+          modelCandidates: ["test/primary", "test/backup"],
+        }),
+        {
+          cwd: root,
+          sessionEnabled: true,
+          sessionDir: path.dirname(sessionFile),
+          artifactConfig,
+          id: "delayed-deadline",
+          flatIndex: 0,
+          flatStepCount: 1,
+          outputFile: path.join(root, "output.log"),
+          deadlineAt: start + 60_000,
+          onTimeout: () => {
+            recorded++;
+          },
+        },
+        () => {},
+      );
+      t.mock.timers.tick(180_000);
+      const result = await pending;
+      assert.equal(mockPi.callCount(), 1);
+      const expired = late && role;
+      if (role) {
+        assert.equal(recorded, expired ? 1 : 0);
+        assert.equal(result.timedOut === true, expired);
+        assert.equal(result.exitCode, expired ? 1 : 0);
+        if (expired) assert.equal(result.terminationReason, "timed_out");
+        else assert.equal(result.finalOutput, "on time");
+      }
+      const lease = readSessionRecord(sessionFile);
+      assert.equal(lease.status, "ok");
+      assert.equal(lease.record.lease, undefined);
+      assert.equal(lease.record.cleanFinal?.generation, lease.record.generation);
+      assert.equal(lease.record.retired, expired);
+      assert.equal(lease.record.retiredReason, expired ? "role-timeout" : undefined);
+    });
+  }
+
   it("stops the child when the output log cannot be opened", async () => {
     const root = createTempDir("tlh-log-open-");
     tempDirs.push(root);
