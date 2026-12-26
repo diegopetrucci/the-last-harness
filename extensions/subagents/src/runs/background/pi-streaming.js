@@ -1,6 +1,7 @@
 // Generated from extensions/subagents/src/runs/background/pi-streaming.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
+import { finished } from "node:stream/promises";
 import {} from "../../shared/types.js";
 import { buildSubagentSpawnEnv, getPiSpawnCommand } from "../shared/pi-spawn.js";
 import { CHILD_PROTOCOL_HARD_KILL_GRACE_MS, appendBoundedChildMessage, boundChildError, boundChildStderrError, claimChildTerminalReason, childUsageNumber, createBoundedBytePrefix, createBoundedByteTail, createBoundedLineReader, formatBoundedRawStdout, formatBoundedStderr, formatProtocolOutputLimit, formatStderrLineOverflow, formatStderrTailOverflow, isChildLivenessEnvelope, MAX_CHILD_RAW_STDOUT_BYTES, MAX_CHILD_STDERR_LINE_BYTES, parseChildProtocolInput, } from "../shared/child-protocol.js";
@@ -73,19 +74,30 @@ export function terminateLiveChildGroups(graceMs = LIVE_CHILD_GROUP_TERM_GRACE_M
 }
 export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env, piPackageRoot, piArgv1, childEventContext, registerInterrupt, onChildEvent, transcriptWriter, registerTimeout, timeoutMessage, onChildProtocolOutputLimit, context) {
     return new Promise((resolve) => {
-        const outputStream = fs.createWriteStream(outputFile, { flags: "w" });
         const spawnEnv = buildSubagentSpawnEnv(process.env, env);
         const spawnSpec = getPiSpawnCommand(args, {
             ...(piPackageRoot ? { piPackageRoot } : {}),
             ...(piArgv1 ? { argv1: piArgv1 } : {}),
         });
         const ownsProcessGroup = supportsOwnedProcessGroupCleanup();
-        const child = spawn(spawnSpec.command, spawnSpec.args, {
-            cwd,
-            stdio: ["ignore", "pipe", "pipe"],
-            env: spawnEnv,
-            windowsHide: true,
-            ...(ownsProcessGroup ? { detached: true } : {}),
+        const outputStream = fs.createWriteStream(outputFile, { flags: "w" });
+        let child;
+        try {
+            child = spawn(spawnSpec.command, spawnSpec.args, {
+                cwd,
+                stdio: ["ignore", "pipe", "pipe"],
+                env: spawnEnv,
+                windowsHide: true,
+                ...(ownsProcessGroup ? { detached: true } : {}),
+            });
+        }
+        catch (spawnError) {
+            outputStream.on("error", () => { });
+            outputStream.destroy();
+            throw spawnError;
+        }
+        const outputDone = finished(outputStream).catch((cause) => {
+            failOnChildPersistence("Failed to write child output", cause);
         });
         const processGroupId = ownsProcessGroup && typeof child.pid === "number" && child.pid > 0 ? child.pid : undefined;
         const processGroupOwner = processGroupId
@@ -318,6 +330,16 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
             })();
             return cleanupPromise;
         };
+        function finish(result) {
+            outputStream.end();
+            void outputDone.then(() => {
+                if (persistenceFailure && !terminalReason.reason && result.exitCode === 0) {
+                    result.exitCode = 1;
+                    result.error ??= error;
+                }
+                resolve(result);
+            });
+        }
         const finalize = (exitCode, signal) => {
             if (settled)
                 return;
@@ -380,8 +402,7 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
                 finalError !== stderrText.trim()) {
                 outputStream.write(`${wroteHumanReadableOutput ? "\n" : ""}${finalError}\n`);
             }
-            outputStream.end();
-            resolve({
+            finish({
                 stderr: stderrText,
                 stderrTruncated: stderrTail.wasTruncated() || stderrLineOverflow,
                 protocolOutputLimit,
@@ -614,10 +635,9 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
             clearDrainTimers();
             clearCloseFallbackTimer();
             clearStdioGuard();
-            outputStream.end();
             const finalOutput = getFinalOutput(messages) || formatBoundedRawStdout(rawStdout).trim();
             const spawnErrorMessage = boundChildError(spawnError instanceof Error ? spawnError.message : String(spawnError));
-            resolve({
+            finish({
                 stderr: formatBoundedStderr(stderrTail),
                 stderrTruncated: stderrTail.wasTruncated() || stderrLineOverflow,
                 protocolOutputLimit,
