@@ -9,6 +9,7 @@ import {
   reconcileAsyncRun,
 } from "../../src/runs/background/stale-run-reconciler.ts";
 import {
+  mergeAndWriteSourceRunnerStatus,
   transitionLifecycleStatus,
   writeNormalizedLifecycleStatus,
 } from "../../src/runs/shared/lifecycle-state.ts";
@@ -120,6 +121,44 @@ describe("async stale-run reconciliation", () => {
       assert.equal(result.status?.state, "complete");
       assert.equal(fs.existsSync(path.join(resultsDir, "run-cache-bypass.json")), false);
       assert.deepEqual(fs.readFileSync(statusPath), before);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not publish a stale failure when the runner finishes during the PID check", () => {
+    const root = tempRoot("pi-stale-finish-race-");
+    try {
+      const asyncDir = path.join(root, "run-finished");
+      const resultsDir = path.join(root, "results");
+      const running = writeNormalizedLifecycleStatus(asyncDir, {
+        runId: "run-finished",
+        mode: "single",
+        state: "running",
+        pid: 12345,
+        startedAt: 1000,
+        steps: [{ agent: "worker", status: "running" }],
+      });
+
+      const result = reconcileAsyncRun(asyncDir, {
+        resultsDir,
+        kill: () => {
+          // A normal runner merge keeps the generation. Its result has already been consumed.
+          mergeAndWriteSourceRunnerStatus(asyncDir, {
+            ...running,
+            state: "complete",
+            endedAt: 2000,
+            steps: [{ agent: "worker", status: "complete" }],
+          });
+          throw errno("ESRCH");
+        },
+      });
+
+      assert.equal(result.repaired, false);
+      assert.equal(result.status?.state, "complete");
+      assert.equal(readStatus(asyncDir)?.lifecycle?.generation, running.lifecycle?.generation);
+      assert.equal(fs.existsSync(path.join(resultsDir, "run-finished.json")), false);
+      assert.equal(fs.existsSync(path.join(asyncDir, "events.jsonl")), false);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

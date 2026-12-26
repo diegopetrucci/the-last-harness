@@ -16,7 +16,7 @@ import {
   transitionLifecycleStatus,
   withLifecycleContinuation,
 } from "../shared/lifecycle-state.ts";
-function isClaimedPausedLifecycle(status: AsyncStatus | null | undefined, index = 0): boolean {
+function hasPausedClaimToken(status: AsyncStatus | null | undefined, index = 0): boolean {
   const continuation = lifecycleContinuationForIndex(status, index);
   return Boolean(
     status?.state === "paused" &&
@@ -147,7 +147,7 @@ export function cancelPersistedPausedAsyncRun(
         details: { mode: "management", results: [] },
       };
     }
-    if (alreadyClaimed || isClaimedPausedLifecycle(current, targetIndex)) {
+    if (alreadyClaimed || hasPausedClaimToken(current, targetIndex)) {
       return {
         content: [
           {

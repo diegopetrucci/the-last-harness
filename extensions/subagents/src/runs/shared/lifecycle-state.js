@@ -629,13 +629,14 @@ export function mergeAndWriteSourceRunnerStatus(asyncDir, inMemory, lockOptions)
         if (!(error instanceof LifecycleLockExhaustedError))
             throw error;
         if (inMemory.state !== "failed")
-            return readFallback(asyncDir, inMemory);
+            return readFallback(asyncDir, error);
         try {
             return withLifecycleStatusLock(asyncDir, (persisted) => {
-                if (!persisted ||
-                    !isActiveLifecycleState(persisted.state) ||
+                if (!persisted)
+                    throw error;
+                if (!isActiveLifecycleState(persisted.state) ||
                     lifecycleGeneration(persisted) !== memoryGeneration)
-                    return persisted ?? normalizeAsyncLifecycleStatus(inMemory);
+                    return persisted;
                 const merged = mergeStatusMonotonicRuntime(normalizeAsyncLifecycleStatus(persisted), inMemory, false);
                 return writeNormalizedLifecycleStatus(asyncDir, {
                     ...persisted,
@@ -663,12 +664,15 @@ export function mergeAndWriteSourceRunnerStatus(asyncDir, inMemory, lockOptions)
         catch (retryError) {
             if (!(retryError instanceof LifecycleLockExhaustedError))
                 throw retryError;
-            return readFallback(asyncDir, inMemory);
+            return readFallback(asyncDir, retryError);
         }
     }
 }
-function readFallback(asyncDir, inMemory) {
-    return readStatus(asyncDir, { cache: false }) ?? normalizeAsyncLifecycleStatus(inMemory);
+function readFallback(asyncDir, error) {
+    const persisted = readStatus(asyncDir, { cache: false });
+    if (!persisted)
+        throw error;
+    return persisted;
 }
 function continuationTargetExists(sourceAsyncDir, id, options) {
     const root = path.resolve(options.asyncDirRoot ?? path.dirname(path.resolve(sourceAsyncDir)));

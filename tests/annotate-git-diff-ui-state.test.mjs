@@ -140,17 +140,23 @@ test("review UI inlines commit reconciliation before app refresh handling", asyn
   assert.doesNotMatch(html, /__INLINE_REVIEW_STATE_JS__/);
 });
 
-test("assembled review HTML orders navigation before app and preserves inline escaping", async () => {
+test("assembled review HTML preserves literal markers, inline escaping and script order", async () => {
   const jiti = createJiti(import.meta.url);
   const { buildReviewHtml } = await jiti.import("../extensions/annotate-git-diff/ui.ts");
+  const repoRoot =
+    "</script><script>window.bad=1</script> $& __INLINE_ASSET_CONFIG__ __INLINE_JS__";
   const html = buildReviewHtml({
-    repoRoot: "</script><script>window.bad=1</script> $&",
+    repoRoot,
     files: [],
     commits: [],
     branchBaseRef: null,
     branchMergeBaseSha: null,
     repositoryHasHead: true,
   });
+  const payload = html.match(/<script id="annotate-git-diff-data"[^>]*>([\s\S]*?)<\/script>/);
+  assert.ok(payload);
+  assert.equal(JSON.parse(payload[1]).repoRoot, repoRoot);
+
   const stateIndex = html.indexOf(
     "global.__reconcileReviewCommitState = reconcileReviewCommitState",
   );
@@ -163,5 +169,4 @@ test("assembled review HTML orders navigation before app and preserves inline es
   assert.doesNotMatch(html, /__INLINE_REVIEW_(?:STATE|NAVIGATION)_JS__/);
   assert.ok(html.includes("\\u003c/script\\u003e"));
   assert.ok(html.includes("\\u003cscript\\u003ewindow.bad=1\\u003c/script\\u003e"));
-  assert.match(html, /\$&/);
 });

@@ -11,6 +11,7 @@ import type { SubagentLiveDetailController } from "./subagent-shortcuts.ts";
 import type { ProjectAgentIdentity } from "../agents/project-agent-loader.ts";
 import type { ChildLocationSnapshot } from "./child-location.ts";
 import { MAX_PARALLEL_CONCURRENCY, MAX_TOP_LEVEL_PARALLEL_TASKS } from "./parallel-limits.ts";
+import type { SubagentTerminationReason } from "./termination-reasons.ts";
 import type { SubagentRunTelemetry } from "./telemetry.ts";
 
 // ============================================================================
@@ -50,6 +51,7 @@ export interface Usage {
   turns: number;
 }
 
+/** Provider evidence counts input and output only. Cache counters are separate. */
 export interface TokenUsage {
   input: number;
   output: number;
@@ -215,19 +217,7 @@ export type AcceptanceLedgerStatus =
   | "rejected"
   | "skipped";
 
-/** Stable machine-readable reason why a child execution segment terminated. */
-export type SubagentTerminationReason =
-  | "completed"
-  | "output_limit"
-  | "model_error"
-  | "interrupted"
-  | "timed_out"
-  | "tool_budget_blocked"
-  | "paused"
-  | "cancelled"
-  | "process_exit"
-  | "context_exhausted"
-  | "unknown";
+export type { SubagentTerminationReason } from "./termination-reasons.ts";
 
 /** Per-response child context diagnostics. Values are never cumulative billed-token totals. */
 export interface ContextUsageDiagnostics {

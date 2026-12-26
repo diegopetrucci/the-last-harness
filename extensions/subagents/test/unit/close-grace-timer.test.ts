@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { PassThrough } from "node:stream";
 import { after, describe, it } from "node:test";
 import {
   attachPostExitStdioGuard,
@@ -63,6 +64,7 @@ function reapGroup(pid: number | undefined): void {
 
 interface RunResult {
   resolvedMs: number;
+  exitToCloseMs?: number;
   exitCode: number | null;
   stdout: string;
 }
@@ -80,6 +82,10 @@ function runWithGuard(
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
+    let exitedAt: number | undefined;
+    child.once("exit", () => {
+      exitedAt = performance.now();
+    });
     const clearGuard = attachPostExitStdioGuard(child, { idleMs, hardMs });
     const hardStop = setTimeout(() => {
       reapGroup(child.pid);
@@ -99,10 +105,11 @@ function runWithGuard(
       // Drain stderr so the child cannot block on a full pipe.
     });
     child.on("close", (code) => {
+      const exitToCloseMs = exitedAt === undefined ? undefined : performance.now() - exitedAt;
       clearTimeout(hardStop);
       clearGuard();
       reapGroup(child.pid);
-      resolve({ resolvedMs: Date.now() - start, exitCode: code, stdout });
+      resolve({ resolvedMs: Date.now() - start, exitToCloseMs, exitCode: code, stdout });
     });
     child.on("error", reject);
   });
@@ -125,6 +132,21 @@ describe("attachPostExitStdioGuard", () => {
     );
   });
 
+  it("cancels both pending cutoffs on close", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const child = Object.assign(new ChildProcess(), {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+    });
+    attachPostExitStdioGuard(child, { idleMs: 2000, hardMs: 8000 });
+    child.emit("exit", 0, null);
+    t.mock.timers.tick(1999);
+    child.emit("close", 0, null);
+    t.mock.timers.tick(8000);
+    assert.equal(child.stdout.destroyed, false);
+    assert.equal(child.stderr.destroyed, false);
+  });
+
   it(
     "does not delay a clean exit",
     {
@@ -135,7 +157,8 @@ describe("attachPostExitStdioGuard", () => {
       const result = await runWithGuard(script, 2000, 8000, 5000);
       assert.equal(result.exitCode, 0);
       assert.match(result.stdout, /hello/);
-      assert.ok(result.resolvedMs < 500, `expected fast close, got ${result.resolvedMs}ms`);
+      assert.ok(result.exitToCloseMs !== undefined, "exit must precede close");
+      assert.ok(result.exitToCloseMs < 500, `close followed exit by ${result.exitToCloseMs}ms`);
     },
   );
 

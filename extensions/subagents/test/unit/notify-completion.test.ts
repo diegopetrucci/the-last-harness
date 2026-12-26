@@ -13,6 +13,26 @@ import { SUBAGENT_ASYNC_COMPLETE_EVENT } from "../../src/shared/types.ts";
 import { createPi, terminalResult } from "../support/notify-fixtures.ts";
 
 describe("single completion notifications", () => {
+  it("only advertises recovery for actionable IDs", (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "tlh-notify-resume-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const sessionFile = path.join(root, "session.jsonl");
+    fs.writeFileSync(sessionFile, "");
+    const details = (id: string) =>
+      buildCompletionDetails({
+        id,
+        agent: "worker",
+        success: true,
+        summary: "done",
+        timestamp: 1,
+        sessionFile,
+      });
+    assert.ok(details("a".repeat(128)).resumeTarget);
+    for (const id of ["a".repeat(129), ".", "bad\nid"]) {
+      assert.equal(details(id).resumeTarget, undefined);
+    }
+  });
+
   it("delivers two siblings finishing close together as two immediate notifications", () => {
     const { events, sentMessages, wakes } = createPi();
 

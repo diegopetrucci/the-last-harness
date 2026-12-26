@@ -129,7 +129,11 @@ function isErrno(error: unknown, code: string): boolean {
 
 function isPathWithin(parentPath: string, childPath: string): boolean {
   const relativePath = path.relative(parentPath, childPath);
-  return relativePath === "" || (!relativePath.startsWith("..") && !path.isAbsolute(relativePath));
+  return (
+    relativePath !== ".." &&
+    !relativePath.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relativePath)
+  );
 }
 
 function positiveIdentity(stat: fs.Stats): boolean {

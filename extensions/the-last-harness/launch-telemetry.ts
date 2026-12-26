@@ -1,14 +1,13 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import {
-  homedir,
   arch as osArch,
   platform as osPlatform,
   release as osRelease,
   type as osType,
 } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import {
   CONFIG_DIR_NAME,
@@ -19,6 +18,11 @@ import {
   PACKAGED_PRIMARY_AGENT_ROLES,
   PACKAGED_MINOR_AGENT_ROLES,
 } from "../shared/project-agent-provenance.js";
+import {
+  readSubagentSettingsFile,
+  resolveSubagentProjectPaths,
+  selectSubagentOverride,
+} from "../shared/subagent-overrides.js";
 import {
   THINKING_LEVELS,
   TLH_LAUNCH_TELEMETRY_EVENT_TYPE,
@@ -138,9 +142,6 @@ type TlhLaunchSettings = {
    * Per-agent overrides extracted from settings.subagents.agentOverrides, restricted to the
    * nine bundled subagent names. Any name outside BUNDLED_SUBAGENT_NAMES is dropped here
    * so it can never appear as a telemetry key.
-   *
-   * This is the USER-scope layer only. Project-scope overrides outrank it; see
-   * resolveEffectiveSubagentOverrides.
    */
   subagentOverrides?: Record<string, SubagentOverrideEntry>;
 };
@@ -169,113 +170,29 @@ function extractBundledSubagentOverrides(
     if (typeof entry.model === "string" || entry.model === false)
       overrideEntry.model = entry.model as string | false;
     if (typeof entry.disabled === "boolean") overrideEntry.disabled = entry.disabled;
-    if (Object.keys(overrideEntry).length > 0) {
-      subagentOverrides ??= {};
-      subagentOverrides[name] = overrideEntry;
-    }
+    // Keep the entry even when privacy filtering removes every field. Its presence
+    // still determines which scope wins in selectSubagentOverride.
+    subagentOverrides ??= {};
+    subagentOverrides[name] = overrideEntry;
   }
   return subagentOverrides;
 }
 
-function isDirectorySync(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Locate the nearest project root above `cwd`, mirroring findNearestProjectRoot in
- * extensions/subagents/src/agents/agents.ts:533. A directory qualifies when it contains the Pi
- * project config dir (`CONFIG_DIR_NAME`) or a legacy `.agents` marker. This marker is used only
- * to locate canonical-role settings overrides; it does not re-enable `.agents` custom-agent
- * discovery. The isolated profile's own parent and `~/<CONFIG_DIR_NAME>` are ignored so the user
- * profile is never mistaken for a project.
- *
- * NOTE — Do NOT replace with `SettingsManager.getProjectSettings()`. `FileSettingsStorage` (from
- * `@earendil-works/pi-coding-agent`) sets `projectSettingsPath = join(resolvedCwd, CONFIG_DIR_NAME,
- * "settings.json")` — cwd-only, no upward walk — while the subagents runtime uses
- * `findNearestProjectRoot` + `getProjectAgentSettingsPath` (both in
- * `extensions/subagents/src/agents/agents.ts`) to walk parent directories. Swapping would
- * silently miss a project's `settings.json` when `tlh` is launched from a subdirectory, causing
- * telemetry to report user-scope overrides as effective when a project-scope override should have
- * won. Empty/malformed/absent cases do align between the two APIs; root resolution is the sole
- * blocking difference.
- */
-function findNearestTlhProjectRoot(cwd: string): string | undefined {
-  let ignored: Set<string>;
-  try {
-    ignored = new Set([resolve(dirname(getAgentDir())), resolve(homedir(), CONFIG_DIR_NAME)]);
-  } catch {
-    ignored = new Set<string>();
-  }
-
-  let currentDir = resolve(cwd);
-  while (true) {
-    const projectConfigDir = join(currentDir, CONFIG_DIR_NAME);
-    if (isDirectorySync(projectConfigDir) && !ignored.has(resolve(projectConfigDir)))
-      return currentDir;
-    if (isDirectorySync(join(currentDir, ".agents"))) return currentDir;
-
-    const parentDir = dirname(currentDir);
-    if (parentDir === currentDir) return undefined;
-    currentDir = parentDir;
-  }
-}
-
-/**
- * Read project-scope `subagents.agentOverrides` from `<nearest project root>/<CONFIG_DIR_NAME>/settings.json`,
- * mirroring getProjectAgentSettingsPath in extensions/subagents/src/agents/agents.ts:560.
- *
- * An absent project settings file is the normal case, not an error. Anything unreadable or
- * malformed degrades quietly to `undefined` so reporting falls back to user scope rather than
- * dropping the whole telemetry event.
- *
- * Performs file I/O — must only be called from the deferred (setTimeout) send path.
- */
+/** Only read project settings during the deferred send. Unreadable settings fall back to user scope. */
 function readTlhProjectSubagentOverrides(
   cwd: string,
 ): Record<string, SubagentOverrideEntry> | undefined {
   try {
-    const projectRoot = findNearestTlhProjectRoot(cwd);
-    if (!projectRoot) return undefined;
-    const settingsPath = join(projectRoot, CONFIG_DIR_NAME, "settings.json");
-    const content = readText(settingsPath);
-    if (!content || !content.trim()) return undefined;
-    const settings: unknown = JSON.parse(content);
-    return isPlainObject(settings) ? extractBundledSubagentOverrides(settings) : undefined;
+    const { projectSettingsPath } = resolveSubagentProjectPaths(
+      cwd,
+      getAgentDir(),
+      CONFIG_DIR_NAME,
+    );
+    if (!projectSettingsPath) return undefined;
+    return extractBundledSubagentOverrides(readSubagentSettingsFile(projectSettingsPath));
   } catch {
     return undefined;
   }
-}
-
-/**
- * Resolve the effective per-agent override the subagents runtime would actually apply.
- *
- * TLH's nine canonical minor agents are installed under the fixed
- * `<agent-dir>/tlh/agents/subagents/<name>.md` paths. They are loaded as canonical TLH roles by
- * the runtime's fixed-path discovery; `subagents.agentDirs` is not required and does not select
- * these files. Their settings precedence is still the two-rule override order:
- *   1. project-scope `agentOverrides[name]`
- *   2. user-scope `agentOverrides[name]`
- *   3. otherwise unmodified
- *
- * The winning entry replaces the loser WHOLESALE — the runtime picks one scope's override object
- * and never merges fields across scopes, so a project entry setting only `thinking` also discards
- * a user entry's `model`. Mirror that exactly. Project custom `embedded.<slug>` definitions are
- * intentionally excluded from this telemetry path and never receive these settings overrides.
- */
-function resolveEffectiveSubagentOverrides(
-  userOverrides: Record<string, SubagentOverrideEntry> | undefined,
-  projectOverrides: Record<string, SubagentOverrideEntry> | undefined,
-): Record<string, SubagentOverrideEntry> {
-  const resolved: Record<string, SubagentOverrideEntry> = {};
-  for (const name of BUNDLED_SUBAGENT_NAMES) {
-    const effective = projectOverrides?.[name] ?? userOverrides?.[name];
-    if (effective) resolved[name] = effective;
-  }
-  return resolved;
 }
 
 function readTlhLaunchSettings(): { ok: true; config: TlhLaunchSettings } | { ok: false } {
@@ -672,8 +589,7 @@ function joinModelEffort(model: string, effort: string): string {
  * bundled minor agents.
  *
  * Precedence (highest first):
- *   1. The effective settings override for canonical role <name>, already resolved across project
- *      and user scope by resolveEffectiveSubagentOverrides (project outranks user).
+ *   1. The settings entry chosen for the canonical role by selectSubagentOverride.
  *   2. Provider-aware frontmatter in the canonical installer-managed
  *      <agentDir>/tlh/agents/subagents/<name>.md file, resolved via selectProviderAwareAgentDefaults
  *      for the active provider. Project custom-agent files are not telemetry sources.
@@ -693,7 +609,8 @@ function joinModelEffort(model: string, effort: string): string {
  * BUNDLED_SUBAGENT_NAMES are never emitted as keys.
  */
 function buildSubagentTelemetryPayload(
-  effectiveOverrides: Record<string, SubagentOverrideEntry>,
+  userOverrides: Record<string, SubagentOverrideEntry> | undefined,
+  projectOverrides: Record<string, SubagentOverrideEntry> | undefined,
   agentDir: string | undefined,
   providerId: string | undefined,
   currentModel: ProviderModelReference | undefined,
@@ -701,7 +618,7 @@ function buildSubagentTelemetryPayload(
 ): Record<string, string> {
   const payload: Record<string, string> = {};
   for (const name of BUNDLED_SUBAGENT_NAMES) {
-    const override = effectiveOverrides[name];
+    const override = selectSubagentOverride(name, userOverrides, projectOverrides)?.override;
 
     // A disabled override means the agent won't run; report that as a single token.
     if (override?.disabled === true) {
@@ -750,10 +667,7 @@ export async function sendTlhLaunchTelemetry(snapshot: TlhTelemetrySnapshot): Pr
       : undefined;
   // Project settings read happens here, inside the deferred send — never on the startup path.
   // Absent project settings are the normal case and degrade quietly to user scope.
-  const effectiveSubagentOverrides = resolveEffectiveSubagentOverrides(
-    launchSettings.ok ? launchSettings.config.subagentOverrides : undefined,
-    readTlhProjectSubagentOverrides(snapshot.cwd ?? process.cwd()),
-  );
+  const projectOverrides = readTlhProjectSubagentOverrides(snapshot.cwd ?? process.cwd());
   const osMetadata = await getTlhOsMetadata();
   await sendTlhTelemetry(
     [
@@ -776,7 +690,8 @@ export async function sendTlhLaunchTelemetry(snapshot: TlhTelemetrySnapshot): Pr
             launchSettings.ok ? launchSettings.config.experimental : undefined,
           ),
           ...buildSubagentTelemetryPayload(
-            effectiveSubagentOverrides,
+            launchSettings.ok ? launchSettings.config.subagentOverrides : undefined,
+            projectOverrides,
             agentDir,
             snapshot.providerId,
             currentModel,

@@ -1,9 +1,11 @@
 // Generated from extensions/subagents/src/runs/background/pi-streaming.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { spawn } from "node:child_process";
+import { usageCostUsd, usageTokens } from "../../../../shared/usage.js";
 import * as fs from "node:fs";
+import { finished } from "node:stream/promises";
 import {} from "../../shared/types.js";
 import { buildSubagentSpawnEnv, getPiSpawnCommand } from "../shared/pi-spawn.js";
-import { CHILD_PROTOCOL_HARD_KILL_GRACE_MS, appendBoundedChildMessage, boundChildError, boundChildStderrError, claimChildTerminalReason, childUsageNumber, createBoundedBytePrefix, createBoundedByteTail, createBoundedLineReader, formatBoundedRawStdout, formatBoundedStderr, formatProtocolOutputLimit, formatStderrLineOverflow, formatStderrTailOverflow, isChildLivenessEnvelope, MAX_CHILD_RAW_STDOUT_BYTES, MAX_CHILD_STDERR_LINE_BYTES, parseChildProtocolInput, } from "../shared/child-protocol.js";
+import { CHILD_PROTOCOL_HARD_KILL_GRACE_MS, appendBoundedChildMessage, boundChildError, boundChildStderrError, claimChildTerminalReason, createBoundedBytePrefix, createBoundedByteTail, createBoundedLineReader, formatBoundedRawStdout, formatBoundedStderr, formatProtocolOutputLimit, formatStderrLineOverflow, formatStderrTailOverflow, isChildLivenessEnvelope, MAX_CHILD_RAW_STDOUT_BYTES, MAX_CHILD_STDERR_LINE_BYTES, parseChildProtocolInput, } from "../shared/child-protocol.js";
 import { attachPostExitStdioGuard, trySignalChild } from "../../shared/post-exit-stdio-guard.js";
 import { extractTextFromContent, extractToolArgsPreview, getFinalOutput, synthesizeChildExitDiagnostic, } from "../../shared/utils.js";
 import { cleanupOwnedProcessGroup, createOwnedProcessGroupOwner, probeOwnedProcessGroup, skipOwnedProcessGroupCleanup, supportsOwnedProcessGroupCleanup, } from "../shared/process-group-cleanup.js";
@@ -73,19 +75,49 @@ export function terminateLiveChildGroups(graceMs = LIVE_CHILD_GROUP_TERM_GRACE_M
 }
 export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env, piPackageRoot, piArgv1, childEventContext, registerInterrupt, onChildEvent, transcriptWriter, registerTimeout, timeoutMessage, onChildProtocolOutputLimit, context) {
     return new Promise((resolve) => {
-        const outputStream = fs.createWriteStream(outputFile, { flags: "w" });
         const spawnEnv = buildSubagentSpawnEnv(process.env, env);
         const spawnSpec = getPiSpawnCommand(args, {
             ...(piPackageRoot ? { piPackageRoot } : {}),
             ...(piArgv1 ? { argv1: piArgv1 } : {}),
         });
         const ownsProcessGroup = supportsOwnedProcessGroupCleanup();
-        const child = spawn(spawnSpec.command, spawnSpec.args, {
-            cwd,
-            stdio: ["ignore", "pipe", "pipe"],
-            env: spawnEnv,
-            windowsHide: true,
-            ...(ownsProcessGroup ? { detached: true } : {}),
+        const deadline = context?.roleDeadline;
+        const observeExit = deadline &&
+            spawnSpec.command === process.execPath &&
+            !process.env.PI_SUBAGENT_PI_BINARY?.trim() &&
+            spawnSpec.args[0] !== "-e";
+        if (observeExit) {
+            const extension = import.meta.url.endsWith(".ts") ? "ts" : "js";
+            const preload = new URL(`./child-exit-deadline.${extension}`, import.meta.url);
+            preload.searchParams.set("deadline", String(deadline.at));
+            spawnSpec.args.unshift(`--import=${preload.href}`);
+        }
+        const outputStream = fs.createWriteStream(outputFile, { flags: "w" });
+        let child;
+        try {
+            child = spawn(spawnSpec.command, spawnSpec.args, {
+                cwd,
+                stdio: observeExit ? ["ignore", "pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe"],
+                env: spawnEnv,
+                windowsHide: true,
+                ...(ownsProcessGroup ? { detached: true } : {}),
+            });
+        }
+        catch (spawnError) {
+            outputStream.on("error", () => { });
+            outputStream.destroy();
+            throw spawnError;
+        }
+        let lateExit = false;
+        const exitPipe = child.stdio[3];
+        exitPipe?.on("error", () => { });
+        exitPipe?.on("data", (chunk) => {
+            if (chunk[0] === 1)
+                lateExit = true;
+        });
+        const outputWait = new AbortController();
+        const outputDone = finished(outputStream, { signal: outputWait.signal, cleanup: true }).catch((cause) => {
+            failOnChildPersistence("Failed to write child output", outputWait.signal.aborted ? outputWait.signal.reason : cause);
         });
         const processGroupId = ownsProcessGroup && typeof child.pid === "number" && child.pid > 0 ? child.pid : undefined;
         const processGroupOwner = processGroupId
@@ -217,11 +249,12 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
                 const eventUsage = event.message.usage;
                 if (eventUsage) {
                     usage.turns++;
-                    usage.input += childUsageNumber(eventUsage, "input", "inputTokens");
-                    usage.output += childUsageNumber(eventUsage, "output", "outputTokens");
-                    usage.cacheRead += childUsageNumber(eventUsage, "cacheRead");
-                    usage.cacheWrite += childUsageNumber(eventUsage, "cacheWrite");
-                    usage.cost += childUsageNumber(eventUsage.cost, "total");
+                    const tokens = usageTokens(eventUsage);
+                    usage.input += tokens.input;
+                    usage.output += tokens.output;
+                    usage.cacheRead += tokens.cacheRead;
+                    usage.cacheWrite += tokens.cacheWrite;
+                    usage.cost += usageCostUsd(eventUsage);
                 }
                 if (isTerminalAssistantStop(event.message)) {
                     if (!event.message.errorMessage && extractTextFromContent(event.message.content).trim())
@@ -250,6 +283,7 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
         const FINAL_STOP_GRACE_MS = 1000;
         const HARD_KILL_MS = CHILD_PROTOCOL_HARD_KILL_GRACE_MS;
         const CLOSE_FALLBACK_MS = 1000;
+        const OUTPUT_COMPLETION_GRACE_MS = 1000;
         const INTERRUPT_HARD_KILL_MS = 4000;
         const TIMEOUT_HARD_KILL_MS = CHILD_PROTOCOL_HARD_KILL_GRACE_MS;
         let childExited = false;
@@ -318,6 +352,26 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
             })();
             return cleanupPromise;
         };
+        function finish(result) {
+            outputStream.end();
+            const deadline = setTimeout(() => {
+                const ignoreLateError = () => { };
+                outputStream.once("error", ignoreLateError);
+                outputStream.once("close", () => outputStream.off("error", ignoreLateError));
+                outputWait.abort(new Error(`Log did not close within ${OUTPUT_COMPLETION_GRACE_MS}ms.`));
+                outputStream.destroy();
+            }, OUTPUT_COMPLETION_GRACE_MS);
+            void outputDone.then(() => {
+                clearTimeout(deadline);
+                if (persistenceFailure && !terminalReason.reason && result.exitCode === 0) {
+                    result.exitCode = 1;
+                    result.error ??= error;
+                }
+                if (persistenceFailure)
+                    result.persistenceFailed = true;
+                resolve(result);
+            });
+        }
         const finalize = (exitCode, signal) => {
             if (settled)
                 return;
@@ -332,6 +386,14 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
             clearStdioGuard();
             stdoutReader.end();
             stderrLineReader.end();
+            exitPipe?.destroy();
+            if (lateExit &&
+                deadline &&
+                Date.now() >= deadline.at &&
+                claimChildTerminalReason(terminalReason, "timed_out")) {
+                timedOut = true;
+                deadline.recordTimeout();
+            }
             transcriptWriter?.finishStderr();
             const stderrText = formatBoundedStderr(stderrTail);
             const finalOutput = getFinalOutput(messages) || formatBoundedRawStdout(rawStdout).trim();
@@ -380,8 +442,7 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
                 finalError !== stderrText.trim()) {
                 outputStream.write(`${wroteHumanReadableOutput ? "\n" : ""}${finalError}\n`);
             }
-            outputStream.end();
-            resolve({
+            finish({
                 stderr: stderrText,
                 stderrTruncated: stderrTail.wasTruncated() || stderrLineOverflow,
                 protocolOutputLimit,
@@ -606,6 +667,8 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
             });
         });
         child.on("error", (spawnError) => {
+            if (settled)
+                return;
             processCleanup = skipOwnedProcessGroupCleanup(ownsProcessGroup ? "process_group_unavailable" : "unsupported_platform", processGroupId, ownsProcessGroup);
             settled = true;
             disableSoftInterrupts();
@@ -614,10 +677,9 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
             clearDrainTimers();
             clearCloseFallbackTimer();
             clearStdioGuard();
-            outputStream.end();
             const finalOutput = getFinalOutput(messages) || formatBoundedRawStdout(rawStdout).trim();
             const spawnErrorMessage = boundChildError(spawnError instanceof Error ? spawnError.message : String(spawnError));
-            resolve({
+            finish({
                 stderr: formatBoundedStderr(stderrTail),
                 stderrTruncated: stderrTail.wasTruncated() || stderrLineOverflow,
                 protocolOutputLimit,

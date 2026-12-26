@@ -1,6 +1,5 @@
 // Generated from extensions/subagents/src/runs/background/notify.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import * as fs from "node:fs";
-import * as path from "node:path";
+import { asyncRunIdError, BUDGET_EXHAUSTION_GUIDANCE, hasExistingSessionFile, isRoleBudgetExhausted, normalizeSessionPath, } from "./resume-evidence.js";
 import { SUBAGENT_ASYNC_COMPLETE_EVENT, } from "../../shared/types.js";
 import { isProtectedPausedLifecycle } from "../shared/lifecycle-privacy.js";
 import { normalizeSubagentRunTelemetry, } from "../../shared/telemetry.js";
@@ -13,9 +12,7 @@ const MAX_REFERENCE_CHARS = 500;
 const MAX_ARTIFACT_REFERENCES = 8;
 const MAX_SESSION_REFERENCES = 8;
 const MAX_LABEL_CHARS = 160;
-const MAX_ASYNC_ID_CHARS = 200;
-const MAX_SESSION_PATH_CHARS = 4_096;
-export const BUDGET_EXHAUSTION_GUIDANCE = "Budget exhausted: this child instance is permanently expired. Inspect partial output, artifacts, and files before deciding on a fresh dispatch; do not resume or mechanically redispatch the unchanged task.";
+export { BUDGET_EXHAUSTION_GUIDANCE };
 function boundedSummary(value) {
     return truncateWithMarker(safeTerminalDocumentLeaf(value), MAX_DISPLAY_SUMMARY_CHARS, "… [summary truncated]");
 }
@@ -51,39 +48,12 @@ function formatSessionLine(details) {
     const label = details.sessionLabel ? boundedLabel(details.sessionLabel) : undefined;
     return label ? `${label}: ${value}` : value;
 }
-function hasUnsafeIdentifierCharacters(value) {
-    return [...value].some((character) => {
-        const code = character.codePointAt(0) ?? 0;
-        return code <= 0x1f || code === 0x7f || code === 0x2028 || code === 0x2029;
-    });
-}
 function normalizeAsyncIdentifier(value) {
-    if (typeof value !== "string")
-        return undefined;
-    if (value.trim() === "" ||
-        value.length > MAX_ASYNC_ID_CHARS ||
-        hasUnsafeIdentifierCharacters(value))
-        return undefined;
-    if (path.isAbsolute(value) || /[\\/]/.test(value) || value.includes(".."))
-        return undefined;
-    return value;
-}
-function isRoleBudgetExhausted(value) {
-    return (value.timeoutOwner === "role" &&
-        (value.timedOut === true || value.terminationReason === "timed_out"));
+    return typeof value === "string" && !asyncRunIdError(value) ? value : undefined;
 }
 function formatAsyncIdLine(details) {
     const asyncId = normalizeAsyncIdentifier(details.asyncId);
     return asyncId ? `Async id: ${asyncId}` : undefined;
-}
-function normalizeSessionPath(value) {
-    return typeof value === "string" && value.length > 0 && value.length <= MAX_SESSION_PATH_CHARS
-        ? value
-        : undefined;
-}
-function hasExistingSessionFile(value) {
-    const sessionPath = normalizeSessionPath(value);
-    return sessionPath !== undefined && fs.existsSync(sessionPath);
 }
 function formatResumeLine(details) {
     const asyncId = normalizeAsyncIdentifier(details.asyncId);
@@ -231,14 +201,14 @@ function resolveResumeTarget(result, asyncId) {
     if (children.length === 0) {
         if (isRoleBudgetExhausted(result))
             return undefined;
-        const sessionPath = normalizeSessionPath(result.sessionFile);
-        return sessionPath && fs.existsSync(sessionPath) ? { sessionPath } : undefined;
+        const sessionPath = result.sessionFile;
+        return hasExistingSessionFile(sessionPath) ? { sessionPath } : undefined;
     }
     if (children.length === 1) {
         if (isRoleBudgetExhausted(result) || isRoleBudgetExhausted(children[0]))
             return undefined;
-        const sessionPath = normalizeSessionPath(children[0].sessionPath ?? result.sessionFile);
-        return sessionPath && fs.existsSync(sessionPath) ? { sessionPath } : undefined;
+        const sessionPath = children[0].sessionPath ?? result.sessionFile;
+        return hasExistingSessionFile(sessionPath) ? { sessionPath } : undefined;
     }
     const statusPriority = [
         "failed",

@@ -256,6 +256,47 @@ describe("async execution output and event streaming", () => {
     assert.equal(completedEvent?.totalCost, undefined);
   });
 
+  it("reserves the output across independent runners until the owner finishes", async () => {
+    const id = `async-output-owner-${Date.now().toString(36)}`;
+    const release = path.join(tempDir, "release");
+    const output = path.join(tempDir, "report.md");
+    const launch = (task: string) =>
+      executeAsyncSingle(`${id}-${task}`, {
+        agent: "worker",
+        task,
+        agentConfig: makeAgent("worker"),
+        ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: id },
+        artifactConfig: DISABLED_ARTIFACT_CONFIG,
+        shareEnabled: false,
+        sessionRoot: path.join(tempDir, "sessions"),
+        output,
+      });
+
+    // Both would snapshot absence. Let A finish first while B is still running.
+    mockPi.onCall({ output: "B", waitForMarker: release });
+    mockPi.onCall({ output: "A" });
+    launch("B");
+    let contender;
+    try {
+      await waitForMockPiCall(mockPi, 0);
+      launch("A");
+      contender = readJsonRecord(await waitForAsyncResultFile(`${id}-A`));
+    } finally {
+      fs.writeFileSync(release, "");
+    }
+    const owner = readJsonRecord(await waitForAsyncResultFile(`${id}-B`));
+    assert.equal(owner.success, true);
+    assert.equal(fs.readFileSync(output, "utf8"), "B");
+    assert.equal(contender.success, false);
+    assert.match(String(contender.summary), /output.*already in use/i);
+    assert.equal(mockPi.callCount(), 1);
+
+    launch("retry");
+    const retry = readJsonRecord(await waitForAsyncResultFile(`${id}-retry`));
+    assert.equal(retry.success, true);
+    assert.equal(fs.readFileSync(output, "utf8"), "A");
+  });
+
   it("background file-only runs write full output but return only a file reference", async () => {
     mockPi.onCall({ output: "async full output\nwith details" });
     const id = `async-file-only-${Date.now().toString(36)}`;

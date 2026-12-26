@@ -59,6 +59,101 @@ describe("completed-run revival", () => {
     return readMockCallArgsFor(mockPi, index);
   }
 
+  function writeCompletedRun(runId: string, sessionFile: string): void {
+    const asyncDir = path.join(ASYNC_DIR, runId);
+    fs.mkdirSync(asyncDir, { recursive: true });
+    fs.writeFileSync(sessionFile, "", "utf-8");
+    seedSessionRecord(sessionFile);
+    fs.writeFileSync(
+      path.join(asyncDir, "status.json"),
+      JSON.stringify(
+        {
+          runId,
+          mode: "single",
+          state: "complete",
+          sessionId: "session-123",
+          startedAt: 100,
+          lastUpdate: 200,
+          cwd: tempDir,
+          sessionFile,
+          steps: [{ agent: "worker", status: "complete" }],
+        },
+        null,
+        2,
+      ),
+      "utf-8",
+    );
+  }
+
+  function writeTimedOutRun(runId: string, statusTimeoutOwner: "role" | "ROLE") {
+    const asyncDir = path.join(ASYNC_DIR, runId);
+    const statusPath = path.join(asyncDir, "status.json");
+    const resultPath = path.join(RESULTS_DIR, `${runId}.json`);
+    const sessionFile = path.join(tempDir, `${runId}.jsonl`);
+    fs.mkdirSync(asyncDir, { recursive: true });
+    fs.mkdirSync(path.dirname(resultPath), { recursive: true });
+    fs.writeFileSync(sessionFile, "", "utf-8");
+    seedSessionRecord(sessionFile);
+    fs.writeFileSync(
+      statusPath,
+      JSON.stringify(
+        {
+          runId,
+          mode: "single",
+          state: "failed",
+          sessionId: "session-123",
+          startedAt: 100,
+          endedAt: 200,
+          lastUpdate: 200,
+          cwd: tempDir,
+          steps: [
+            {
+              agent: "worker",
+              status: "failed",
+              sessionFile,
+              timedOut: true,
+              timeoutOwner: statusTimeoutOwner,
+              activeRuntimeMs: 100,
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+      "utf-8",
+    );
+    fs.writeFileSync(
+      resultPath,
+      JSON.stringify(
+        {
+          id: runId,
+          agent: "worker",
+          mode: "single",
+          state: "failed",
+          sessionId: "session-123",
+          success: false,
+          cwd: tempDir,
+          asyncDir,
+          results: [
+            {
+              agent: "worker",
+              success: false,
+              output: "role timeout evidence",
+              sessionFile,
+              timedOut: true,
+              timeoutOwner: "role",
+              activeRuntimeMs: 100,
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+      "utf-8",
+    );
+    return { asyncDir, statusPath, resultPath, sessionFile };
+  }
+
   it("resume action queues a live async follow-up in the native inbox", async () => {
     const runId = `resume-live-${Date.now()}`;
     const asyncDir = path.join(ASYNC_DIR, runId);
@@ -266,28 +361,7 @@ describe("completed-run revival", () => {
     const asyncDir = path.join(ASYNC_DIR, runId);
     const sessionFile = path.join(tempDir, "child-session-inherit-model.jsonl");
     try {
-      fs.mkdirSync(asyncDir, { recursive: true });
-      fs.writeFileSync(sessionFile, "", "utf-8");
-      seedSessionRecord(sessionFile);
-      fs.writeFileSync(
-        path.join(asyncDir, "status.json"),
-        JSON.stringify(
-          {
-            runId,
-            mode: "single",
-            state: "complete",
-            sessionId: "session-123",
-            startedAt: 100,
-            lastUpdate: 200,
-            cwd: tempDir,
-            sessionFile,
-            steps: [{ agent: "worker", status: "complete" }],
-          },
-          null,
-          2,
-        ),
-        "utf-8",
-      );
+      writeCompletedRun(runId, sessionFile);
       const { executor } = makeExecutor({
         agents: [makeAgent("worker", { output: "resume-report.md" })],
       });
@@ -332,28 +406,7 @@ describe("completed-run revival", () => {
     const asyncDir = path.join(ASYNC_DIR, runId);
     const sessionFile = path.join(tempDir, "child-session-explicit-model.jsonl");
     try {
-      fs.mkdirSync(asyncDir, { recursive: true });
-      fs.writeFileSync(sessionFile, "", "utf-8");
-      seedSessionRecord(sessionFile);
-      fs.writeFileSync(
-        path.join(asyncDir, "status.json"),
-        JSON.stringify(
-          {
-            runId,
-            mode: "single",
-            state: "complete",
-            sessionId: "session-123",
-            startedAt: 100,
-            lastUpdate: 200,
-            cwd: tempDir,
-            sessionFile,
-            steps: [{ agent: "worker", status: "complete" }],
-          },
-          null,
-          2,
-        ),
-        "utf-8",
-      );
+      writeCompletedRun(runId, sessionFile);
       const { executor } = makeExecutor({
         agents: [makeAgent("worker", { model: "openai/gpt-4o" })],
       });
@@ -798,28 +851,7 @@ describe("completed-run revival", () => {
     const asyncDir = path.join(ASYNC_DIR, runId);
     const sessionFile = path.join(tempDir, "child-session.jsonl");
     try {
-      fs.mkdirSync(asyncDir, { recursive: true });
-      fs.writeFileSync(sessionFile, "", "utf-8");
-      seedSessionRecord(sessionFile);
-      fs.writeFileSync(
-        path.join(asyncDir, "status.json"),
-        JSON.stringify(
-          {
-            runId,
-            mode: "single",
-            state: "complete",
-            sessionId: "session-123",
-            startedAt: 100,
-            lastUpdate: 200,
-            cwd: tempDir,
-            sessionFile,
-            steps: [{ agent: "worker", status: "complete" }],
-          },
-          null,
-          2,
-        ),
-        "utf-8",
-      );
+      writeCompletedRun(runId, sessionFile);
       const { executor } = makeExecutor();
 
       const result = await executor.execute(
@@ -1054,71 +1086,7 @@ describe("completed-run revival", () => {
 
   it("retains role-timeout poison when recovering from a result after status removal", async () => {
     const runId = `resume-result-only-poisoned-timeout-${Date.now()}`;
-    const asyncDir = path.join(ASYNC_DIR, runId);
-    const statusPath = path.join(asyncDir, "status.json");
-    const resultPath = path.join(RESULTS_DIR, `${runId}.json`);
-    const sessionFile = path.join(tempDir, `${runId}.jsonl`);
-    fs.mkdirSync(asyncDir, { recursive: true });
-    fs.mkdirSync(path.dirname(resultPath), { recursive: true });
-    fs.writeFileSync(sessionFile, "", "utf-8");
-    seedSessionRecord(sessionFile);
-    fs.writeFileSync(
-      statusPath,
-      JSON.stringify(
-        {
-          runId,
-          mode: "single",
-          state: "failed",
-          sessionId: "session-123",
-          startedAt: 100,
-          endedAt: 200,
-          lastUpdate: 200,
-          cwd: tempDir,
-          steps: [
-            {
-              agent: "worker",
-              status: "failed",
-              sessionFile,
-              timedOut: true,
-              timeoutOwner: "role",
-              activeRuntimeMs: 100,
-            },
-          ],
-        },
-        null,
-        2,
-      ),
-      "utf-8",
-    );
-    fs.writeFileSync(
-      resultPath,
-      JSON.stringify(
-        {
-          id: runId,
-          agent: "worker",
-          mode: "single",
-          state: "failed",
-          sessionId: "session-123",
-          success: false,
-          cwd: tempDir,
-          asyncDir,
-          results: [
-            {
-              agent: "worker",
-              success: false,
-              output: "role timeout evidence",
-              sessionFile,
-              timedOut: true,
-              timeoutOwner: "role",
-              activeRuntimeMs: 100,
-            },
-          ],
-        },
-        null,
-        2,
-      ),
-      "utf-8",
-    );
+    const { asyncDir, statusPath, resultPath, sessionFile } = writeTimedOutRun(runId, "role");
     const beforeStatus = fs.readFileSync(statusPath);
     const beforeResult = fs.readFileSync(resultPath);
     try {
@@ -1168,74 +1136,7 @@ describe("completed-run revival", () => {
     // (e.g. "ROLE") must not mask a valid result-side "role" via nullish
     // coalescing. Resume must be rejected before spawn.
     const runId = `resume-malformed-status-owner-${Date.now()}`;
-    const asyncDir = path.join(ASYNC_DIR, runId);
-    const statusPath = path.join(asyncDir, "status.json");
-    const resultPath = path.join(RESULTS_DIR, `${runId}.json`);
-    const sessionFile = path.join(tempDir, `${runId}.jsonl`);
-    fs.mkdirSync(asyncDir, { recursive: true });
-    fs.mkdirSync(path.dirname(resultPath), { recursive: true });
-    fs.writeFileSync(sessionFile, "", "utf-8");
-    seedSessionRecord(sessionFile);
-    // Status persists a malformed (uppercase) timeoutOwner that normalizes to
-    // undefined, which previously could mask the valid result evidence.
-    fs.writeFileSync(
-      statusPath,
-      JSON.stringify(
-        {
-          runId,
-          mode: "single",
-          state: "failed",
-          sessionId: "session-123",
-          startedAt: 100,
-          endedAt: 200,
-          lastUpdate: 200,
-          cwd: tempDir,
-          steps: [
-            {
-              agent: "worker",
-              status: "failed",
-              sessionFile,
-              timedOut: true,
-              timeoutOwner: "ROLE",
-              activeRuntimeMs: 100,
-            },
-          ],
-        },
-        null,
-        2,
-      ),
-      "utf-8",
-    );
-    // Result file carries the authoritative valid role-timeout evidence.
-    fs.writeFileSync(
-      resultPath,
-      JSON.stringify(
-        {
-          id: runId,
-          agent: "worker",
-          mode: "single",
-          state: "failed",
-          sessionId: "session-123",
-          success: false,
-          cwd: tempDir,
-          asyncDir,
-          results: [
-            {
-              agent: "worker",
-              success: false,
-              output: "role timeout evidence",
-              sessionFile,
-              timedOut: true,
-              timeoutOwner: "role",
-              activeRuntimeMs: 100,
-            },
-          ],
-        },
-        null,
-        2,
-      ),
-      "utf-8",
-    );
+    const { asyncDir, statusPath, resultPath, sessionFile } = writeTimedOutRun(runId, "ROLE");
     const beforeStatus = fs.readFileSync(statusPath);
     const beforeResult = fs.readFileSync(resultPath);
     try {

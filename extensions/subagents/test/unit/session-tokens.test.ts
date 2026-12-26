@@ -92,6 +92,18 @@ describe("session tool-call facts", () => {
     assert.equal(facts.truncated, false);
   });
 
+  it("prefers valid Pi counters, falling back to legacy aliases independently", () => {
+    const directory = tempDir();
+    fs.writeFileSync(
+      path.join(directory, "session.jsonl"),
+      [
+        message([], { input: 2, inputTokens: 9, output: 0, outputTokens: 7, cacheRead: 30 }),
+        message([], { input: -1, inputTokens: 3, output: "bad", outputTokens: 4 }),
+      ].join("\n"),
+    );
+    assert.deepEqual(parseSessionFacts(directory)?.tokens, { input: 5, output: 4, total: 9 });
+  });
+
   it("streams cumulative token totals beyond the bounded attempt range", () => {
     const directory = tempDir();
     const file = path.join(directory, "long-session.jsonl");

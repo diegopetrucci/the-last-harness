@@ -1,9 +1,10 @@
 // Generated from extensions/the-last-harness/tokens-analyzer.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { estimateToolResultTokens, estimateTokensFromChars } from "./tool-token-estimates.js";
+import { usageCostUsd, usageTokens } from "../shared/usage.js";
 import { computeMedian, pairToolCalls } from "./tool-pairing.js";
 import { getMcpToolKind } from "./mcp-tools.js";
 const NOISE_FLOOR_TOKENS = 1024;
 const BUILT_IN_TOOL_NAMES = new Set(["bash", "read", "edit", "write", "grep", "find", "ls"]);
-const CHARS_PER_TOKEN = 4;
 const SKIP_DISCOVERY_KEYS = new Set([
     "content",
     "messages",
@@ -197,7 +198,7 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
                         source,
                     };
                     existing.callCount += 1;
-                    const argApproxTokens = Math.ceil(safeArgChars(block.arguments) / CHARS_PER_TOKEN);
+                    const argApproxTokens = estimateTokensFromChars(safeArgChars(block.arguments));
                     existing.approxTokens += argApproxTokens;
                     toolUsage.set(block.name, existing);
                     const sourceBucket = toolSourceUsage.get(source.key) ?? {
@@ -253,7 +254,7 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
             if (message.isError) {
                 existing.errorCount += 1;
             }
-            const resultApproxTokens = Math.ceil(resultContentChars(message.content) / CHARS_PER_TOKEN);
+            const resultApproxTokens = estimateToolResultTokens(message.content, "exclude");
             existing.approxTokens += resultApproxTokens;
             toolUsage.set(message.toolName, existing);
             const resultSourceBucket = toolSourceUsage.get(source.key);
@@ -496,15 +497,7 @@ function createCacheMissAnalyzer(priceSource) {
     };
     const updatePreviousFromUsage = (message, timestamp, reportedCache) => {
         const rawMsgUsage = isRecord(message.usage) ? message.usage : undefined;
-        const cmInput = numberFromUnknown(rawMsgUsage?.input ?? rawMsgUsage?.inputTokens) ?? 0;
-        const cmCacheRead = numberFromUnknown(rawMsgUsage?.cacheRead ??
-            rawMsgUsage?.cacheReadTokens ??
-            rawMsgUsage?.cache_read_input_tokens ??
-            rawMsgUsage?.cacheReadInputTokens) ?? 0;
-        const cmCacheWrite = numberFromUnknown(rawMsgUsage?.cacheWrite ??
-            rawMsgUsage?.cacheWriteTokens ??
-            rawMsgUsage?.cache_creation_input_tokens ??
-            rawMsgUsage?.cacheWriteInputTokens) ?? 0;
+        const { input: cmInput, cacheRead: cmCacheRead, cacheWrite: cmCacheWrite, } = usageTokens(rawMsgUsage ?? {});
         const cmPromptTokens = cmInput + cmCacheRead + cmCacheWrite;
         if (cmPromptTokens <= 0)
             return;
@@ -524,15 +517,7 @@ function createCacheMissAnalyzer(priceSource) {
         },
         record(message, timestamp) {
             const rawMsgUsage = isRecord(message.usage) ? message.usage : undefined;
-            const cmInput = numberFromUnknown(rawMsgUsage?.input ?? rawMsgUsage?.inputTokens) ?? 0;
-            const cmCacheRead = numberFromUnknown(rawMsgUsage?.cacheRead ??
-                rawMsgUsage?.cacheReadTokens ??
-                rawMsgUsage?.cache_read_input_tokens ??
-                rawMsgUsage?.cacheReadInputTokens) ?? 0;
-            const cmCacheWrite = numberFromUnknown(rawMsgUsage?.cacheWrite ??
-                rawMsgUsage?.cacheWriteTokens ??
-                rawMsgUsage?.cache_creation_input_tokens ??
-                rawMsgUsage?.cacheWriteInputTokens) ?? 0;
+            const { input: cmInput, cacheRead: cmCacheRead, cacheWrite: cmCacheWrite, } = usageTokens(rawMsgUsage ?? {});
             const cmPromptTokens = cmInput + cmCacheRead + cmCacheWrite;
             const rawCost = isRecord(rawMsgUsage?.cost) ? rawMsgUsage.cost : undefined;
             const cmCostInput = numberFromUnknown(rawCost?.input) ?? 0;
@@ -616,18 +601,9 @@ function normalizeUsage(value) {
     if (!isRecord(value)) {
         return undefined;
     }
-    const inputTokens = numberFromUnknown(value.input ?? value.inputTokens) ?? 0;
-    const outputTokens = numberFromUnknown(value.output ?? value.outputTokens) ?? 0;
-    const cacheReadTokens = numberFromUnknown(value.cacheRead ??
-        value.cacheReadTokens ??
-        value.cache_read_input_tokens ??
-        value.cacheReadInputTokens) ?? 0;
-    const cacheWriteTokens = numberFromUnknown(value.cacheWrite ??
-        value.cacheWriteTokens ??
-        value.cache_creation_input_tokens ??
-        value.cacheWriteInputTokens) ?? 0;
+    const { input: inputTokens, output: outputTokens, cacheRead: cacheReadTokens, cacheWrite: cacheWriteTokens, } = usageTokens(value);
     const explicitTotal = numberFromUnknown(value.total ?? value.totalTokens);
-    const costUsd = costFromUnknown(value.cost) ?? numberFromUnknown(value.costUsd) ?? 0;
+    const costUsd = usageCostUsd(value);
     const turns = numberFromUnknown(value.turns) ?? 0;
     const assistantMessages = numberFromUnknown(value.assistantMessages) ?? turns;
     const hasAnyUsageField = "input" in value ||
@@ -640,9 +616,12 @@ function normalizeUsage(value) {
         "cacheWriteTokens" in value ||
         "cache_read_input_tokens" in value ||
         "cache_creation_input_tokens" in value ||
+        "cacheReadInputTokens" in value ||
+        "cacheWriteInputTokens" in value ||
         "total" in value ||
         "totalTokens" in value ||
-        "cost" in value;
+        "cost" in value ||
+        "costUsd" in value;
     if (!hasAnyUsageField) {
         return undefined;
     }
@@ -656,26 +635,6 @@ function normalizeUsage(value) {
         turns,
         assistantMessages,
     };
-}
-function costFromUnknown(value) {
-    if (typeof value === "number" && Number.isFinite(value)) {
-        return value;
-    }
-    if (!isRecord(value)) {
-        return undefined;
-    }
-    const explicitTotal = numberFromUnknown(value.total);
-    if (explicitTotal != null) {
-        return explicitTotal;
-    }
-    const input = numberFromUnknown(value.input) ?? 0;
-    const output = numberFromUnknown(value.output) ?? 0;
-    const cacheRead = numberFromUnknown(value.cacheRead) ?? 0;
-    const cacheWrite = numberFromUnknown(value.cacheWrite) ?? 0;
-    if (!("input" in value || "output" in value || "cacheRead" in value || "cacheWrite" in value)) {
-        return undefined;
-    }
-    return input + output + cacheRead + cacheWrite;
 }
 function numberFromUnknown(value) {
     return typeof value === "number" && Number.isFinite(value) ? value : undefined;
@@ -1177,18 +1136,6 @@ function safeArgChars(args) {
     catch {
         return 0;
     }
-}
-function resultContentChars(content) {
-    if (!Array.isArray(content)) {
-        return 0;
-    }
-    let total = 0;
-    for (const item of content) {
-        if (isRecord(item) && item.type === "text" && typeof item.text === "string") {
-            total += item.text.length;
-        }
-    }
-    return total;
 }
 export { createUsageTotals };
 export { addUsage };

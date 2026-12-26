@@ -36,6 +36,49 @@ import process from "node:process";
 // Exported constants (used by uninstall and stale-dir cleanup)
 // ---------------------------------------------------------------------------
 
+// Ownership marker file written into the runtime prefix by TLH on every
+// successful provision/repair/reuse.  Authoritative ownership carrier; written
+// ONLY under a pristine/empty prefix (origin='created') or provenance-gated
+// migration (origin='migrated').  Uninstall tooling must check this file before
+// removing the runtime prefix.
+//
+// Marker contract (for uninstall.sh and tooling to mirror):
+//   File   : <runtime>/.tlh-runtime-owned
+//   Format : JSON { schemaVersion, packageName, runtimeAbsPath, origin }
+//   schemaVersion  : 1
+//   packageName    : "@earendil-works/pi-coding-agent"
+//   runtimeAbsPath : realpath of the runtime prefix at write time
+//   origin         : "created" (prefix was pristine/empty)
+//                  | "migrated" (provenance-gated: piInstalledByTlh=true in install-state)
+export const RUNTIME_MARKER_FILENAME = ".tlh-runtime-owned";
+export const RUNTIME_MARKER_SCHEMA_VERSION = 1;
+export const PI_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
+export type RuntimeMarkerOrigin = "created" | "migrated";
+
+interface RuntimeMarker {
+  origin: RuntimeMarkerOrigin;
+  packageName: string;
+  runtimeAbsPath: string;
+}
+
+/** Installer and doctor require a valid marker bound to this exact private runtime.
+ * Uninstall additionally requires the installer's exact serialization before deleting files. */
+export function readRuntimeMarker(prefix: string): RuntimeMarker | null {
+  const markerFile = join(prefix, RUNTIME_MARKER_FILENAME);
+  try {
+    if (!lstatSync(prefix).isDirectory() || !lstatSync(markerFile).isFile()) return null;
+    const data = JSON.parse(readFileSync(markerFile, "utf8"));
+    if (typeof data !== "object" || data === null) return null;
+    if (data.schemaVersion !== RUNTIME_MARKER_SCHEMA_VERSION) return null;
+    if (data.packageName !== PI_PACKAGE_NAME) return null;
+    if (data.origin !== "created" && data.origin !== "migrated") return null;
+    if (data.runtimeAbsPath !== realpathSync(prefix)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 /** Prefix for staging dirs created inside the runtime prefix. */
 export const RUNTIME_STAGING_DIR_PREFIX = ".tlh-runtime-staging-";
 /** Prefix for previous-lib backup dirs created during a staged swap. */
