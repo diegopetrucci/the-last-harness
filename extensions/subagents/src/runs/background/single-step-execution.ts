@@ -123,7 +123,7 @@ const activeTempDirs = new Set<string>();
  */
 const activeAttemptLeases = new Set<{
   lease: AttemptSessionLease;
-  progress: () => AttemptLeaseProgress;
+  progress: () => Parameters<AttemptSessionLease["finish"]>[0];
 }>();
 const LEASE_FINISH_RETRY_MS = 25;
 const LEASE_FINISH_MAX_WAIT_MS = 500;
@@ -223,6 +223,8 @@ interface SingleStepContext {
   timeoutSignal?: AbortSignal;
   timeoutMessage?: string;
   onTimeout?: (message?: string) => void;
+  /** A deadline accepted by the runner, even after the child unregisters its timeout hook. */
+  isStepTimedOut?: () => boolean;
   timeoutMs?: number;
   deadlineAt?: number;
   startedAt?: number;
@@ -1314,10 +1316,20 @@ export async function runSingleStep(
     const leaseEntry = sessionLease
       ? {
           lease: sessionLease,
-          progress: (): AttemptLeaseProgress => ({
-            activeRuntimeMs: state.runtimeTracker.checkpoint(),
-            ...(latestLeaseContext ? { contextUsage: latestLeaseContext } : {}),
-          }),
+          progress: (activeRuntimeMs = state.runtimeTracker.checkpoint()) => {
+            const contextUsage = completedRun?.contextUsage ?? latestLeaseContext;
+            // A single run's root deadline can represent the role budget. Cancellation
+            // also aborts the timeout signal, so only use accepted timeout evidence.
+            const retire =
+              step.timeoutOwner !== "run" &&
+              step.timeoutMs !== undefined &&
+              (completedRun?.timedOut || stepCtx.isStepTimedOut?.());
+            return {
+              activeRuntimeMs,
+              ...(contextUsage ? { contextUsage } : {}),
+              ...(retire ? { retireReason: "role-timeout" } : {}),
+            };
+          },
         }
       : undefined;
     if (leaseEntry) {
@@ -1372,6 +1384,11 @@ export async function runSingleStep(
             : {}),
         },
       );
+      if (stepCtx.isStepTimedOut?.() && !run.timedOut && !run.protocolOutputLimit) {
+        run.timedOut = true;
+        run.exitCode = 1;
+        run.error = attemptTimeoutMessage ?? "Subagent timed out.";
+      }
       completedRun = run;
       const assessment = assessSingleStepAttempt({
         step,
@@ -1406,23 +1423,10 @@ export async function runSingleStep(
     } finally {
       state.activeRuntimeMs = state.runtimeTracker.checkpoint();
       attemptTimeoutTimer?.cancel();
-      if (leaseEntry) activeAttemptLeases.delete(leaseEntry);
-      if (sessionLease) {
+      if (leaseEntry) {
+        activeAttemptLeases.delete(leaseEntry);
         stepCtx.registerLeaseCheckpoint?.(undefined);
-        // Final evidence, then clean-final and release. A role-budget timeout
-        // retires the session first. Any failure leaves the lease held.
-        const finished = sessionLease.finish({
-          activeRuntimeMs: state.activeRuntimeMs,
-          ...(completedRun?.contextUsage ? { contextUsage: completedRun.contextUsage } : {}),
-          // Same rule admission applies to persisted role-timeout evidence. A single
-          // async run's own deadline is the role budget, set a few ms before the
-          // attempt's, so it cannot be told apart by comparing deadlines.
-          ...(completedRun?.timedOut === true &&
-          step.timeoutOwner !== "run" &&
-          step.timeoutMs !== undefined
-            ? { retireReason: "role-timeout" }
-            : {}),
-        });
+        const finished = leaseEntry.lease.finish(leaseEntry.progress(state.activeRuntimeMs));
         if (!finished.released) {
           console.error(
             `Session lease for run '${stepCtx.id}' step ${stepCtx.flatIndex} stays held: ${finished.reason}`,

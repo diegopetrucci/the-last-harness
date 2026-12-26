@@ -245,6 +245,37 @@ describe("resume admission through the session record", () => {
     assert.equal(mockPi.callCount(), launches);
   });
 
+  it("retires the shared session when the role timeout wins during log close", async () => {
+    const { id, sessionFile } = writeRun("drain-timeout", { state: "complete" });
+    const executor = makeNativeResultLifecycleExecutor(tempDir, {
+      agents: [makeAgent("worker", { maxExecutionTimeMs: 60_000 })],
+    }).executor;
+    mockPi.onCall({ output: "done" });
+    const preload = new URL("../support/timeout-during-log-close.mjs", import.meta.url);
+    const previous = process.env.NODE_OPTIONS;
+    let continuationId: string;
+    try {
+      process.env.NODE_OPTIONS = [previous, `--import=${preload.href}`].filter(Boolean).join(" ");
+      const first = await resume(executor, id);
+      assert.equal(first.isError, undefined, first.content[0]?.text);
+      continuationId = first.details!.asyncId!;
+      createdIds.push(continuationId);
+    } finally {
+      if (previous === undefined) delete process.env.NODE_OPTIONS;
+      else process.env.NODE_OPTIONS = previous;
+    }
+    await waitForAsyncResultFile(continuationId);
+    assert.ok(fs.existsSync(path.join(ASYNC_DIR, continuationId, "timeout-during-close")));
+    assert.equal(readResult(continuationId).results?.[0]?.timedOut, true);
+    const record = okRecord(sessionFile);
+    assert.equal(record.retired, true);
+    assert.equal(record.retiredReason, "role-timeout");
+    assert.equal(record.lease, undefined);
+    assert.equal(record.cleanFinal?.generation, record.generation);
+    assertRefused(await resume(executor, continuationId), /retired/, 1);
+    assertRefused(await resume(executor, id), /retired/, 1);
+  });
+
   it("blocks the 80% context gate through an ancestor id", async () => {
     const { id } = writeRun("context", {
       record: {
