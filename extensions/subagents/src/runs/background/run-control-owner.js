@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/runs/background/run-control-owner.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { SAFE_LIFECYCLE_TOKEN } from "./async-status-boundary.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
@@ -20,7 +21,6 @@ function latestTimestamp(...values) {
     return finite.length ? Math.max(...finite) : undefined;
 }
 const MAX_ATTENTION_CLAIMS_PER_SCOPE = 32;
-const SAFE_LIFECYCLE_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 function boundedEpisode(value) {
     const episode = normalizeIdleEpisodeId(value);
     if (!episode)

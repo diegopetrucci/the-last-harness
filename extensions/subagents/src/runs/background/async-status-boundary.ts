@@ -245,20 +245,33 @@ function normalizePersistedCompaction(value: unknown): { reason: CompactionReaso
 const normalizeLifecycleState = canonicalLifecycleState;
 const normalizeStepState = canonicalLifecycleStepState;
 
-const CONTINUATION_PHASES = new Set(["claimed", "reserved", "launched", "completed", "continued"]);
-const CONTINUATION_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+export const CONTINUATION_PHASES: ReadonlySet<string> = new Set([
+  "claimed",
+  "reserved",
+  "launched",
+  "completed",
+  "continued",
+]);
+const DEFAULT_MAX_TOKEN_BYTES = 120;
+export const SAFE_LIFECYCLE_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+
+export function boundedToken(
+  value: unknown,
+  maxBytes = DEFAULT_MAX_TOKEN_BYTES,
+): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const token = value.trim();
+  return token && Buffer.byteLength(token, "utf8") <= maxBytes && SAFE_LIFECYCLE_TOKEN.test(token)
+    ? token
+    : undefined;
+}
 
 function hasContinuationMetadata(value: unknown): boolean {
   if (!isRecordValue(value)) return false;
-  const token = (candidate: unknown): boolean =>
-    typeof candidate === "string" &&
-    candidate.trim().length > 0 &&
-    Buffer.byteLength(candidate.trim(), "utf8") <= 120 &&
-    CONTINUATION_TOKEN.test(candidate.trim());
   return (
     (typeof value.phase === "string" && CONTINUATION_PHASES.has(value.phase)) ||
-    token(value.claimToken) ||
-    token(value.continuationRunId) ||
+    boundedToken(value.claimToken) !== undefined ||
+    boundedToken(value.continuationRunId) !== undefined ||
     ["claimedAt", "ownerPid", "launchedAt", "completedAt", "continuedAt"].some((field) =>
       field === "ownerPid"
         ? typeof value[field] === "number" && Number.isSafeInteger(value[field]) && value[field] > 0
@@ -267,7 +280,7 @@ function hasContinuationMetadata(value: unknown): boolean {
   );
 }
 
-function continuationKey(value: unknown): string | undefined {
+export function continuationKey(value: unknown): string | undefined {
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return String(value);
   if (typeof value !== "string" || !/^\d+$/.test(value)) return undefined;
   const index = Number(value);

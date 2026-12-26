@@ -1,3 +1,4 @@
+import { SAFE_LIFECYCLE_TOKEN } from "./async-status-boundary.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
@@ -47,8 +48,6 @@ function latestTimestamp(...values: Array<number | undefined>): number | undefin
 }
 
 const MAX_ATTENTION_CLAIMS_PER_SCOPE = 32;
-
-const SAFE_LIFECYCLE_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 
 function boundedEpisode(value: unknown): string | undefined {
   const episode = normalizeIdleEpisodeId(value);

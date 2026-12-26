@@ -165,23 +165,34 @@ function normalizePersistedCompaction(value) {
 }
 const normalizeLifecycleState = canonicalLifecycleState;
 const normalizeStepState = canonicalLifecycleStepState;
-const CONTINUATION_PHASES = new Set(["claimed", "reserved", "launched", "completed", "continued"]);
-const CONTINUATION_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+export const CONTINUATION_PHASES = new Set([
+    "claimed",
+    "reserved",
+    "launched",
+    "completed",
+    "continued",
+]);
+const DEFAULT_MAX_TOKEN_BYTES = 120;
+export const SAFE_LIFECYCLE_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+export function boundedToken(value, maxBytes = DEFAULT_MAX_TOKEN_BYTES) {
+    if (typeof value !== "string")
+        return undefined;
+    const token = value.trim();
+    return token && Buffer.byteLength(token, "utf8") <= maxBytes && SAFE_LIFECYCLE_TOKEN.test(token)
+        ? token
+        : undefined;
+}
 function hasContinuationMetadata(value) {
     if (!isRecordValue(value))
         return false;
-    const token = (candidate) => typeof candidate === "string" &&
-        candidate.trim().length > 0 &&
-        Buffer.byteLength(candidate.trim(), "utf8") <= 120 &&
-        CONTINUATION_TOKEN.test(candidate.trim());
     return ((typeof value.phase === "string" && CONTINUATION_PHASES.has(value.phase)) ||
-        token(value.claimToken) ||
-        token(value.continuationRunId) ||
+        boundedToken(value.claimToken) !== undefined ||
+        boundedToken(value.continuationRunId) !== undefined ||
         ["claimedAt", "ownerPid", "launchedAt", "completedAt", "continuedAt"].some((field) => field === "ownerPid"
             ? typeof value[field] === "number" && Number.isSafeInteger(value[field]) && value[field] > 0
             : typeof value[field] === "number" && Number.isFinite(value[field])));
 }
-function continuationKey(value) {
+export function continuationKey(value) {
     if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
         return String(value);
     if (typeof value !== "string" || !/^\d+$/.test(value))
