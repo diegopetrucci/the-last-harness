@@ -666,6 +666,46 @@ test("JSONC URLs, escaped quotes, comments, and trailing commas are copied byte-
   assert.equal(readFileSync(value.globalNative, "utf8"), body);
 });
 
+for (const [label, body] of [
+  ["array", '{"mcpServers":{"docs":{"command":"node","args":[,]}}}'],
+  [
+    "commented array",
+    '{"mcpServers":{"docs":{"command":"node","args":[ /* before */ , // after\n ]}}}',
+  ],
+  ["object", '{"mcpServers":{ /* no property */ , }}'],
+]) {
+  test(`a missing JSONC value blocks the whole migration (${label})`, () => {
+    const value = twoSettingsFixture();
+    writeLegacy(value.projectLegacy, body);
+    const files = [value.settings, value.projectSettings, value.globalLegacy, value.projectLegacy];
+    const before = files.map((path) => readFileSync(path));
+    const preview = runDefaults(value, ["--project", value.project]);
+    const apply = applyProject(value);
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.match(preview.stdout, /MANUAL .*config-malformed/);
+    assert.equal(apply.status, 1, apply.stderr);
+    assert.match(apply.stdout, /config-malformed/);
+    assert.deepEqual(
+      files.map((path) => readFileSync(path)),
+      before,
+    );
+    for (const dir of [value.agent, value.projectPi]) {
+      assert.deepEqual(readdirSync(dir).sort(), ["mcp.json", "settings.json"]);
+    }
+  });
+}
+
+test("JSONC permits a trailing comma after string values with delimiter text", () => {
+  const value = fixture();
+  writeLegacySettings(value.settings);
+  const body = '{"mcpServers":{"docs":{"command":"node","args":["[,]", "{,}", /* ok */ ]}}}';
+  writeLegacy(value.globalLegacy, body);
+  const result = runDefaults(value, ["--apply", "--acknowledge-unverified-mcp-configs"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(value.globalNative, "utf8"), body);
+  assert.match(readFileSync(value.settings, "utf8"), bundledMcporterVersionRe);
+});
+
 test("BOM, nonobjects, native exposure fields, alternate containers, imports, and auth refuse without writes", () => {
   const cases = [
     { body: `\uFEFF${JSON.stringify({ mcpServers: {} })}`, reason: /config-bom/ },
