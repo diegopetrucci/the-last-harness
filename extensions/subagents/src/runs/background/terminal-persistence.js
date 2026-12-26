@@ -439,6 +439,8 @@ export function persistRunnerTerminalRun(input) {
         console.error(`No terminal status committed for run '${input.config.id}'. Deferring to reconciliation.`);
         return;
     }
+    if (input.statusPayload.resultPublisher === "reconciler")
+        return;
     const resultPaused = resultPauseFromCanonicalStatus(input, preWritePaused);
     const startedAt = input.statusPayload.startedAt ?? input.overallStartTime;
     const endedAt = input.statusPayload.endedAt ?? input.runEndedAt;

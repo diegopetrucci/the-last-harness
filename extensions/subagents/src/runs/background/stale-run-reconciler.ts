@@ -134,6 +134,7 @@ function failedStatus(status: AsyncStatus, now: number, message: string): AsyncS
     : undefined;
   return {
     ...status,
+    resultPublisher: "reconciler",
     ...stoppedActivity,
     state: "failed",
     pid: undefined,
@@ -478,6 +479,7 @@ function repairStatusFromResult(
 
         return {
           ...current,
+          resultPublisher: "reconciler",
           ...stoppedActivity,
           state: isComplete ? "complete" : "failed",
           pid: undefined,

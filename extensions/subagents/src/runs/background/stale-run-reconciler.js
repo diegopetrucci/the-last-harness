@@ -67,6 +67,7 @@ function failedStatus(status, now, message) {
         : undefined;
     return {
         ...status,
+        resultPublisher: "reconciler",
         ...stoppedActivity,
         state: "failed",
         pid: undefined,
@@ -323,6 +324,7 @@ function repairStatusFromResult(asyncDir, observed, resultPath, now) {
                 });
                 return {
                     ...current,
+                    resultPublisher: "reconciler",
                     ...stoppedActivity,
                     state: isComplete ? "complete" : "failed",
                     pid: undefined,
