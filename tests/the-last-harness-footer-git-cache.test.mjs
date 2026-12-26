@@ -1042,7 +1042,7 @@ test("clock rollback permits one PR refresh before normal throttling resumes", a
   }
 });
 
-test("exact TTL, branch changes, cwd changes, and one cwd capture bypass PR throttling", async () => {
+test("exact TTL and context changes bypass PR throttling without publishing a stale lookup", async () => {
   let fakeNow = 0;
   let branch = "feature/one";
   let currentCwd = "/repo-a";
@@ -1108,25 +1108,11 @@ test("exact TTL, branch changes, cwd changes, and one cwd capture bypass PR thro
     const beforeCwdChangeCallCount = calls.length;
     await cache.refresh();
     assert.equal(ghCalls, 4, "a cwd change must bypass the TTL");
-    assert.equal(cache.getPullRequestSnapshot()?.number, 2);
-    const cwdChangeCalls = calls.slice(beforeCwdChangeCallCount);
-    assert.deepEqual(
-      cwdChangeCalls.map((call) => call.cwd),
-      ["/repo-b", "/repo-b", "/repo-b"],
-      "status, default detection, and gh must share one captured cwd",
-    );
-
-    // The accessor changed during the prior refresh, but the next refresh must
-    // use the newly observed cwd consistently and invalidate the old PR again.
-    mutateCwdDuringStatus = false;
-    fakeNow = 1_003;
-    const beforeSecondCwdChangeCallCount = calls.length;
-    await cache.refresh();
-    assert.equal(ghCalls, 5);
     assert.equal(cache.getPullRequestSnapshot()?.number, 3);
     assert.deepEqual(
-      calls.slice(beforeSecondCwdChangeCallCount).map((call) => call.cwd),
-      ["/repo-c", "/repo-c", "/repo-c"],
+      calls.slice(beforeCwdChangeCallCount).map((call) => call.cwd),
+      ["/repo-b", "/repo-c", "/repo-c", "/repo-c"],
+      "discard the stale status and refresh the current repo before resolving",
     );
   } finally {
     cache.dispose();
@@ -1323,7 +1309,7 @@ test("cwd changes clear stale PR state and notify even when the new git read fai
       notifications,
       [
         { branch: "feature/same-name", prNumber: 10 },
-        { branch: "feature/same-name", prNumber: undefined },
+        { branch: undefined, prNumber: undefined },
       ],
       "cwd invalidation must notify even when git fails before a new snapshot",
     );

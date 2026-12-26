@@ -173,10 +173,10 @@ export class FooterGitCache {
         }
     }
     getStatusSnapshot() {
-        return this.statusSnapshot;
+        return this.lastSeenCwd === this.cwd() ? this.statusSnapshot : undefined;
     }
     getPullRequestSnapshot() {
-        return this.pullRequestSnapshot;
+        return this.lastSeenCwd === this.cwd() ? this.pullRequestSnapshot : undefined;
     }
     refresh() {
         if (this.disposed) {
@@ -195,10 +195,16 @@ export class FooterGitCache {
     }
     async runRefresh() {
         const cwd = this.cwd();
+        await this.refreshRepository(cwd);
+        if (!this.disposed && this.cwd() !== cwd)
+            await this.refreshRepository(this.cwd());
+    }
+    async refreshRepository(cwd) {
         const previousStatusSnapshot = this.statusSnapshot;
         const previousPullRequestSnapshot = this.pullRequestSnapshot;
         const cwdChanged = this.lastSeenCwd !== undefined && cwd !== this.lastSeenCwd;
         if (cwdChanged) {
+            this.statusSnapshot = undefined;
             this.pullRequestSnapshot = undefined;
             this.lastSeenBranch = undefined;
             this.lastSeenUpstream = undefined;
@@ -206,7 +212,7 @@ export class FooterGitCache {
         }
         this.lastSeenCwd = cwd;
         const result = await this.fetchGitStatus(cwd);
-        if (this.disposed) {
+        if (this.disposed || this.cwd() !== cwd) {
             return;
         }
         if (result.kind === "transient") {
@@ -243,7 +249,7 @@ export class FooterGitCache {
             return;
         }
         const isDefault = await this.isDefaultBranch(branch, cwd);
-        if (this.disposed) {
+        if (this.disposed || this.cwd() !== cwd) {
             return;
         }
         if (isDefault) {
@@ -261,7 +267,7 @@ export class FooterGitCache {
         if (shouldFetch) {
             this.lastPrFetchMs = now;
             const pr = await this.fetchPullRequest(cwd);
-            if (this.disposed) {
+            if (this.disposed || this.cwd() !== cwd) {
                 return;
             }
             if (pr !== undefined) {

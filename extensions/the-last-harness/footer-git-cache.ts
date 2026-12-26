@@ -287,11 +287,11 @@ export class FooterGitCache {
   }
 
   getStatusSnapshot(): GitStatusSnapshot | undefined {
-    return this.statusSnapshot;
+    return this.lastSeenCwd === this.cwd() ? this.statusSnapshot : undefined;
   }
 
   getPullRequestSnapshot(): PullRequestSnapshot | undefined {
-    return this.pullRequestSnapshot;
+    return this.lastSeenCwd === this.cwd() ? this.pullRequestSnapshot : undefined;
   }
 
   /**
@@ -319,9 +319,14 @@ export class FooterGitCache {
   }
 
   private async runRefresh(): Promise<void> {
-    // Capture cwd once so git status, local default detection, and gh all use
-    // the same context even if the host changes cwd during this refresh.
+    // A concurrent refresh shares this promise. If the context moved, perform
+    // one catch-up read for its new repository before releasing the promise.
     const cwd = this.cwd();
+    await this.refreshRepository(cwd);
+    if (!this.disposed && this.cwd() !== cwd) await this.refreshRepository(this.cwd());
+  }
+
+  private async refreshRepository(cwd: string): Promise<void> {
     const previousStatusSnapshot = this.statusSnapshot;
     const previousPullRequestSnapshot = this.pullRequestSnapshot;
     const cwdChanged = this.lastSeenCwd !== undefined && cwd !== this.lastSeenCwd;
@@ -329,6 +334,7 @@ export class FooterGitCache {
     // Clear cwd-invalid PR state after capturing the previous snapshots so the
     // transition still reaches onChange, including when git fails early.
     if (cwdChanged) {
+      this.statusSnapshot = undefined;
       this.pullRequestSnapshot = undefined;
       this.lastSeenBranch = undefined;
       this.lastSeenUpstream = undefined;
@@ -337,7 +343,7 @@ export class FooterGitCache {
     this.lastSeenCwd = cwd;
 
     const result = await this.fetchGitStatus(cwd);
-    if (this.disposed) {
+    if (this.disposed || this.cwd() !== cwd) {
       return;
     }
     if (result.kind === "transient") {
@@ -393,7 +399,7 @@ export class FooterGitCache {
     // Skip PR lookups on the repository's default branch while retaining the
     // normal git status polling cadence.
     const isDefault = await this.isDefaultBranch(branch, cwd);
-    if (this.disposed) {
+    if (this.disposed || this.cwd() !== cwd) {
       return;
     }
     if (isDefault) {
@@ -417,7 +423,7 @@ export class FooterGitCache {
       // configuration, so absence is not proof that a branch is unpushed.
       this.lastPrFetchMs = now;
       const pr = await this.fetchPullRequest(cwd);
-      if (this.disposed) {
+      if (this.disposed || this.cwd() !== cwd) {
         return;
       }
       if (pr !== undefined) {
