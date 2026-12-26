@@ -326,7 +326,25 @@ function closeFd(fd: number | undefined): void {
   try {
     fs.closeSync(fd);
   } catch {
-    // Best-effort cleanup; child process already owns its duplicated stdio fd.
+    // Keep the original launch result if closing a parent descriptor fails.
+  }
+}
+
+function removeUnlaunchedConfig(cfgPath: string, fd: number): void {
+  try {
+    // Keep the descriptor open through the check so its inode cannot be reused.
+    const owned = fs.fstatSync(fd, { bigint: true });
+    const current = fs.lstatSync(cfgPath, { bigint: true });
+    if (
+      current.isFile() &&
+      current.nlink === 1n &&
+      current.dev === owned.dev &&
+      current.ino === owned.ino
+    ) {
+      fs.unlinkSync(cfgPath);
+    }
+  } catch {
+    // Preserve the launch error if the path disappeared or ownership is uncertain.
   }
 }
 
@@ -354,16 +372,19 @@ function spawnRunner(
 
   fs.mkdirSync(TEMP_ROOT_DIR, { recursive: true });
   const cfgPath = getAsyncConfigPath(suffix);
-  fs.writeFileSync(cfgPath, JSON.stringify(cfg));
   const nodeCommand = resolveRunnerNodeCommand();
   const runnerArgs = runner.endsWith(".ts")
     ? ["--experimental-strip-types", runner, cfgPath]
     : [runner, cfgPath];
 
   const logPaths = resolveAsyncRunnerLogPaths(cfg);
+  let configFd: number | undefined;
+  let launched = false;
   let stdoutFd: number | undefined;
   let stderrFd: number | undefined;
   try {
+    configFd = fs.openSync(cfgPath, "wx", 0o600);
+    fs.writeFileSync(configFd, JSON.stringify(cfg));
     if (logPaths) {
       fs.mkdirSync(path.dirname(logPaths.stdoutPath), { recursive: true });
       stdoutFd = fs.openSync(logPaths.stdoutPath, "a");
@@ -379,8 +400,8 @@ function spawnRunner(
         ...(piPackageRoot ? { [PI_CODING_AGENT_PACKAGE_ROOT_ENV]: piPackageRoot } : {}),
       },
     });
-    closeFd(stdoutFd);
-    closeFd(stderrFd);
+    // A live runner needs the file even if later bookkeeping throws.
+    launched = typeof proc.pid === "number";
     proc.on("error", (error) => {
       console.error(`[pi-subagents] async spawn failed: ${error.message}`);
     });
@@ -397,9 +418,12 @@ function spawnRunner(
     proc.unref();
     return { pid: proc.pid, ...(ownership ? { ownership } : {}) };
   } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  } finally {
     closeFd(stdoutFd);
     closeFd(stderrFd);
-    return { error: error instanceof Error ? error.message : String(error) };
+    if (configFd !== undefined && !launched) removeUnlaunchedConfig(cfgPath, configFd);
+    closeFd(configFd);
   }
 }
 
