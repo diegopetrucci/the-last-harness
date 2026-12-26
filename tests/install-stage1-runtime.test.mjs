@@ -1031,6 +1031,9 @@ test("runtime compile cache pruning removes recognized keys, preserves foreign e
   const output = `${result.stdout}\n${result.stderr}`;
 
   assert.equal(result.status, 0, output);
+  const state = readJson(join(fixture.agentDir, "tlh", "install-state.json"));
+  assert.equal(state.installPhase, "ready");
+  assert.ok(Number.isFinite(Date.parse(state.installedAt)));
   assert.equal(existsSync(recognizedNodeKey), false, "Node compile-cache key should be pruned");
   assert.equal(existsSync(recognizedBunKey), false, "Bun compile-cache key should be pruned");
   assert.equal(existsSync(unexpectedEntry), true, "foreign cache entry must be preserved");
@@ -1070,6 +1073,10 @@ test("runtime compile cache pre-warm failure prevents a successful installer res
   const output = `${result.stdout}\n${result.stderr}`;
 
   assert.notEqual(result.status, 0, "installer must fail when pre-warming fails");
+  const state = readJson(join(fixture.agentDir, "tlh", "install-state.json"));
+  assert.equal(state.installPhase, "applying");
+  assert.equal(state.installedAt, undefined);
+  assert.ok(state.ref);
   assert.match(output, /command failed \(exit 97[,)]/);
   assert.match(output, /primary install\/update work completed/);
   assert.match(output, /rerun the installer\/update/);

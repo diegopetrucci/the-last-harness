@@ -19,6 +19,7 @@ import { MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, a
 import { TLH_SUBAGENT_PROMPTS, captureManagedRetiredSubagentPackages, captureRetiredSubagentNpmCommand, cleanupManagedRetiredSubagentPackages, copyTlhSubagentPrompts, defaultExtensionsRequireCriticalInstall as defaultExtensionsFileRequiresCriticalInstall, findTlhSubagentsDir as findTlhSubagentsDirFromSources, formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, missingTlhSubagentPrompts, } from "./lib/tlh-install-subagents.mjs";
 import { applyMcpAdapterAutoCutover, captureMcpAdapterAutoCutover, repairMcpAdapterExactPin, } from "./lib/mcp-adapter-repair.mjs";
 import { configureHerdrPrograms } from "./lib/tlh-install-herdr-app.mjs";
+import { writeSafeProfileFile } from "./lib/tlh-safe-profile-write.mjs";
 import * as gitInstall from "./lib/tlh-install-git.mjs";
 import { findLocalRepoDir, ensureSupportFilesPrepared, installableSupportFilesArePrepared, preflightRuntimeSupportFiles, } from "./lib/tlh-install-support-files.mjs";
 import { formatSupportFileManifest, installableSupportFiles, supportFileManifest, } from "./lib/tlh-install-support-manifest.mjs";
@@ -872,7 +873,25 @@ async function installSupportFilesToProfile(config) {
         throw new Error(`failed to install TLH subagent prompts (${installedMissing.join(" ")}); re-run installer from a complete checkout or package.`);
     }
 }
-async function writeInstallState(config) {
+// Do not create ownership for an unrecognized profile on a failed preflight.
+function invalidatePreviousReadiness(config) {
+    if (config.dryRun || !existsSync(config.statePath))
+        return;
+    let previous;
+    try {
+        previous = JSON.parse(readFileSync(config.statePath, "utf8").replace(/^\uFEFF/, ""));
+    }
+    catch {
+        // Older, damaged metadata has no valid readiness to invalidate.
+        return;
+    }
+    if (previous?.installPhase !== "ready")
+        return;
+    delete previous.installedAt;
+    previous.installPhase = "applying";
+    writeSafeProfileFile(config, "tlh/install-state.json", JSON.stringify(previous, null, 2) + "\n", "TLH install state");
+}
+async function beginInstallState(config) {
     if (!config.supportFilePaths.TLH_INSTALL_STATE_SCRIPT ||
         !existsSync(config.supportFilePaths.TLH_INSTALL_STATE_SCRIPT)) {
         if (!(await ensureSupportFilesPrepared(config, supportFileIo(config)))) {
@@ -941,7 +960,15 @@ async function writeInstallState(config) {
         args.push("--dry-run");
     if (config.quiet)
         args.push("--quiet");
-    runNodeScript(config, config.supportFilePaths.TLH_INSTALL_STATE_SCRIPT, args);
+    const script = config.supportFilePaths.TLH_INSTALL_STATE_SCRIPT;
+    if (config.dryRun) {
+        runNodeScript(config, script, args);
+        return;
+    }
+    // Keep the exact ownership arguments for the second write, including
+    // explicit false on first install. Failed setup retains the recovery marker.
+    runNodeScript(config, script, [...args, "--applying"]);
+    return () => runNodeScript(config, script, args);
 }
 function splitDefaultExtensionSources(sourcesOutput, criticalSourcesOutput) {
     const criticalSourceSet = new Set(outputLines(criticalSourcesOutput));
@@ -1337,6 +1364,7 @@ async function runInstallFlow(config) {
     requireCommand(config, "git");
     await preflightRuntimeSupportFiles(config, supportFileIo(config));
     const piInstalledByTlhPreference = readPiInstalledByTlhPreference(config);
+    invalidatePreviousReadiness(config);
     const { installed: piInstalledByTlh, piCmd, runtimePrefix } = installPiIfNeeded(config);
     // A runtime installed by this run is always TLH-owned, even if an update passed through a
     // stale false/absent value from an older install-state. Otherwise preserve the explicit
@@ -1368,7 +1396,7 @@ async function runInstallFlow(config) {
         reclaimRetiredExtensionResidues(config);
     if (!config.noSettings)
         cleanupOldSettingsBackups(config);
-    await writeInstallState(config);
+    const markReady = await beginInstallState(config);
     autoCutoverMcpAdapter(config, mcpAutoCutoverCapture);
     repairStaleMcpAdapter(config);
     // Batch first: `pi install` creates the npm root, which makes the batched pre-install skip.
@@ -1385,6 +1413,7 @@ async function runInstallFlow(config) {
         warn,
     });
     pruneRuntimeCache(config, profileCleanupIo(config, config), runtimePrefix);
+    markReady?.();
     printSummary(config);
 }
 function printSupportManifest(config) {
