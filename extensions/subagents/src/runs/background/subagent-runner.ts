@@ -1,3 +1,4 @@
+import { appendRecentStepOutput } from "../../shared/recent-progress.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeAtomicJson } from "../../shared/atomic-json.ts";
@@ -97,16 +98,6 @@ function tokenUsageFromAttempts(attempts: ModelAttempt[] | undefined): TokenUsag
   }
   const total = input + output;
   return total > 0 ? { input, output, total } : null;
-}
-
-function appendRecentStepOutput(step: RunnerStatusStep, lines: string[]): void {
-  const nonEmpty = lines.filter((line) => line.trim());
-  if (nonEmpty.length === 0) return;
-  step.recentOutput ??= [];
-  step.recentOutput.push(...nonEmpty);
-  if (step.recentOutput.length > 50) {
-    step.recentOutput.splice(0, step.recentOutput.length - 50);
-  }
 }
 
 function resetStepLiveDetail(step: RunnerStatusStep): void {

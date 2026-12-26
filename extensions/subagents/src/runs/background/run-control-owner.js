@@ -7,7 +7,7 @@ import { acceptChildMessageRequest, enqueueStepChildMessage, watchAsyncControlIn
 import { contextWindowForModel, runtimeModelReference } from "./pi-streaming.js";
 import { buildControlEvent, deriveActivityState, formatControlNoticeMessage, normalizeIdleEpisodeId, shouldNotifyControlEvent, } from "../shared/subagent-control.js";
 import { usageTokens } from "../../../../shared/usage.js";
-import { appendRecentProgressItem } from "../../shared/recent-progress.js";
+import { appendRecentProgressItem, appendRecentStepOutput } from "../../shared/recent-progress.js";
 import { createInFlightTools } from "../shared/in-flight-tools.js";
 import { resolveCurrentPath } from "../shared/long-running-guard.js";
 import { extractTextFromContent, extractToolArgsPreview, readStatus } from "../../shared/utils.js";
@@ -420,15 +420,6 @@ export function createBackgroundRunControlOwner(input) {
                 tokens: persistedStep.tokens?.total,
                 toolCount: persistedStep.toolCount,
             }));
-    }
-    function appendRecentStepOutput(step, lines) {
-        const nonEmpty = lines.filter((line) => line.trim());
-        if (!nonEmpty.length)
-            return;
-        step.recentOutput ??= [];
-        step.recentOutput.push(...nonEmpty);
-        if (step.recentOutput.length > 50)
-            step.recentOutput.splice(0, step.recentOutput.length - 50);
     }
     function updateRunnerActivityState(now) {
         if (!controlConfig.enabled || statusPayload.state !== "running")

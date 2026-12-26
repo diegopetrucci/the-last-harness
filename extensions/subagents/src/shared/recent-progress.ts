@@ -10,3 +10,12 @@ export function appendRecentProgressItem<T>(items: T[], item: T): void {
     items.splice(0, items.length - RECENT_PROGRESS_ITEM_LIMIT);
   }
 }
+
+export function appendRecentStepOutput(
+  step: { recentOutput?: string[] },
+  lines: readonly string[],
+): void {
+  for (const line of lines) {
+    if (line.trim()) appendRecentProgressItem((step.recentOutput ??= []), line);
+  }
+}

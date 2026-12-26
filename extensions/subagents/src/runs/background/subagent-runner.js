@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/runs/background/subagent-runner.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { appendRecentStepOutput } from "../../shared/recent-progress.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeAtomicJson } from "../../shared/atomic-json.js";
@@ -39,16 +40,6 @@ function tokenUsageFromAttempts(attempts) {
     }
     const total = input + output;
     return total > 0 ? { input, output, total } : null;
-}
-function appendRecentStepOutput(step, lines) {
-    const nonEmpty = lines.filter((line) => line.trim());
-    if (nonEmpty.length === 0)
-        return;
-    step.recentOutput ??= [];
-    step.recentOutput.push(...nonEmpty);
-    if (step.recentOutput.length > 50) {
-        step.recentOutput.splice(0, step.recentOutput.length - 50);
-    }
 }
 function resetStepLiveDetail(step) {
     step.currentTool = undefined;

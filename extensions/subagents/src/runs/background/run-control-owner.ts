@@ -23,7 +23,7 @@ import {
   shouldNotifyControlEvent,
 } from "../shared/subagent-control.ts";
 import { usageTokens } from "../../../../shared/usage.ts";
-import { appendRecentProgressItem } from "../../shared/recent-progress.ts";
+import { appendRecentProgressItem, appendRecentStepOutput } from "../../shared/recent-progress.ts";
 import { createInFlightTools, type InFlightTool } from "../shared/in-flight-tools.ts";
 import { resolveCurrentPath } from "../shared/long-running-guard.ts";
 import { extractTextFromContent, extractToolArgsPreview, readStatus } from "../../shared/utils.ts";
@@ -555,17 +555,6 @@ export function createBackgroundRunControlOwner(
           toolCount: persistedStep.toolCount,
         }),
       );
-  }
-
-  function appendRecentStepOutput(
-    step: NonNullable<AsyncStatus["steps"]>[number],
-    lines: string[],
-  ): void {
-    const nonEmpty = lines.filter((line) => line.trim());
-    if (!nonEmpty.length) return;
-    step.recentOutput ??= [];
-    step.recentOutput.push(...nonEmpty);
-    if (step.recentOutput.length > 50) step.recentOutput.splice(0, step.recentOutput.length - 50);
   }
 
   function updateRunnerActivityState(now: number): boolean {
