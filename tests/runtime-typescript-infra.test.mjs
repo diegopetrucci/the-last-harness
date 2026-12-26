@@ -377,6 +377,11 @@ test("runtime TypeScript build removes orphan generated extension output that is
     assert.equal(existsSync(orphanOutputPath), false);
     assert.equal(readFileSync(handAuthoredWebAssetPath, "utf8"), "// hand authored asset\n");
     assert.match(buildResult.stdout, /Removed orphan generated runtime outputs/);
+
+    const staleRegistry = runRuntimeTypescript("check", fixture);
+    assert.equal(staleRegistry.status, 1);
+    assert.match(staleRegistry.stderr, /registry entries with neither source nor output/);
+    assert.match(staleRegistry.stderr, /extensions\/fixture\/orphan\.js/);
   } finally {
     fixture.cleanup();
   }

@@ -485,6 +485,9 @@ function inspectGeneratedOutputRegistry(config, target, sources) {
     expectedOutputPaths,
     unregisteredOutputs,
     shippingOrphanOutputs,
+    staleRegistryEntries: orphanOutputPaths.filter(
+      (outputPath) => !shippingOrphanOutputs.includes(outputPath),
+    ),
   };
 }
 
@@ -621,6 +624,7 @@ function checkFreshRuntimeOutputs(config, target, sources) {
     if (
       registryProblems.unregisteredOutputs.length > 0 ||
       registryProblems.shippingOrphanOutputs.length > 0 ||
+      registryProblems.staleRegistryEntries.length > 0 ||
       mirrorConfigProblems.length > 0 ||
       missingGeneratedOutputs.length > 0 ||
       missingOutputs.length > 0 ||
@@ -634,6 +638,10 @@ function checkFreshRuntimeOutputs(config, target, sources) {
       if (registryProblems.shippingOrphanOutputs.length > 0) {
         console.error("\nOrphan generated runtime outputs would still ship:");
         console.error(formatPathList(registryProblems.shippingOrphanOutputs));
+      }
+      if (registryProblems.staleRegistryEntries.length > 0) {
+        console.error("\nGenerated-output registry entries with neither source nor output:");
+        console.error(formatPathList(registryProblems.staleRegistryEntries));
       }
       if (mirrorConfigProblems.length > 0) {
         reportMirrorConfigProblems(mirrorConfigProblems);
@@ -653,6 +661,10 @@ function checkFreshRuntimeOutputs(config, target, sources) {
       if (mirrorConfigProblems.length > 0) {
         console.error(
           "\nUpdate .oxfmtrc.json / .oxlintrc.json to match .gitattributes and run 'npm run check:runtime'.",
+        );
+      } else if (registryProblems.staleRegistryEntries.length > 0) {
+        console.error(
+          "\nRemove obsolete entries from .gitattributes and run 'npm run check:runtime'.",
         );
       } else {
         console.error("\nRun 'npm run build' to refresh generated runtime outputs.");
