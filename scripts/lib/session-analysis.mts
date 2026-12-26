@@ -174,17 +174,28 @@ async function* readJsonlLines(filePath: string): AsyncGenerator<unknown> {
   assertNotRunHistory(filePath);
   const stream = createReadStream(filePath, { encoding: "utf8" });
   const rl = createInterface({ input: stream, crlfDelay: Infinity });
-  for await (const line of rl) {
-    const trimmed = line.trim();
-    if (!trimmed) continue; // blank / trailing newline
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      yield { __malformed: true };
-      continue;
+  try {
+    for await (const line of rl) {
+      const trimmed = line.trim();
+      if (!trimmed) continue; // blank / trailing newline
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        yield { __malformed: true };
+        continue;
+      }
+      yield parsed;
     }
-    yield parsed;
+  } finally {
+    // Returning after a header closes readline but can leave its input paused.
+    rl.close();
+    if (!stream.closed) {
+      await new Promise<void>((resolve) => {
+        stream.once("close", resolve);
+        stream.destroy();
+      });
+    }
   }
 }
 
