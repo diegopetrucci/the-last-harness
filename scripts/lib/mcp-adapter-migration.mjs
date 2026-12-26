@@ -1,4 +1,5 @@
 // Generated from scripts/lib/mcp-adapter-migration.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME } from "./mcp-adapter-cutover.mjs";
 import { accessSync, chmodSync, closeSync, constants, fsyncSync, fstatSync, lstatSync, linkSync, mkdtempSync, openSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeSync, } from "node:fs";
 import { homedir } from "node:os";
 import process from "node:process";
@@ -9,8 +10,6 @@ import { MCP_ADAPTER_NATIVE_MAJOR, MCP_ADAPTER_CUTOVER_EXTENSION_ID as MCP_ADAPT
 import { backupPathWithTimestamp, defaultTlhSettingsPath } from "./tlh-install-utils.mjs";
 import { commitSettings, SettingsCommitUncertainError, SettingsWriteError, snapshotSettings, } from "./tlh-settings-cas.mjs";
 const ACK_FLAG = "--acknowledge-unverified-mcp-configs";
-const MCP_CONFIG_NAME = "mcp.json";
-const MCP_ADAPTER_CONFIG_NAME = "mcp-adapter.json";
 const O_NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 const O_NONBLOCK = constants.O_NONBLOCK ?? 0;
 const READ_FLAGS = constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK;

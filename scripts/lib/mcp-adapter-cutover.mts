@@ -925,3 +925,6 @@ export function mcpAdapterLegacyFloorSource(
     identity: manifestIdentity,
   };
 }
+
+export const MCP_CONFIG_NAME = "mcp.json";
+export const MCP_ADAPTER_CONFIG_NAME = "mcp-adapter.json";
