@@ -38,6 +38,7 @@ import {
   liveDetailKeyText,
   modelThinkingBadge,
   progressRunningSeed,
+  recentToolLines,
   runningGlyph,
   runningSeed,
   snapshotNowForProgress,
@@ -724,19 +725,11 @@ function renderExpandedSingleResult(
         ),
       );
     }
-    if (r.progress.recentTools?.length) {
-      for (const t of r.progress.recentTools.slice(-3)) {
-        c.addChild(
-          new Text(
-            theme.fg(
-              "dim",
-              `${AWAITED_DETAIL_INDENT}  ${safeTerminalText(t.tool)}: ${safeTerminalText(t.args)}`,
-            ),
-            0,
-            0,
-          ),
-        );
-      }
+    for (const line of recentToolLines(
+      r.progress.recentTools,
+      w - visibleWidth(`${AWAITED_DETAIL_INDENT}  `),
+    )) {
+      c.addChild(new Text(theme.fg("dim", `${AWAITED_DETAIL_INDENT}  ${line}`), 0, 0));
     }
     for (const line of (r.progress.recentOutput ?? []).slice(-5)) {
       c.addChild(
@@ -1040,16 +1033,8 @@ function renderExpandedMultiResult(
           ),
         );
       }
-      if (liveProgress.recentTools.length) {
-        for (const t of liveProgress.recentTools.slice(-3)) {
-          c.addChild(
-            new Text(
-              theme.fg("dim", `      ${safeTerminalText(t.tool)}: ${safeTerminalText(t.args)}`),
-              0,
-              0,
-            ),
-          );
-        }
+      for (const line of recentToolLines(liveProgress.recentTools, w - visibleWidth("      "))) {
+        c.addChild(new Text(theme.fg("dim", `      ${line}`), 0, 0));
       }
       const recentLines = liveProgress.recentOutput.slice(-5);
       for (const line of recentLines) {

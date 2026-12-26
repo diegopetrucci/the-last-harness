@@ -7,7 +7,7 @@ import { formatDuration, formatTokens, formatToolCall, formatUsage, shortenPath,
 import { getDisplayItems, getSingleResultOutput } from "../shared/utils.js";
 import { extractSingleOutputInstructionTarget } from "../runs/shared/single-output.js";
 import { safeTerminalDocumentLeaf, safeTerminalText } from "../shared/display-text.js";
-import { RUNNING_FRAME_PATTERN, buildLiveStatusLine, childLocationLine, compactThinkingPhrase, fitCompactToolStatus, formatCurrentToolLines, getTermWidth, liveDetailHintText, liveDetailKeyText, modelThinkingBadge, progressRunningSeed, runningGlyph, runningSeed, snapshotNowForProgress, statJoin, themeBold, wrapDisplayLine, wrapDisplayLines, } from "./render-primitives.js";
+import { RUNNING_FRAME_PATTERN, buildLiveStatusLine, childLocationLine, compactThinkingPhrase, fitCompactToolStatus, formatCurrentToolLines, getTermWidth, liveDetailHintText, liveDetailKeyText, modelThinkingBadge, progressRunningSeed, recentToolLines, runningGlyph, runningSeed, snapshotNowForProgress, statJoin, themeBold, wrapDisplayLine, wrapDisplayLines, } from "./render-primitives.js";
 const AWAITED_DETAIL_INDENT = "    ";
 const MULTI_DETAIL_INDENT = "      ";
 export function clearLegacyResultAnimationTimer(context) {
@@ -469,10 +469,8 @@ function renderExpandedSingleResult(d, r, theme, mdTheme, frame) {
         if (r.artifactPaths) {
             c.addChild(new Text(theme.fg("dim", `Artifacts: ${safeTerminalText(shortenPath(r.artifactPaths.outputPath))}`), 0, 0));
         }
-        if (r.progress.recentTools?.length) {
-            for (const t of r.progress.recentTools.slice(-3)) {
-                c.addChild(new Text(theme.fg("dim", `${AWAITED_DETAIL_INDENT}  ${safeTerminalText(t.tool)}: ${safeTerminalText(t.args)}`), 0, 0));
-            }
+        for (const line of recentToolLines(r.progress.recentTools, w - visibleWidth(`${AWAITED_DETAIL_INDENT}  `))) {
+            c.addChild(new Text(theme.fg("dim", `${AWAITED_DETAIL_INDENT}  ${line}`), 0, 0));
         }
         for (const line of (r.progress.recentOutput ?? []).slice(-5)) {
             c.addChild(new Text(theme.fg("dim", `${AWAITED_DETAIL_INDENT}  ${safeTerminalText(line)}`), 0, 0));
@@ -635,10 +633,8 @@ function renderExpandedMultiResult(d, entries, theme, frame) {
             if (r.artifactPaths) {
                 c.addChild(new Text(theme.fg("dim", `    artifacts: ${safeTerminalText(shortenPath(r.artifactPaths.outputPath))}`), 0, 0));
             }
-            if (liveProgress.recentTools.length) {
-                for (const t of liveProgress.recentTools.slice(-3)) {
-                    c.addChild(new Text(theme.fg("dim", `      ${safeTerminalText(t.tool)}: ${safeTerminalText(t.args)}`), 0, 0));
-                }
+            for (const line of recentToolLines(liveProgress.recentTools, w - visibleWidth("      "))) {
+                c.addChild(new Text(theme.fg("dim", `      ${line}`), 0, 0));
             }
             const recentLines = liveProgress.recentOutput.slice(-5);
             for (const line of recentLines) {
