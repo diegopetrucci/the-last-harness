@@ -810,3 +810,25 @@ test("normal and standalone updaters agree on stored and overridden targets", (t
     }
   }
 });
+
+test("both extension-only entrypoints reject target and installation options", (t) => {
+  const { agentDir } = createFixture(t);
+  for (const flag of [
+    ["--track", "ref"],
+    ["--ref", "main"],
+    ["--repo", "owner/name"],
+    ["--package-source", "npm:example"],
+    ["--force"],
+    ["--no-settings"],
+    ["--no-wrapper"],
+  ]) {
+    for (const run of [spawnUpdate, spawnRecovery]) {
+      const result = run(agentDir, ["--extensions", "--dry-run", ...flag]);
+      assert.notEqual(result.status, 0);
+      assert.ok(
+        result.stderr.includes(flag[0]) && result.stderr.includes("--extensions"),
+        result.stderr,
+      );
+    }
+  }
+});
