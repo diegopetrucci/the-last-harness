@@ -406,15 +406,18 @@ function recoverLock(lockPath: string, options: LifecycleLockOptions): boolean {
   // Missing, malformed, or partially written owner metadata stays protected.
   if (!completeOwner(owner) || checkPidLiveness(owner.pid, options.kill) !== "dead") return false;
 
-  // Token-scoped single-breaker: only the contender that creates this marker may
-  // break this stale owner token. Replacement owners carry a fresh token, so a
-  // breaker that re-verifies the token after winning the marker can only ever
-  // remove the lock it verified; later contenders see the changed token and back off.
+  // A breaker can itself die. Give each token its own recoverable lock, so
+  // a replacement owner can never be removed by a delayed contender.
   const breaker = breakerDir(lockPath, owner.token);
+  let release: () => void;
   try {
-    fs.mkdirSync(breaker);
+    release = acquireDirectoryLock(
+      breaker,
+      { ...options, retryDelaysMs: [] },
+      () => "Lock recovery in progress",
+    );
   } catch (error) {
-    if (codeOf(error) === "EEXIST") return false;
+    if (error instanceof LifecycleLockExhaustedError) return false;
     throw error;
   }
   try {
@@ -428,15 +431,22 @@ function recoverLock(lockPath: string, options: LifecycleLockOptions): boolean {
     )
       return false;
     try {
-      fs.rmSync(lockPath, { recursive: true, force: false });
+      retireLock(lockPath);
       return true;
     } catch (error) {
       if (codeOf(error) === "ENOENT") return false;
       throw error;
     }
   } finally {
-    fs.rmSync(breaker, { recursive: true, force: true });
+    release();
   }
+}
+
+// Removing owner.json in place would expose an empty lock if interrupted.
+function retireLock(directory: string) {
+  const retired = directory + ".retired-" + randomUUID();
+  fs.renameSync(directory, retired);
+  fs.rmSync(retired, { recursive: true, force: true });
 }
 
 /**
@@ -456,31 +466,34 @@ export function acquireDirectoryLock(
     acquiredAt: options.now?.() ?? Date.now(),
   };
   const delays = options.retryDelaysMs ?? DEFAULT_LOCK_RETRY_DELAYS_MS;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      fs.mkdirSync(directory);
-      break;
-    } catch (error) {
-      if (codeOf(error) !== "EEXIST") throw error;
+  const pending = directory + ".pending-" + owner.token;
+  fs.mkdirSync(pending);
+  try {
+    fs.writeFileSync(ownerPath(pending), JSON.stringify(owner), { encoding: "utf8", mode: 0o600 });
+    for (let attempt = 0; ; attempt++) {
+      // Never replace a legacy empty directory. Cooperating writers publish
+      // complete, nonempty directories so a concurrent rename loses atomically.
+      if (!fs.lstatSync(directory, { throwIfNoEntry: false })) {
+        try {
+          fs.renameSync(pending, directory);
+          break;
+        } catch (error) {
+          if (
+            !fs.lstatSync(directory, { throwIfNoEntry: false }) &&
+            codeOf(error) !== "EEXIST" &&
+            codeOf(error) !== "ENOTEMPTY"
+          )
+            throw error;
+        }
+      }
       if (recoverLock(directory, options)) continue;
       const delay = delays[attempt];
-      if (delay !== undefined) {
-        waitSync(delay);
-        continue;
-      }
-      throw new LifecycleLockExhaustedError(describeHeld(readLockOwner(directory)), {
-        cause: error,
-      });
+      if (delay === undefined)
+        throw new LifecycleLockExhaustedError(describeHeld(readLockOwner(directory)));
+      waitSync(delay);
     }
-  }
-
-  try {
-    fs.writeFileSync(ownerPath(directory), JSON.stringify(owner), {
-      encoding: "utf8",
-      mode: 0o600,
-    });
   } catch (error) {
-    fs.rmSync(directory, { recursive: true, force: true });
+    fs.rmSync(pending, { recursive: true, force: true });
     throw error;
   }
   let released = false;
@@ -488,8 +501,7 @@ export function acquireDirectoryLock(
     if (released) return;
     released = true;
     try {
-      if (readLockOwner(directory).token === owner.token)
-        fs.rmSync(directory, { recursive: true, force: true });
+      if (readLockOwner(directory).token === owner.token) retireLock(directory);
     } catch {
       /* Never remove an unverified replacement lock. */
     }

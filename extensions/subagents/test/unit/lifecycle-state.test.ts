@@ -755,6 +755,51 @@ describe("lifecycle state helpers", () => {
     }
   });
 
+  it("publishes only populated locks and recovers a dead breaker", () => {
+    const root = tempRoot("pi-lock-publication-");
+    const rename = fs.renameSync;
+    try {
+      const lock = path.join(root, ".lifecycle-transition.lock");
+      const hash = createHash("sha256").update("old").digest("hex").slice(0, 32);
+      const breaker = lock + ".break-" + hash;
+      for (const [directory, token, pid] of [
+        [lock, "old", 7001],
+        [breaker, "interrupted", 7002],
+      ] as const) {
+        fs.mkdirSync(directory);
+        fs.writeFileSync(
+          path.join(directory, "owner.json"),
+          JSON.stringify({ token, pid, acquiredAt: 150 }),
+        );
+      }
+      let published = 0;
+      fsMutable.renameSync = (source, target) => {
+        if (String(source).includes(".pending-")) {
+          assert.equal(
+            JSON.parse(fs.readFileSync(path.join(String(source), "owner.json"), "utf8")).pid,
+            process.pid,
+          );
+          published++;
+        }
+        rename(source, target);
+      };
+      syncBuiltinESMExports();
+      withLifecycleStatusLock(root, () => assert.ok(fs.existsSync(path.join(lock, "owner.json"))), {
+        retryDelaysMs: [],
+        kill: (pid) => {
+          assert.ok([7001, 7002].includes(pid));
+          throw Object.assign(new Error(), { code: "ESRCH" });
+        },
+      });
+      assert.equal(published, 3);
+      assert.deepEqual(fs.readdirSync(root), []);
+    } finally {
+      fsMutable.renameSync = rename;
+      syncBuiltinESMExports();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("fails closed while another contender holds the breaker for the same stale owner", () => {
     const root = tempRoot("pi-lifecycle-lock-breaker-held-");
     try {
