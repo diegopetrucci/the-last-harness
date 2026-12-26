@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
-import { ANTHROPIC_AUTH_EXTENSION_ID, criticalDefaultExtensionOptOutIds, defaultExtensionPackageFilterDisables, defaultExtensionDisabled, replacementPackageIdentities, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES, managedDefaultExtensionPackageIdentities, MCPORTER_EXTENSION_ID, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
+import { ANTHROPIC_AUTH_EXTENSION_ID, criticalDefaultExtensionOptOutIds, defaultExtensionPackageFilterDisables, BUILTIN_MCP_EXCLUSION, isBuiltinMcpExclusionManaged, markBuiltinMcpExclusionManaged, clearBuiltinMcpExclusionManaged, defaultExtensionDisabled, replacementPackageIdentities, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES, managedDefaultExtensionPackageIdentities, MCPORTER_EXTENSION_ID, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
 import { cloneMcpAdapterEntries, evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterLegacyFloorSource, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterPackageIdentities, sameMcpAdapterEntries, } from "./lib/mcp-adapter-cutover.mjs";
 import { isLocalPackageSource, packageSourceInstallDir, packageSourcePiSource, } from "./lib/tlh-install-package-source.mjs";
 import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, readJsonFile, } from "./lib/tlh-install-utils.mjs";
@@ -15,7 +15,6 @@ const __dirname = dirname(__filename);
 const DEFAULT_PACKAGE_SOURCE = "git:github.com/diegopetrucci/the-last-harness";
 const TLH_CHANGELOG_SENTINEL = "9999.0.0";
 const HARNESS_PACKAGE_IDENTITY = packageIdentity(DEFAULT_PACKAGE_SOURCE);
-const BUILTIN_MCP_EXCLUSION = "-builtin:mcp";
 function usage() {
     return `Usage: node scripts/merge-settings.mjs [defaults.json] [options]
 
@@ -613,32 +612,6 @@ function hasBuiltinMcpExclusion(settings) {
     return (isPlainObject(settings) &&
         Array.isArray(settings.extensions) &&
         settings.extensions.includes(BUILTIN_MCP_EXCLUSION));
-}
-function isBuiltinMcpExclusionManaged(settings) {
-    return (isPlainObject(settings) &&
-        isPlainObject(settings.tlh) &&
-        settings.tlh.builtinMcpExclusionManaged === true);
-}
-function markBuiltinMcpExclusionManaged(settings) {
-    const tlh = settings.tlh;
-    if (tlh === undefined) {
-        settings.tlh = { builtinMcpExclusionManaged: true };
-        return true;
-    }
-    if (!isPlainObject(tlh))
-        return false;
-    if (tlh.builtinMcpExclusionManaged === true)
-        return false;
-    tlh.builtinMcpExclusionManaged = true;
-    return true;
-}
-function clearBuiltinMcpExclusionManaged(settings) {
-    if (!isPlainObject(settings.tlh))
-        return false;
-    if (!Object.hasOwn(settings.tlh, "builtinMcpExclusionManaged"))
-        return false;
-    delete settings.tlh.builtinMcpExclusionManaged;
-    return true;
 }
 function removeBuiltinMcpExclusion(settings) {
     if (!Array.isArray(settings.extensions))

@@ -5,12 +5,11 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { ANTHROPIC_AUTH_EXTENSION_ID, MCPORTER_EXTENSION_ID, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, defaultExtensionPackageFilterDisables, defaultExtensionDisabled, replacementPackageIdentities, disabledDefaultExtensionIds as disabledIdsFromSettings, managedDefaultExtensionPackageIdentities, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
+import { ANTHROPIC_AUTH_EXTENSION_ID, MCPORTER_EXTENSION_ID, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, defaultExtensionPackageFilterDisables, BUILTIN_MCP_EXCLUSION, isBuiltinMcpExclusionManaged, markBuiltinMcpExclusionManaged, clearBuiltinMcpExclusionManaged, defaultExtensionDisabled, replacementPackageIdentities, disabledDefaultExtensionIds as disabledIdsFromSettings, managedDefaultExtensionPackageIdentities, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
 import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, } from "./lib/tlh-install-utils.mjs";
 import { evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
 import { parseMcpMigrationArgs, runMcpAdapterMigration } from "./lib/mcp-adapter-migration.mjs";
 import { commitSettings, SettingsConflictError, SettingsWriteError, settingsSnapshotText, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
-const BUILTIN_MCP_EXCLUSION = "-builtin:mcp";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const RETIRED_DEFAULT_PACKAGE_IDENTITIES = new Set(RETIRED_TLH_DEFAULT_PACKAGE_SOURCES.map(packageIdentity).filter((value) => Boolean(value)));
@@ -462,20 +461,6 @@ function commandSources(settings, defaultExtensions, { criticalOnly = false, mcp
             console.log(extension.source);
         }
     }
-}
-function isBuiltinMcpExclusionManaged(settings) {
-    return settings.tlh?.builtinMcpExclusionManaged === true;
-}
-function markBuiltinMcpExclusionManaged(settings) {
-    settings.tlh ??= {};
-    settings.tlh.builtinMcpExclusionManaged = true;
-}
-function clearBuiltinMcpExclusionManaged(settings) {
-    if (!settings.tlh || !Object.hasOwn(settings.tlh, "builtinMcpExclusionManaged")) {
-        return false;
-    }
-    delete settings.tlh.builtinMcpExclusionManaged;
-    return true;
 }
 /**
  * Remove only TLH-owned -builtin:mcp entries when mcporter is disabled so

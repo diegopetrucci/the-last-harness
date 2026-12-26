@@ -9,6 +9,10 @@ import {
   ANTHROPIC_AUTH_EXTENSION_ID,
   criticalDefaultExtensionOptOutIds,
   defaultExtensionPackageFilterDisables,
+  BUILTIN_MCP_EXCLUSION,
+  isBuiltinMcpExclusionManaged,
+  markBuiltinMcpExclusionManaged,
+  clearBuiltinMcpExclusionManaged,
   defaultExtensionDisabled,
   replacementPackageIdentities,
   defaultExtensionPackageIdentities,
@@ -84,7 +88,6 @@ const __dirname = dirname(__filename);
 const DEFAULT_PACKAGE_SOURCE = "git:github.com/diegopetrucci/the-last-harness";
 const TLH_CHANGELOG_SENTINEL = "9999.0.0";
 const HARNESS_PACKAGE_IDENTITY = packageIdentity(DEFAULT_PACKAGE_SOURCE);
-const BUILTIN_MCP_EXCLUSION = "-builtin:mcp";
 
 function usage(): string {
   return `Usage: node scripts/merge-settings.mjs [defaults.json] [options]
@@ -887,33 +890,6 @@ function hasBuiltinMcpExclusion(settings: unknown): boolean {
     Array.isArray(settings.extensions) &&
     settings.extensions.includes(BUILTIN_MCP_EXCLUSION)
   );
-}
-
-function isBuiltinMcpExclusionManaged(settings: unknown): boolean {
-  return (
-    isPlainObject(settings) &&
-    isPlainObject(settings.tlh) &&
-    settings.tlh.builtinMcpExclusionManaged === true
-  );
-}
-
-function markBuiltinMcpExclusionManaged(settings: JsonObject): boolean {
-  const tlh = settings.tlh;
-  if (tlh === undefined) {
-    settings.tlh = { builtinMcpExclusionManaged: true };
-    return true;
-  }
-  if (!isPlainObject(tlh)) return false;
-  if (tlh.builtinMcpExclusionManaged === true) return false;
-  tlh.builtinMcpExclusionManaged = true;
-  return true;
-}
-
-function clearBuiltinMcpExclusionManaged(settings: JsonObject): boolean {
-  if (!isPlainObject(settings.tlh)) return false;
-  if (!Object.hasOwn(settings.tlh, "builtinMcpExclusionManaged")) return false;
-  delete settings.tlh.builtinMcpExclusionManaged;
-  return true;
 }
 
 function removeBuiltinMcpExclusion(settings: JsonObject): boolean {

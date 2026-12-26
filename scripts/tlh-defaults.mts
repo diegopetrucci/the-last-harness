@@ -10,6 +10,10 @@ import {
   MCPORTER_EXTENSION_ID,
   RETIRED_TLH_DEFAULT_PACKAGE_SOURCES,
   defaultExtensionPackageFilterDisables,
+  BUILTIN_MCP_EXCLUSION,
+  isBuiltinMcpExclusionManaged,
+  markBuiltinMcpExclusionManaged,
+  clearBuiltinMcpExclusionManaged,
   defaultExtensionDisabled,
   replacementPackageIdentities,
   disabledDefaultExtensionIds as disabledIdsFromSettings,
@@ -64,8 +68,6 @@ type Settings = JsonObject & {
   tlh?: JsonObject;
   warnings?: unknown;
 };
-
-const BUILTIN_MCP_EXCLUSION = "-builtin:mcp";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -641,23 +643,6 @@ function commandSources(
       console.log(extension.source);
     }
   }
-}
-
-function isBuiltinMcpExclusionManaged(settings: Settings): boolean {
-  return settings.tlh?.builtinMcpExclusionManaged === true;
-}
-
-function markBuiltinMcpExclusionManaged(settings: Settings): void {
-  settings.tlh ??= {};
-  settings.tlh.builtinMcpExclusionManaged = true;
-}
-
-function clearBuiltinMcpExclusionManaged(settings: Settings): boolean {
-  if (!settings.tlh || !Object.hasOwn(settings.tlh, "builtinMcpExclusionManaged")) {
-    return false;
-  }
-  delete settings.tlh.builtinMcpExclusionManaged;
-  return true;
 }
 
 /**

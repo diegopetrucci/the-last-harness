@@ -460,3 +460,32 @@ export function defaultExtensionDisabled(
     disabledIds.has(extension.id) || defaultExtensionPackageFilterDisables(settings, extension)
   );
 }
+
+export const BUILTIN_MCP_EXCLUSION = "-builtin:mcp";
+
+export function isBuiltinMcpExclusionManaged(settings: unknown): boolean {
+  return (
+    isPlainObject(settings) &&
+    isPlainObject(settings.tlh) &&
+    settings.tlh.builtinMcpExclusionManaged === true
+  );
+}
+
+export function markBuiltinMcpExclusionManaged(settings: PlainObject): boolean {
+  const tlh = settings.tlh;
+  if (tlh === undefined) {
+    settings.tlh = { builtinMcpExclusionManaged: true };
+    return true;
+  }
+  if (!isPlainObject(tlh)) return false;
+  if (tlh.builtinMcpExclusionManaged === true) return false;
+  tlh.builtinMcpExclusionManaged = true;
+  return true;
+}
+
+export function clearBuiltinMcpExclusionManaged(settings: PlainObject): boolean {
+  if (!isPlainObject(settings.tlh)) return false;
+  if (!Object.hasOwn(settings.tlh, "builtinMcpExclusionManaged")) return false;
+  delete settings.tlh.builtinMcpExclusionManaged;
+  return true;
+}

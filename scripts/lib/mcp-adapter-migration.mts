@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   defaultExtensionPackageFilterDisables,
+  BUILTIN_MCP_EXCLUSION,
   defaultExtensionPackageIdentities,
   disabledDefaultExtensionIds,
   packageIdentity,
@@ -190,7 +191,6 @@ export interface McpMigrationOptions {
 const ACK_FLAG = "--acknowledge-unverified-mcp-configs";
 const MCP_CONFIG_NAME = "mcp.json";
 const MCP_ADAPTER_CONFIG_NAME = "mcp-adapter.json";
-const BUILTIN_MCP_EXCLUSION = "-builtin:mcp";
 const O_NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 const O_NONBLOCK = constants.O_NONBLOCK ?? 0;
 const READ_FLAGS = constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK;
