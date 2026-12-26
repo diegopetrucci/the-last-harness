@@ -8,6 +8,7 @@ import { Writable } from "node:stream";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { runPiStreaming } from "../../src/runs/background/pi-streaming.ts";
 import { runSingleStep } from "../../src/runs/background/single-step-execution.ts";
+import { readSessionRecord } from "../../src/runs/shared/session-record.ts";
 import { startedMockPiPids, waitForMockPiCall } from "../support/async-execution-helpers.ts";
 import {
   createMockPi,
@@ -202,4 +203,109 @@ describe("runner containment of live child process groups", () => {
       }
     },
   );
+
+  for (const phase of ["write", "final", "close", "child failure", "timely close"]) {
+    it(
+      `bounds child log completion (${phase})`,
+      { timeout: scaleTestTimeout(15_000) },
+      async (t) => {
+        const root = createTempDir("tlh-log-completion-");
+        tempDirs.push(root);
+        const outputFile = path.join(root, "output.log");
+        const sessionFile = path.join(root, "session.jsonl");
+        const failed = phase === "child failure";
+        mockPi.onCall(failed ? { exitCode: 7, stderr: "bad input" } : { output: "done" });
+        mockPi.onCall({ output: "unexpected retry" });
+
+        const ended = Promise.withResolvers<void>();
+        let release: ((error?: Error) => void) | undefined;
+        const sink = new Writable({
+          write(_chunk, _encoding, callback) {
+            if (phase === "write") release = callback;
+            else callback();
+          },
+          final(callback) {
+            if (phase === "final") release = callback;
+            else callback();
+          },
+          destroy(error, callback) {
+            if (phase === "write" || phase === "final") callback(error);
+            else release = (cause) => callback(cause ?? null);
+          },
+        });
+        const end = sink.end.bind(sink);
+        t.mock.method(sink, "end", () => {
+          // Only advance time after the real child and its group have settled.
+          t.mock.timers.enable({ apis: ["setTimeout"] });
+          ended.resolve();
+          return end();
+        });
+        const original = fs.createWriteStream;
+        const mock = t.mock.method(
+          fs,
+          "createWriteStream",
+          (...args: Parameters<typeof original>) =>
+            args[0] === outputFile ? sink : original(...args),
+        );
+        syncBuiltinESMExports();
+        t.after(() => {
+          mock.mock.restore();
+          syncBuiltinESMExports();
+        });
+
+        let attemptsEnded = 0;
+        const pending = runSingleStep(
+          makeRunnerStep("worker", "Write one answer.", {
+            modelCandidates: ["test/primary", "test/backup"],
+            sessionFile,
+          }),
+          {
+            cwd: root,
+            sessionEnabled: true,
+            artifactConfig,
+            id: "log-completion",
+            flatIndex: 0,
+            flatStepCount: 1,
+            outputFile,
+            onAttemptEnd: () => attemptsEnded++,
+          },
+          () => {},
+        );
+        await ended.promise;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.ok(release);
+        t.mock.timers.tick(999);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(attemptsEnded, 0);
+        if (phase === "timely close") release();
+        else t.mock.timers.tick(1);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(attemptsEnded, 1, "settles without waiting for the withheld callback");
+        const result = await pending;
+        if (phase === "timely close") {
+          assert.equal(result.exitCode, 0);
+          assert.equal(result.finalOutput, "done");
+          t.mock.timers.tick(1);
+        } else {
+          assert.equal(result.exitCode, failed ? 7 : 1);
+          assert.match(
+            result.error ?? "",
+            failed ? /^bad input$/ : /Failed to write child output: .*1000ms/,
+          );
+          assert.equal(sink.destroyed, true);
+          release(phase === "close" ? new Error("late quota error") : undefined);
+        }
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(attemptsEnded, 1);
+        assert.equal(mockPi.callCount(), 1);
+        assert.equal(sink.listenerCount("error"), 0);
+        assert.equal(sink.listenerCount("close"), 0);
+        const record = readSessionRecord(sessionFile);
+        assert.equal(record.status, "ok");
+        assert.equal(record.record.lease, undefined);
+        assert.equal(record.record.retired, false);
+        assert.equal(record.record.cleanFinal?.generation, record.record.generation);
+      },
+    );
+  }
 });
