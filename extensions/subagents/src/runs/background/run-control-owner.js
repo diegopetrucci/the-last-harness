@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/runs/background/run-control-owner.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { latestTimestamp } from "./async-status-boundary.js";
 import { SAFE_LIFECYCLE_TOKEN } from "./async-status-boundary.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -16,10 +17,6 @@ import { resolveRuntimeModelContext } from "../../shared/model-info.js";
 import { detectContextPressureCrossing, formatContextPressureGuidance, updateContextUsageDiagnostics, } from "../../shared/context-diagnostics.js";
 import { boundSupervisorSummary, lifecycleGeneration } from "../shared/lifecycle-state.js";
 const ACTIVITY_MONITOR_INTERVAL_MS = 1_000;
-function latestTimestamp(...values) {
-    const finite = values.filter((value) => value !== undefined && Number.isFinite(value));
-    return finite.length ? Math.max(...finite) : undefined;
-}
 const MAX_ATTENTION_CLAIMS_PER_SCOPE = 32;
 function boundedEpisode(value) {
     const episode = normalizeIdleEpisodeId(value);

@@ -402,3 +402,10 @@ export function parsePersistedAsyncStatus(
   }
   return status;
 }
+
+export function latestTimestamp(...values: Array<number | undefined>): number | undefined {
+  const finite = values.filter(
+    (value): value is number => value !== undefined && Number.isFinite(value),
+  );
+  return finite.length ? Math.max(...finite) : undefined;
+}

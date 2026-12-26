@@ -1,3 +1,4 @@
+import { latestTimestamp } from "./async-status-boundary.ts";
 import { SAFE_LIFECYCLE_TOKEN } from "./async-status-boundary.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -39,13 +40,6 @@ import type { ModelAttemptStart } from "./single-step-execution.ts";
 import type { BackgroundRunStatusOwner } from "./run-status-owner.ts";
 
 const ACTIVITY_MONITOR_INTERVAL_MS = 1_000;
-
-function latestTimestamp(...values: Array<number | undefined>): number | undefined {
-  const finite = values.filter(
-    (value): value is number => value !== undefined && Number.isFinite(value),
-  );
-  return finite.length ? Math.max(...finite) : undefined;
-}
 
 const MAX_ATTENTION_CLAIMS_PER_SCOPE = 32;
 

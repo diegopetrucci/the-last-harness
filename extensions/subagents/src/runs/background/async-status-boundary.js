@@ -292,3 +292,7 @@ export function parsePersistedAsyncStatus(value, asyncDir, statusPath) {
     }
     return status;
 }
+export function latestTimestamp(...values) {
+    const finite = values.filter((value) => value !== undefined && Number.isFinite(value));
+    return finite.length ? Math.max(...finite) : undefined;
+}
