@@ -8,7 +8,13 @@ import { isBundledSubagentRestoreProviderActive, resetBundledSubagentRestoreProv
 const RETRY_GRACE_REASON = "primary:retry-grace";
 const DEFAULT_RETRY_GRACE_MS = 1500;
 const COMPLETED_ASYNC_TOMBSTONE_MS = 60_000;
-const ASYNC_TERMINAL_STATES = new Set(["complete", "failed", "cancelled", "continued"]);
+const ASYNC_TERMINAL_STATES = new Set([
+    "complete",
+    "completed",
+    "failed",
+    "cancelled",
+    "continued",
+]);
 const LIVENESS_DRAIN_INTERVAL_MS = 5_000;
 const QUEUED_GRACE_MS = 30_000;
 function localCheckPidLiveness(pid) {

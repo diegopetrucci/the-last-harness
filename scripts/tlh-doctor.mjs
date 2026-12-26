@@ -8,14 +8,13 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { disabledDefaultExtensionIds, MCPORTER_EXTENSION_ID, packageIdentity, readDefaultExtensions, } from "./lib/default-extensions.mjs";
 import { captureManagedRetiredSubagentPackages, captureRetiredSubagentNpmCommand, cleanupManagedRetiredSubagentPackages, copyTlhSubagentPrompts, migrateSubagentExtensionConfig, missingTlhSubagentPrompts, restoreNeededTlhSubagentPrompts, } from "./lib/tlh-install-subagents.mjs";
+import { PI_PACKAGE_NAME, RUNTIME_MARKER_FILENAME, readRuntimeMarker, } from "./lib/tlh-install-runtime.mjs";
 import { pathWithinOrEqual, realpathForCompare } from "./lib/tlh-install-paths.mjs";
 import { effectiveStartupDecisions, evaluateMcpAdapterCutover, readStartupJson, } from "./lib/mcp-adapter-cutover.mjs";
 import { mcpAdapterOffline, mcpAdapterProjectLayerHeld, planMcpAdapterExactPinRepair, } from "./lib/mcp-adapter-repair.mjs";
 import { assignOptionValue, defaultTlhSettingsPath, expandHomePath, pathIsInNormalPiConfig, readJsonFile, resolveTlhAgentDir, } from "./lib/tlh-install-utils.mjs";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PACKAGE_ROOT = resolve(__dirname, "..");
-const DEFAULT_RUNTIME_MARKER = ".tlh-runtime-owned";
-const DEFAULT_PI_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
 const COMMAND_TIMEOUT_MS = 5_000;
 const REPAIR_HELPER_TIMEOUT_MS = 120_000;
 const MAX_DETAIL_ITEMS = 3;
@@ -74,7 +73,7 @@ function loadExpectedPiVersion(packageRoot) {
         const devDependencies = isPlainObject(packageJson.devDependencies)
             ? packageJson.devDependencies
             : undefined;
-        const configured = devDependencies?.[DEFAULT_PI_PACKAGE_NAME];
+        const configured = devDependencies?.[PI_PACKAGE_NAME];
         return typeof configured === "string" && configured.trim() ? configured.trim() : "unknown";
     }
     catch {
@@ -260,24 +259,16 @@ function addBundledSubagentCheck(results, packageRoot, agentDir) {
     }
     recordCheck(results, "FAIL", "bundled subagent resources", `restoration needed for ${restoreNeeded.length} prompt(s): ${summarizeItems(restoreNeeded)}`);
 }
-function readRuntimeMarker(markerPath) {
-    if (!existsSync(markerPath)) {
-        return { level: "WARN", detail: `missing ${DEFAULT_RUNTIME_MARKER}` };
+function runtimeMarkerHint(runtimeDir) {
+    const marker = readRuntimeMarker(runtimeDir);
+    if (!marker) {
+        const problem = existsSync(join(runtimeDir, RUNTIME_MARKER_FILENAME)) ? "invalid" : "missing";
+        return { level: "WARN", detail: `${problem} ${RUNTIME_MARKER_FILENAME}` };
     }
-    try {
-        const marker = readJsonFile(markerPath);
-        const packageName = typeof marker.packageName === "string" ? marker.packageName : "unknown";
-        const origin = typeof marker.origin === "string" ? marker.origin : "unknown";
-        const runtimeAbsPath = typeof marker.runtimeAbsPath === "string" ? marker.runtimeAbsPath : "unknown";
-        return {
-            level: packageName === DEFAULT_PI_PACKAGE_NAME ? "OK" : "WARN",
-            detail: `marker origin=${origin}, package=${packageName}, runtime=${runtimeAbsPath}`,
-        };
-    }
-    catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return { level: "WARN", detail: `invalid ${DEFAULT_RUNTIME_MARKER} (${message})` };
-    }
+    return {
+        level: "OK",
+        detail: `marker origin=${marker.origin}, package=${marker.packageName}, runtime=${marker.runtimeAbsPath}`,
+    };
 }
 function readInstallStateHint(agentDir) {
     const path = join(agentDir, "tlh", "install-state.json");
@@ -327,7 +318,6 @@ function addRuntimeLockfileCheck(results, agentDir, packageRoot) {
 }
 function addRuntimeCheck(results, agentDir, expectedPiVersion) {
     const runtimeDir = runtimeDirForAgent(agentDir);
-    const markerPath = join(runtimeDir, DEFAULT_RUNTIME_MARKER);
     const piPath = join(runtimeDir, "bin", "pi");
     if (!existsSync(piPath)) {
         recordCheck(results, "FAIL", "private runtime marker/version hints", `private runtime pi missing at ${piPath}`);
@@ -351,7 +341,7 @@ function addRuntimeCheck(results, agentDir, expectedPiVersion) {
     const runtimeVersion = String(piVersionResult.stdout || "")
         .trim()
         .replace(/^pi\s+/, "");
-    const marker = readRuntimeMarker(markerPath);
+    const marker = runtimeMarkerHint(runtimeDir);
     const installHint = readInstallStateHint(agentDir);
     const levels = [marker.level];
     if (expectedPiVersion !== "unknown" && runtimeVersion !== expectedPiVersion) {

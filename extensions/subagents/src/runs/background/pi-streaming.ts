@@ -1,6 +1,7 @@
 /** Background child-process streaming and protocol handling. */
 
 import { type ChildProcessByStdio, spawn } from "node:child_process";
+import { usageCostUsd, usageTokens } from "../../../../shared/usage.ts";
 import * as fs from "node:fs";
 import type { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
@@ -19,7 +20,6 @@ import {
   boundChildError,
   boundChildStderrError,
   claimChildTerminalReason,
-  childUsageNumber,
   createBoundedBytePrefix,
   createBoundedByteTail,
   createBoundedLineReader,
@@ -431,11 +431,12 @@ export function runPiStreaming(
         const eventUsage = event.message.usage;
         if (eventUsage) {
           usage.turns++;
-          usage.input += childUsageNumber(eventUsage, "input", "inputTokens");
-          usage.output += childUsageNumber(eventUsage, "output", "outputTokens");
-          usage.cacheRead += childUsageNumber(eventUsage, "cacheRead");
-          usage.cacheWrite += childUsageNumber(eventUsage, "cacheWrite");
-          usage.cost += childUsageNumber(eventUsage.cost, "total");
+          const tokens = usageTokens(eventUsage);
+          usage.input += tokens.input;
+          usage.output += tokens.output;
+          usage.cacheRead += tokens.cacheRead;
+          usage.cacheWrite += tokens.cacheWrite;
+          usage.cost += usageCostUsd(eventUsage);
         }
         if (isTerminalAssistantStop(event.message)) {
           if (!event.message.errorMessage && extractTextFromContent(event.message.content).trim())

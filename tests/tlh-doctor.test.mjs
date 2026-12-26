@@ -131,7 +131,7 @@ function configureHealthyFixture(t) {
       {
         schemaVersion: 1,
         packageName: "@earendil-works/pi-coding-agent",
-        runtimeAbsPath: fixture.runtimeDir,
+        runtimeAbsPath: realpathSync(fixture.runtimeDir),
         origin: "created",
       },
       null,
@@ -391,6 +391,33 @@ test("generated wrapper doctor preserves an explicit --settings override", (t) =
     "--settings",
     explicitSettingsPath,
   ]);
+});
+
+test("tlh doctor warns when a matching package has invalid runtime ownership evidence", (t) => {
+  const fixture = configureHealthyFixture(t);
+  const markerPath = join(fixture.runtimeDir, ".tlh-runtime-owned");
+  const marker = JSON.parse(readFileSync(markerPath, "utf8"));
+  for (const change of [
+    { schemaVersion: 2 },
+    { origin: "foreign" },
+    { runtimeAbsPath: fixture.home },
+  ]) {
+    writeFileSync(markerPath, JSON.stringify({ ...marker, ...change }));
+    const { result, output } = runFixtureDoctor(fixture);
+    assert.equal(result.status, 0, output);
+    assert.match(
+      output,
+      /WARN\s+private runtime marker\/version hints: .*invalid \.tlh-runtime-owned/,
+    );
+  }
+  const otherMarker = join(fixture.root, "other-marker");
+  writeFileSync(otherMarker, JSON.stringify(marker));
+  rmSync(markerPath);
+  symlinkSync(otherMarker, markerPath);
+  assert.match(
+    runFixtureDoctor(fixture).output,
+    /WARN\s+private runtime marker\/version hints: .*invalid \.tlh-runtime-owned/,
+  );
 });
 
 test("tlh doctor returns success for a healthy isolated profile", (t) => {

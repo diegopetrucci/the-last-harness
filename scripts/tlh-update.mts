@@ -30,6 +30,7 @@ import {
   defaultTlhAgentDir,
   defaultTlhBinDir,
   expandHomePath,
+  isPinnedTagRef,
 } from "./lib/tlh-install-utils.mjs";
 import { readDefaultExtensions } from "./lib/default-extensions.mjs";
 import {
@@ -253,10 +254,6 @@ function isTruthyEnv(value: string | undefined): boolean {
   return value === "1" || value?.toLowerCase() === "true" || value?.toLowerCase() === "yes";
 }
 
-function isSemverTag(ref: string): boolean {
-  return /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(ref);
-}
-
 function installStatePath(agentDir: string): string {
   return join(agentDir, "tlh", "install-state.json");
 }
@@ -414,7 +411,7 @@ function trackForPackageRef(
   ref: string | undefined,
 ): Exclude<ValidTrack, "latest-release" | "custom"> {
   if (!ref) return "ref";
-  return isSemverTag(ref) ? "pinned-tag" : "ref";
+  return isPinnedTagRef(ref) ? "pinned-tag" : "ref";
 }
 
 function normalizeState(

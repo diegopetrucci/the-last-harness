@@ -82,6 +82,10 @@ const GATING_CASES = [
   ["non-TTY (pipes)", { env: { ...OPT_IN }, tty: false }],
   ["missing preload", { env: { ...OPT_IN }, tty: true, missingPreload: true }],
   ["invalid wrapper name (leading dash)", { env: { ...OPT_IN }, tty: true, wrapperName: "-tlh" }],
+  [
+    "ineligible wrapper name (leading underscore)",
+    { env: { ...OPT_IN }, tty: true, wrapperName: "_tlh" },
+  ],
   ["invalid wrapper name (space)", { env: { ...OPT_IN }, tty: true, wrapperName: "my tlh" }],
 ];
 

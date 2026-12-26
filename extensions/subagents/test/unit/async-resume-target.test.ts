@@ -67,6 +67,48 @@ describe("async resume lookup", () => {
     }
   });
 
+  it("preserves tool budget termination through status and result-only revival", (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-resume-reason-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const asyncDirRoot = path.join(root, "runs");
+    const resultsDir = path.join(root, "results");
+    const sessionFile = path.join(root, "session.jsonl");
+    fs.writeFileSync(sessionFile, "");
+    const step = {
+      agent: "worker",
+      sessionFile,
+      terminationReason: "tool_budget_blocked",
+    } as const;
+    writeJson(path.join(asyncDirRoot, "from-status", "status.json"), {
+      runId: "from-status",
+      mode: "single",
+      state: "failed",
+      startedAt: 100,
+      steps: [{ ...step, status: "failed" }],
+    });
+    writeJson(path.join(resultsDir, "from-result.json"), {
+      id: "from-result",
+      mode: "single",
+      agent: "worker",
+      state: "failed",
+      success: false,
+      summary: "blocked",
+      results: [step],
+      exitCode: 1,
+      timestamp: 200,
+      durationMs: 100,
+      asyncDir: path.join(asyncDirRoot, "from-result"),
+    });
+    for (const id of ["from-status", "from-result"]) {
+      const target = resolveAsyncResumeTarget(
+        { id },
+        { asyncDirRoot, resultsDir },
+        { readOnly: true },
+      );
+      assert.equal(target.terminationReason, step.terminationReason, id);
+    }
+  });
+
   it("preserves an explicit ticket-free variant through status and result-only revival", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-resume-prompt-variant-"));
     try {
@@ -676,6 +718,14 @@ describe("async resume lookup", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-resume-paths-"));
     try {
       const asyncRoot = path.join(root, "runs");
+      assert.throws(
+        () =>
+          resolveAsyncResumeTarget(
+            { id: "a".repeat(129) },
+            { asyncDirRoot: asyncRoot, resultsDir: path.join(root, "results") },
+          ),
+        /at most 128 characters/,
+      );
       assert.throws(
         () =>
           resolveAsyncResumeTarget(
