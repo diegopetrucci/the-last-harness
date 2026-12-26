@@ -17,8 +17,12 @@ function isLocalPackageSource(value) {
     if (!source) {
         return false;
     }
+    const relativeDirectory = /^[a-z0-9_-]+\/[^@:#]+$/i.test(source) &&
+        !/^localhost\//i.test(source) &&
+        !/\.git$/i.test(source);
     const normalized = source.toLowerCase();
-    return (normalized === "." ||
+    return (relativeDirectory ||
+        normalized === "." ||
         normalized === ".." ||
         normalized === "~" ||
         source.startsWith("./") ||

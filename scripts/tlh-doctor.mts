@@ -22,6 +22,11 @@ import {
   missingTlhSubagentPrompts,
   restoreNeededTlhSubagentPrompts,
 } from "./lib/tlh-install-subagents.mjs";
+import {
+  PI_PACKAGE_NAME,
+  RUNTIME_MARKER_FILENAME,
+  readRuntimeMarker,
+} from "./lib/tlh-install-runtime.mjs";
 import { pathWithinOrEqual, realpathForCompare } from "./lib/tlh-install-paths.mjs";
 import {
   effectiveStartupDecisions,
@@ -84,8 +89,6 @@ type RepairAction = {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PACKAGE_ROOT = resolve(__dirname, "..");
-const DEFAULT_RUNTIME_MARKER = ".tlh-runtime-owned";
-const DEFAULT_PI_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
 const COMMAND_TIMEOUT_MS = 5_000;
 const REPAIR_HELPER_TIMEOUT_MS = 120_000;
 const MAX_DETAIL_ITEMS = 3;
@@ -157,7 +160,7 @@ function loadExpectedPiVersion(packageRoot: string): string {
     const devDependencies = isPlainObject(packageJson.devDependencies)
       ? (packageJson.devDependencies as Record<string, unknown>)
       : undefined;
-    const configured = devDependencies?.[DEFAULT_PI_PACKAGE_NAME];
+    const configured = devDependencies?.[PI_PACKAGE_NAME];
     return typeof configured === "string" && configured.trim() ? configured.trim() : "unknown";
   } catch {
     return "unknown";
@@ -425,24 +428,16 @@ function addBundledSubagentCheck(
   );
 }
 
-function readRuntimeMarker(markerPath: string): { detail: string; level: CheckLevel } {
-  if (!existsSync(markerPath)) {
-    return { level: "WARN", detail: `missing ${DEFAULT_RUNTIME_MARKER}` };
+function runtimeMarkerHint(runtimeDir: string): { detail: string; level: CheckLevel } {
+  const marker = readRuntimeMarker(runtimeDir);
+  if (!marker) {
+    const problem = existsSync(join(runtimeDir, RUNTIME_MARKER_FILENAME)) ? "invalid" : "missing";
+    return { level: "WARN", detail: `${problem} ${RUNTIME_MARKER_FILENAME}` };
   }
-  try {
-    const marker = readJsonFile<JsonObject>(markerPath);
-    const packageName = typeof marker.packageName === "string" ? marker.packageName : "unknown";
-    const origin = typeof marker.origin === "string" ? marker.origin : "unknown";
-    const runtimeAbsPath =
-      typeof marker.runtimeAbsPath === "string" ? marker.runtimeAbsPath : "unknown";
-    return {
-      level: packageName === DEFAULT_PI_PACKAGE_NAME ? "OK" : "WARN",
-      detail: `marker origin=${origin}, package=${packageName}, runtime=${runtimeAbsPath}`,
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return { level: "WARN", detail: `invalid ${DEFAULT_RUNTIME_MARKER} (${message})` };
-  }
+  return {
+    level: "OK",
+    detail: `marker origin=${marker.origin}, package=${marker.packageName}, runtime=${marker.runtimeAbsPath}`,
+  };
 }
 
 function readInstallStateHint(agentDir: string): string {
@@ -518,7 +513,6 @@ function addRuntimeCheck(
   expectedPiVersion: string,
 ): void {
   const runtimeDir = runtimeDirForAgent(agentDir);
-  const markerPath = join(runtimeDir, DEFAULT_RUNTIME_MARKER);
   const piPath = join(runtimeDir, "bin", "pi");
   if (!existsSync(piPath)) {
     recordCheck(
@@ -563,7 +557,7 @@ function addRuntimeCheck(
   const runtimeVersion = String(piVersionResult.stdout || "")
     .trim()
     .replace(/^pi\s+/, "");
-  const marker = readRuntimeMarker(markerPath);
+  const marker = runtimeMarkerHint(runtimeDir);
   const installHint = readInstallStateHint(agentDir);
   const levels: CheckLevel[] = [marker.level];
   if (expectedPiVersion !== "unknown" && runtimeVersion !== expectedPiVersion) {

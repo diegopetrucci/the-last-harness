@@ -8,7 +8,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { pathIsProtectedPiConfig } from "./lib/tlh-install-paths.mjs";
 import { formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, } from "./lib/tlh-install-subagents.mjs";
-import { assignOptionValue, defaultTlhAgentDir, defaultTlhBinDir, expandHomePath, } from "./lib/tlh-install-utils.mjs";
+import { assignOptionValue, defaultTlhAgentDir, defaultTlhBinDir, expandHomePath, isPinnedTagRef, } from "./lib/tlh-install-utils.mjs";
 import { readDefaultExtensions } from "./lib/default-extensions.mjs";
 import { evaluateMcpAdapterCutover, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
 const DEFAULT_REPO = "diegopetrucci/the-last-harness";
@@ -161,9 +161,6 @@ function parseArgs(argv) {
 }
 function isTruthyEnv(value) {
     return value === "1" || value?.toLowerCase() === "true" || value?.toLowerCase() === "yes";
-}
-function isSemverTag(ref) {
-    return /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(ref);
 }
 function installStatePath(agentDir) {
     return join(agentDir, "tlh", "install-state.json");
@@ -328,7 +325,7 @@ function parseGitHubPackageSource(source) {
 function trackForPackageRef(ref) {
     if (!ref)
         return "ref";
-    return isSemverTag(ref) ? "pinned-tag" : "ref";
+    return isPinnedTagRef(ref) ? "pinned-tag" : "ref";
 }
 function normalizeState(raw, fallback = {}) {
     if (!isJsonObject(raw))
