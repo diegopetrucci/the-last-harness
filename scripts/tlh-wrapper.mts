@@ -13,6 +13,7 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+  RUNTIME_COMPILE_CACHE,
   DEFAULT_WRAPPER_MARKER as DEFAULT_MARKER,
   isManagedWrapperFile,
 } from "./lib/tlh-install-paths.mjs";
@@ -616,7 +617,7 @@ function renderWrapper(args: WrapperRenderArgs): string {
     // Node's on-disk V8 code cache persists across launches.  The dir is already
     // listed in RUNTIME_OWNED_TOPLEVEL and the uninstall allow-list; Node creates
     // it automatically.  Scope: interactive pi exec path only.
-    'export NODE_COMPILE_CACHE="${tlh_pinned_dir%/*}/node-compile-cache"',
+    'export NODE_COMPILE_CACHE="${tlh_pinned_dir%/*}/' + RUNTIME_COMPILE_CACHE + '"',
     // OSC 7577 bridge (GitHub issue #934): only for a plain interactive
     // launch outside terminal multiplexers, with a usable preload and node.
     // Opt-in via TLH_PROGRAM_RESUME=1, but on by default (#958) in herdr-core

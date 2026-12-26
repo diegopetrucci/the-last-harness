@@ -25,6 +25,8 @@ import {
 import {
   PI_PACKAGE_NAME,
   RUNTIME_MARKER_FILENAME,
+  installedRuntimeLockPath,
+  runtimeLockMatches,
   runtimeDirForAgent,
   runtimePiPath,
   readRuntimeMarker,
@@ -471,7 +473,7 @@ function addRuntimeLockfileCheck(
   }
 
   const runtimeDir = runtimeDirForAgent(agentDir);
-  const runtimeLockPath = join(runtimeDir, "lib", "package-lock.json");
+  const runtimeLockPath = installedRuntimeLockPath(runtimeDir);
   if (!existsSync(runtimeLockPath)) {
     recordCheck(
       results,
@@ -483,9 +485,7 @@ function addRuntimeLockfileCheck(
   }
 
   try {
-    const runtimeLock = readFileSync(runtimeLockPath);
-    const shippedLock = readFileSync(shippedLockPath);
-    if (runtimeLock.equals(shippedLock)) {
+    if (runtimeLockMatches(runtimeLockPath, shippedLockPath)) {
       recordCheck(results, "OK", "runtime lockfile", "runtime lock matches shipped lock");
     } else {
       recordCheck(

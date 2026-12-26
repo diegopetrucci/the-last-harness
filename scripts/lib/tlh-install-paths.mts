@@ -41,6 +41,7 @@ function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
 
 export { DEFAULT_VALID_UPDATE_TRACKS };
 
+export const RUNTIME_COMPILE_CACHE = "node-compile-cache";
 export const DEFAULT_WRAPPER_MARKER = "Managed by The Last Harness installer";
 
 export function isManagedWrapperFile(path: string): boolean {

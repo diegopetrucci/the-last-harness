@@ -34,6 +34,7 @@ import {
   copySafeProfileFile,
   ensureSafeProfileDir,
   isSymlink,
+  RUNTIME_COMPILE_CACHE,
   isManagedWrapperFile,
   validateInstallerTargets,
 } from "./lib/tlh-install-paths.mjs";
@@ -131,7 +132,7 @@ const DEFAULT_WRAPPER_NAME = "tlh";
 const RUNTIME_OWNED_TOPLEVEL = new Set([
   "bin",
   "lib",
-  "node-compile-cache",
+  RUNTIME_COMPILE_CACHE,
   RUNTIME_MARKER_FILENAME,
 ]);
 const COMMAND_MAX_BUFFER = 20 * 1024 * 1024;

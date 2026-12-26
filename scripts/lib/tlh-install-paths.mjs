@@ -12,6 +12,7 @@ function isErrnoException(error) {
     return typeof error === "object" && error !== null && "code" in error;
 }
 export { DEFAULT_VALID_UPDATE_TRACKS };
+export const RUNTIME_COMPILE_CACHE = "node-compile-cache";
 export const DEFAULT_WRAPPER_MARKER = "Managed by The Last Harness installer";
 export function isManagedWrapperFile(path) {
     try {

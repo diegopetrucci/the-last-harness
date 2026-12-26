@@ -186,17 +186,23 @@ export function jitiCacheDir(libDir: string): string {
   return join(libDir, PI_CHUNKS_PATH, "node_modules", ".cache", "jiti");
 }
 
+export function runtimeLockMatches(runtimeLockPath: string, shippedLockPath: string): boolean {
+  return readFileSync(runtimeLockPath).equals(readFileSync(shippedLockPath));
+}
+
+export function installedRuntimeLockPath(prefix: string): string {
+  return join(prefix, "lib", "package-lock.json");
+}
+
 /**
  * Compare the runtime's lib/package-lock.json byte-for-byte with the shipped lock.
  * Returns false when either file is missing, unreadable, or differs.
  */
 export function runtimeLockIsIdentical(prefix: string, shippedLockPath: string): boolean {
-  const runtimeLockPath = join(prefix, "lib", "package-lock.json");
+  const runtimeLockPath = installedRuntimeLockPath(prefix);
   if (!existsSync(runtimeLockPath) || !existsSync(shippedLockPath)) return false;
   try {
-    const runtimeLock = readFileSync(runtimeLockPath);
-    const shippedLock = readFileSync(shippedLockPath);
-    return runtimeLock.equals(shippedLock);
+    return runtimeLockMatches(runtimeLockPath, shippedLockPath);
   } catch {
     return false;
   }
