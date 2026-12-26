@@ -53,19 +53,31 @@ async function* readJsonlLines(filePath) {
     assertNotRunHistory(filePath);
     const stream = createReadStream(filePath, { encoding: "utf8" });
     const rl = createInterface({ input: stream, crlfDelay: Infinity });
-    for await (const line of rl) {
-        const trimmed = line.trim();
-        if (!trimmed)
-            continue; // blank / trailing newline
-        let parsed;
-        try {
-            parsed = JSON.parse(trimmed);
+    try {
+        for await (const line of rl) {
+            const trimmed = line.trim();
+            if (!trimmed)
+                continue; // blank / trailing newline
+            let parsed;
+            try {
+                parsed = JSON.parse(trimmed);
+            }
+            catch {
+                yield { __malformed: true };
+                continue;
+            }
+            yield parsed;
         }
-        catch {
-            yield { __malformed: true };
-            continue;
+    }
+    finally {
+        // Returning after a header closes readline but can leave its input paused.
+        rl.close();
+        if (!stream.closed) {
+            await new Promise((resolve) => {
+                stream.once("close", resolve);
+                stream.destroy();
+            });
         }
-        yield parsed;
     }
 }
 /** Safely read the file size; returns -1 on any error. */
