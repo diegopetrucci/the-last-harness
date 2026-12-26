@@ -128,34 +128,27 @@ function finiteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+const ACTIVITY_TIMES = ["lastActivityAt", "currentToolStartedAt"] as const;
+const ACTIVITY_COUNTS = ["turnCount", "toolCount", "steerCount", "lastSteerAt"] as const;
+const TIME_LIMITS = ["timeoutMs", "deadlineAt"] as const;
 const ROOT_FINITE_FIELDS = [
-  "lastActivityAt",
-  "currentToolStartedAt",
-  "turnCount",
-  "toolCount",
-  "steerCount",
-  "lastSteerAt",
+  ...ACTIVITY_TIMES,
+  ...ACTIVITY_COUNTS,
   "endedAt",
   "lastUpdate",
-  "timeoutMs",
-  "deadlineAt",
+  ...TIME_LIMITS,
   "currentStep",
   "pendingAppends",
   "pid",
 ] as const;
 const STEP_FINITE_FIELDS = [
-  "lastActivityAt",
-  "currentToolStartedAt",
+  ...ACTIVITY_TIMES,
   "interruptRequestedAt",
-  "turnCount",
-  "toolCount",
-  "steerCount",
-  "lastSteerAt",
+  ...ACTIVITY_COUNTS,
   "startedAt",
   "endedAt",
   "durationMs",
-  "timeoutMs",
-  "deadlineAt",
+  ...TIME_LIMITS,
 ] as const;
 
 function validateOptionalFiniteFields(

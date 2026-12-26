@@ -83,34 +83,27 @@ function invalidStatus(asyncDir, statusPath, message) {
 function finiteNumber(value) {
     return typeof value === "number" && Number.isFinite(value);
 }
+const ACTIVITY_TIMES = ["lastActivityAt", "currentToolStartedAt"];
+const ACTIVITY_COUNTS = ["turnCount", "toolCount", "steerCount", "lastSteerAt"];
+const TIME_LIMITS = ["timeoutMs", "deadlineAt"];
 const ROOT_FINITE_FIELDS = [
-    "lastActivityAt",
-    "currentToolStartedAt",
-    "turnCount",
-    "toolCount",
-    "steerCount",
-    "lastSteerAt",
+    ...ACTIVITY_TIMES,
+    ...ACTIVITY_COUNTS,
     "endedAt",
     "lastUpdate",
-    "timeoutMs",
-    "deadlineAt",
+    ...TIME_LIMITS,
     "currentStep",
     "pendingAppends",
     "pid",
 ];
 const STEP_FINITE_FIELDS = [
-    "lastActivityAt",
-    "currentToolStartedAt",
+    ...ACTIVITY_TIMES,
     "interruptRequestedAt",
-    "turnCount",
-    "toolCount",
-    "steerCount",
-    "lastSteerAt",
+    ...ACTIVITY_COUNTS,
     "startedAt",
     "endedAt",
     "durationMs",
-    "timeoutMs",
-    "deadlineAt",
+    ...TIME_LIMITS,
 ];
 function validateOptionalFiniteFields(asyncDir, statusPath, value, fields, prefix) {
     for (const field of fields) {
