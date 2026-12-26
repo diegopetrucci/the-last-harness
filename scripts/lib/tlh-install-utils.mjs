@@ -3,7 +3,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readF
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { pathWithinOrEqual, realpathForCompare } from "./tlh-install-paths.mjs";
+import { pathIsProtectedPiConfig as pathIsInNormalPiConfig } from "./tlh-install-paths.mjs";
 export const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 /** Install/update track inference accepts historical ref spellings beyond published vX.Y.Z releases. */
 export function isPinnedTagRef(ref) {
@@ -341,11 +341,7 @@ export function selectExpiredBackups(candidates, { maxAgeMs = 28 * 24 * 60 * 60 
     }
     return toDelete;
 }
-export function pathIsInNormalPiConfig(path, { homeDir = homedir(), alreadyNormalized = false, } = {}) {
-    const normalPiRoot = realpathForCompare(join(homeDir, ".pi"));
-    const normalizedPath = alreadyNormalized ? path : realpathForCompare(path);
-    return pathWithinOrEqual(normalPiRoot, normalizedPath);
-}
+export { pathIsInNormalPiConfig };
 export function assertNotInNormalPiConfig(path, message, options = {}) {
     if (!pathIsInNormalPiConfig(path, options))
         return;
