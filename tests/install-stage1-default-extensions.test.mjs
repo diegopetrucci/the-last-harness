@@ -205,6 +205,42 @@ test("stage-1 rejects unsafe critical default checkouts before settings-wide upd
   assert.deepEqual(readPiLog(piLog), []);
 });
 
+test("stage-1 passes Git stall limits to both pi install and direct fetch", (t) => {
+  const source = "git:github.com/example/critical@pin";
+  const logLimits =
+    'echo "$1 ${GIT_HTTP_LOW_SPEED_LIMIT:-unset} ${GIT_HTTP_LOW_SPEED_TIME:-unset}" >>"$PI_LOG"';
+  for (const verbose of [false, true]) {
+    const { config, agentDir, piLog } = makeDefaultExtensionInstallConfig(t, {
+      defaultExtensions: [{ id: "critical", critical: true, source }],
+      settings: { packages: [source] },
+      fakePiBody: `if [[ "$1" == "install" ]]; then ${logLimits}; fi`,
+      fakeGitBody: [
+        'if [[ "$1" == "-C" ]]; then target="$2"; shift 2; fi',
+        'case "$1" in',
+        `  fetch) ${logLimits} ;;`,
+        '  rev-parse) case "$2" in',
+        '    --show-toplevel) echo "$target" ;;',
+        '    --absolute-git-dir|--git-common-dir) echo "$target/.git" ;;',
+        "  esac ;;",
+        "esac",
+      ].join("\n"),
+    });
+    mkdirSync(join(agentDir, "git", "github.com", "example", "critical", ".git"), {
+      recursive: true,
+    });
+    config.verbose = verbose;
+    delete config.env.GIT_HTTP_LOW_SPEED_LIMIT;
+    delete config.env.GIT_HTTP_LOW_SPEED_TIME;
+    installDefaultExtensions(config);
+    assert.deepEqual(readPiLog(piLog), ["install 1 30", "fetch 1 30"]);
+
+    config.env.GIT_HTTP_LOW_SPEED_LIMIT = "1000";
+    config.env.GIT_HTTP_LOW_SPEED_TIME = "90";
+    installDefaultExtensions(config);
+    assert.deepEqual(readPiLog(piLog).slice(2), ["install 1000 90", "fetch 1000 90"]);
+  }
+});
+
 test("stage-1 preflights critical checkouts before batch and validates critical refs after", (t) => {
   const criticalSource = "git:github.com/example/critical@pin";
   const defaults = [
