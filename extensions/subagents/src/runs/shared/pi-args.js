@@ -98,14 +98,15 @@ function resolveToolPolicy(tools, requireReadTool = false) {
 export function validatePiToolPolicy(input) {
     return resolveToolPolicy(input.tools, input.requireReadTool).error;
 }
-function sanitizeSupervisorChannelSegment(value) {
+export function sanitizeSupervisorChannelSegment(value) {
     return (value
         .trim()
         .replace(/[^A-Za-z0-9._-]+/g, "-")
         .replace(/^-+|-+$/g, "") || "unknown");
 }
-function supervisorChannelDir(runId, agent, childIndex) {
-    return path.join(TEMP_ROOT_DIR, "supervisor-channels", `${sanitizeSupervisorChannelSegment(runId)}-${sanitizeSupervisorChannelSegment(agent)}-${childIndex}`);
+export const SUPERVISOR_CHANNEL_ROOT = path.join(TEMP_ROOT_DIR, "supervisor-channels");
+export function resolveSupervisorChannelDir(runId, agent, childIndex) {
+    return path.join(SUPERVISOR_CHANNEL_ROOT, `${sanitizeSupervisorChannelSegment(runId)}-${sanitizeSupervisorChannelSegment(agent)}-${childIndex}`);
 }
 export function applyThinkingSuffix(model, thinking, replaceExisting = false) {
     if (!model || !thinking)
@@ -240,7 +241,7 @@ function buildPiArgsInternal(input, onTempDirCreated) {
         input.runId &&
         input.childAgentName) {
         const childIndex = input.childIndex ?? 0;
-        const channelDir = supervisorChannelDir(input.runId, input.childAgentName, childIndex);
+        const channelDir = resolveSupervisorChannelDir(input.runId, input.childAgentName, childIndex);
         fs.mkdirSync(path.join(channelDir, "requests"), { recursive: true });
         env[SUBAGENT_SUPERVISOR_CHANNEL_DIR_ENV] = channelDir;
     }

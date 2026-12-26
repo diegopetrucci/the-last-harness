@@ -6,6 +6,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 import {
   CONTACT_SUPERVISOR_TOOL_NAME,
+  SUPERVISOR_CHANNEL_ROOT,
+  sanitizeSupervisorChannelSegment,
   SUBAGENT_CHILD_AGENT_ENV,
   SUBAGENT_CHILD_INDEX_ENV,
   SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV,
@@ -13,7 +15,7 @@ import {
   SUBAGENT_SUPERVISOR_BRIDGE_ENV,
   SUBAGENT_SUPERVISOR_CHANNEL_DIR_ENV,
 } from "../runs/shared/pi-args.ts";
-import { POLL_INTERVAL_MS, TEMP_ROOT_DIR, type SubagentState } from "../shared/types.ts";
+import { POLL_INTERVAL_MS, type SubagentState } from "../shared/types.ts";
 import { writeAtomicJson } from "../shared/atomic-json.ts";
 import {
   isCompletedLifecycleState,
@@ -21,7 +23,6 @@ import {
   lifecycleContinuationForIndex,
 } from "../runs/shared/lifecycle-state.ts";
 
-const SUPERVISOR_CHANNEL_ROOT = path.join(TEMP_ROOT_DIR, "supervisor-channels");
 const REQUESTS_DIR = "requests";
 // Retain cleanup compatibility for channels created before reply transport was removed.
 const LEGACY_REPLIES_DIR = "replies";
@@ -104,32 +105,13 @@ const SupervisorParamsSchema = Type.Unsafe<SupervisorParams>(
   ),
 );
 
-function safeSegment(value: string): string {
-  return (
-    value
-      .trim()
-      .replace(/[^A-Za-z0-9._-]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "unknown"
-  );
-}
-
-export function resolveSupervisorChannelDir(
-  runId: string,
-  agent: string,
-  childIndex: number,
-): string {
-  return path.join(
-    SUPERVISOR_CHANNEL_ROOT,
-    `${safeSegment(runId)}-${safeSegment(agent)}-${childIndex}`,
-  );
-}
-
+export { resolveSupervisorChannelDir } from "../runs/shared/pi-args.ts";
 export function ensureSupervisorChannelDir(channelDir: string): void {
   fs.mkdirSync(path.join(channelDir, REQUESTS_DIR), { recursive: true, mode: 0o700 });
 }
 
 function requestPath(channelDir: string, requestId: string): string {
-  return path.join(channelDir, REQUESTS_DIR, `${safeSegment(requestId)}.json`);
+  return path.join(channelDir, REQUESTS_DIR, `${sanitizeSupervisorChannelSegment(requestId)}.json`);
 }
 
 function readTextEnv(name: string): string | undefined {
