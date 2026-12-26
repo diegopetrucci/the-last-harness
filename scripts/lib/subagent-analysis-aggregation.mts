@@ -66,17 +66,21 @@ export type LegacyStep = {
   timing?: { durationMs?: number; activeRuntimeMs?: number };
 };
 
+export type TelemetrySnapshotEntry = {
+  telemetry: NormalizedTelemetry;
+  order: { scan: number; entry: number };
+  arrival: number;
+};
+
 export type MutableRun = {
   runId: string;
   execution: SubagentExecution;
   mode: SubagentMode;
   telemetry?: NormalizedTelemetry;
-  /** Transcript position of the newest merged snapshot (undefined when unknown). */
   telemetrySnapshots?: {
-    telemetry: NormalizedTelemetry;
-    order: { scan: number; entry: number };
-    arrival: number;
-  }[];
+    latest: TelemetrySnapshotEntry;
+    entries: TelemetrySnapshotEntry[];
+  };
   telemetryRecordCount: number;
   legacyUsage?: TelemetryUsage;
   legacyRuntime?: { durationMs?: number; activeRuntimeMs?: number };
