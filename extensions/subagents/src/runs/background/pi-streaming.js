@@ -96,8 +96,9 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
             outputStream.destroy();
             throw spawnError;
         }
-        const outputDone = finished(outputStream).catch((cause) => {
-            failOnChildPersistence("Failed to write child output", cause);
+        const outputWait = new AbortController();
+        const outputDone = finished(outputStream, { signal: outputWait.signal, cleanup: true }).catch((cause) => {
+            failOnChildPersistence("Failed to write child output", outputWait.signal.aborted ? outputWait.signal.reason : cause);
         });
         const processGroupId = ownsProcessGroup && typeof child.pid === "number" && child.pid > 0 ? child.pid : undefined;
         const processGroupOwner = processGroupId
@@ -262,6 +263,7 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
         const FINAL_STOP_GRACE_MS = 1000;
         const HARD_KILL_MS = CHILD_PROTOCOL_HARD_KILL_GRACE_MS;
         const CLOSE_FALLBACK_MS = 1000;
+        const OUTPUT_COMPLETION_GRACE_MS = 1000;
         const INTERRUPT_HARD_KILL_MS = 4000;
         const TIMEOUT_HARD_KILL_MS = CHILD_PROTOCOL_HARD_KILL_GRACE_MS;
         let childExited = false;
@@ -332,7 +334,15 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
         };
         function finish(result) {
             outputStream.end();
+            const deadline = setTimeout(() => {
+                const ignoreLateError = () => { };
+                outputStream.once("error", ignoreLateError);
+                outputStream.once("close", () => outputStream.off("error", ignoreLateError));
+                outputWait.abort(new Error(`Log did not close within ${OUTPUT_COMPLETION_GRACE_MS}ms.`));
+                outputStream.destroy();
+            }, OUTPUT_COMPLETION_GRACE_MS);
             void outputDone.then(() => {
+                clearTimeout(deadline);
                 if (persistenceFailure && !terminalReason.reason && result.exitCode === 0) {
                     result.exitCode = 1;
                     result.error ??= error;
@@ -629,6 +639,8 @@ export function runPiStreaming(args, cwd, outputFile, appendDiagnosticJsonl, env
             });
         });
         child.on("error", (spawnError) => {
+            if (settled)
+                return;
             processCleanup = skipOwnedProcessGroupCleanup(ownsProcessGroup ? "process_group_unavailable" : "unsupported_platform", processGroupId, ownsProcessGroup);
             settled = true;
             disableSoftInterrupts();
