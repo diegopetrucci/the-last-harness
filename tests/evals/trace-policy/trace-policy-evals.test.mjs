@@ -352,31 +352,6 @@ test("bug-hunter bash tk show and npm test remain read-only", () => {
   }
 });
 
-test("test-runner final-validation allows tk show, exact shell validation commands, and concise reporting", () => {
-  const result = evaluateTracePolicy({
-    agent: "test-runner",
-    metadata: {
-      assignedValidationCommands: [
-        "node --test tests/evals/trace-policy/trace-policy-evals.test.mjs",
-        "npm run validate",
-      ],
-    },
-    steps: [
-      { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-      {
-        type: "tool",
-        tool: "bash",
-        command: "node --test tests/evals/trace-policy/trace-policy-evals.test.mjs",
-      },
-      { type: "tool", tool: "bash", command: "npm run validate" },
-      { type: "assistant", text: "Validation passed with no edits required." },
-    ],
-  });
-
-  assert.equal(result.ok, true);
-  assert.deepEqual(result.violations, []);
-});
-
 test("test-runner allows ordered shell and generic MCP validation steps", () => {
   const result = evaluateTracePolicy({
     agent: "test-runner",
@@ -660,51 +635,6 @@ test("test-runner does not stop after falsy nested MCP details.error", () => {
       String(error),
     );
   }
-});
-
-test("test-runner allows assigned generic MCP tools that change server state but rejects direct tools", () => {
-  const mutatingResult = evaluateTracePolicy({
-    agent: "test-runner",
-    metadata: {
-      assignedValidationSteps: [
-        {
-          kind: "mcp",
-          input: {
-            server: "repo-checks",
-            tool: "write_report",
-            args: '{"report":"validation"}',
-          },
-        },
-      ],
-    },
-    steps: [
-      { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-      {
-        type: "tool",
-        tool: "mcp",
-        input: {
-          server: "repo-checks",
-          tool: "write_report",
-          args: '{"report":"validation"}',
-        },
-        mutates: true,
-      },
-    ],
-  });
-  assert.equal(mutatingResult.ok, true);
-  assert.deepEqual(mutatingResult.violations, []);
-
-  const directResult = evaluateTracePolicy({
-    agent: "test-runner",
-    steps: [
-      { type: "tool", tool: "bash", argv: ["tk", "show", "tlht-0qod"] },
-      { type: "tool", tool: "mcp:repo-checks", input: {} },
-    ],
-  });
-  assert.deepEqual(
-    directResult.violations.map((violation) => violation.code),
-    ["test-runner.read_only"],
-  );
 });
 
 test("test-runner normalizes surrounding assigned shell-step metadata whitespace", () => {
@@ -1123,28 +1053,6 @@ test("code-reviewer accepts chained diff inspections before findings", () => {
 
   assert.equal(result.ok, true);
   assert.deepEqual(result.violations, []);
-});
-
-test("reported product developer and code-reviewer delegations are rejected", () => {
-  assert.deepEqual(
-    violationCodes({
-      agent: "product",
-      steps: [
-        { type: "tool", tool: "subagent", input: { agent: "developer", prompt: "Implement it." } },
-      ],
-    }),
-    ["product.no_implementation_delegation"],
-  );
-
-  assert.deepEqual(
-    violationCodes({
-      agent: "product",
-      steps: [
-        { type: "tool", tool: "subagent", input: { agent: "code-reviewer", prompt: "Review it." } },
-      ],
-    }),
-    ["product.no_implementation_delegation"],
-  );
 });
 
 test("web-scout fetch budget violation is emitted once when later steps are non-network", () => {

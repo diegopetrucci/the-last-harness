@@ -70,158 +70,88 @@ describe("child-location snapshot in async dispatch plan", () => {
 });
 
 describe("async per-step cwd from real producer chain", () => {
-  const agentDef2 = {
-    name: "worker",
-    description: "test agent",
-    systemPromptMode: "replace" as const,
-    inheritProjectContext: false,
-    inheritSkills: false,
-    systemPrompt: "You are a test agent.",
-    source: "project" as const,
-    filePath: "worker.md",
-  };
+  for (const { name, taskDir, id } of [
+    {
+      name: "step.cwd equals resolved task cwd when task cwd differs from both run cwd and session cwd",
+      taskDir: "task",
+      id: "a",
+    },
+    {
+      name: "step.cwd equals session cwd when task cwd matches session cwd (childLocation absent)",
+      taskDir: "session",
+      id: "b",
+    },
+  ]) {
+    it(name, () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "tlh-bug02-async-"));
+      try {
+        const sessionCwd = path.join(root, "session");
+        const runCwd = path.join(root, "run");
+        const taskCwd = path.join(root, taskDir);
+        fs.mkdirSync(sessionCwd);
+        fs.mkdirSync(runCwd);
+        if (taskCwd !== sessionCwd) fs.mkdirSync(taskCwd);
+        const sessionFile = path.join(root, "child.jsonl");
+        fs.writeFileSync(sessionFile, "");
 
-  it("step.cwd equals resolved task cwd when task cwd differs from both run cwd and session cwd", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "tlh-bug02-async-prod-"));
-    try {
-      const sessionCwd = path.join(root, "session");
-      const runCwd = path.join(root, "run");
-      const taskCwd = path.join(root, "task");
-      fs.mkdirSync(sessionCwd);
-      fs.mkdirSync(runCwd);
-      fs.mkdirSync(taskCwd);
-      const sessionFile = path.join(root, "child.jsonl");
-      fs.writeFileSync(sessionFile, "");
+        const runId = `run-bug02-${id}`;
+        const built = buildAsyncRunnerPlan(runId, {
+          tasks: [{ agent: "worker", task: "do work", cwd: taskCwd }],
+          agents: [{ ...agentDef }],
+          artifactConfig: DEFAULT_ARTIFACT_CONFIG,
+          ctx: makeAsyncCtx(sessionCwd, { currentSessionId: `session-bug02-${id}` }),
+          cwd: runCwd,
+          sessionFilesByFlatIndex: [sessionFile],
+        });
+        assert.ok("plan" in built, `plan build must succeed; got: ${JSON.stringify(built)}`);
+        if ("error" in built) return;
 
-      const ctx2 = makeAsyncCtx(sessionCwd, { currentSessionId: "session-bug02-a" });
-      const built = buildAsyncRunnerPlan("run-bug02-a", {
-        tasks: [{ agent: "worker", task: "do work", cwd: taskCwd }],
-        agents: [agentDef2],
-        artifactConfig: DEFAULT_ARTIFACT_CONFIG,
-        ctx: ctx2,
-        cwd: runCwd,
-        sessionFilesByFlatIndex: [sessionFile],
-      });
-      assert.ok("plan" in built, `plan build must succeed; got: ${JSON.stringify(built)}`);
-      if ("error" in built) return;
+        if (taskCwd === sessionCwd) {
+          // Without an explicit step.cwd, revival would fall back to the run cwd.
+          assert.equal(
+            built.plan.tasks[0]?.childLocation,
+            undefined,
+            "childLocation must be absent when task cwd matches session cwd",
+          );
+        }
 
-      const asyncDir = path.join(root, "runs", "run-bug02-a");
-      const owner = createBackgroundRunStatusOwner({
-        id: "run-bug02-a",
-        asyncDir,
-        cwd: built.runnerCwd,
-        plan: built.plan,
-        overallStartTime: Date.now(),
-        artifactConfig: DEFAULT_ARTIFACT_CONFIG,
-        appendEvent() {},
-      });
+        const asyncDir = path.join(root, "runs", runId);
+        const { statusPayload } = createBackgroundRunStatusOwner({
+          id: runId,
+          asyncDir,
+          cwd: built.runnerCwd,
+          plan: built.plan,
+          overallStartTime: Date.now(),
+          artifactConfig: DEFAULT_ARTIFACT_CONFIG,
+          appendEvent() {},
+        });
+        assert.equal(
+          statusPayload.steps[0]?.cwd,
+          taskCwd,
+          "status step.cwd must be the resolved task cwd",
+        );
+        assert.notEqual(
+          statusPayload.steps[0]?.cwd,
+          built.runnerCwd,
+          "step cwd must differ from run cwd",
+        );
 
-      // Verify step.cwd is the resolved task cwd
-      const statusPayload = owner.statusPayload;
-      assert.equal(
-        statusPayload.steps[0]?.cwd,
-        taskCwd,
-        "status step.cwd must be the resolved task cwd",
-      );
+        statusPayload.state = "complete";
+        statusPayload.steps[0]!.status = "complete";
+        statusPayload.steps[0]!.sessionFile = sessionFile;
+        Reflect.deleteProperty(statusPayload, "pid");
+        fs.writeFileSync(path.join(asyncDir, "status.json"), JSON.stringify(statusPayload));
 
-      // Write status to disk and resolve the revival target
-      statusPayload.state = "complete";
-      statusPayload.steps[0]!.status = "complete";
-      statusPayload.steps[0]!.sessionFile = sessionFile;
-      Reflect.deleteProperty(statusPayload, "pid");
-      fs.writeFileSync(path.join(asyncDir, "status.json"), JSON.stringify(statusPayload));
-
-      const target = resolveAsyncResumeTarget(
-        { id: "run-bug02-a", index: 0 },
-        { asyncDirRoot: path.join(root, "runs"), resultsDir: path.join(root, "results") },
-        { readOnly: true },
-      );
-
-      assert.equal(target.cwd, taskCwd, "revival target cwd must be the task cwd, not the run cwd");
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("step.cwd equals session cwd when task cwd matches session cwd (childLocation absent)", () => {
-    // This is the tricky case: task cwd == session cwd != run cwd.
-    // childLocation is absent (because child cwd == ctx.cwd), so without
-    // explicit step.cwd the revival would fall back to the run cwd.
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "tlh-bug02-async-sesscwd-"));
-    try {
-      const sessionCwd = path.join(root, "session");
-      const runCwd = path.join(root, "run");
-      // taskCwd == sessionCwd is the tricky case
-      fs.mkdirSync(sessionCwd);
-      fs.mkdirSync(runCwd);
-      const sessionFile = path.join(root, "child.jsonl");
-      fs.writeFileSync(sessionFile, "");
-
-      const ctx3 = makeAsyncCtx(sessionCwd, { currentSessionId: "session-bug02-b" });
-      const built = buildAsyncRunnerPlan("run-bug02-b", {
-        tasks: [{ agent: "worker", task: "do work", cwd: sessionCwd }],
-        agents: [agentDef2],
-        artifactConfig: DEFAULT_ARTIFACT_CONFIG,
-        ctx: ctx3,
-        cwd: runCwd,
-        sessionFilesByFlatIndex: [sessionFile],
-      });
-      assert.ok("plan" in built, `plan build must succeed; got: ${JSON.stringify(built)}`);
-      if ("error" in built) return;
-
-      // childLocation must be absent since task cwd == session cwd
-      const step = built.plan.tasks[0];
-      assert.equal(
-        step?.childLocation,
-        undefined,
-        "childLocation must be absent when task cwd matches session cwd",
-      );
-
-      const asyncDir = path.join(root, "runs", "run-bug02-b");
-      const owner = createBackgroundRunStatusOwner({
-        id: "run-bug02-b",
-        asyncDir,
-        cwd: built.runnerCwd,
-        plan: built.plan,
-        overallStartTime: Date.now(),
-        artifactConfig: DEFAULT_ARTIFACT_CONFIG,
-        appendEvent() {},
-      });
-
-      // step.cwd must be the session cwd (= task cwd), not the run cwd
-      const statusPayload = owner.statusPayload;
-      assert.equal(
-        statusPayload.steps[0]?.cwd,
-        sessionCwd,
-        "status step.cwd must be the session cwd (= resolved task cwd), not the run cwd",
-      );
-      assert.notEqual(
-        statusPayload.steps[0]?.cwd,
-        built.runnerCwd,
-        "step cwd must differ from run cwd to confirm the bug-02 fix",
-      );
-
-      // Write status to disk and resolve the revival target
-      statusPayload.state = "complete";
-      statusPayload.steps[0]!.status = "complete";
-      statusPayload.steps[0]!.sessionFile = sessionFile;
-      Reflect.deleteProperty(statusPayload, "pid");
-      fs.writeFileSync(path.join(asyncDir, "status.json"), JSON.stringify(statusPayload));
-
-      const target = resolveAsyncResumeTarget(
-        { id: "run-bug02-b", index: 0 },
-        { asyncDirRoot: path.join(root, "runs"), resultsDir: path.join(root, "results") },
-        { readOnly: true },
-      );
-
-      assert.equal(
-        target.cwd,
-        sessionCwd,
-        "revival target cwd must be the task cwd (= session cwd), not the run cwd",
-      );
-      assert.notEqual(target.cwd, built.runnerCwd, "revival cwd must not be the run cwd");
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
-  });
+        const target = resolveAsyncResumeTarget(
+          { id: runId, index: 0 },
+          { asyncDirRoot: path.join(root, "runs"), resultsDir: path.join(root, "results") },
+          { readOnly: true },
+        );
+        assert.equal(target.cwd, taskCwd, "revival target cwd must be the task cwd");
+        assert.notEqual(target.cwd, built.runnerCwd, "revival cwd must not be the run cwd");
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
 });

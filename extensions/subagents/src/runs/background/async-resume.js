@@ -1,6 +1,7 @@
 // Generated from extensions/subagents/src/runs/background/async-resume.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { asyncRunIdError, isPathFreeRunId } from "./resume-evidence.js";
 import { ASYNC_DIR, RESULTS_DIR, } from "../../shared/types.js";
 import { lifecycleContinuationForIndex, recoverStaleLifecycleContinuationClaim, } from "../shared/lifecycle-state.js";
 import { normalizeProjectAgentIdentity, } from "../../agents/project-agent-loader.js";
@@ -245,21 +246,16 @@ function readResultFile(resultPath) {
         throw error;
     }
 }
-function isPathFreeRunId(value) {
-    return !path.isAbsolute(value) && !/[\\/]/.test(value) && !value.includes("..");
-}
 function isInsideRoot(root, target) {
     const relative = path.relative(path.resolve(root), path.resolve(target));
     return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
-function assertRunId(value, field) {
+function assertRunId(value) {
     if (value === undefined)
         return undefined;
-    if (value.trim() === "")
-        throw new Error(`${field} must not be empty.`);
-    if (!isPathFreeRunId(value)) {
-        throw new Error(`${field} must be an async run id or prefix, not a path.`);
-    }
+    const error = asyncRunIdError(value);
+    if (error)
+        throw new Error(error);
     return value;
 }
 function assertInsideRoot(root, target, label) {
@@ -284,7 +280,7 @@ function exactResultPath(resultsDir, runId) {
     return fs.existsSync(resultPath) ? resultPath : null;
 }
 export function findAsyncRunPrefixMatches(prefix, asyncDirRoot, resultsDir, callerKey) {
-    const requestedId = assertRunId(prefix, "id");
+    const requestedId = assertRunId(prefix);
     if (!requestedId)
         return [];
     if (typeof callerKey !== "string" || callerKey.length === 0)
@@ -299,6 +295,8 @@ export function findAsyncRunPrefixMatches(prefix, asyncDirRoot, resultsDir, call
     ].sort();
     const matches = [];
     for (const id of matchingIds) {
+        if (asyncRunIdError(id))
+            continue;
         const asyncDir = path.join(asyncRoot, id);
         assertInsideRoot(asyncRoot, asyncDir, "Async run directory");
         const location = {
@@ -321,7 +319,7 @@ export function findAsyncRunPrefixMatches(prefix, asyncDirRoot, resultsDir, call
 export function resolveAsyncRunLocation(params, asyncDirRoot, resultsDir, callerKey) {
     const asyncRoot = path.resolve(asyncDirRoot);
     const resultRoot = path.resolve(resultsDir);
-    const requestedId = assertRunId(params.id, "id");
+    const requestedId = assertRunId(params.id);
     if (params.dir) {
         const asyncDir = path.resolve(params.dir);
         assertInsideRoot(asyncRoot, asyncDir, "Async run directory");

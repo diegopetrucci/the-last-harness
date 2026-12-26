@@ -416,7 +416,7 @@ async function installManagedGnosis(
   args: CliArgs,
   agentDir: string,
   resolvedVersion?: string,
-): Promise<string | undefined> {
+): Promise<{ path: string; sha256?: string } | undefined> {
   const target = validateManagedGnosisTarget(args, agentDir);
   const platform = gnosisPlatform();
   if (!platform) throw new Error(unsupportedGnosisPlatformMessage());
@@ -428,7 +428,7 @@ async function installManagedGnosis(
         ? "latest compatible release"
         : `Gnosis ${args.gnosisVersion.replace(/^v/, "")}`;
     logStderr(args, `Would download ${versionLabel} from https://github.com/${args.gnosisRepo}`);
-    return target;
+    return { path: target };
   }
 
   let version: string;
@@ -489,9 +489,11 @@ async function installManagedGnosis(
       mustExist: true,
       expectFile: true,
     });
+    // Hash the staged binary before another installer can replace the shared target.
+    const sha256 = sha256File(tempTarget);
     const finalTarget = validateManagedGnosisTarget(args, agentDir);
     renameSync(tempTarget, finalTarget);
-    return finalTarget;
+    return { path: finalTarget, sha256 };
   } catch (error) {
     if (tempTarget) rmSync(tempTarget, { force: true });
     const message = error instanceof Error ? error.message : String(error);
@@ -504,12 +506,12 @@ async function installManagedGnosis(
 }
 
 async function commandInstallManaged(args: CliArgs, agentDir: string): Promise<void> {
-  const installedPath = await installManagedGnosis(args, agentDir);
-  if (!installedPath) {
+  const installed = await installManagedGnosis(args, agentDir);
+  if (!installed) {
     process.exitCode = 1;
     return;
   }
-  console.log(installedPath);
+  console.log(installed.path);
 }
 
 function realpathForCompare(path: string): string {
@@ -666,11 +668,17 @@ function readGnosisSettings(settingsPath: string): JsonObject {
   return settings;
 }
 
-function recordedGnosisVersion(settings: JsonObject): string | undefined {
+function canReuseGnosis(settings: JsonObject, target: string, version: string): boolean {
   const tlh = settings.tlh;
-  if (!isJsonObject(tlh) || !isJsonObject(tlh.gnosis)) return undefined;
-  const version = tlh.gnosis.installedVersion;
-  return typeof version === "string" && version.trim() ? version.trim() : undefined;
+  if (!isJsonObject(tlh) || !isJsonObject(tlh.gnosis)) return false;
+  const { installedVersion, installedSha256 } = tlh.gnosis;
+  return (
+    installedVersion === version &&
+    typeof installedSha256 === "string" &&
+    lstatIfExists(target)?.isFile() === true &&
+    sha256File(target) === installedSha256 &&
+    validateGnosisCommand(target)
+  );
 }
 
 const MAX_RECEIPT_CONFLICT_RETRIES = 2;
@@ -681,6 +689,7 @@ function applyGnosisVersionRecord(
   settingsPath: string,
   settings: JsonObject,
   version: string,
+  sha256: string,
 ): void {
   if (settings.tlh !== undefined && !isJsonObject(settings.tlh)) {
     throw new Error(`Refusing to update settings because "tlh" is not an object: ${settingsPath}`);
@@ -693,6 +702,7 @@ function applyGnosisVersionRecord(
   }
   const gnosis: JsonObject = isJsonObject(tlh.gnosis) ? tlh.gnosis : {};
   gnosis.installedVersion = version;
+  gnosis.installedSha256 = sha256;
   tlh.gnosis = gnosis;
   settings.tlh = tlh;
 }
@@ -702,7 +712,7 @@ function applyGnosisVersionRecord(
  * receipt, commit with compare-and-swap. Only a settings conflict is retried;
  * the (already completed) binary install is never repeated.
  */
-function recordGnosisVersion(settingsPath: string, version: string): void {
+function recordGnosisVersion(settingsPath: string, version: string, sha256: string): void {
   for (let attempt = 0; ; attempt++) {
     const snapshot = snapshotSettings(settingsPath);
     const text = settingsSnapshotText(snapshot);
@@ -721,7 +731,7 @@ function recordGnosisVersion(settingsPath: string, version: string): void {
         `Refusing to update settings because it is not a JSON object: ${settingsPath}`,
       );
     }
-    applyGnosisVersionRecord(settingsPath, settings, version);
+    applyGnosisVersionRecord(settingsPath, settings, version, sha256);
     try {
       commitSettings(settingsPath, snapshot, `${JSON.stringify(settings, null, 2)}\n`, {
         backup:
@@ -755,9 +765,6 @@ async function commandConfigureInstall(args: CliArgs, agentDir: string): Promise
   const managedTarget = validateManagedGnosisTarget(args, agentDir);
   const settingsPath = gnosisSettingsPath(args, agentDir);
   const settings = readGnosisSettings(settingsPath);
-  const recorded = recordedGnosisVersion(settings);
-  const managedValid =
-    lstatIfExists(managedTarget) !== undefined && validateGnosisCommand(managedTarget);
 
   const fallbackOrFail = (reason: string): void => {
     const fallback = findValidGnosisForConfigure(args, agentDir);
@@ -774,7 +781,7 @@ async function commandConfigureInstall(args: CliArgs, agentDir: string): Promise
 
   if (args.dryRun) {
     const requested = args.gnosisVersion.replace(/^v/, "");
-    if (managedValid && args.gnosisVersion !== "latest" && recorded === requested) {
+    if (args.gnosisVersion !== "latest" && canReuseGnosis(settings, managedTarget, requested)) {
       detailLog(args, `Managed Gnosis ${requested} is already installed: ${managedTarget}`);
       console.log(`Gnosis integration: ready (${managedTarget})`);
       return;
@@ -804,22 +811,22 @@ async function commandConfigureInstall(args: CliArgs, agentDir: string): Promise
     return;
   }
 
-  if (managedValid && recorded === version) {
+  if (canReuseGnosis(settings, managedTarget, version)) {
     detailLog(args, `Managed Gnosis ${version} is already installed: ${managedTarget}`);
     console.log(`Gnosis integration: ready (${managedTarget})`);
     return;
   }
 
-  const managedPath = gnosisPlatform()
+  const installed = gnosisPlatform()
     ? await installManagedGnosis(args, agentDir, version)
     : undefined;
-  if (managedPath) {
+  if (installed?.sha256) {
     try {
-      recordGnosisVersion(settingsPath, version);
+      recordGnosisVersion(settingsPath, version, installed.sha256);
     } catch (error) {
       if (error instanceof GnosisReceiptConflictError) {
         warnStderr(
-          `managed Gnosis ${version} is installed at ${managedPath}, but the version was not recorded in ${settingsPath}: ${error.message}. ` +
+          `managed Gnosis ${version} is installed at ${installed.path}, but the version was not recorded in ${settingsPath}: ${error.message}. ` +
             "Close running tlh sessions and rerun the installer/update: there is no receipt matching this version (an older receipt may exist), so the rerun may download and re-verify this Gnosis release again before recording it.",
         );
         process.exitCode = 1;
@@ -830,7 +837,7 @@ async function commandConfigureInstall(args: CliArgs, agentDir: string): Promise
       process.exitCode = 1;
       return;
     }
-    console.log(`Gnosis integration: ready (${managedPath})`);
+    console.log(`Gnosis integration: ready (${installed.path})`);
     return;
   }
 

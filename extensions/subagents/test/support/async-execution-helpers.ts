@@ -373,6 +373,7 @@ export function assertPidExited(pid: number | undefined, label: string): void {
     assert.fail(`Expected ${label} pid ${pid} to be gone`);
   } catch (error) {
     assert.equal((error as NodeJS.ErrnoException).code, "ESRCH");
+    retireRunnerPid(pid);
   }
 }
 
@@ -381,23 +382,15 @@ export async function waitForPidsToExit(
   label: string,
   timeoutMs: ScaledMs = scaleTestTimeout(10_000),
 ): Promise<void> {
-  const live = pids.filter((pid): pid is number => typeof pid === "number" && pid > 0);
+  let live = pids.filter((pid): pid is number => typeof pid === "number" && pid > 0);
   const deadline = Date.now() + timeoutMs;
-  while (
-    live.some((pid) => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (error) {
-        return !(
-          error &&
-          typeof error === "object" &&
-          "code" in error &&
-          (error as NodeJS.ErrnoException).code === "ESRCH"
-        );
-      }
-    })
-  ) {
+  for (;;) {
+    live = live.filter((pid) => {
+      if (pidExists(pid)) return true;
+      retireRunnerPid(pid);
+      return false;
+    });
+    if (live.length === 0) return;
     if (Date.now() > deadline) {
       assert.fail(`Timed out waiting for ${label} to exit: ${live.join(", ")}`);
     }
@@ -448,15 +441,15 @@ const TEARDOWN_POLL_MS = 25;
 
 const IS_WINDOWS = process.platform === "win32";
 
-/**
- * mock-Pi fixture records that name a process the fixture owns, mirroring the
- * ownership scan in test/support/mock-pi.ts.
- */
-const MOCK_PI_OWNERSHIP_PATTERNS = [
-  /^(?:call|stale-call)-\d+-(\d+)-.+\.json$/,
-  /^owner-(\d+)\.json$/,
-  /^descendants-(\d+)\.json$/,
-];
+// A test can observe a runner exiting well before afterEach. Retire its
+// PID immediately and keep only a group that still has live descendants.
+function retireRunnerPid(pid: number): void {
+  const index = trackedLaunches.findIndex((launch) => launch.pid === pid);
+  if (index < 0) return;
+  const launch = trackedLaunches[index]!;
+  launch.leaderExited = true;
+  if (!launchIsLive(launch)) trackedLaunches.splice(index, 1);
+}
 
 function positivePid(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
@@ -685,42 +678,13 @@ async function reapRunnerPids(launches: readonly TrackedAsyncLaunch[]): Promise<
   assert.fail(`Async runners survived SIGKILL during temp-dir teardown: ${survivors.join(", ")}`);
 }
 
-interface MockPiOwnershipSnapshot {
-  /** Stable signature of the ownership records present, for new-record detection. */
-  signature: string;
-  livePids: number[];
-}
-
-function scanMockPiOwnership(queueDir: string): MockPiOwnershipSnapshot {
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(queueDir).sort();
-  } catch {
-    // A queue dir that is already gone has nothing left to settle.
-    return { signature: "", livePids: [] };
-  }
-  const pids = new Set<number>();
-  for (const entry of entries) {
-    for (const pattern of MOCK_PI_OWNERSHIP_PATTERNS) {
-      const match = entry.match(pattern);
-      const pid = match ? positivePid(Number(match[1])) : undefined;
-      if (pid !== undefined) pids.add(pid);
-    }
-  }
-  return {
-    signature: entries.join("\n"),
-    livePids: [...pids].filter((pid) => pid !== process.pid && pidExists(pid)),
-  };
-}
-
 /**
  * Settle mock-Pi children before the temp dir goes away.
  *
  * `mockPi.cleanup()` returns after a single ownership scan when no record
  * exists yet (test/support/mock-pi.ts), so a child a runner spawned just before
  * teardown reaped that runner can register afterwards and outlive the parent.
- * Re-run cleanup while a new or live ownership record appears, and stop once a
- * quiet window passes with neither.
+ * Re-run cleanup until no new fixture records appear for a quiet window.
  */
 async function settleMockPiChildren(mockPi: MockPi, tempDir: string): Promise<void> {
   const settleMs = scaleTestTimeout(TEARDOWN_MOCK_PI_SETTLE_MS);
@@ -729,8 +693,10 @@ async function settleMockPiChildren(mockPi: MockPi, tempDir: string): Promise<vo
   let quietSince: number | undefined;
   for (;;) {
     await mockPi.cleanup();
-    const snapshot = scanMockPiOwnership(mockPi.dir);
-    const quiet = snapshot.livePids.length === 0 && snapshot.signature === previousSignature;
+    // cleanup() has already checked liveness. Only compare queue changes here
+    // so old call records cannot reactivate a retired PID.
+    const signature = fs.readdirSync(mockPi.dir).sort().join("\n");
+    const quiet = signature === previousSignature;
     const now = Date.now();
     quietSince = quiet ? (quietSince ?? now) : undefined;
     if (quietSince !== undefined && now - quietSince >= settleMs) return;
@@ -738,7 +704,7 @@ async function settleMockPiChildren(mockPi: MockPi, tempDir: string): Promise<vo
       now < deadline,
       `Mock Pi children did not settle before temp-dir teardown of ${tempDir}`,
     );
-    previousSignature = snapshot.signature;
+    previousSignature = signature;
     await new Promise((resolve) => setTimeout(resolve, TEARDOWN_POLL_MS));
   }
 }
@@ -762,7 +728,7 @@ async function settleMockPiChildren(mockPi: MockPi, tempDir: string): Promise<vo
  *    liveness before each escalation and retiring a leader pid for good once it
  *    is observed exiting, so it is never probed or signalled again;
  * 3. re-runs `mockPi.cleanup()` until a short scaled quiet window passes with
- *    no new or live mock-Pi ownership record, so a child that registers after
+ *    no new mock-Pi ownership record, so a child that registers after
  *    its runner is gone is still reaped;
  * 4. removes `tempDir`.
  *
@@ -857,7 +823,11 @@ export async function readAsyncPayload(id: string): Promise<AsyncResultPayload> 
 }
 
 function git(dir: string, args: string[]): void {
-  const result = spawnSync("git", args, { cwd: dir, encoding: "utf-8" });
+  const result = spawnSync("git", args, {
+    cwd: dir,
+    encoding: "utf-8",
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull },
+  });
   if (result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
 }
 

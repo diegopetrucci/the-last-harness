@@ -6,11 +6,9 @@
  *   - High-confidence auth signature in a failed attempt flags the attempt's provider
  *   - A successful fallback (final result OK, failing attempt had auth error) is still detected
  *   - Non-auth fallbacks (rate limit, model unavailable, transient) flag nothing
- *   - No fallback (single attempt) flags nothing
  *   - Malformed / missing details payloads do not crash or flag anything
  *   - Async parity: subagent:async-complete event is observed; immediate tool_result with
  *     empty results (async launch) is correctly ignored
- *   - Run-level observation is preserved even when a subsequent successful probe fires
  *   - Provider is attributed from the FAILING attempt's model, not the run's final model
  */
 import assert from "node:assert/strict";
@@ -23,10 +21,7 @@ import {
 } from "../extensions/the-last-harness/primary-agent-runtime.ts";
 import { ARCHITECT_BRANCH } from "./the-last-harness-provider-auth-health-test-helpers.mjs";
 import { cleanupTempDir, createIsolatedProfileFixture, withEnv } from "./test-fixture-helpers.mjs";
-import {
-  registerTlhPrimaryAgentRuntime,
-  createPiHarness,
-} from "./the-last-harness-primary-agent-runtime-test-helpers.mjs";
+import { createProviderAuthHealthHarness } from "./the-last-harness-primary-agent-runtime-test-helpers.mjs";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -415,12 +410,7 @@ test("tool_result handler for subagent: auth failure in fallback attempt flags p
   const store = createProviderAuthHealthStore();
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-    });
+    const pi = createProviderAuthHealthHarness(store);
 
     const toolResult = pi.events.find((e) => e.name === "tool_result")?.handler;
     assert.ok(toolResult, "tool_result handler must be registered");
@@ -452,12 +442,7 @@ test("tool_result handler: non-subagent tool names are ignored", async (t) => {
   const store = createProviderAuthHealthStore();
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-    });
+    const pi = createProviderAuthHealthHarness(store);
 
     const toolResult = pi.events.find((e) => e.name === "tool_result")?.handler;
     assert.ok(toolResult);
@@ -485,12 +470,7 @@ test("tool_result handler: non-auth fallback does not flag provider", async (t) 
   const store = createProviderAuthHealthStore();
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-    });
+    const pi = createProviderAuthHealthHarness(store);
 
     const toolResult = pi.events.find((e) => e.name === "tool_result")?.handler;
     assert.ok(toolResult);
@@ -521,12 +501,7 @@ test("async parity: subagent:async-complete with auth fallback flags provider", 
   const store = createProviderAuthHealthStore();
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-    });
+    const pi = createProviderAuthHealthHarness(store);
 
     // Emit the async-complete event with a fallback that had an auth error.
     const asyncCompletePayload = {
@@ -563,12 +538,7 @@ test("async parity: immediate tool_result for async launch (empty results) flags
   const store = createProviderAuthHealthStore();
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-    });
+    const pi = createProviderAuthHealthHarness(store);
 
     const toolResult = pi.events.find((e) => e.name === "tool_result")?.handler;
     assert.ok(toolResult);
@@ -592,12 +562,7 @@ test("async parity: subagent:async-complete non-auth fallback flags nothing", as
   const store = createProviderAuthHealthStore();
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-    });
+    const pi = createProviderAuthHealthHarness(store);
 
     pi.events.emit("subagent:async-complete", {
       runId: "async-run-002",
@@ -624,12 +589,7 @@ test("async parity: malformed subagent:async-complete payload does not crash", a
   const store = createProviderAuthHealthStore();
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(pi, {
-      env: {},
-      subagentMetadata: [],
-      getProviderAuthHealthStore: () => store,
-    });
+    const pi = createProviderAuthHealthHarness(store);
 
     // Should not throw for any of these malformed payloads.
     pi.events.emit("subagent:async-complete", null);

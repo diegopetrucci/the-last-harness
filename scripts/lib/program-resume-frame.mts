@@ -104,9 +104,9 @@ function isBareName(program: string): boolean {
   return program.length > 0 && !program.startsWith("-") && !/[\\/]/.test(program);
 }
 
-/** A launcher name that is safe to type into a login shell: non-empty, no path separators, not an option. */
+/** Match the generated wrapper's OSC 7577 gate, including for direct preload invocation. */
 export function isValidWrapperName(name: unknown): name is string {
-  return typeof name === "string" && isBareName(name) && isReportableText(name);
+  return typeof name === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name);
 }
 
 function isReportableCommand(command: ResumeCommand): boolean {

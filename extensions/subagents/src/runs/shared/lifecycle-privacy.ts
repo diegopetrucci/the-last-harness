@@ -10,7 +10,10 @@ export function isProtectedPausedLifecycle(
 ): boolean {
   if (!input) return false;
   if (input.state === "pausing") return true;
-  return input.state !== "running" && input.pause?.kind === "awaiting_supervisor";
+  return (
+    input.state !== "running" &&
+    (input.pause?.kind === "awaiting_supervisor" || input.pause?.kind === "cohort_pause")
+  );
 }
 
 export function protectedLifecycleText(label: "error" | "diagnosis"): string {

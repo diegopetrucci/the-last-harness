@@ -18,22 +18,12 @@ import { RUNTIME_CLEANUP_MARKER_NAME } from "./runtime-cleanup-constants.ts";
 import { TEMP_ROOT_DIR } from "../shared/types.ts";
 
 export interface RuntimeCleanupRunnerDeps {
-  /** The cleanup function to call. Defaults to cleanupRuntimeDirs. */
   cleanup?: () => void;
-  /** Path to the marker file. Defaults to TEMP_ROOT_DIR / RUNTIME_CLEANUP_MARKER_NAME. */
   markerPath?: string;
-  /** Returns current time in ms. Defaults to Date.now. */
   now?: () => number;
-  /** Exit the process with the given code. Defaults to process.exit. */
   exit?: (code: number) => never;
 }
 
-/**
- * Run the cleanup logic with injectable dependencies.
- *
- * Exported for deterministic unit testing. When called from the entrypoint
- * the defaults (real cleanupRuntimeDirs, real marker path, real clock) apply.
- */
 export function runCleanupRunner(deps: RuntimeCleanupRunnerDeps = {}): void {
   const cleanup = deps.cleanup ?? cleanupRuntimeDirs;
   const markerPath = deps.markerPath ?? path.join(TEMP_ROOT_DIR, RUNTIME_CLEANUP_MARKER_NAME);

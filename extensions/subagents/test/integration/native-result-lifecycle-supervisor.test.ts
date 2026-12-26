@@ -750,8 +750,20 @@ describe("durable supervisor pause, continuation, and cancellation", () => {
     );
     const continuedStatus = readAsyncStatusJson<{
       state?: string;
+      pause?: { kind?: string };
       steps?: Array<{ status?: string }>;
     }>(runId);
+    assert.equal(continuedStatus.pause?.kind, "cohort_pause");
+    const remaining = await third.executor.execute(
+      "awaited-parallel-cohort-status",
+      { action: "status", id: runId },
+      new AbortController().signal,
+      undefined,
+      makeMinimalCtx(tempDir),
+    );
+    const remainingText = remaining.content[0]?.text ?? "";
+    assert.match(remainingText, new RegExp(`Resume child: .*index: ${cohortIndexes[1]}`));
+    assert.doesNotMatch(remainingText, /Resume unchanged:|Revive child:|Dir:|Session:/);
     assert.equal(typeof continuedStatus.steps?.[0]?.status, "string");
     assert.equal(continuedStatus.steps?.[requesterIndex]?.status, "complete");
     assert.equal(continuedStatus.steps?.[cohortIndexes[0]]?.status, "cancelled");

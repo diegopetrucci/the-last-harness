@@ -1,19 +1,7 @@
 // Generated from extensions/subagents/src/shared/telemetry.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { isSubagentTerminationReason } from "./termination-reasons.js";
 import { splitKnownThinkingSuffix } from "./model-info.js";
 export const SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION = 1;
-const TERMINATION_REASONS = new Set([
-    "completed",
-    "output_limit",
-    "model_error",
-    "interrupted",
-    "timed_out",
-    "tool_budget_blocked",
-    "paused",
-    "cancelled",
-    "process_exit",
-    "context_exhausted",
-    "unknown",
-]);
 const TELEMETRY_STATES = new Set([
     "queued",
     "running",
@@ -191,17 +179,14 @@ function normalizeOutcome(value) {
     }
     const terminationReason = value.terminationReason;
     const acceptanceStatus = value.acceptanceStatus;
-    if (terminationReason !== undefined &&
-        !TERMINATION_REASONS.has(terminationReason))
+    if (terminationReason !== undefined && !isSubagentTerminationReason(terminationReason))
         return undefined;
     if (acceptanceStatus !== undefined &&
         !ACCEPTANCE_STATUSES.has(acceptanceStatus))
         return undefined;
     return {
         state: value.state,
-        ...(terminationReason !== undefined
-            ? { terminationReason: terminationReason }
-            : {}),
+        ...(terminationReason !== undefined ? { terminationReason } : {}),
         ...(acceptanceStatus !== undefined
             ? { acceptanceStatus: acceptanceStatus }
             : {}),

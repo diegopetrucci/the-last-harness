@@ -18,7 +18,7 @@
 
 import { spawn as nodeSpawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { constants as osConstants, tmpdir } from "node:os";
+import { constants as osConstants, devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { testConcurrencyArgs } from "./test-concurrency.mjs";
@@ -430,6 +430,9 @@ export async function runWithTmpdirGuard({
     TMP: root,
     TEMP: root,
     HERDR_APP_HOME: join(root, "herdr-app-home"),
+    // Disposable Git repositories must not invoke a contributor's hooks or signing tools.
+    GIT_CONFIG_GLOBAL: devNull,
+    GIT_CONFIG_NOSYSTEM: "1",
     [TEMP_DIR_OWNER_LOG_ENV]: join(root, TEMP_DIR_OWNER_LOG_NAME),
   };
   // Ambient subagent-child markers (e.g. PI_SUBAGENT_CHILD) must not leak into

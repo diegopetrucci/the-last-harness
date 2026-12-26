@@ -4,7 +4,6 @@
 
 import * as path from "node:path";
 import { resolveTempRootDir } from "../../../shared/subagent-temp-root.ts";
-import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Message } from "@earendil-works/pi-ai";
 import type { FSWatcher } from "node:fs";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -12,6 +11,7 @@ import type { SubagentLiveDetailController } from "./subagent-shortcuts.ts";
 import type { ProjectAgentIdentity } from "../agents/project-agent-loader.ts";
 import type { ChildLocationSnapshot } from "./child-location.ts";
 import { MAX_PARALLEL_CONCURRENCY, MAX_TOP_LEVEL_PARALLEL_TASKS } from "./parallel-limits.ts";
+import type { SubagentTerminationReason } from "./termination-reasons.ts";
 import type { SubagentRunTelemetry } from "./telemetry.ts";
 
 // ============================================================================
@@ -25,8 +25,7 @@ export interface MaxOutputConfig {
 
 export type OutputMode = "inline" | "file-only";
 
-/** Internal result shape retained until the Pi 0.83 tool-result hook applies the error flag. */
-export type SubagentToolResult<T> = AgentToolResult<T> & { isError?: boolean };
+export type { AgentToolResult as SubagentToolResult } from "@earendil-works/pi-agent-core";
 
 export interface SavedOutputReference {
   path: string;
@@ -52,6 +51,7 @@ export interface Usage {
   turns: number;
 }
 
+/** Provider evidence counts input and output only. Cache counters are separate. */
 export interface TokenUsage {
   input: number;
   output: number;
@@ -217,19 +217,7 @@ export type AcceptanceLedgerStatus =
   | "rejected"
   | "skipped";
 
-/** Stable machine-readable reason why a child execution segment terminated. */
-export type SubagentTerminationReason =
-  | "completed"
-  | "output_limit"
-  | "model_error"
-  | "interrupted"
-  | "timed_out"
-  | "tool_budget_blocked"
-  | "paused"
-  | "cancelled"
-  | "process_exit"
-  | "context_exhausted"
-  | "unknown";
+export type { SubagentTerminationReason } from "./termination-reasons.ts";
 
 /** Per-response child context diagnostics. Values are never cumulative billed-token totals. */
 export interface ContextUsageDiagnostics {

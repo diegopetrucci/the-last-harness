@@ -34,6 +34,16 @@ function createAsyncDir(root: string, id: string, status: Record<string, unknown
   return dir;
 }
 
+function createRunningWorkerDir(root: string, runId: string): string {
+  return createAsyncDir(root, runId, {
+    runId,
+    mode: "single",
+    state: "running",
+    startedAt: 100,
+    steps: [{ agent: "worker", status: "running" }],
+  });
+}
+
 function sourceSizedStatusRead(
   sourceBytes: ReadonlyMap<string, number>,
   reads: Map<string, number>,
@@ -583,13 +593,7 @@ describe("async status helpers", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-bad-status-"));
     const issues: Array<{ statusPath: string }> = [];
     try {
-      createAsyncDir(root, "healthy-run", {
-        runId: "healthy-run",
-        mode: "single",
-        state: "running",
-        startedAt: 100,
-        steps: [{ agent: "worker", status: "running" }],
-      });
+      createRunningWorkerDir(root, "healthy-run");
       const dir = path.join(root, "broken-run");
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, "status.json"), "{not-json", "utf-8");
@@ -636,13 +640,7 @@ describe("async status helpers", () => {
   it("bounds unreadable status output and caches unchanged failures", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-status-failure-cache-"));
     try {
-      createAsyncDir(root, "healthy-run", {
-        runId: "healthy-run",
-        mode: "single",
-        state: "running",
-        startedAt: 100,
-        steps: [{ agent: "worker", status: "running" }],
-      });
+      createRunningWorkerDir(root, "healthy-run");
       const badPaths = Array.from({ length: 60 }, (_, index) => {
         const dir = createAsyncDir(root, `bad-${String(index).padStart(2, "0")}`, {
           runId: `bad-${index}`,
@@ -733,13 +731,7 @@ describe("async status helpers", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-status-transient-eacces-"));
     const issues: Array<{ statusPath: string }> = [];
     try {
-      const dir = createAsyncDir(root, "run-transient-eacces", {
-        runId: "run-transient-eacces",
-        mode: "single",
-        state: "running",
-        startedAt: 100,
-        steps: [{ agent: "worker", status: "running" }],
-      });
+      const dir = createRunningWorkerDir(root, "run-transient-eacces");
       const statusPath = path.join(dir, "status.json");
       const valid = fs.readFileSync(statusPath, "utf-8");
       const metadata = fs.statSync(statusPath);
@@ -790,13 +782,7 @@ describe("async status helpers", () => {
   it("cache:false bypasses deterministic failure caches without replacing them", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-status-cache-bypass-"));
     try {
-      const dir = createAsyncDir(root, "run-cache-bypass", {
-        runId: "run-cache-bypass",
-        mode: "single",
-        state: "running",
-        startedAt: 100,
-        steps: [{ agent: "worker", status: "running" }],
-      });
+      const dir = createRunningWorkerDir(root, "run-cache-bypass");
       const statusPath = path.join(dir, "status.json");
       const metadata = fs.statSync(statusPath);
       const valid = JSON.stringify({
@@ -877,13 +863,7 @@ describe("async status helpers", () => {
       );
 
       const dirs = sizes.map((size, index) => {
-        const dir = createAsyncDir(root, `run-cache-near-limit-${index}`, {
-          runId: `run-cache-near-limit-${index}`,
-          mode: "single",
-          state: "running",
-          startedAt: 100,
-          steps: [{ agent: "worker", status: "running" }],
-        });
+        const dir = createRunningWorkerDir(root, `run-cache-near-limit-${index}`);
         sourceBytes.set(path.join(dir, "status.json"), size);
         return dir;
       });
@@ -906,13 +886,7 @@ describe("async status helpers", () => {
         "entries at the exact source-byte budget remain cache hits",
       );
 
-      const extraDir = createAsyncDir(root, "run-cache-near-limit-extra", {
-        runId: "run-cache-near-limit-extra",
-        mode: "single",
-        state: "running",
-        startedAt: 100,
-        steps: [{ agent: "worker", status: "running" }],
-      });
+      const extraDir = createRunningWorkerDir(root, "run-cache-near-limit-extra");
       sourceBytes.set(path.join(extraDir, "status.json"), 1);
       assert.ok(readStatus(extraDir, statusRead));
       assert.equal(reads.get(path.join(extraDir, "status.json")), 1);
@@ -948,25 +922,13 @@ describe("async status helpers", () => {
       );
 
       const dirs = retainedSizes.map((size, index) => {
-        const dir = createAsyncDir(root, `run-cache-eviction-${index}`, {
-          runId: `run-cache-eviction-${index}`,
-          mode: "single",
-          state: "running",
-          startedAt: 100,
-          steps: [{ agent: "worker", status: "running" }],
-        });
+        const dir = createRunningWorkerDir(root, `run-cache-eviction-${index}`);
         sourceBytes.set(path.join(dir, "status.json"), size);
         return dir;
       });
       dirs.forEach((dir) => assert.ok(readStatus(dir, statusRead)));
 
-      const extraDir = createAsyncDir(root, "run-cache-eviction-extra", {
-        runId: "run-cache-eviction-extra",
-        mode: "single",
-        state: "running",
-        startedAt: 100,
-        steps: [{ agent: "worker", status: "running" }],
-      });
+      const extraDir = createRunningWorkerDir(root, "run-cache-eviction-extra");
       sourceBytes.set(path.join(extraDir, "status.json"), MAX_ASYNC_STATUS_BYTES);
       assert.ok(readStatus(extraDir, statusRead));
 
@@ -1107,13 +1069,7 @@ describe("async status helpers", () => {
   it("does not retain malformed status body text in error diagnostics", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-status-diagnostic-privacy-"));
     try {
-      const dir = createAsyncDir(root, "run-diagnostic-privacy", {
-        runId: "run-diagnostic-privacy",
-        mode: "single",
-        state: "running",
-        startedAt: 100,
-        steps: [{ agent: "worker", status: "running" }],
-      });
+      const dir = createRunningWorkerDir(root, "run-diagnostic-privacy");
       const statusPath = path.join(dir, "status.json");
       const sentinel = "MALFORMED_STATUS_BODY_SENTINEL";
       fs.writeFileSync(statusPath, `{ "runId": "${sentinel}`, "utf-8");
@@ -1149,13 +1105,7 @@ describe("async status helpers", () => {
   it("converts a throwing retry wait into an unreadable status issue", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-status-sleep-error-"));
     try {
-      const dir = createAsyncDir(root, "run-sleep-error", {
-        runId: "run-sleep-error",
-        mode: "single",
-        state: "running",
-        startedAt: 100,
-        steps: [{ agent: "worker", status: "running" }],
-      });
+      const dir = createRunningWorkerDir(root, "run-sleep-error");
       fs.writeFileSync(path.join(dir, "status.json"), "{still torn", "utf-8");
       assert.throws(
         () =>
@@ -1240,13 +1190,7 @@ describe("async status helpers", () => {
   it("reads each listed status once whether reconciliation is enabled or disabled", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-status-read-count-"));
     try {
-      createAsyncDir(root, "run-once", {
-        runId: "run-once",
-        mode: "single",
-        state: "running",
-        startedAt: 100,
-        steps: [{ agent: "worker", status: "running" }],
-      });
+      createRunningWorkerDir(root, "run-once");
       let reads = 0;
       let stats = 0;
       const statusRead = {
@@ -1274,13 +1218,7 @@ describe("async status helpers", () => {
   it("retries one torn read after the bounded delay and accepts the valid status", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-status-retry-"));
     try {
-      const dir = createAsyncDir(root, "run-retry", {
-        runId: "run-retry",
-        mode: "single",
-        state: "running",
-        startedAt: 100,
-        steps: [{ agent: "worker", status: "running" }],
-      });
+      const dir = createRunningWorkerDir(root, "run-retry");
       const valid = fs.readFileSync(path.join(dir, "status.json"), "utf-8");
       let reads = 0;
       const delays: number[] = [];
@@ -1300,13 +1238,7 @@ describe("async status helpers", () => {
   it("leaves persistent invalid, unreadable, and oversized statuses untouched", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-status-invalid-"));
     try {
-      const invalidDir = createAsyncDir(root, "run-invalid", {
-        runId: "run-invalid",
-        mode: "single",
-        state: "running",
-        startedAt: 100,
-        steps: [{ agent: "worker", status: "running" }],
-      });
+      const invalidDir = createRunningWorkerDir(root, "run-invalid");
       const invalidPath = path.join(invalidDir, "status.json");
       fs.writeFileSync(invalidPath, "{still-torn", "utf-8");
       const oversizedDir = path.join(root, "run-oversized");
@@ -1348,13 +1280,7 @@ describe("async status helpers", () => {
   it("retries permission/read failures exactly once", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-status-read-error-"));
     try {
-      createAsyncDir(root, "run-permission", {
-        runId: "run-permission",
-        mode: "single",
-        state: "running",
-        startedAt: 100,
-        steps: [{ agent: "worker", status: "running" }],
-      });
+      createRunningWorkerDir(root, "run-permission");
       const error = Object.assign(new Error("denied"), { code: "EACCES" });
       let stats = 0;
       let reads = 0;

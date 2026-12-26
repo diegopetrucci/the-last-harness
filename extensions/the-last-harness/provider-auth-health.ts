@@ -313,6 +313,15 @@ export function classifyProviderAuthError(error: unknown): ProviderAuthHealthSta
   return "unknown";
 }
 
+/** Explicit OAuth refresh failures shared by live probes and persisted attempt errors. */
+export function isOAuthRefreshRejection(lowercaseMessage: string): boolean {
+  return (
+    lowercaseMessage.includes("invalid_grant") ||
+    lowercaseMessage.includes("token refresh unauthorized") ||
+    lowercaseMessage.includes("token-refresh unauthorized")
+  );
+}
+
 /**
  * Returns true ONLY for unambiguous OAuth credential-rejection errors.
  * Network, storage, timeout, 5xx, and 429 errors MUST NOT map to reauth-required.
@@ -327,15 +336,13 @@ function isReauthError(message: string, statuses: ReadonlySet<number>): boolean 
   if (statuses.has(401) || statuses.has(403)) return true;
 
   return (
-    message.includes("invalid_grant") ||
+    isOAuthRefreshRejection(message) ||
     message.includes("token has been revoked") ||
     message.includes("token revoked") ||
     message.includes("refresh token expired") ||
     message.includes("refresh_token_expired") ||
     message.includes("authorization has been revoked") ||
     message.includes("account has been deleted") ||
-    // pi-ai/dist/auth/oauth/kimi-coding.js:222-224
-    message.includes("token refresh unauthorized") ||
     (message.includes("user not found") && message.includes("oauth"))
   );
 }

@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyThinkingSuffix, validatePiToolPolicy, retiredNestedLaunchError, } from "../shared/pi-args.js";
-import { injectOutputPathSystemPrompt, injectSingleOutputInstruction, normalizeSingleOutputOverride, resolveSingleOutputPath, validateFileOnlyOutputMode, } from "../shared/single-output.js";
+import { injectOutputPathSystemPrompt, injectSingleOutputInstruction, normalizeSingleOutputOverride, outputTargetKeys, resolveSingleOutputPath, validateFileOnlyOutputMode, } from "../shared/single-output.js";
 import { buildExecutionInstructions, resolveStepBehavior, suppressProgressForReadOnlyTask, writeInitialProgressFile, } from "../../shared/settings.js";
 import {} from "../shared/parallel-utils.js";
 import { resolvePiPackageRoot } from "../shared/pi-spawn.js";
@@ -372,6 +372,27 @@ export function buildAsyncRunnerPlan(id, params) {
             return { error: error.message };
         }
         throw error;
+    }
+    const owners = new Map();
+    for (const [index, task] of builtTasks.entries()) {
+        if (!task.outputPath)
+            continue;
+        try {
+            for (const key of outputTargetKeys(task.outputPath)) {
+                const owner = owners.get(key);
+                if (owner !== undefined) {
+                    return {
+                        error: `Parallel tasks ${owner + 1} and ${index + 1} target the same output file: ${task.outputPath}. Choose distinct output paths.`,
+                    };
+                }
+                owners.set(key, index);
+            }
+        }
+        catch (error) {
+            return {
+                error: `Cannot resolve output for parallel task ${index + 1}: ${error instanceof Error ? error.message : String(error)}`,
+            };
+        }
     }
     const plan = {
         kind: "parallel",

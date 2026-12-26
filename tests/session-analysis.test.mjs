@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -1018,6 +1019,37 @@ test("readSessionHeader: returns header from first valid session entry", async (
   const header = await readSessionHeader(filePath);
   assert.equal(header?.id, "hdr-only-id");
   assert.equal(header?.cwd, "/my/cwd");
+});
+
+test("readSessionHeader: closes the input before returning without draining the transcript", async (t) => {
+  const create = fs.createReadStream;
+  const inputs = [];
+  const mock = t.mock.method(fs, "createReadStream", (...args) => {
+    const input = create(...args);
+    inputs.push(input);
+    return input;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+    for (const input of inputs) input.destroy();
+  });
+
+  // Short lines can pause readline at its queue limit. Long lines can keep
+  // reading in the background even after the header has been returned.
+  for (const tail of ["{}\n".repeat(100_000), JSON.stringify("x".repeat(500_000))]) {
+    const file = writeFixture(t, [sessionHeader("found"), tail]);
+    assert.equal((await readSessionHeader(file))?.id, "found");
+    const input = inputs.at(-1);
+    assert.equal(input.path, file);
+    assert.equal(input.closed, true);
+    assert.ok(input.bytesRead < Buffer.byteLength(tail));
+  }
+  const missing = join(makeTempDir("session-missing-", t), "missing.jsonl");
+  await assert.rejects(readSessionHeader(missing), { code: "ENOENT" });
+  assert.equal(inputs.at(-1).path, missing);
+  assert.equal(inputs.at(-1).closed, true);
 });
 
 test("readSessionHeader: returns null for file with no session header", async (t) => {

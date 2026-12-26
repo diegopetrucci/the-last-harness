@@ -2,7 +2,7 @@
  * Oracle test: validates uninstall.sh's bash JSON parsers against JSON.parse.
  *
  * Two parsers under test:
- *  1. Runtime ownership-marker parser (sed-based): reads
+ *  1. Runtime ownership-marker parser (Bash regex): reads
  *     <profile-root>/runtime/.tlh-runtime-owned — fields schemaVersion,
  *     packageName, runtimeAbsPath, origin.  Decides:
  *       origin=created  → "would remove private runtime: rm -rf"
@@ -102,20 +102,21 @@ function oracleInstallState(stateContent) {
  *   <root>/profile/agent/      — agent dir (--agent-dir)
  *   <root>/profile/agent/tlh/install-state.json  — install-state (if provided)
  *   <root>/profile/runtime/    — runtime dir (if withRuntime)
- *   <root>/profile/runtime/.tlh-runtime-owned    — marker (if markerContent given)
+ *   <root>/profile/runtime/.tlh-runtime-owned    — marker written by each case
  *   <root>/profile/runtime/bin/pi                — pi binary (if hasPiLayout)
  *   <root>/profile/runtime/lib/node_modules/<pkg>/  — pkg dir (if hasPiLayout)
  *   <root>/bin/                — empty bin dir (--bin-dir)
- *
- * Returns { root, agentDir, binDir, homeDir, runtimeDir, realRuntimeDir }.
  */
-function buildFixture({
-  installStateContent = JSON.stringify({ piInstalledByTlh: true }),
-  markerContent = undefined, // undefined → skip writing marker; null → no marker file
-  withRuntime = false,
-  hasPiLayout = true,
-} = {}) {
+function buildFixture(
+  t,
+  {
+    installStateContent = JSON.stringify({ piInstalledByTlh: true }),
+    withRuntime = false,
+    hasPiLayout = true,
+  } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "tlh-uninstall-oracle-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
 
   const homeDir = join(root, "home");
   const profileDir = join(root, "profile");
@@ -137,21 +138,9 @@ function buildFixture({
       writeFileSync(join(runtimeDir, "bin", "pi"), "#!/usr/bin/env bash\necho pi\n", "utf8");
       mkdirSync(join(runtimeDir, "lib", "node_modules", PI_PACKAGE_NAME), { recursive: true });
     }
-    if (markerContent !== null && markerContent !== undefined) {
-      writeFileSync(join(runtimeDir, RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-    }
-    // markerContent === null → no marker file (absent)
   }
 
-  // Resolve physical path (handles /tmp → /private/tmp on macOS).
-  const realRuntimeDir = withRuntime ? realpathSync(runtimeDir) : null;
-
-  return { root, agentDir, binDir, homeDir, runtimeDir, realRuntimeDir };
-}
-
-/** Clean up a fixture. */
-function cleanFixture(root) {
-  rmSync(root, { recursive: true, force: true });
+  return { agentDir, binDir, homeDir, runtimeDir };
 }
 
 // ── Runner ─────────────────────────────────────────────────────────────────────
@@ -160,11 +149,11 @@ function cleanFixture(root) {
  * Run `bash uninstall.sh --dry-run` against a fixture.
  * Scrubs HOME (no ~/.local/bin/pi), strips TLH_* vars, uses minimal PATH.
  */
-function runDryRun(agentDir, binDir, homeDir) {
+function runDryRun({ agentDir, binDir, homeDir }) {
   const minimalPath = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter);
   const env = { HOME: homeDir, PATH: minimalPath };
 
-  return spawnSync(
+  const result = spawnSync(
     "bash",
     ["uninstall.sh", "--dry-run", "--agent-dir", agentDir, "--bin-dir", binDir],
     {
@@ -174,6 +163,8 @@ function runDryRun(agentDir, binDir, homeDir) {
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
+  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
+  return result.stdout;
 }
 
 // ── Plan-class matchers ────────────────────────────────────────────────────────
@@ -221,406 +212,122 @@ function validMarker(realRuntimeDir, overrides = {}) {
 
 // ── Tests: runtime marker parser ───────────────────────────────────────────────
 
-test("uninstall-oracle: origin=created → runtime removal", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-    markerContent: undefined, // we write it after we have realRuntimeDir
+function checkMarker(t, makeMarker, expectedPlan, hasPiLayout = true) {
+  const fixture = buildFixture(t, { withRuntime: true, hasPiLayout });
+  // Resolve /tmp symlinks before constructing a marker for this specific runtime.
+  const realRuntimeDir = realpathSync(fixture.runtimeDir);
+  const marker = makeMarker(realRuntimeDir);
+  if (marker !== null) {
+    writeFileSync(join(fixture.runtimeDir, RUNTIME_MARKER_FILENAME), marker, "utf8");
+  }
+  const plan = oracleRuntimePlanClass(marker, realRuntimeDir, hasPiLayout);
+  assert.equal(plan, expectedPlan, "oracle sanity check");
+  const stdout = runDryRun(fixture);
+  assertPlanClass(stdout, plan, t.name);
+  return stdout;
+}
+
+for (const { name, marker, plan = "skip", hasPiLayout } of [
+  { name: "origin=created → runtime removal", marker: validMarker, plan: "runtime" },
+  {
+    name: "origin=migrated → runtime-package removal",
+    marker: (dir) => validMarker(dir, { origin: "migrated" }),
+    plan: "runtime-package",
+  },
+  { name: "missing marker file → skip", marker: () => null },
+  { name: "empty marker file → skip", marker: () => "" },
+  { name: "marker is plain text (not JSON) → skip", marker: () => "not json at all" },
+  {
+    name: "truncated JSON marker → skip",
+    marker: () => `{"schemaVersion":1,"packageName":"${PI_PACKAGE_NAME}"`,
+  },
+  {
+    name: "wrong schemaVersion (2) → skip",
+    marker: (dir) => validMarker(dir, { schemaVersion: 2 }),
+  },
+  {
+    name: "schemaVersion as string '1' → skip",
+    marker: (dir) => validMarker(dir, { schemaVersion: "1" }),
+  },
+  {
+    name: "wrong packageName → skip",
+    marker: (dir) => validMarker(dir, { packageName: "@other/package" }),
+  },
+  {
+    name: "unrecognised origin 'other' → skip",
+    marker: (dir) => validMarker(dir, { origin: "other" }),
+  },
+  { name: "origin null → skip", marker: (dir) => validMarker(dir, { origin: null }) },
+  {
+    name: "runtimeAbsPath mismatch → skip",
+    marker: (dir) => validMarker(dir, { runtimeAbsPath: "/some/other/runtime/path" }),
+  },
+  {
+    name: "empty runtimeAbsPath → skip",
+    marker: (dir) => validMarker(dir, { runtimeAbsPath: "" }),
+  },
+  { name: "valid marker but missing pi layout → skip", marker: validMarker, hasPiLayout: false },
+  {
+    name: "compact marker with one trailing newline → runtime removal",
+    marker: (dir) => validMarker(dir) + "\n",
+    plan: "runtime",
+  },
+  { name: "missing all fields → skip", marker: () => "{}" },
+]) {
+  test(`uninstall-oracle: ${name}`, (t) => {
+    checkMarker(t, marker, plan, hasPiLayout);
   });
-  // Re-write marker now that we have realRuntimeDir.
-  const markerContent = validMarker(realRuntimeDir, { origin: "created" });
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-  assert.equal(expected, "runtime", "oracle sanity check");
-  assertPlanClass(result.stdout, "runtime", "origin=created");
-});
-
-test("uninstall-oracle: origin=migrated → runtime-package removal", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-  });
-  const markerContent = validMarker(realRuntimeDir, { origin: "migrated" });
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-  assert.equal(expected, "runtime-package", "oracle sanity check");
-  assertPlanClass(result.stdout, "runtime-package", "origin=migrated");
-});
-
-test("uninstall-oracle: missing marker file → skip", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-    markerContent: null, // null → do not write the marker file
-  });
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(null, realRuntimeDir, true);
-  assert.equal(expected, "skip", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "missing marker");
-});
-
-test("uninstall-oracle: empty marker file → skip", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-  });
-  const markerContent = "";
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-  assert.equal(expected, "skip", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "empty marker");
-});
-
-test("uninstall-oracle: marker is plain text (not JSON) → skip", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-  });
-  const markerContent = "not json at all";
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-  assert.equal(expected, "skip", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "non-JSON marker");
-});
-
-test("uninstall-oracle: truncated JSON marker → skip", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-  });
-  const markerContent = `{"schemaVersion":1,"packageName":"${PI_PACKAGE_NAME}"`;
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-  assert.equal(expected, "skip", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "truncated marker");
-});
-
-test("uninstall-oracle: wrong schemaVersion (2) → skip", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-  });
-  const markerContent = validMarker(realRuntimeDir, { schemaVersion: 2 });
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-  assert.equal(expected, "skip", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "wrong schemaVersion");
-});
-
-test("uninstall-oracle: schemaVersion as string '1' → skip", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-  });
-  // Manually serialize so schemaVersion is a quoted string.
-  const markerContent = `{"schemaVersion":"1","packageName":"${PI_PACKAGE_NAME}","runtimeAbsPath":"${realRuntimeDir}","origin":"created"}`;
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-  assert.equal(expected, "skip", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "schemaVersion as string");
-});
-
-test("uninstall-oracle: wrong packageName → skip", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-  });
-  const markerContent = validMarker(realRuntimeDir, { packageName: "@other/package" });
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-  assert.equal(expected, "skip", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "wrong packageName");
-});
-
-test("uninstall-oracle: unrecognised origin 'other' → skip", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-  });
-  const markerContent = validMarker(realRuntimeDir, { origin: "other" });
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-  assert.equal(expected, "skip", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "unknown origin");
-});
-
-test("uninstall-oracle: origin null → skip", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-  });
-  // JSON.stringify({origin:null}) → "null" value, not a string
-  const markerContent = `{"schemaVersion":1,"packageName":"${PI_PACKAGE_NAME}","runtimeAbsPath":"${realRuntimeDir}","origin":null}`;
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-  assert.equal(expected, "skip", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "origin=null");
-});
-
-test("uninstall-oracle: runtimeAbsPath mismatch → skip", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-  });
-  const wrongPath = "/some/other/runtime/path";
-  const markerContent = validMarker(realRuntimeDir, { runtimeAbsPath: wrongPath });
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-  assert.equal(expected, "skip", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "path mismatch");
-});
-
-test("uninstall-oracle: empty runtimeAbsPath → skip", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-  });
-  const markerContent = validMarker(realRuntimeDir, { runtimeAbsPath: "" });
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-  assert.equal(expected, "skip", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "empty runtimeAbsPath");
-});
-
-test("uninstall-oracle: valid marker but missing pi layout → skip", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: false, // no bin/pi, no node_modules
-  });
-  const markerContent = validMarker(realRuntimeDir, { origin: "created" });
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, false);
-  assert.equal(expected, "skip", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "missing pi layout");
-});
-
-test("uninstall-oracle: compact marker with one trailing newline → runtime removal", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-  });
-  const markerJson = validMarker(realRuntimeDir, { origin: "created" });
-  const markerContent = markerJson + "\n";
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-  assert.equal(expected, "runtime", "oracle sanity check");
-  assertPlanClass(result.stdout, expected, "one trailing newline");
-});
-
-test("uninstall-oracle: missing all fields → skip", (t) => {
-  const { root, agentDir, binDir, homeDir, realRuntimeDir } = buildFixture({
-    withRuntime: true,
-    hasPiLayout: true,
-  });
-  const markerContent = "{}";
-  writeFileSync(join(root, "profile", "runtime", RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-  assert.equal(expected, "skip", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "empty object marker");
-});
+}
 
 // ── Tests: install-state parser ────────────────────────────────────────────────
 
-test("uninstall-oracle: install-state piInstalledByTlh=true (no runtime) → oracle=true, skip due to no runtime/legacy", (t) => {
-  const installStateContent = JSON.stringify({ piInstalledByTlh: true });
-  const { root, agentDir, binDir, homeDir } = buildFixture({
-    installStateContent,
-    withRuntime: false,
+// No private runtime or legacy pi exists in these cases, so all plans skip removal.
+for (const { name, content, expected, reason } of [
+  {
+    name: "install-state piInstalledByTlh=true (no runtime) → oracle=true, skip due to no runtime/legacy",
+    content: JSON.stringify({ piInstalledByTlh: true }),
+    expected: "true",
+  },
+  {
+    name: "install-state piInstalledByTlh=false → oracle=false, skip",
+    content: JSON.stringify({ piInstalledByTlh: false }),
+    expected: "false",
+    reason: "piInstalledByTlh=false",
+  },
+  {
+    name: "install-state piInstalledByTlh absent (no field) → oracle=absent, skip",
+    content: JSON.stringify({ someOtherField: true }),
+    expected: "absent",
+    reason: "absent",
+  },
+  {
+    name: "malformed install-state JSON → oracle=absent, skip",
+    content: "{ malformed json ",
+    expected: "absent",
+  },
+  {
+    name: "install-state with CRLF line endings, piInstalledByTlh=false → oracle=false, skip",
+    content: '{\r\n  "piInstalledByTlh": false\r\n}\r\n',
+    expected: "false",
+    reason: "piInstalledByTlh=false",
+  },
+  {
+    name: "install-state with CRLF line endings, piInstalledByTlh=true (no runtime) → oracle=true, skip no runtime",
+    content: '{\r\n  "piInstalledByTlh": true\r\n}\r\n',
+    expected: "true",
+  },
+]) {
+  test(`uninstall-oracle: ${name}`, (t) => {
+    const fixture = buildFixture(t, { installStateContent: content });
+    assert.equal(oracleInstallState(content), expected, "oracle sanity check");
+    const stdout = runDryRun(fixture);
+    assertPlanClass(stdout, "skip", t.name);
+    if (reason)
+      assert.ok(stdout.includes(reason), `expected skip reason '${reason}'\nstdout:\n${stdout}`);
   });
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  // Oracle for install-state field.
-  const oracleValue = oracleInstallState(installStateContent);
-  assert.equal(oracleValue, "true", "oracle sanity check");
-
-  // With no runtime and no legacy ~/.local/bin/pi, uninstall always skips.
-  assertPlanClass(result.stdout, "skip", "piInstalledByTlh=true no runtime");
-});
-
-test("uninstall-oracle: install-state piInstalledByTlh=false → oracle=false, skip", (t) => {
-  const installStateContent = JSON.stringify({ piInstalledByTlh: false });
-  const { root, agentDir, binDir, homeDir } = buildFixture({
-    installStateContent,
-    withRuntime: false,
-  });
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const oracleValue = oracleInstallState(installStateContent);
-  assert.equal(oracleValue, "false", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "piInstalledByTlh=false");
-  assert.ok(
-    result.stdout.includes("piInstalledByTlh=false"),
-    `expected skip reason 'piInstalledByTlh=false'\nstdout:\n${result.stdout}`,
-  );
-});
-
-test("uninstall-oracle: install-state piInstalledByTlh absent (no field) → oracle=absent, skip", (t) => {
-  const installStateContent = JSON.stringify({ someOtherField: true });
-  const { root, agentDir, binDir, homeDir } = buildFixture({
-    installStateContent,
-    withRuntime: false,
-  });
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const oracleValue = oracleInstallState(installStateContent);
-  assert.equal(oracleValue, "absent", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "piInstalledByTlh absent");
-  assert.ok(
-    result.stdout.includes("absent"),
-    `expected skip reason to mention 'absent'\nstdout:\n${result.stdout}`,
-  );
-});
-
-test("uninstall-oracle: malformed install-state JSON → oracle=absent, skip", (t) => {
-  const installStateContent = "{ malformed json ";
-  const { root, agentDir, binDir, homeDir } = buildFixture({
-    installStateContent,
-    withRuntime: false,
-  });
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const oracleValue = oracleInstallState(installStateContent);
-  assert.equal(oracleValue, "absent", "oracle sanity check");
-  assertPlanClass(result.stdout, "skip", "malformed install-state");
-});
-
-test("uninstall-oracle: install-state with CRLF line endings, piInstalledByTlh=false → oracle=false, skip", (t) => {
-  // bash parser greps directly and tolerates CRLF line endings (patterns stop at false, so the
-  // trailing CR is irrelevant); oracle strips the CRs before JSON.parse.
-  const installStateContent = '{\r\n  "piInstalledByTlh": false\r\n}\r\n';
-  const { root, agentDir, binDir, homeDir } = buildFixture({
-    installStateContent,
-    withRuntime: false,
-  });
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const oracleValue = oracleInstallState(installStateContent);
-  assert.equal(oracleValue, "false", "oracle sanity check: CRLF should not prevent valid parse");
-  assertPlanClass(result.stdout, "skip", "CRLF install-state false");
-  assert.ok(
-    result.stdout.includes("piInstalledByTlh=false"),
-    `expected skip reason 'piInstalledByTlh=false'\nstdout:\n${result.stdout}`,
-  );
-});
-
-test("uninstall-oracle: install-state with CRLF line endings, piInstalledByTlh=true (no runtime) → oracle=true, skip no runtime", (t) => {
-  const installStateContent = '{\r\n  "piInstalledByTlh": true\r\n}\r\n';
-  const { root, agentDir, binDir, homeDir } = buildFixture({
-    installStateContent,
-    withRuntime: false,
-  });
-  t.after(() => cleanFixture(root));
-
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const oracleValue = oracleInstallState(installStateContent);
-  assert.equal(oracleValue, "true", "oracle sanity check: CRLF line endings tolerated");
-  // No runtime and no legacy ~/.local/bin/pi → skip
-  assertPlanClass(result.stdout, "skip", "CRLF install-state true no runtime");
-});
+}
 
 test("uninstall-oracle: install-state missing (file absent) → oracle=absent, skip", (t) => {
-  // Build fixture but then manually delete install-state.json — note this
-  // also means agent dir won't have the TLH ownership marker, so uninstall.sh
-  // will refuse to operate on it.  Use withRuntime=false and verify exit code
-  // is non-zero (die), or just skip agent dir creation entirely.
-  // Easier: just verify oracle when file is absent.
-  // Drive a scenario where agent dir doesn't exist either → "Nothing to remove."
   const root = mkdtempSync(join(tmpdir(), "tlh-uninstall-oracle-absent-"));
   const homeDir = join(root, "home");
   const profileDir = join(root, "profile");
@@ -631,16 +338,9 @@ test("uninstall-oracle: install-state missing (file absent) → oracle=absent, s
   // Do NOT create agentDir — install-state.json is absent.
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
-  const result = runDryRun(agentDir, binDir, homeDir);
-  assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-  const oracleValue = oracleInstallState(null);
-  assert.equal(oracleValue, "absent", "oracle sanity check");
-  // When nothing exists, uninstall says "Nothing to remove."
-  assert.ok(
-    result.stdout.includes("Nothing to remove"),
-    `expected "Nothing to remove"\nstdout:\n${result.stdout}`,
-  );
+  const stdout = runDryRun({ agentDir, binDir, homeDir });
+  assert.equal(oracleInstallState(null), "absent", "oracle sanity check");
+  assert.match(stdout, /Nothing to remove/);
 });
 
 for (const [label, malformedMarker] of [
@@ -648,20 +348,7 @@ for (const [label, malformedMarker] of [
   ["leading garbage", (marker) => `garbage${marker}`],
 ]) {
   test(`uninstall-oracle: marker with ${label} → skip`, (t) => {
-    const { root, agentDir, binDir, homeDir, runtimeDir, realRuntimeDir } = buildFixture({
-      withRuntime: true,
-      hasPiLayout: true,
-    });
-    t.after(() => cleanFixture(root));
-    const markerContent = malformedMarker(validMarker(realRuntimeDir));
-    writeFileSync(join(runtimeDir, RUNTIME_MARKER_FILENAME), markerContent, "utf8");
-
-    const result = runDryRun(agentDir, binDir, homeDir);
-    assert.equal(result.status, 0, `uninstall.sh failed:\n${result.stderr}`);
-
-    const expected = oracleRuntimePlanClass(markerContent, realRuntimeDir, true);
-    assert.equal(expected, "skip", "oracle sanity check");
-    assertPlanClass(result.stdout, expected, label);
-    assert.ok(result.stdout.includes("ownership marker is not valid TLH marker JSON"));
+    const stdout = checkMarker(t, (dir) => malformedMarker(validMarker(dir)), "skip");
+    assert.ok(stdout.includes("ownership marker is not valid TLH marker JSON"));
   });
 }

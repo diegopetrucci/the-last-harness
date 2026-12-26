@@ -1652,90 +1652,36 @@ describe("project agent directory discovery", () => {
   it("does not discover project chains from .pi/chains", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-project-chain-dirs-"));
     tempDirs.push(dir);
-    fs.mkdirSync(path.join(dir, ".pi", "agents"), { recursive: true });
-    fs.mkdirSync(path.join(dir, ".pi", "chains", "flows"), { recursive: true });
-    fs.writeFileSync(
+    writeAgent(
       path.join(dir, ".pi", "agents", "ignored.chain.md"),
-      `---
-name: ignored-chain
-description: Ignored chain
----
-
-## scout
-
-Ignore
-`,
-      "utf-8",
+      "---\nname: ignored-chain\ndescription: Ignored chain\n---\n\n## scout\n\nIgnore\n",
     );
-    fs.writeFileSync(
+    writeAgent(
       path.join(dir, ".pi", "chains", "flows", "canonical.chain.md"),
-      `---
-name: canonical-chain
-description: Canonical chain
----
-
-## worker
-
-Inspect canonical
-`,
-      "utf-8",
+      "---\nname: canonical-chain\ndescription: Canonical chain\n---\n\n## worker\n\nInspect canonical\n",
     );
 
     const result = discoverAgentsAll(dir);
     assert.equal(result.projectDir, path.join(dir, ".pi", "agents"));
+    assert.deepEqual(result.project, []);
   });
 
   it("does not discover user or project chains on name collisions", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-project-chain-collision-"));
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-user-chain-home-"));
-    tempDirs.push(dir, home);
-    const oldHome = process.env.HOME;
-    const oldUserProfile = process.env.USERPROFILE;
-    const oldPiCodingAgentDir = process.env.PI_CODING_AGENT_DIR;
-    const oldExtraAgentDirs = process.env.PI_SUBAGENT_EXTRA_AGENT_DIRS;
-    process.env.HOME = home;
-    process.env.USERPROFILE = home;
-    delete process.env.PI_CODING_AGENT_DIR;
-    delete process.env.PI_SUBAGENT_EXTRA_AGENT_DIRS;
-    try {
-      const userChainsDir = path.join(home, ".pi", "agent", "chains");
-      fs.mkdirSync(userChainsDir, { recursive: true });
-      fs.mkdirSync(path.join(dir, ".pi", "chains"), { recursive: true });
-      fs.writeFileSync(
-        path.join(userChainsDir, "shared.chain.md"),
-        `---
-name: shared-chain
-description: User chain
----
-
-## scout
-
-Inspect user
-`,
-        "utf-8",
+    withTempHome((home) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-project-chain-collision-"));
+      tempDirs.push(dir);
+      writeAgent(
+        path.join(home, ".pi", "agent", "chains", "shared.chain.md"),
+        "---\nname: shared-chain\ndescription: User chain\n---\n\n## scout\n\nInspect user\n",
       );
-      fs.writeFileSync(
+      writeAgent(
         path.join(dir, ".pi", "chains", "shared.chain.md"),
-        `---
-name: shared-chain
-description: Project chain
----
-
-## worker
-
-Inspect project
-`,
-        "utf-8",
+        "---\nname: shared-chain\ndescription: Project chain\n---\n\n## worker\n\nInspect project\n",
       );
-    } finally {
-      if (oldHome === undefined) delete process.env.HOME;
-      else process.env.HOME = oldHome;
-      if (oldUserProfile === undefined) delete process.env.USERPROFILE;
-      else process.env.USERPROFILE = oldUserProfile;
-      if (oldPiCodingAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-      else process.env.PI_CODING_AGENT_DIR = oldPiCodingAgentDir;
-      if (oldExtraAgentDirs === undefined) delete process.env.PI_SUBAGENT_EXTRA_AGENT_DIRS;
-      else process.env.PI_SUBAGENT_EXTRA_AGENT_DIRS = oldExtraAgentDirs;
-    }
+
+      const { user, project } = discoverAgentsAll(dir);
+      assert.deepEqual(user, []);
+      assert.deepEqual(project, []);
+    });
   });
 });

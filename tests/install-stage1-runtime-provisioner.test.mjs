@@ -152,6 +152,11 @@ test("provisionPiRuntime: accepts shippedPackageJsonPath / shippedLockPath with 
 
   assert.equal(result.installed, true, "should have performed install");
   assert.ok(ranNpmCi, "npm ci should have been called");
+  assert.equal(
+    existsSync(join(prefix, "lib", "bin")),
+    false,
+    "lib/bin must not exist after staged swap",
+  );
 });
 
 test("provisionPiRuntime: throws actionable error when shippedPackageJsonPath is missing (real run)", (t) => {
@@ -210,7 +215,7 @@ test("provisionPiRuntime: throws actionable error when shippedLockPath is missin
   );
 });
 
-test("provisionPiRuntime: dry-run tolerates empty shipped paths", (t) => {
+test("provisionPiRuntime: dry-run tolerates empty shipped paths and prints exact npm ci flags", (t) => {
   const root = makeTmp("tlh-rt-unit-dryrun-empty-paths-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -232,37 +237,6 @@ test("provisionPiRuntime: dry-run tolerates empty shipped paths", (t) => {
   );
 
   assert.equal(result.installed, true, "dry-run should report installed=true");
-  // Must have printed the npm ci command.
-  assert.ok(
-    printedCommands.some((cmd) => cmd.includes("npm ci")),
-    `dry-run must print npm ci command; got: ${printedCommands.join(", ")}`,
-  );
-});
-
-// ---------------------------------------------------------------------------
-// Fix #5: dry-run output — actual command, not synthetic bash -c
-// ---------------------------------------------------------------------------
-
-test("provisionPiRuntime: dry-run prints 'npm ci --ignore-scripts --no-audit --no-fund'", (t) => {
-  const root = makeTmp("tlh-rt-unit-dryrun-cmd-");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  const prefix = join(root, "prefix");
-  const printedCommands = [];
-  const io = makeIo({ printedCommands });
-
-  provisionPiRuntime(
-    {
-      prefix,
-      shippedPackageJsonPath: "",
-      shippedLockPath: "",
-      pinnedVersion: "1.0.0",
-      dryRun: true,
-      origin: "created",
-    },
-    io,
-  );
-
   const npmCiCmd = printedCommands.find((cmd) => cmd.startsWith("npm ci"));
   assert.ok(npmCiCmd, `should print npm ci command; printed: ${printedCommands.join(", ")}`);
   assert.match(npmCiCmd, /--ignore-scripts/, "npm ci must include --ignore-scripts");
@@ -270,44 +244,6 @@ test("provisionPiRuntime: dry-run prints 'npm ci --ignore-scripts --no-audit --n
   assert.match(npmCiCmd, /--no-fund/, "npm ci must include --no-fund");
   // Must NOT be the synthetic bash -c form.
   assert.doesNotMatch(npmCiCmd, /bash -c/, "npm ci must not be wrapped in bash -c");
-});
-
-// ---------------------------------------------------------------------------
-// Fix #2: no lib/bin after successful staged install
-// ---------------------------------------------------------------------------
-
-test("provisionPiRuntime: lib/ has no bin/ subdirectory after staged swap", (t) => {
-  const root = makeTmp("tlh-rt-unit-no-lib-bin-");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  const prefix = join(root, "prefix");
-  const tmpDir = join(root, "tmpdir");
-  mkdirSync(tmpDir, { recursive: true });
-  const shippedPackageJsonPath = join(tmpDir, "pi-runtime-package.json");
-  const shippedLockPath = join(tmpDir, "pi-runtime-package-lock.json");
-  writeFileSync(shippedPackageJsonPath, JSON.stringify({ name: "tlh-pi-runtime" }), "utf8");
-  writeFileSync(shippedLockPath, JSON.stringify({ lockfileVersion: 3 }), "utf8");
-
-  const io = makeIo();
-  io.runCommand = (_args, opts) => {
-    writeStagedNodeModules(opts?.cwd ?? "");
-  };
-  io.checkVersion = () => {};
-
-  provisionPiRuntime(
-    {
-      prefix,
-      shippedPackageJsonPath,
-      shippedLockPath,
-      pinnedVersion: "1.0.0",
-      dryRun: false,
-      origin: "created",
-    },
-    io,
-  );
-
-  const libBin = join(prefix, "lib", "bin");
-  assert.equal(existsSync(libBin), false, "lib/bin must not exist after staged swap");
 });
 
 // ---------------------------------------------------------------------------
@@ -548,6 +484,7 @@ test("rollbackSwap: failed dir is dot-prefixed and cleaned up after rollback", (
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
   const prefix = join(root, "prefix");
+  mkdirSync(join(prefix, "lib"), { recursive: true });
   const tmpDir = join(root, "tmpdir");
   mkdirSync(tmpDir, { recursive: true });
   const shippedPackageJsonPath = join(tmpDir, "package.json");
@@ -560,10 +497,8 @@ test("rollbackSwap: failed dir is dot-prefixed and cleaned up after rollback", (
     writeStagedNodeModules(opts?.cwd ?? "");
   };
   // checkVersion succeeds for the staged bin, fails on the post-swap bin -> triggers rollback.
-  let calls = 0;
-  io.checkVersion = () => {
-    calls++;
-    if (calls > 1) throw new Error("Simulated post-swap version mismatch");
+  io.checkVersion = (path) => {
+    if (path === join(prefix, "bin", "pi")) throw new Error("Simulated post-swap version mismatch");
   };
 
   assert.throws(
@@ -701,132 +636,162 @@ test("provisionPiRuntime: symlinked lib/ refused — sentinel external dir untou
 // Item 2: bin/pi rename-aside; rollback restores byte-identical previous entry
 // ---------------------------------------------------------------------------
 
-test("provisionPiRuntime: post-swap validation failure restores previous bin/pi (regular file)", (t) => {
-  const root = makeTmp("tlh-rt-unit-rollback-reg-");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+for (const failure of ["rename", "symlink", "validation"]) {
+  for (const original of ["file", "dangling symlink"]) {
+    test(`provisionPiRuntime: bin/pi ${failure} failure preserves previous ${original} and lib`, (t) => {
+      const root = makeTmp("tlh-rt-unit-rollback-");
+      t.after(() => rmSync(root, { recursive: true, force: true }));
+      const prefix = join(root, "prefix");
+      const binDir = join(prefix, "bin");
+      const piBin = join(binDir, "pi");
+      const libDir = join(prefix, "lib");
+      mkdirSync(binDir, { recursive: true });
+      mkdirSync(libDir);
+      writeFileSync(join(libDir, "sentinel"), "previous runtime");
+      const oldPi = original === "file" ? "#!/bin/sh\n# previous pi\n" : "../lib/old-cli.js";
+      if (original === "file") writeFileSync(piBin, oldPi);
+      else symlinkSync(oldPi, piBin);
 
-  const prefix = join(root, "prefix");
-  const tmpDir = join(root, "tmpdir");
-  mkdirSync(tmpDir, { recursive: true });
-  const shippedPackageJsonPath = join(tmpDir, "package.json");
-  const shippedLockPath = join(tmpDir, "package-lock.json");
-  writeFileSync(shippedPackageJsonPath, JSON.stringify({ name: "tlh-pi-runtime" }), "utf8");
-  writeFileSync(shippedLockPath, JSON.stringify({ lockfileVersion: 3 }), "utf8");
+      const io = makeIo();
+      io.runCommand = (_args, opts) => writeStagedNodeModules(opts.cwd);
+      if (failure === "rename") {
+        failFsCallTo(
+          t,
+          "renameSync",
+          join(binDir, `${RUNTIME_PREVIOUS_DIR_PREFIX}${process.pid}-bin-pi`),
+        );
+      } else if (failure === "symlink") {
+        failFsCallTo(t, "symlinkSync", piBin);
+      } else {
+        io.checkVersion = (path) => {
+          // A regular file is also checked for reuse, before the staged install.
+          if (
+            path === piBin &&
+            lstatSync(path).isSymbolicLink() &&
+            readlinkSync(path) === PI_BIN_SYMLINK_TARGET
+          ) {
+            throw new Error("injected validation failure");
+          }
+        };
+      }
 
-  // Write a distinctive previous bin/pi as a regular file.
-  const piBinDir = join(prefix, "bin");
-  const piBin = join(piBinDir, "pi");
-  mkdirSync(piBinDir, { recursive: true });
-  const prevContent = "#!/bin/sh\n# previous-pi-regular-file\necho prev\n";
-  writeFileSync(piBin, prevContent, "utf8");
-
-  const io = makeIo();
-  io.runCommand = (_args, opts) => {
-    writeStagedNodeModules(opts?.cwd ?? "");
-  };
-  // Staged validation succeeds; post-swap validation fails.
-  let calls = 0;
-  io.checkVersion = () => {
-    calls++;
-    if (calls > 1) throw new Error("Simulated post-swap failure");
-  };
-
-  assert.throws(
-    () =>
-      provisionPiRuntime(
-        {
-          prefix,
-          shippedPackageJsonPath,
-          shippedLockPath,
-          pinnedVersion: "1.0.0",
-          dryRun: false,
-          origin: "created",
-        },
-        io,
-      ),
-    /Simulated post-swap failure/,
-  );
-
-  // bin/pi must be restored byte-identically.
-  assert.ok(existsSync(piBin), "bin/pi must be restored after rollback");
-  const restoredContent = readFileSync(piBin, "utf8");
-  assert.equal(restoredContent, prevContent, "bin/pi content must be byte-identical to original");
-  // Verify the restored file is a regular file (not a symlink).
-  const st = lstatSync(piBin);
-  assert.equal(st.isSymbolicLink(), false, "restored bin/pi must be a regular file, not a symlink");
-
-  // No prevPiBin backup should remain in piBinDir after rollback.
-  const binEntries = readdirSync(piBinDir);
-  const leaked = binEntries.filter((e) => e.startsWith(RUNTIME_PREVIOUS_DIR_PREFIX));
-  assert.equal(leaked.length, 0, `no previous bin/pi backup should remain: ${leaked}`);
-});
-
-test("provisionPiRuntime: post-swap validation failure restores previous bin/pi (symlink variant)", (t) => {
-  const root = makeTmp("tlh-rt-unit-rollback-symlink-");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  const prefix = join(root, "prefix");
-  const tmpDir = join(root, "tmpdir");
-  mkdirSync(tmpDir, { recursive: true });
-  const shippedPackageJsonPath = join(tmpDir, "package.json");
-  const shippedLockPath = join(tmpDir, "package-lock.json");
-  writeFileSync(shippedPackageJsonPath, JSON.stringify({ name: "tlh-pi-runtime" }), "utf8");
-  writeFileSync(shippedLockPath, JSON.stringify({ lockfileVersion: 3 }), "utf8");
-
-  // Write a distinctive previous bin/pi as a symlink.
-  const piBinDir = join(prefix, "bin");
-  const piBin = join(piBinDir, "pi");
-  mkdirSync(piBinDir, { recursive: true });
-  const prevTarget = "../lib/some-other-target/cli.js";
-  symlinkSync(prevTarget, piBin);
-
-  const io = makeIo();
-  io.runCommand = (_args, opts) => {
-    writeStagedNodeModules(opts?.cwd ?? "");
-  };
-  // Staged validation succeeds; post-swap validation fails.
-  let calls = 0;
-  io.checkVersion = () => {
-    calls++;
-    if (calls > 1) throw new Error("Simulated post-swap failure (symlink variant)");
-  };
-
-  assert.throws(
-    () =>
-      provisionPiRuntime(
-        {
-          prefix,
-          shippedPackageJsonPath,
-          shippedLockPath,
-          pinnedVersion: "1.0.0",
-          dryRun: false,
-          origin: "created",
-        },
-        io,
-      ),
-    /Simulated post-swap failure \(symlink variant\)/,
-  );
-
-  // bin/pi must be restored as a symlink with the same target.
-  // Check restored symlink exists (lstatSync works even for dangling symlinks).
-  let restoredExists = false;
-  try {
-    lstatSync(piBin);
-    restoredExists = true;
-  } catch {
-    /* */
+      const config = {
+        prefix,
+        ...makeShipped(root),
+        pinnedVersion: "1.0.0",
+        dryRun: false,
+        origin: "created",
+      };
+      assert.throws(
+        () => provisionPiRuntime(config, io),
+        new RegExp(`injected ${failure} failure`),
+      );
+      assert.equal(readFileSync(join(libDir, "sentinel"), "utf8"), "previous runtime");
+      assert.equal(lstatSync(piBin).isSymbolicLink(), original === "dangling symlink");
+      assert.equal(original === "file" ? readFileSync(piBin, "utf8") : readlinkSync(piBin), oldPi);
+      assert.deepEqual(readdirSync(binDir), ["pi"]);
+    });
   }
-  assert.ok(restoredExists, "bin/pi must be restored after rollback");
-  const restoredSt = lstatSync(piBin);
-  assert.equal(restoredSt.isSymbolicLink(), true, "restored bin/pi must be a symlink");
-  const restoredTarget = readlinkSync(piBin);
-  assert.equal(restoredTarget, prevTarget, "restored symlink target must match original");
+}
 
-  // No prevPiBin backup should remain.
-  const binEntries = readdirSync(piBinDir);
-  const leaked = binEntries.filter((e) => e.startsWith(RUNTIME_PREVIOUS_DIR_PREFIX));
-  assert.equal(leaked.length, 0, `no previous bin/pi backup should remain: ${leaked}`);
-});
+for (const failures of [1, 2]) {
+  const outcome =
+    failures === 1 ? "restores the original after validation fails" : "reports the retained backup";
+  test(`provisionPiRuntime: bin/pi lstat fails ${failures === 1 ? "once" : "twice"}, rollback ${outcome}`, (t) => {
+    const root = makeTmp("tlh-rt-unit-rollback-stat-");
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const prefix = join(root, "prefix");
+    const binDir = join(prefix, "bin");
+    const piBin = join(binDir, "pi");
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(piBin, "original");
+
+    // Fail only reads of the newly created symlink. Rollback can inspect it again.
+    let injected = 0;
+    const realLstat = fs.lstatSync;
+    const mock = t.mock.method(fs, "lstatSync", (path, ...args) => {
+      const stat = realLstat(path, ...args);
+      if (path === piBin && stat?.isSymbolicLink() && injected < failures) {
+        injected++;
+        throw Object.assign(new Error("injected lstat failure"), { code: "EIO" });
+      }
+      return stat;
+    });
+    syncBuiltinESMExports();
+    t.after(() => {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    });
+
+    const io = makeIo();
+    io.runCommand = (_args, opts) => writeStagedNodeModules(opts.cwd);
+    io.checkVersion = (path) => {
+      if (path === piBin && realLstat(path).isSymbolicLink()) {
+        throw new Error("injected validation failure");
+      }
+    };
+    const config = {
+      prefix,
+      ...makeShipped(root),
+      pinnedVersion: "1.0.0",
+      dryRun: false,
+      origin: "created",
+    };
+    const run = () => provisionPiRuntime(config, io);
+    if (failures === 1) {
+      assert.throws(run, /injected validation failure/);
+      assert.deepEqual(readdirSync(binDir), ["pi"]);
+      assert.equal(readFileSync(piBin, "utf8"), "original");
+    } else {
+      const backup = join(binDir, `${RUNTIME_PREVIOUS_DIR_PREFIX}${process.pid}-bin-pi`);
+      assert.throws(run, (error) => {
+        assert.match(error.message, /injected lstat failure/);
+        assert.ok(error.message.includes(backup));
+        return true;
+      });
+      assert.equal(readFileSync(backup, "utf8"), "original");
+      assert.equal(readlinkSync(piBin), PI_BIN_SYMLINK_TARGET);
+    }
+    assert.equal(injected, failures);
+    assert.equal(existsSync(join(prefix, "lib")), false);
+  });
+}
+
+for (const replacement of ["file", "same-target symlink"]) {
+  test(`provisionPiRuntime: rollback preserves a replacement ${replacement} and the original bin/pi backup`, (t) => {
+    const root = makeTmp("tlh-rt-unit-rollback-replaced-");
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const prefix = join(root, "prefix");
+    const binDir = join(prefix, "bin");
+    const piBin = join(binDir, "pi");
+    const other = join(root, "other");
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(piBin, "original");
+    if (replacement === "file") writeFileSync(other, "replacement");
+    else symlinkSync(PI_BIN_SYMLINK_TARGET, other);
+    const replacementInode = lstatSync(other).ino;
+
+    const io = makeIo();
+    io.runCommand = (_args, opts) => writeStagedNodeModules(opts.cwd);
+    io.checkVersion = (path) => {
+      if (path !== piBin || !lstatSync(path).isSymbolicLink()) return;
+      fs.renameSync(other, piBin);
+      throw new Error("validation interrupted");
+    };
+    const config = {
+      prefix,
+      ...makeShipped(root),
+      pinnedVersion: "1.0.0",
+      dryRun: false,
+      origin: "created",
+    };
+    assert.throws(() => provisionPiRuntime(config, io), /validation interrupted/);
+    assert.equal(lstatSync(piBin).ino, replacementInode);
+    const backup = join(binDir, `${RUNTIME_PREVIOUS_DIR_PREFIX}${process.pid}-bin-pi`);
+    assert.equal(readFileSync(backup, "utf8"), "original");
+    assert.equal(existsSync(join(prefix, "lib")), false);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Item 3: interrupted-swap recovery before reuse check
@@ -1346,34 +1311,14 @@ test("Lock-3: lock released after success and after failed npm ci (rollback path
   // ── 3b: failed npm ci path — lock must still be released ──
   {
     const prefix = join(root, "failed-npm");
-    const tmpDir = join(root, "tmpdir-failed");
-    mkdirSync(tmpDir, { recursive: true });
-
-    // No shipped files → provisionPiRuntime will throw after acquiring the lock.
-    const shippedLockPath = join(tmpDir, "nonexistent-lock.json");
-    const shippedPackageJsonPath = join(tmpDir, "nonexistent-pkg.json");
-
-    // No existing bin/pi so it attempts install path.
-    mkdirSync(prefix, { recursive: true });
-
-    let threw = false;
-    try {
-      provisionPiRuntime(
-        {
-          prefix,
-          shippedPackageJsonPath,
-          shippedLockPath,
-          pinnedVersion: "1.0.0",
-          dryRun: false,
-          origin: "created",
-        },
-        makeIo(),
-      );
-    } catch {
-      threw = true;
-    }
-
-    assert.ok(threw, "must throw when shipped files are missing");
+    const config = {
+      prefix,
+      ...makeShipped(root),
+      pinnedVersion: "1.0.0",
+      dryRun: false,
+      origin: "created",
+    };
+    assert.throws(() => provisionPiRuntime(config, npmFailingIo([])), /Simulated npm ci failure/);
     const lockDir = join(prefix, RUNTIME_INSTALL_LOCK_NAME);
     assert.equal(existsSync(lockDir), false, "lock must be released even after error");
   }
@@ -1469,58 +1414,34 @@ test("Lock-5b: malformed owner.json with old mtime → reclaimed", (t) => {
   assert.equal(existsSync(lockDir), false, "lock must be gone after release");
 });
 
-test("Lock-6: retry EEXIST after stale-reclaim → actionable error, not raw EEXIST (simulated via live-owner lock on second acquireInstallLock call)", async (t) => {
-  // This test covers the retry-EEXIST code path (attempt === 1 with EEXIST) by
-  // observing its visible effect: an actionable error message rather than a raw
-  // EEXIST system error.  Because injecting a race between the reclaim and the
-  // retry requires OS-level coordination, we use the closest safe approximation:
-  // acquire the lock from this process, then call acquireInstallLock again on
-  // the same lockDir (lock now held by a live pid = current process), verifying
-  // the error message is actionable regardless of which internal branch fires.
+test("Lock-6: retry after reclaim reports a competing installer and preserves its lock", (t) => {
   const root = makeTmp("tlh-rt-lock6-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  const prefix = join(root, "prefix");
-  mkdirSync(prefix, { recursive: true });
-
-  // Spawn a sleeping child so we have a definitely-live foreign pid to write
-  // into the lock, ensuring isPidAlive returns true and the actionable branch runs.
-  const child = spawn(process.execPath, ["-e", "setTimeout(()=>{},60000)"], {
-    detached: false,
-    stdio: "ignore",
-  });
-  t.after(() => {
-    try {
-      child.kill();
-    } catch {
-      /* best-effort */
-    }
-  });
-  await new Promise((resolve) => setTimeout(resolve, 50));
-
-  const lockDir = join(prefix, RUNTIME_INSTALL_LOCK_NAME);
+  const lockDir = join(root, RUNTIME_INSTALL_LOCK_NAME);
   mkdirSync(lockDir);
-  writeFileSync(
-    join(lockDir, "owner.json"),
-    JSON.stringify({ pid: child.pid, hostname: hostname(), startedAt: new Date().toISOString() }),
-  );
+  utimesSync(lockDir, 1, 1);
+  const owner = JSON.stringify({ pid: process.pid, hostname: hostname(), token: "contender" });
+  const mkdir = fs.mkdirSync;
+  let attempts = 0;
+  const mock = t.mock.method(fs, "mkdirSync", (path, ...args) => {
+    if (path === lockDir && ++attempts === 2) {
+      mkdir(path);
+      writeFileSync(join(path, "owner.json"), owner);
+    }
+    return mkdir(path, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  });
 
-  let errorMessage = "";
-  try {
-    acquireInstallLock(lockDir, () => {});
-  } catch (e) {
-    errorMessage = e instanceof Error ? e.message : String(e);
-  }
-
-  // Must get the actionable "Another TLH install" message, not a raw EEXIST code.
-  assert.ok(
-    errorMessage.includes("Another TLH install"),
-    `must be actionable (not raw EEXIST); got: ${errorMessage}`,
+  assert.throws(
+    () => acquireInstallLock(lockDir, () => {}),
+    /Another TLH install.*reappeared after reclaiming/,
   );
-  assert.ok(
-    !errorMessage.includes("EEXIST"),
-    `must not expose raw EEXIST code; got: ${errorMessage}`,
-  );
+  assert.equal(attempts, 2);
+  assert.equal(readFileSync(join(lockDir, "owner.json"), "utf8"), owner);
 });
 
 // ---------------------------------------------------------------------------
@@ -1528,9 +1449,7 @@ test("Lock-6: retry EEXIST after stale-reclaim → actionable error, not raw EEX
 // ---------------------------------------------------------------------------
 
 test("Lock-7 (two-contender regression): reclaimStaleLock does not delete a lock re-acquired with a different token", (t) => {
-  // Simulate the race: B observed stale lock (dead pid, token T1).
-  // A already reclaimed T1 and acquired a new lock with token T2.
-  // B calls reclaimStaleLock with T1's info — must NOT delete A's T2 lock.
+  // Simulate PID reuse. Only the token distinguishes the new owner.
   const root = makeTmp("tlh-rt-lock7-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -1551,9 +1470,8 @@ test("Lock-7 (two-contender regression): reclaimStaleLock does not delete a lock
     }),
   );
 
-  // B's observed state: the original stale lock (dead pid, different token T1).
   const observedOwnerB = {
-    pid: 2147483647,
+    pid: process.pid,
     hostname: hostname(),
     token: "11111111-2222-3333-4444-555555555555",
   };
@@ -1705,14 +1623,14 @@ function makeShipped(root) {
 }
 
 /**
- * Deterministic, permission-independent fault injection: make renameSync throw
- * for a chosen destination while delegating everything else to the real one.
+ * Fail one filesystem operation for a chosen destination, independent of permissions.
  */
-function failRenameTo(t, destination) {
-  const realRename = fs.renameSync;
-  const mock = t.mock.method(fs, "renameSync", (from, to) => {
-    if (to === destination) throw new Error(`injected rename failure to ${to}`);
-    return realRename(from, to);
+function failFsCallTo(t, method, destination) {
+  const real = fs[method];
+  const mock = t.mock.method(fs, method, (from, to, ...args) => {
+    if (to === destination)
+      throw new Error(`injected ${method.replace("Sync", "")} failure to ${to}`);
+    return real(from, to, ...args);
   });
   syncBuiltinESMExports();
   t.after(() => {
@@ -1741,12 +1659,41 @@ function npmFailingIo(logs) {
   return io;
 }
 
+test("provisionPiRuntime: interrupted-swap recovery skips newer files and symlinks to directories", (t) => {
+  const root = makeTmp("tlh-rt-unit-recovery-invalid-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { prefix, prevDir, piBin, prevPiBin } = setupRecoveryFixture(root);
+  const oldPi = readFileSync(prevPiBin, "utf8");
+  utimesSync(prevDir, 1, 1);
+  const file = join(prefix, `${RUNTIME_PREVIOUS_DIR_PREFIX}9000`);
+  const link = join(prefix, `${RUNTIME_PREVIOUS_DIR_PREFIX}9001`);
+  const external = join(root, "external");
+  mkdirSync(external);
+  writeFileSync(file, "invalid backup");
+  symlinkSync(external, link);
+
+  const config = {
+    prefix,
+    ...makeShipped(root),
+    pinnedVersion: "1.0.0",
+    dryRun: false,
+    origin: "created",
+  };
+  assert.throws(() => provisionPiRuntime(config, npmFailingIo()), /Simulated npm ci failure/);
+  const lib = join(prefix, "lib");
+  assert.ok(lstatSync(lib).isDirectory());
+  assert.equal(readFileSync(join(lib, "sentinel"), "utf8"), "recoverable runtime");
+  assert.equal(readFileSync(piBin, "utf8"), oldPi);
+  assert.equal(readFileSync(file, "utf8"), "invalid backup");
+  assert.equal(readlinkSync(link), external);
+});
+
 test("provisionPiRuntime: failed bin/pi restore is reported with the surviving bin backup, then npm failure keeps backups", (t) => {
   const root = makeTmp("tlh-rt-unit-recovery-fail-bin-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const { prefix, prevPiBin, piBin } = setupRecoveryFixture(root);
   const shipped = makeShipped(root);
-  failRenameTo(t, piBin);
+  failFsCallTo(t, "renameSync", piBin);
 
   const logs = [];
   assert.throws(
@@ -1771,7 +1718,7 @@ test("provisionPiRuntime: failed lib restore is reported with the surviving lib 
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const { prefix, prevDir, prevPiBin } = setupRecoveryFixture(root);
   const shipped = makeShipped(root);
-  failRenameTo(t, join(prefix, "lib"));
+  failFsCallTo(t, "renameSync", join(prefix, "lib"));
 
   const logs = [];
   assert.throws(
@@ -1820,6 +1767,11 @@ test("provisionPiRuntime: same-pid recoverable backup survives a post-swap valid
     /Simulated post-swap validation failure/,
   );
 
+  assert.equal(
+    lstatSync(piBin, { throwIfNoEntry: false }),
+    undefined,
+    "remove the new link on rollback",
+  );
   assert.equal(
     readFileSync(join(samePidBackup, "sentinel"), "utf8"),
     "last good runtime",

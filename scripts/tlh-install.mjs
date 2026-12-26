@@ -13,39 +13,22 @@ import { mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "
 import { assertSafeSettingsTarget, copySafeProfileFile, ensureSafeProfileDir, isSymlink, validateInstallerTargets, } from "./lib/tlh-install-paths.mjs";
 import { LEGACY_MANAGED_PROFILE_ARTIFACTS, cleanupLegacyManagedProfileArtifacts as cleanupLegacyManagedProfileArtifactsImpl, cleanupOldSettingsBackups as cleanupOldSettingsBackupsImpl, backupExistingSettingsBeforePiInstall as backupExistingSettingsBeforePiInstallImpl, reclaimRetiredExtensionResidues as reclaimRetiredExtensionResiduesImpl, pruneAndPrewarmRuntimeCompileCache as pruneRuntimeCache, } from "./lib/tlh-install-profile-cleanup.mjs";
 import { mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, } from "./lib/tlh-install-npm.mjs";
-import { MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, nodeVersionMeetsMinimum, outputLines, readConfiguredNpmCommand, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
+import { MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, nodeVersionMeetsMinimum, isPinnedTagRef, outputLines, readConfiguredNpmCommand, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
 import { TLH_SUBAGENT_PROMPTS, captureManagedRetiredSubagentPackages, captureRetiredSubagentNpmCommand, cleanupManagedRetiredSubagentPackages, copyTlhSubagentPrompts, defaultExtensionsRequireCriticalInstall as defaultExtensionsFileRequiresCriticalInstall, findTlhSubagentsDir as findTlhSubagentsDirFromSources, formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, missingTlhSubagentPrompts, } from "./lib/tlh-install-subagents.mjs";
 import { applyMcpAdapterAutoCutover, captureMcpAdapterAutoCutover, repairMcpAdapterExactPin, } from "./lib/mcp-adapter-repair.mjs";
 import { configureHerdrPrograms } from "./lib/tlh-install-herdr-app.mjs";
 import * as gitInstall from "./lib/tlh-install-git.mjs";
 import { findLocalRepoDir, ensureSupportFilesPrepared, installableSupportFilesArePrepared, preflightRuntimeSupportFiles, } from "./lib/tlh-install-support-files.mjs";
 import { formatSupportFileManifest, installableSupportFiles, supportFileManifest, } from "./lib/tlh-install-support-manifest.mjs";
-import { provisionPiRuntime } from "./lib/tlh-install-runtime.mjs";
+import { PI_PACKAGE_NAME, RUNTIME_MARKER_FILENAME, RUNTIME_MARKER_SCHEMA_VERSION, provisionPiRuntime, readRuntimeMarker, } from "./lib/tlh-install-runtime.mjs";
 const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 const DEFAULT_REF = "main";
-const PI_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
 const PINNED_PI_VERSION = "1.12.0";
 // Keep in sync with TLH_PINNED_PI_VERSION in install.sh.
 const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
 const DEFAULT_GNOSIS_VERSION = "0.5.5";
 const DEFAULT_WRAPPER_NAME = "tlh";
 const VALID_UPDATE_TRACKS = ["latest-release", "pinned-tag", "ref", "custom"];
-// Ownership marker file written into the runtime prefix by TLH on every
-// successful provision/repair/reuse.  Authoritative ownership carrier; written
-// ONLY under a pristine/empty prefix (origin='created') or provenance-gated
-// migration (origin='migrated').  Uninstall tooling must check this file before
-// removing the runtime prefix.
-//
-// Marker contract (for uninstall.sh and tooling to mirror):
-//   File   : <runtime>/.tlh-runtime-owned
-//   Format : JSON { schemaVersion, packageName, runtimeAbsPath, origin }
-//   schemaVersion  : 1
-//   packageName    : "@earendil-works/pi-coding-agent"
-//   runtimeAbsPath : realpath of the runtime prefix at write time
-//   origin         : "created" (prefix was pristine/empty)
-//                  | "migrated" (provenance-gated: piInstalledByTlh=true in install-state)
-const RUNTIME_MARKER_FILENAME = ".tlh-runtime-owned";
-const RUNTIME_MARKER_SCHEMA_VERSION = 1;
 // Runtime prefix layout after lockfile-based provisioning (npm ci staged swap):
 // the only top-level entries a TLH-owned runtime prefix should contain are
 // those created by TLH's staged npm-ci swap plus the TLH runtime ownership
@@ -256,9 +239,6 @@ function parseArgs(argv, env = process.env) {
     }
     return args;
 }
-function isSemverTag(ref) {
-    return /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(ref);
-}
 function buildInstallConfig(parsedArgs, env = process.env) {
     // piInstalledByTlhOverride is set when an explicit --pi-installed-by-tlh flag was passed
     // (e.g. tlh-update.mjs carries through the preserved value from an existing install-state).
@@ -285,7 +265,7 @@ function buildInstallConfig(parsedArgs, env = process.env) {
     if (!updateTrack) {
         if (!packageSourceIsDefault)
             updateTrack = "custom";
-        else if (isSemverTag(parsedArgs.ref))
+        else if (isPinnedTagRef(parsedArgs.ref))
             updateTrack = "pinned-tag";
         else
             updateTrack = "ref";
@@ -531,54 +511,13 @@ function readPiInstalledByTlhPreference(config) {
         return undefined;
     }
 }
-function runtimeMarkerPath(prefix) {
-    return join(prefix, RUNTIME_MARKER_FILENAME);
-}
-/**
- * Read and validate the TLH runtime ownership marker.  Fail-closed: returns
- * null for a missing, symlinked, malformed, schema-mismatched, or unreadable
- * marker — any of those states means no valid ownership claim.
- */
-function readRuntimeMarker(prefix) {
-    const markerFile = runtimeMarkerPath(prefix);
-    try {
-        if (!existsSync(markerFile))
-            return null;
-        if (isSymlink(markerFile))
-            return null; // symlinked marker → no valid claim
-        const data = JSON.parse(readFileSync(markerFile, "utf8"));
-        if (typeof data !== "object" || data === null)
-            return null;
-        if (data.schemaVersion !== RUNTIME_MARKER_SCHEMA_VERSION)
-            return null;
-        if (data.packageName !== PI_PACKAGE_NAME)
-            return null;
-        if (typeof data.runtimeAbsPath !== "string" || !data.runtimeAbsPath)
-            return null;
-        if (data.origin !== "created" && data.origin !== "migrated")
-            return null;
-        return data;
-    }
-    catch {
-        return null; // fail-closed: any parse or read error → no valid claim
-    }
-}
-function isRuntimeMarkerPathMatched(marker, prefix) {
-    try {
-        const realPrefix = realpathSync(prefix);
-        return marker.runtimeAbsPath === realPrefix;
-    }
-    catch {
-        return false; // fail-closed
-    }
-}
 /**
  * Write (or refresh) the TLH runtime ownership marker atomically using a
  * temp-file + rename.  Refuses to write through a symlinked runtime directory
  * or a symlinked marker path.
  */
 function writeRuntimeMarker(config, prefix, origin) {
-    const markerFile = runtimeMarkerPath(prefix);
+    const markerFile = join(prefix, RUNTIME_MARKER_FILENAME);
     if (config.dryRun) {
         verboseLog(config, `Would write runtime ownership marker: ${markerFile}`);
         return;
@@ -682,7 +621,7 @@ function assertRuntimePrefixOwnedOrEmpty(config) {
     if (entries.length === 0)
         return { origin: "created", checkpointFreshPrefix: true };
     const marker = readRuntimeMarker(prefix);
-    if (marker && isRuntimeMarkerPathMatched(marker, prefix)) {
+    if (marker) {
         return { origin: marker.origin, checkpointFreshPrefix: false };
     }
     // No valid marker. Check install-state provenance as a one-time migration gate.

@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/runs/shared/single-output.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 const SINGLE_OUTPUT_INSTRUCTION_PREFIX = "Write your findings to exactly this path:";
@@ -85,23 +86,80 @@ export function validateFileOnlyOutputMode(outputMode, outputPath, context) {
     }
     return undefined;
 }
+function errorCode(error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    return typeof code === "string" ? code : undefined;
+}
+export function outputTargetKeys(outputPath) {
+    let current = outputPath;
+    const suffix = [];
+    for (;;) {
+        let real;
+        try {
+            real = fs.realpathSync.native(current);
+        }
+        catch (error) {
+            const parent = path.dirname(current);
+            const code = errorCode(error);
+            if ((code !== "ENOENT" && code !== "ENOTDIR") || parent === current)
+                throw error;
+            if (code === "ENOENT" && fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink())
+                throw error;
+            suffix.unshift(path.basename(current));
+            current = parent;
+            continue;
+        }
+        const target = path.join(real, ...suffix);
+        const foldCase = process.platform === "darwin" || process.platform === "win32";
+        const keys = [`path:${foldCase ? target.normalize().toLowerCase() : target}`];
+        if (!suffix.length) {
+            const stat = fs.statSync(real, { bigint: true });
+            keys.push(`file:${stat.dev}:${stat.ino}`);
+        }
+        return keys;
+    }
+}
+function outputDigest(outputPath) {
+    const hash = createHash("sha256");
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    const fd = fs.openSync(outputPath, "r");
+    try {
+        let count;
+        while ((count = fs.readSync(fd, buffer)) > 0)
+            hash.update(buffer.subarray(0, count));
+        return hash.digest("hex");
+    }
+    finally {
+        fs.closeSync(fd);
+    }
+}
 export function captureSingleOutputSnapshot(outputPath) {
     if (!outputPath)
         return undefined;
+    let stat;
     try {
-        const stat = fs.statSync(outputPath);
-        return { exists: true, mtimeMs: stat.mtimeMs, size: stat.size };
+        stat = fs.statSync(outputPath);
+        if (!stat.isFile())
+            throw new Error(`Not a regular file: ${outputPath}`);
+        return {
+            exists: true,
+            mtimeMs: stat.mtimeMs,
+            size: stat.size,
+            digest: outputDigest(outputPath),
+        };
     }
-    catch {
-        return { exists: false };
+    catch (error) {
+        if (!stat && errorCode(error) === "ENOENT")
+            return { exists: false };
+        return {
+            error: `Failed to inspect output file before run: ${error instanceof Error ? error.message : String(error)}`,
+        };
     }
 }
-function persistSingleOutput(outputPath, fullOutput) {
-    if (!outputPath)
-        return {};
+function persistSingleOutput(outputPath, fullOutput, exists) {
     try {
         fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-        fs.writeFileSync(outputPath, fullOutput, "utf-8");
+        fs.writeFileSync(outputPath, fullOutput, { flag: exists ? "w" : "wx" });
         return { savedPath: outputPath };
     }
     catch (err) {
@@ -111,26 +169,34 @@ function persistSingleOutput(outputPath, fullOutput) {
 export function resolveSingleOutput(outputPath, fallbackOutput, beforeRun) {
     if (!outputPath)
         return { fullOutput: fallbackOutput };
-    let changedSinceStart = false;
+    if (!beforeRun || "error" in beforeRun) {
+        return {
+            fullOutput: fallbackOutput,
+            saveError: beforeRun?.error ?? "Missing output snapshot.",
+        };
+    }
+    let stat;
     try {
-        const stat = fs.statSync(outputPath);
-        changedSinceStart =
-            !beforeRun?.exists || stat.mtimeMs !== beforeRun.mtimeMs || stat.size !== beforeRun.size;
+        stat = fs.statSync(outputPath);
     }
     catch (error) {
-        const code = error && typeof error === "object" && "code" in error
-            ? error.code
-            : undefined;
-        if (code !== "ENOENT" && code !== "ENOTDIR") {
+        if (errorCode(error) !== "ENOENT") {
             return {
                 fullOutput: fallbackOutput,
                 saveError: `Failed to inspect output file: ${error instanceof Error ? error.message : String(error)}`,
             };
         }
     }
-    if (changedSinceStart) {
+    if (stat) {
         try {
-            return { fullOutput: fs.readFileSync(outputPath, "utf-8"), savedPath: outputPath };
+            if (!stat.isFile())
+                throw new Error(`Not a regular file: ${outputPath}`);
+            if (!beforeRun.exists ||
+                stat.mtimeMs !== beforeRun.mtimeMs ||
+                stat.size !== beforeRun.size ||
+                outputDigest(outputPath) !== beforeRun.digest) {
+                return { fullOutput: fs.readFileSync(outputPath, "utf-8"), savedPath: outputPath };
+            }
         }
         catch (error) {
             return {
@@ -139,7 +205,7 @@ export function resolveSingleOutput(outputPath, fallbackOutput, beforeRun) {
             };
         }
     }
-    const save = persistSingleOutput(outputPath, fallbackOutput);
+    const save = persistSingleOutput(outputPath, fallbackOutput, Boolean(stat));
     if (save.savedPath)
         return { fullOutput: fallbackOutput, savedPath: save.savedPath };
     return { fullOutput: fallbackOutput, saveError: save.error };

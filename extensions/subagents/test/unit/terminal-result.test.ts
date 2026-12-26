@@ -17,6 +17,15 @@ function availableSnapshot(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function validWorkspace(overrides: Record<string, unknown> = {}) {
+  return {
+    baseline: availableSnapshot(),
+    post: availableSnapshot({ statusPorcelainZ: " M src/main.ts\0" }),
+    attribution: "exclusive",
+    ...overrides,
+  };
+}
+
 function validTerminalResult(overrides: Record<string, unknown> = {}) {
   return {
     state: "completed",
@@ -31,16 +40,18 @@ function validTerminalResult(overrides: Record<string, unknown> = {}) {
             usage: { input: 12, output: 8, total: 20 },
           },
           requestedToolCalls: { edit: 1, write: 2, bash: 3 },
-          workspace: {
-            baseline: availableSnapshot(),
-            post: availableSnapshot({ statusPorcelainZ: " M src/main.ts\0" }),
-            attribution: "exclusive",
-          },
+          workspace: validWorkspace(),
         },
       ],
     },
     ...overrides,
   };
+}
+
+function withAttempt(fields: Record<string, unknown>) {
+  const result = validTerminalResult();
+  Object.assign(result.facts.attempts[0]!, fields);
+  return result;
 }
 
 function assertInvalid(value: unknown): void {
@@ -145,7 +156,6 @@ describe("parseSubagentTerminalResult", () => {
   });
 
   it("bounds aggregate workspace evidence across all snapshot fields", () => {
-    const attempt = validTerminalResult().facts.attempts[0]!;
     const bytesPerField = Math.floor(MAX_SUBAGENT_TERMINAL_SNAPSHOT_BYTES / 6);
     const remainder = MAX_SUBAGENT_TERMINAL_SNAPSHOT_BYTES % 6;
     const exactSizes = Array.from(
@@ -165,21 +175,12 @@ describe("parseSubagentTerminalResult", () => {
       }),
       attribution: "exclusive",
     });
-    const atLimit = validTerminalResult({
-      facts: {
-        attempts: [{ ...attempt, workspace: workspace(exactSizes) }],
-      },
-    });
+    const atLimit = withAttempt({ workspace: workspace(exactSizes) });
     assert.ok(parseSubagentTerminalResult(atLimit));
 
     const overLimitSizes = [...exactSizes];
     overLimitSizes[0]! += 1;
-    const overLimit = validTerminalResult({
-      facts: {
-        attempts: [{ ...attempt, workspace: workspace(overLimitSizes) }],
-      },
-    });
-    assertInvalid(overLimit);
+    assertInvalid(withAttempt({ workspace: workspace(overLimitSizes) }));
   });
 
   it("rejects unknown keys at every new-contract level", () => {
@@ -188,91 +189,21 @@ describe("parseSubagentTerminalResult", () => {
       validTerminalResult({
         facts: { ...validTerminalResult().facts, extra: true },
       }),
-      validTerminalResult({
-        facts: {
-          attempts: [{ ...validTerminalResult().facts.attempts[0], extra: true }],
-        },
+      withAttempt({ extra: true }),
+      withAttempt({ exit: { code: 0, signal: null, extra: true } }),
+      withAttempt({ providerTokens: { status: "unavailable", extra: true } }),
+      withAttempt({ requestedToolCalls: { edit: 1, write: 2, bash: 3, extra: 4 } }),
+      withAttempt({ workspace: validWorkspace({ extra: true }) }),
+      withAttempt({ workspace: validWorkspace({ baseline: availableSnapshot({ extra: true }) }) }),
+      withAttempt({
+        workspace: validWorkspace({
+          post: { status: "unavailable", reason: "not_captured", extra: true },
+        }),
       }),
-      validTerminalResult({
-        facts: {
-          attempts: [
-            {
-              ...validTerminalResult().facts.attempts[0],
-              exit: { code: 0, signal: null, extra: true },
-            },
-          ],
-        },
-      }),
-      validTerminalResult({
-        facts: {
-          attempts: [
-            {
-              ...validTerminalResult().facts.attempts[0],
-              providerTokens: { status: "unavailable", extra: true },
-            },
-          ],
-        },
-      }),
-      validTerminalResult({
-        facts: {
-          attempts: [
-            {
-              ...validTerminalResult().facts.attempts[0],
-              requestedToolCalls: { edit: 1, write: 2, bash: 3, extra: 4 },
-            },
-          ],
-        },
-      }),
-      validTerminalResult({
-        facts: {
-          attempts: [
-            {
-              ...validTerminalResult().facts.attempts[0],
-              workspace: {
-                ...validTerminalResult().facts.attempts[0]!.workspace,
-                extra: true,
-              },
-            },
-          ],
-        },
-      }),
-      validTerminalResult({
-        facts: {
-          attempts: [
-            {
-              ...validTerminalResult().facts.attempts[0],
-              workspace: {
-                ...validTerminalResult().facts.attempts[0]!.workspace,
-                baseline: { ...availableSnapshot(), extra: true },
-              },
-            },
-          ],
-        },
-      }),
-      validTerminalResult({
-        facts: {
-          attempts: [
-            {
-              ...validTerminalResult().facts.attempts[0],
-              workspace: {
-                ...validTerminalResult().facts.attempts[0]!.workspace,
-                post: { status: "unavailable", reason: "not_captured", extra: true },
-              },
-            },
-          ],
-        },
-      }),
-      validTerminalResult({
-        facts: {
-          attempts: [
-            {
-              ...validTerminalResult().facts.attempts[0],
-              providerTokens: {
-                status: "available",
-                usage: { input: 12, output: 8, total: 20, extra: true },
-              },
-            },
-          ],
+      withAttempt({
+        providerTokens: {
+          status: "available",
+          usage: { input: 12, output: 8, total: 20, extra: true },
         },
       }),
     ];
@@ -280,67 +211,24 @@ describe("parseSubagentTerminalResult", () => {
   });
 
   it("rejects malformed numeric and tagged fields", () => {
-    const attempt = validTerminalResult().facts.attempts[0]!;
     const cases: unknown[] = [
       validTerminalResult({ state: "complete" }),
       validTerminalResult({ state: "unknown" }),
       validTerminalResult({ facts: { attempts: [] } }),
       validTerminalResult({ facts: { attempts: "not-an-array" } }),
       validTerminalResult({ facts: { attempts: [null] } }),
-      validTerminalResult({
-        facts: { attempts: [{ ...attempt, attempt: 1.5 }] },
-      }),
-      validTerminalResult({
-        facts: { attempts: [{ ...attempt, durationMs: -1 }] },
-      }),
-      validTerminalResult({
-        facts: { attempts: [{ ...attempt, durationMs: Number.NaN }] },
-      }),
-      validTerminalResult({
-        facts: {
-          attempts: [{ ...attempt, exit: { code: -1, signal: null } }],
-        },
-      }),
-      validTerminalResult({
-        facts: {
-          attempts: [{ ...attempt, exit: { code: 0, signal: "" } }],
-        },
-      }),
-      validTerminalResult({
-        facts: {
-          attempts: [{ ...attempt, providerTokens: { status: "available", usage: "unknown" } }],
-        },
-      }),
-      validTerminalResult({
-        facts: {
-          attempts: [{ ...attempt, requestedToolCalls: { edit: -1, write: 0, bash: 0 } }],
-        },
-      }),
-      validTerminalResult({
-        facts: {
-          attempts: [
-            {
-              ...attempt,
-              workspace: {
-                ...attempt.workspace,
-                attribution: "exclusive-ish",
-              },
-            },
-          ],
-        },
-      }),
-      validTerminalResult({
-        facts: {
-          attempts: [
-            {
-              ...attempt,
-              workspace: {
-                ...attempt.workspace,
-                baseline: { status: "unavailable", reason: "invalid_output" },
-              },
-            },
-          ],
-        },
+      withAttempt({ attempt: 1.5 }),
+      withAttempt({ durationMs: -1 }),
+      withAttempt({ durationMs: Number.NaN }),
+      withAttempt({ exit: { code: -1, signal: null } }),
+      withAttempt({ exit: { code: 0, signal: "" } }),
+      withAttempt({ providerTokens: { status: "available", usage: "unknown" } }),
+      withAttempt({ requestedToolCalls: { edit: -1, write: 0, bash: 0 } }),
+      withAttempt({ workspace: validWorkspace({ attribution: "exclusive-ish" }) }),
+      withAttempt({
+        workspace: validWorkspace({
+          baseline: { status: "unavailable", reason: "invalid_output" },
+        }),
       }),
     ];
     for (const value of cases) assertInvalid(value);
@@ -349,34 +237,11 @@ describe("parseSubagentTerminalResult", () => {
   it("bounds raw workspace evidence by UTF-8 byte length", () => {
     const exact = "x".repeat(MAX_SUBAGENT_WORKSPACE_EVIDENCE_BYTES);
     const over = `${exact}x`;
-    const accepted = validTerminalResult({
-      facts: {
-        attempts: [
-          {
-            ...validTerminalResult().facts.attempts[0],
-            workspace: {
-              ...validTerminalResult().facts.attempts[0]!.workspace,
-              baseline: availableSnapshot({ statusPorcelainZ: exact }),
-            },
-          },
-        ],
-      },
-    });
-    assert.ok(parseSubagentTerminalResult(accepted));
-
-    const rejected = validTerminalResult({
-      facts: {
-        attempts: [
-          {
-            ...validTerminalResult().facts.attempts[0],
-            workspace: {
-              ...validTerminalResult().facts.attempts[0]!.workspace,
-              baseline: availableSnapshot({ statusPorcelainZ: over }),
-            },
-          },
-        ],
-      },
-    });
-    assertInvalid(rejected);
+    const withPorcelain = (statusPorcelainZ: string) =>
+      withAttempt({
+        workspace: validWorkspace({ baseline: availableSnapshot({ statusPorcelainZ }) }),
+      });
+    assert.ok(parseSubagentTerminalResult(withPorcelain(exact)));
+    assertInvalid(withPorcelain(over));
   });
 });

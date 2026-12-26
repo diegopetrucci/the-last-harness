@@ -11,13 +11,54 @@
  *   6. On any failure: restore previous lib/bin; remove staging so a working runtime survives.
  */
 import { randomUUID } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import process from "node:process";
 // ---------------------------------------------------------------------------
 // Exported constants (used by uninstall and stale-dir cleanup)
 // ---------------------------------------------------------------------------
+// Ownership marker file written into the runtime prefix by TLH on every
+// successful provision/repair/reuse.  Authoritative ownership carrier; written
+// ONLY under a pristine/empty prefix (origin='created') or provenance-gated
+// migration (origin='migrated').  Uninstall tooling must check this file before
+// removing the runtime prefix.
+//
+// Marker contract (for uninstall.sh and tooling to mirror):
+//   File   : <runtime>/.tlh-runtime-owned
+//   Format : JSON { schemaVersion, packageName, runtimeAbsPath, origin }
+//   schemaVersion  : 1
+//   packageName    : "@earendil-works/pi-coding-agent"
+//   runtimeAbsPath : realpath of the runtime prefix at write time
+//   origin         : "created" (prefix was pristine/empty)
+//                  | "migrated" (provenance-gated: piInstalledByTlh=true in install-state)
+export const RUNTIME_MARKER_FILENAME = ".tlh-runtime-owned";
+export const RUNTIME_MARKER_SCHEMA_VERSION = 1;
+export const PI_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
+/** Installer and doctor require a valid marker bound to this exact private runtime.
+ * Uninstall additionally requires the installer's exact serialization before deleting files. */
+export function readRuntimeMarker(prefix) {
+    const markerFile = join(prefix, RUNTIME_MARKER_FILENAME);
+    try {
+        if (!lstatSync(prefix).isDirectory() || !lstatSync(markerFile).isFile())
+            return null;
+        const data = JSON.parse(readFileSync(markerFile, "utf8"));
+        if (typeof data !== "object" || data === null)
+            return null;
+        if (data.schemaVersion !== RUNTIME_MARKER_SCHEMA_VERSION)
+            return null;
+        if (data.packageName !== PI_PACKAGE_NAME)
+            return null;
+        if (data.origin !== "created" && data.origin !== "migrated")
+            return null;
+        if (data.runtimeAbsPath !== realpathSync(prefix))
+            return null;
+        return data;
+    }
+    catch {
+        return null;
+    }
+}
 /** Prefix for staging dirs created inside the runtime prefix. */
 export const RUNTIME_STAGING_DIR_PREFIX = ".tlh-runtime-staging-";
 /** Prefix for previous-lib backup dirs created during a staged swap. */
@@ -458,16 +499,23 @@ function isTlhOnlyLib(libDir) {
         return { ok: false, foreignEntries: ewForeign.map((e) => `@earendil-works/${e}`) };
     return { ok: true };
 }
+function statCreatedPiLink(piBin) {
+    try {
+        return lstatSync(piBin);
+    }
+    catch (error) {
+        // Retry a transient read once. Never infer ownership from the link target alone.
+        const code = error.code;
+        if (code !== "EIO" && code !== "EINTR" && code !== "ESTALE")
+            throw error;
+        return lstatSync(piBin);
+    }
+}
 /**
  * Best-effort rollback: restore previous lib and previous bin/pi entry;
- * remove the failed new lib.  Called from both the symlink-creation and
- * post-swap-validation failure paths so there is one clear transaction path.
- *
- * @param prevPiBin  Path where the old bin/pi was renamed aside before the
- *   swap (RUNTIME_PREVIOUS_DIR_PREFIX + pid + "-bin-pi" inside piBinDir).
- *   Empty string when there was no previous bin/pi to preserve.
+ * remove the failed new lib. Return any bin/pi backup left for manual recovery.
  */
-function rollbackSwap(libDir, previousDir, piBin, prevPiBin) {
+function rollbackSwap(libDir, previousDir, piBin, prevPiBin, createdPiBin) {
     // ── Restore lib ──────────────────────────────────────────────────────────
     if (!existsSync(previousDir)) {
         // Fresh install — no previous lib to restore; just remove the new lib.
@@ -487,16 +535,25 @@ function rollbackSwap(libDir, previousDir, piBin, prevPiBin) {
         }
     }
     // ── Restore bin/pi ───────────────────────────────────────────────────────
-    // Restore the exact previous entry (regular file or symlink) from the
-    // rename-aside backup; remove the new symlink if present.
+    // A failed rename leaves the original in place. If another entry appeared
+    // during setup or validation, keep the backup for manual recovery.
     try {
-        if (pathExistsOrIsSymlink(piBin))
+        const current = lstatSync(piBin, { throwIfNoEntry: false });
+        if (current) {
+            if (!createdPiBin ||
+                !current.isSymbolicLink() ||
+                current.dev !== createdPiBin.dev ||
+                current.ino !== createdPiBin.ino ||
+                readlinkSync(piBin) !== PI_BIN_SYMLINK_TARGET)
+                return prevPiBin;
             unlinkSync(piBin);
-        if (prevPiBin && pathExistsOrIsSymlink(prevPiBin))
+        }
+        if (prevPiBin)
             renameSync(prevPiBin, piBin);
+        return null;
     }
     catch {
-        // best-effort
+        return prevPiBin;
     }
 }
 /**
@@ -524,9 +581,9 @@ function findNewestPreviousDir(prefix) {
     for (const e of prevEntries) {
         const p = join(prefix, e);
         try {
-            const mt = lstatSync(p).mtimeMs;
-            if (mt > newestMtime) {
-                newestMtime = mt;
+            const entry = lstatSync(p);
+            if (entry.isDirectory() && entry.mtimeMs > newestMtime) {
+                newestMtime = entry.mtimeMs;
                 newestPath = p;
             }
         }
@@ -910,26 +967,28 @@ export function provisionPiRuntime(config, io) {
         // stale-cleanup and uninstall patterns already cover it.
         // mkdirSync, rename-aside, and symlinkSync are all inside the rollback-
         // protected block so any failure there also triggers lib restore.
-        const prevPiBinName = `${previousName}-bin-pi`;
-        const prevPiBin = join(piBinDir, prevPiBinName);
+        let prevPiBin = null;
+        let createdPiBin;
         try {
             mkdirSync(piBinDir, { recursive: true });
             if (pathExistsOrIsSymlink(piBin)) {
-                renameSync(piBin, prevPiBin);
+                const backup = join(piBinDir, `${previousName}-bin-pi`);
+                renameSync(piBin, backup);
+                prevPiBin = backup;
             }
             symlinkSync(PI_BIN_SYMLINK_TARGET, piBin);
-        }
-        catch (binSetupError) {
-            rollbackSwap(libDir, previousDir, piBin, prevPiBin);
-            throw binSetupError;
-        }
-        // ── Post-swap validation ──────────────────────────────────────────────────
-        try {
+            createdPiBin = statCreatedPiLink(piBin);
             io.checkVersion(piBin, `freshly installed TLH private runtime at ${piBin}`);
         }
-        catch (postValidationError) {
-            rollbackSwap(libDir, previousDir, piBin, prevPiBin);
-            throw postValidationError;
+        catch (error) {
+            const retained = rollbackSwap(libDir, previousDir, piBin, prevPiBin, createdPiBin);
+            if (retained) {
+                const reason = error instanceof Error ? error.message : String(error);
+                throw new Error(`${reason}. The previous bin/pi remains at ${retained} for manual recovery.`, {
+                    cause: error,
+                });
+            }
+            throw error;
         }
         // ── Remove backups now that the new runtime is validated ────────────────────
         // Includes older recoverable backups kept earlier (e.g. after a failed recovery).
@@ -937,7 +996,7 @@ export function provisionPiRuntime(config, io) {
             rmSync(previousDir, { recursive: true, force: true });
         }
         // Remove bin/pi backup only after post-swap validation succeeds.
-        if (pathExistsOrIsSymlink(prevPiBin)) {
+        if (prevPiBin) {
             try {
                 unlinkSync(prevPiBin);
             }

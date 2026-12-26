@@ -230,6 +230,7 @@ export function buildTokensReportHtml(
           `${formatInteger(analysis.tools.totalToolApproxTokens)} all-tools est.`,
         ),
         "</div>",
+        '<p class="section-note">Tool estimates count arguments and result text. The MCP footer also estimates tool definitions and images.</p>',
         renderToolSourceTable(analysis.tools.bySource),
         renderToolTable(analysis.tools.byTool),
       ].join(""),

@@ -54,7 +54,8 @@ describe("awaited abort hard-kill", () => {
     tempDir = createTempDir("awaited-abort-kill-");
     mockPi.reset();
   });
-  afterEach(() => {
+  afterEach(async () => {
+    await mockPi.cleanup();
     removeTempDir(tempDir);
   });
 
@@ -171,16 +172,6 @@ describe("awaited abort hard-kill", () => {
     }
   }
 
-  function killQuietly(pids: number[]): void {
-    for (const pid of pids) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        void 0;
-      }
-    }
-  }
-
   it("SIGKILLs stubborn descendants when aborted after the leader exited normally (#828)", async () => {
     const id = `awaited-abort-after-exit-${Date.now().toString(36)}`;
     const bus = createEventBus();
@@ -191,14 +182,13 @@ describe("awaited abort hard-kill", () => {
       id,
       singleParams(bus, tempDir, id, { signal: controller.signal }),
     );
-    let pids: number[] = [];
     try {
       await waitForMockPiCall(mockPi, 0);
       const leaderPid = startedMockPiPids(mockPi)[0]!;
       const { childPid, grandchildPid } = JSON.parse(
         fs.readFileSync(path.join(mockPi.dir, `descendants-${leaderPid}.json`), "utf-8"),
       ) as { childPid: number; grandchildPid: number };
-      pids = [childPid, grandchildPid];
+      const pids = [childPid, grandchildPid];
       await waitForLeaderExit(leaderPid);
       assert.ok(pids.every(isAlive), "descendants must outlive the leader");
       const abortedAt = Date.now();
@@ -211,7 +201,7 @@ describe("awaited abort hard-kill", () => {
       );
       assert.equal(result.details.results[0]?.terminationReason, "cancelled");
     } finally {
-      killQuietly(pids);
+      await mockPi.cleanup();
       await Promise.resolve(pending).catch(() => undefined);
     }
   });
@@ -222,18 +212,17 @@ describe("awaited abort hard-kill", () => {
     mockPi.onCall({ output: "leader exits normally", spawnStubbornDescendants: true });
 
     const pending = executeAsyncSingle(id, singleParams(bus, tempDir, id));
-    let pids: number[] = [];
     try {
       await waitForMockPiCall(mockPi, 0);
       const leaderPid = startedMockPiPids(mockPi)[0]!;
       const { childPid, grandchildPid } = JSON.parse(
         fs.readFileSync(path.join(mockPi.dir, `descendants-${leaderPid}.json`), "utf-8"),
       ) as { childPid: number; grandchildPid: number };
-      pids = [childPid, grandchildPid];
+      const pids = [childPid, grandchildPid];
       await pending;
       await waitForPidsToExit(pids, "stubborn descendants without abort");
     } finally {
-      killQuietly(pids);
+      await mockPi.cleanup();
       await Promise.resolve(pending).catch(() => undefined);
     }
   });

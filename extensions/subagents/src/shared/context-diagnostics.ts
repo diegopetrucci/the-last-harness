@@ -1,3 +1,4 @@
+import { isSubagentTerminationReason } from "./termination-reasons.ts";
 import { closeSync, openSync, readSync } from "node:fs";
 import {
   contextWindowForChildModel,
@@ -34,19 +35,6 @@ interface DurableResumeContextAssessment {
   contextPercent?: number;
   remainingTokens?: number;
 }
-
-const KNOWN_TERMINATION_REASONS = new Set<SubagentTerminationReason>([
-  "completed",
-  "output_limit",
-  "model_error",
-  "interrupted",
-  "timed_out",
-  "paused",
-  "cancelled",
-  "process_exit",
-  "context_exhausted",
-  "unknown",
-]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -271,10 +259,7 @@ function formatMeasurement(value: number): string {
 export function parseSubagentTerminationReason(
   value: unknown,
 ): SubagentTerminationReason | undefined {
-  return typeof value === "string" &&
-    KNOWN_TERMINATION_REASONS.has(value as SubagentTerminationReason)
-    ? (value as SubagentTerminationReason)
-    : undefined;
+  return isSubagentTerminationReason(value) ? value : undefined;
 }
 
 export function assistantStopReason(message: unknown): string | undefined {
