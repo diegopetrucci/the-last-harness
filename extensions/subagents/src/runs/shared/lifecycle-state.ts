@@ -869,17 +869,17 @@ export function mergeAndWriteSourceRunnerStatus(
     // not ownership, so the failure projection is only written while actually
     // holding the lifecycle lock (one non-waiting acquisition attempt); every
     // check is repeated against the status read under that lock.
-    if (inMemory.state !== "failed") return readFallback(asyncDir, inMemory);
+    if (inMemory.state !== "failed") return readFallback(asyncDir, error);
     try {
       return withLifecycleStatusLock(
         asyncDir,
         (persisted) => {
+          if (!persisted) throw error;
           if (
-            !persisted ||
             !isActiveLifecycleState(persisted.state) ||
             lifecycleGeneration(persisted) !== memoryGeneration
           )
-            return persisted ?? normalizeAsyncLifecycleStatus(inMemory);
+            return persisted;
           const merged = mergeStatusMonotonicRuntime(
             normalizeAsyncLifecycleStatus(persisted),
             inMemory,
@@ -911,13 +911,16 @@ export function mergeAndWriteSourceRunnerStatus(
       );
     } catch (retryError) {
       if (!(retryError instanceof LifecycleLockExhaustedError)) throw retryError;
-      return readFallback(asyncDir, inMemory);
+      return readFallback(asyncDir, retryError);
     }
   }
 }
 
-function readFallback(asyncDir: string, inMemory: AsyncStatus): AsyncStatus {
-  return readStatus(asyncDir, { cache: false }) ?? normalizeAsyncLifecycleStatus(inMemory);
+function readFallback(asyncDir: string, error: LifecycleLockExhaustedError): AsyncStatus {
+  // Callers use the returned state to authorize terminal publication.
+  const persisted = readStatus(asyncDir, { cache: false });
+  if (!persisted) throw error;
+  return persisted;
 }
 
 function continuationTargetExists(
