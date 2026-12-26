@@ -59,3 +59,13 @@ export function isCanonicalPackagedMinorAgent(agent: unknown): boolean {
 export function isBundledDeveloperName(name: unknown): boolean {
   return name === "developer";
 }
+
+export const PROJECT_AGENT_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+
+export function embeddedSlugFromName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const prefix = "embedded.";
+  if (!value.startsWith(prefix)) return undefined;
+  const slug = value.slice(prefix.length);
+  return PROJECT_AGENT_SLUG_PATTERN.test(slug) ? slug : undefined;
+}

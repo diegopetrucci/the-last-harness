@@ -1,6 +1,7 @@
 /** @typedef {import("@earendil-works/pi-coding-agent").ExtensionAPI} ExtensionAPI */
 
 import {
+  embeddedSlugFromName,
   isBundledDeveloperName,
   PACKAGED_MINOR_AGENT_ROLES,
 } from "./shared/project-agent-provenance.js";
@@ -48,10 +49,8 @@ const ALLOWED_SUBAGENTS_BY_ID = new Map(
   ALLOWED_SUBAGENTS.map((agent) => [agent.toLowerCase(), agent]),
 );
 
-const EMBEDDED_SUBAGENT_TARGET_PATTERN = /^embedded\.[a-z0-9][a-z0-9-]*$/;
-
 export function isEmbeddedSubagentTarget(value) {
-  return typeof value === "string" && EMBEDDED_SUBAGENT_TARGET_PATTERN.test(value.trim());
+  return typeof value === "string" && embeddedSlugFromName(value.trim()) !== undefined;
 }
 
 const SAFE_SUBAGENT_ACTION_SET = new Set(SAFE_SUBAGENT_ACTIONS);
