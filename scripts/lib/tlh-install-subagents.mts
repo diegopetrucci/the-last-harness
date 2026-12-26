@@ -22,7 +22,7 @@ import {
   readConfiguredNpmCommand,
   readJsonFile,
 } from "./tlh-install-utils.mjs";
-import { writeProfileFileWithBackup, writeSafeProfileFile } from "./tlh-safe-profile-write.mjs";
+import { commitSettings, snapshotSettings, SettingsConflictError } from "./tlh-settings-cas.mjs";
 
 interface PlainObject {
   [key: string]: unknown;
@@ -609,7 +609,7 @@ export function formatSubagentExtensionConfigMigration(
 
 type SubagentExtensionConfigReadResult =
   | { kind: "missing"; path: string }
-  | { kind: "valid"; path: string; value: PlainObject }
+  | { kind: "valid"; path: string; value: PlainObject; bytes: Buffer }
   | { kind: "unsafe"; path: string; warning: string };
 
 function errorMessage(error: unknown): string {
@@ -668,9 +668,9 @@ function readExistingSubagentExtensionConfig(config: {
     return { kind: "unsafe", path, warning: configWarning(path, "the config file is hard-linked") };
   }
 
-  let raw: string;
+  let bytes: Buffer;
   try {
-    raw = readFileSync(path, "utf8");
+    bytes = readFileSync(path);
   } catch (error) {
     return {
       kind: "unsafe",
@@ -678,7 +678,7 @@ function readExistingSubagentExtensionConfig(config: {
       warning: configWarning(path, `the config file is unreadable (${errorMessage(error)})`),
     };
   }
-  const normalized = raw.replace(/^\uFEFF/, "");
+  const normalized = bytes.toString("utf8").replace(/^\uFEFF/, "");
   if (!normalized.trim()) {
     return {
       kind: "unsafe",
@@ -725,10 +725,11 @@ function readExistingSubagentExtensionConfig(config: {
       warning: configWarning(path, "control.notifyOn must be an array when present"),
     };
   }
-  return { kind: "valid", path, value: parsed };
+  return { kind: "valid", path, value: parsed, bytes };
 }
 
 function migrationPlan(config: { agentDir: string }): {
+  bytes?: Buffer;
   path: string;
   existing: PlainObject;
   updated: PlainObject;
@@ -795,6 +796,7 @@ function migrationPlan(config: { agentDir: string }): {
   return {
     path: readResult.path,
     existing,
+    bytes: readResult.bytes,
     updated: { ...existing, control: updatedControl },
     changes,
     existed: true,
@@ -821,21 +823,17 @@ export function migrateSubagentExtensionConfig(config: {
   try {
     ensureSafeProfileDir(config, "extensions/subagent", "TLH subagent extension config directory");
     const formatted = `${JSON.stringify(plan.updated, null, 2)}\n`;
-    if (backupPath) {
-      writeProfileFileWithBackup(plan.path, formatted, {
-        targetLabel: "TLH subagent extension config",
-        sourceLabel: "TLH subagent extension config",
-        backupLabel: "TLH subagent extension config backup",
-        backupPath,
-      });
-    } else {
-      writeSafeProfileFile(
-        config,
-        SUBAGENT_EXTENSION_CONFIG_RELATIVE_PATH,
-        formatted,
-        "TLH subagent extension config",
-      );
-    }
+    const label = "TLH subagent extension config";
+    const snapshot = snapshotSettings(plan.path, { label });
+    if (snapshot.state === "absent" ? plan.existed : !plan.bytes?.equals(snapshot.bytes))
+      throw new SettingsConflictError(plan.path);
+    const committed = commitSettings(plan.path, snapshot, formatted, {
+      label,
+      backup: backupPath,
+      protectIndependentEdits: true,
+      requireWritableSingleLink: true,
+    });
+    return { changed: true, changes: plan.changes, backupPath: committed.backupPath };
   } catch (error) {
     return {
       changed: false,
@@ -843,5 +841,4 @@ export function migrateSubagentExtensionConfig(config: {
       warning: configWarning(plan.path, `the managed write failed (${errorMessage(error)})`),
     };
   }
-  return { changed: true, changes: plan.changes, backupPath };
 }
