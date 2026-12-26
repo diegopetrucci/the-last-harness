@@ -1690,3 +1690,38 @@ test("ignores out-of-range ISO reset strings instead of throwing", () => {
   assert.equal(anthropicSnapshot?.windows.session.resetsAt, undefined);
   assert.equal(anthropicSnapshot?.windows.weekly?.resetsAt, undefined);
 });
+
+function usageContextWithSwitchableCredential() {
+  let token = "stored";
+  const ctx = {
+    model: { provider: "anthropic" },
+    modelRegistry: {
+      isUsingOAuth: () => true,
+      getApiKeyForProvider: async () => token,
+      authStorage: { get: () => ({ type: "oauth", access: "stored" }) },
+    },
+  };
+  return {
+    ctx,
+    setToken: (value) => {
+      token = value;
+    },
+  };
+}
+
+function usageResponse(used) {
+  return { ok: true, json: async () => ({ five_hour: { used, limit: 100 } }) };
+}
+
+test("restores context eligibility when a mismatched runtime credential matches again", async () => {
+  const { ctx, setToken } = usageContextWithSwitchableCredential();
+  const service = createTlhSubscriptionUsageService({ fetch: async () => usageResponse(20) });
+  setToken("different");
+  await service.refresh(ctx);
+  assert.equal(service.isEligible(ctx), false);
+  setToken("stored");
+  await service.refresh(ctx);
+  assert.ok(service.getSnapshotForContext(ctx));
+  assert.equal(service.isEligible(ctx), true);
+  assert.equal(service.isEligible("anthropic"), true);
+});

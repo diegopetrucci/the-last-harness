@@ -1021,11 +1021,7 @@ class TlhSubscriptionUsageService {
 
     const target = targetResult.target;
     const cacheKey = target.cacheKey;
-    const activeCacheKey = this.activeCacheKeys.get(provider);
-    if (activeCacheKey && activeCacheKey !== cacheKey) {
-      this.clearProvider(provider);
-    }
-    this.activeCacheKeys.set(provider, cacheKey);
+    this.activateTarget(provider, cacheKey);
     const cached = this.snapshots.get(cacheKey);
     const lastAttempt = this.lastAttempts.get(cacheKey);
     if (!options.force && cached && nowMs - cached.fetchedAt < this.cacheTtlMs) {
