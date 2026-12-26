@@ -35,6 +35,25 @@ import {
 import { buildInstallConfig, parseArgs } from "../scripts/tlh-install.mjs";
 import { renderShellWords } from "../scripts/lib/tlh-install-utils.mjs";
 
+function renderWrapper({ agentDir, binDir, homeDir, packageRoot, piCmd }) {
+  runHelper(
+    "scripts/tlh-wrapper.mjs",
+    [
+      "--agent-dir",
+      agentDir,
+      "--bin-dir",
+      binDir,
+      "--wrapper-name",
+      "tlh",
+      "--package-root",
+      packageRoot,
+      ...(piCmd === undefined ? [] : ["--pi-cmd", piCmd]),
+    ],
+    { homeDir },
+  );
+  return join(binDir, "tlh");
+}
+
 function writeInertMcpGuardFixture(packageRoot) {
   mkdirSync(join(packageRoot, "scripts", "lib"), { recursive: true });
   mkdirSync(join(packageRoot, "config"), { recursive: true });
@@ -198,26 +217,15 @@ test("wrapper guards cold MCP startup, permits warm legacy and management paths,
   writeLoggingPi(pinnedPiDir, piLog);
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
-  const render = (packageRoot = repoRoot) => {
-    runHelper(
-      "scripts/tlh-wrapper.mjs",
-      [
-        "--agent-dir",
-        agentDir,
-        "--bin-dir",
-        binDir,
-        "--wrapper-name",
-        "tlh",
-        "--package-root",
-        packageRoot,
-        "--pi-cmd",
-        join(pinnedPiDir, "pi"),
-      ],
-      { homeDir },
-    );
-  };
-  render();
-  const wrapper = join(binDir, "tlh");
+  const render = (packageRoot = repoRoot) =>
+    renderWrapper({
+      agentDir,
+      binDir,
+      homeDir,
+      packageRoot,
+      piCmd: join(pinnedPiDir, "pi"),
+    });
+  const wrapper = render();
   const wrapperEnv = scrubInstallerEnv({ HOME: homeDir, PATH: process.env.PATH || "" });
 
   const cold = spawnSync(wrapper, ["chat"], {
@@ -335,24 +343,13 @@ test("wrapper uses original node for helpers while exposing isolated bin only fo
   );
   writeVersionedWrapperPi(fakebin, piLog);
 
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-      "--pi-cmd",
-      join(fakebin, "pi"),
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({
+    agentDir,
+    binDir,
+    homeDir,
+    packageRoot,
+    piCmd: join(fakebin, "pi"),
+  });
   const poisonedPathEntries = ["", ".", cwdDir, agentBin];
   if (process.platform !== "win32") poisonedPathEntries.push(cwdLink, agentBinLink);
   poisonedPathEntries.push(fakebin, process.env.PATH || "");
@@ -508,22 +505,7 @@ exit 64`,
     "utf8",
   );
 
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({ agentDir, binDir, homeDir, packageRoot });
   const wrapperEnv = scrubInstallerEnv({
     HOME: homeDir,
     PATH: [fakebin, agentBin, process.env.PATH || ""].join(":"),
@@ -619,22 +601,7 @@ test("wrapper prefers package checkout helpers over profile copies", (t) => {
   writeWrapperHelperLogger(join(agentDir, "tlh", "tlh-tickets.mjs"), "TLH_TICKETS_LOG", "profile");
   writeFileSync(join(agentDir, "tlh", "default-extensions.json"), '[\n  "profile"\n]\n', "utf8");
 
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({ agentDir, binDir, homeDir, packageRoot });
   const wrapperEnv = scrubInstallerEnv({
     HOME: homeDir,
     PATH: process.env.PATH || "",
@@ -747,22 +714,7 @@ test("wrapper ignores stale profile defaults/tickets helpers when package helper
     "utf8",
   );
 
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({ agentDir, binDir, homeDir, packageRoot });
   const wrapperEnv = scrubInstallerEnv({
     HOME: homeDir,
     PATH: process.env.PATH || "",
@@ -843,22 +795,7 @@ test("wrapper falls back to the profile recovery updater when package update hel
     "utf8",
   );
 
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({ agentDir, binDir, homeDir, packageRoot });
   const result = spawnSync(wrapper, ["update", "--dry-run"], {
     env: scrubInstallerEnv({
       HOME: homeDir,
@@ -934,22 +871,7 @@ test("wrapper uses the profile recovery updater before legacy profile update hel
     "utf8",
   );
 
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({ agentDir, binDir, homeDir, packageRoot });
   const result = spawnSync(bashPath, [wrapper, "update", "--quiet"], {
     env: scrubInstallerEnv({
       HOME: homeDir,
@@ -1021,24 +943,13 @@ test("wrapper resolves pi to an absolute command path before exposing isolated b
   );
 
   // Under the private-runtime model, --pi-cmd bakes the absolute pi path at wrapper-creation time.
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-      "--pi-cmd",
-      join(safeBin, "pi"),
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({
+    agentDir,
+    binDir,
+    homeDir,
+    packageRoot,
+    piCmd: join(safeBin, "pi"),
+  });
   const result = spawnSync(wrapper, ["chat"], {
     cwd: cwdDir,
     env: scrubInstallerEnv({
@@ -1096,24 +1007,13 @@ test("wrapper falls back to the sanitized PATH when HOME is unset", (t) => {
   writeVersionedWrapperPi(supportedPiDir, piLog);
 
   // In the private-runtime model, --pi-cmd is baked in at wrapper creation; HOME is not needed at runtime.
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-      "--pi-cmd",
-      join(supportedPiDir, "pi"),
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({
+    agentDir,
+    binDir,
+    homeDir,
+    packageRoot,
+    piCmd: join(supportedPiDir, "pi"),
+  });
   const wrapperEnv = scrubInstallerEnv({
     PATH: [supportedPiDir, agentBin, process.env.PATH || ""].join(":"),
     PI_WRAPPER_LOG: piLog,
@@ -1169,24 +1069,13 @@ test("wrapper --pi-cmd validates the pinned binary before fast-path exec", (t) =
     ].join("\n"),
   );
 
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-      "--pi-cmd",
-      join(pinnedPiDir, "pi"),
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({
+    agentDir,
+    binDir,
+    homeDir,
+    packageRoot,
+    piCmd: join(pinnedPiDir, "pi"),
+  });
   const result = spawnSync(wrapper, ["chat"], {
     env: scrubInstallerEnv({
       HOME: homeDir,
@@ -1229,24 +1118,7 @@ test("wrapper --pi-cmd hard-fails when the pinned path is non-executable", (t) =
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
   const missingPiCmd = join(root, "nonexistent", "pi");
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-      "--pi-cmd",
-      missingPiCmd,
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({ agentDir, binDir, homeDir, packageRoot, piCmd: missingPiCmd });
   const result = spawnSync(wrapper, ["chat"], {
     env: scrubInstallerEnv({
       HOME: homeDir,
@@ -1295,24 +1167,13 @@ test("wrapper --pi-cmd fast path exports PATH as managed_bin:pinned_dir:sanitize
     [`printf 'stale pi intercepted\\n' >"${stalePiLog}"`, "exit 85"].join("\n"),
   );
 
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-      "--pi-cmd",
-      join(pinnedPiDir, "pi"),
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({
+    agentDir,
+    binDir,
+    homeDir,
+    packageRoot,
+    piCmd: join(pinnedPiDir, "pi"),
+  });
   const result = spawnSync(wrapper, ["chat"], {
     env: scrubInstallerEnv({
       HOME: homeDir,
@@ -1393,24 +1254,13 @@ test("wrapper update --extensions helper prepends executable --pi-cmd directory 
     "utf8",
   );
 
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-      "--pi-cmd",
-      join(pinnedPiDir, "pi"),
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({
+    agentDir,
+    binDir,
+    homeDir,
+    packageRoot,
+    piCmd: join(pinnedPiDir, "pi"),
+  });
   const result = spawnSync(wrapper, ["update", "--extensions", "--dry-run"], {
     cwd: cwdDir,
     env: scrubInstallerEnv({
@@ -1493,24 +1343,13 @@ test("wrapper update --extensions helper prepends the pinned private runtime dir
     "utf8",
   );
 
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-      "--pi-cmd",
-      join(pinnedPiDir, "pi"),
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({
+    agentDir,
+    binDir,
+    homeDir,
+    packageRoot,
+    piCmd: join(pinnedPiDir, "pi"),
+  });
   const result = spawnSync(wrapper, ["update", "--extensions", "--dry-run"], {
     cwd: cwdDir,
     env: scrubInstallerEnv({
@@ -1573,24 +1412,13 @@ test("wrapper plain update helper does not prepend executable --pi-cmd directory
     "utf8",
   );
 
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-      "--pi-cmd",
-      join(pinnedPiDir, "pi"),
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({
+    agentDir,
+    binDir,
+    homeDir,
+    packageRoot,
+    piCmd: join(pinnedPiDir, "pi"),
+  });
   const result = spawnSync(wrapper, ["update", "--dry-run"], {
     cwd: cwdDir,
     env: scrubInstallerEnv({
@@ -1659,24 +1487,13 @@ test("wrapper pi exec path exports NODE_COMPILE_CACHE pointing at the runtime pr
     ),
   );
 
-  runHelper(
-    "scripts/tlh-wrapper.mjs",
-    [
-      "--agent-dir",
-      agentDir,
-      "--bin-dir",
-      binDir,
-      "--wrapper-name",
-      "tlh",
-      "--package-root",
-      packageRoot,
-      "--pi-cmd",
-      join(pinnedPiDir, "pi"),
-    ],
-    { homeDir },
-  );
-
-  const wrapper = join(binDir, "tlh");
+  const wrapper = renderWrapper({
+    agentDir,
+    binDir,
+    homeDir,
+    packageRoot,
+    piCmd: join(pinnedPiDir, "pi"),
+  });
   const result = spawnSync(wrapper, ["chat"], {
     env: scrubInstallerEnv({ HOME: homeDir, PATH: process.env.PATH || "" }),
     encoding: "utf8",
