@@ -9,8 +9,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { readSessionRecord, sessionRecordPath } from "../../src/runs/shared/session-record.ts";
+import { supportsOwnedProcessGroupCleanup } from "../../src/runs/shared/process-group-cleanup.ts";
 import { ASYNC_DIR, RESULTS_DIR } from "../../src/shared/types.ts";
-import { waitForAsyncResultFile } from "../support/async-execution-helpers.ts";
+import { waitForAsyncResultFile, waitForMarker } from "../support/async-execution-helpers.ts";
 import type { MockPi } from "../support/helpers.ts";
 import {
   createMockPi,
@@ -60,9 +61,9 @@ describe("resume admission through the session record", () => {
     return id;
   };
 
-  function makeExecutor() {
+  function makeExecutor(ceilingMs = CEILING_MS) {
     return makeNativeResultLifecycleExecutor(tempDir, {
-      agents: [makeAgent("worker", { maxExecutionTimeMs: CEILING_MS })],
+      agents: [makeAgent("worker", { maxExecutionTimeMs: ceilingMs })],
     }).executor;
   }
 
@@ -175,33 +176,51 @@ describe("resume admission through the session record", () => {
   for (const state of ["complete", "failed"] as const) {
     it(`admits exactly one child for concurrent resumes of one ${state} run`, async () => {
       const { id, sessionFile } = writeRun(`concurrent-${state}`, { state });
-      mockPi.onCall({ output: "first", delay: 300 });
-      mockPi.onCall({ output: "second", delay: 300 });
-      const executor = makeExecutor();
+      const generation = okRecord(sessionFile).generation;
+      const ready = path.join(tempDir, "winner-ready");
+      const release = path.join(tempDir, "release-winner");
+      mockPi.onCall({ output: "first", writeMarker: ready, waitForMarker: release });
+      mockPi.onCall({ output: "unexpected second writer" });
+      const executor = makeExecutor(60_000);
       const replies = await Promise.all([resume(executor, id), resume(executor, id)]);
       const admitted = replies.filter((reply) => !reply.isError);
-      for (const reply of replies.filter((candidate) => candidate.isError)) {
-        assert.match(reply.content[0]?.text ?? "", /held by a live owner/);
-      }
       const runIds = admitted.map((reply) => reply.details?.asyncId as string);
       createdIds.push(...runIds);
-      assert.ok(runIds.length >= 1);
-      // The loser (if both passed admission) is refused by its own runner.
-      const results = await Promise.all(
-        replies.filter((r) => !r.isError).map((r) => waitForAsyncResultFile(r.details!.asyncId!)),
-      );
-      assert.equal(results.length, admitted.length);
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      const results = runIds.map(async (runId) => {
+        await waitForAsyncResultFile(runId);
+        return runId;
+      });
+      try {
+        assert.ok(runIds.length >= 1);
+        for (const reply of replies.filter((candidate) => candidate.isError)) {
+          assert.match(reply.content[0]?.text ?? "", /held by a live owner/);
+        }
+        // A cleanly released session can be resumed again. Force the two
+        // requests to overlap until preflight or the losing runner refuses.
+        await waitForMarker(ready);
+        if (runIds.length === 2) {
+          const loser = await Promise.race(results);
+          assert.match(
+            readResult(loser).results?.[0]?.error ?? "",
+            /Refusing to launch child: The session is held by a live owner/,
+          );
+        }
+        const lease = okRecord(sessionFile).lease;
+        assert.ok(lease);
+        assert.equal(mockPi.callCount(), 1);
+        if (supportsOwnedProcessGroupCleanup()) {
+          assert.deepEqual(lease.processGroups, startedMockPiPids(mockPi));
+        }
+      } finally {
+        fs.writeFileSync(release, "");
+        await Promise.all(results);
+      }
       assert.equal(mockPi.callCount(), 1, "only one child may ever run");
       const winners = runIds.filter((runId) => readResult(runId).success);
       assert.equal(winners.length, 1);
-      for (const runId of runIds.filter((candidate) => !winners.includes(candidate))) {
-        assert.match(
-          readResult(runId).results?.[0]?.error ?? "",
-          /Refusing to launch child: The session is held by a live owner/,
-        );
-      }
       const record = okRecord(sessionFile);
+      assert.equal(record.generation, generation + 1);
+      assert.equal(record.cleanFinal?.runId, winners[0]);
       assert.equal(record.lease, undefined);
       assert.equal(record.cleanFinal?.generation, record.generation);
     });
