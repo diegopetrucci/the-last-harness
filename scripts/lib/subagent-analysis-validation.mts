@@ -1,6 +1,10 @@
 /** Strict validation for persisted subagent telemetry before normalization. */
 
-import { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION } from "../../extensions/subagents/src/shared/telemetry-contract.js";
+import {
+  TELEMETRY_STATES as OUTCOME_STATES,
+  ACCEPTANCE_STATUSES,
+  SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION,
+} from "../../extensions/subagents/src/shared/telemetry-contract.js";
 import { TERMINATION_REASONS } from "../../extensions/subagents/src/shared/termination-reasons.js";
 
 export { TERMINATION_REASONS };
@@ -34,27 +38,10 @@ function boundedOpaqueId(value: unknown): boolean {
   });
 }
 
-export const OUTCOME_STATES = new Set([
-  "queued",
-  "running",
-  "completed",
-  "failed",
-  "paused",
-  "cancelled",
-  "continued",
-]);
-export const ACCEPTANCE_STATUSES = new Set([
-  "not-required",
-  "claimed",
-  "attested",
-  "checked",
-  "verified",
-  "reviewed",
-  "accepted",
-  "rejected",
-  "skipped",
-]);
-
+export {
+  TELEMETRY_STATES as OUTCOME_STATES,
+  ACCEPTANCE_STATUSES,
+} from "../../extensions/subagents/src/shared/telemetry-contract.js";
 function strictOptionalFiniteFields(
   value: Record<string, unknown>,
   fields: readonly string[],

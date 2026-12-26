@@ -2,6 +2,7 @@
  * Type definitions for the subagent extension
  */
 
+import type { AcceptanceLedgerStatus } from "./telemetry-contract.ts";
 import * as path from "node:path";
 import { resolveTempRootDir } from "../../../shared/subagent-temp-root.ts";
 import type { Message } from "@earendil-works/pi-ai";
@@ -206,16 +207,7 @@ export function normalizeSubagentRunMode(value: unknown): SubagentRunMode {
 }
 
 /** Acceptance ledger status values; used by telemetry for schema compatibility. */
-export type AcceptanceLedgerStatus =
-  | "not-required"
-  | "claimed"
-  | "attested"
-  | "checked"
-  | "verified"
-  | "reviewed"
-  | "accepted"
-  | "rejected"
-  | "skipped";
+export type { AcceptanceLedgerStatus } from "./telemetry-contract.ts";
 
 export type { SubagentTerminationReason } from "./termination-reasons.ts";
 

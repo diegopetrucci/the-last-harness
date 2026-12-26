@@ -1,6 +1,6 @@
 // Generated from scripts/lib/subagent-analysis-validation.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
 /** Strict validation for persisted subagent telemetry before normalization. */
-import { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION } from "../../extensions/subagents/src/shared/telemetry-contract.js";
+import { TELEMETRY_STATES as OUTCOME_STATES, ACCEPTANCE_STATUSES, SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION, } from "../../extensions/subagents/src/shared/telemetry-contract.js";
 import { TERMINATION_REASONS } from "../../extensions/subagents/src/shared/termination-reasons.js";
 export { TERMINATION_REASONS };
 function isObject(value) {
@@ -28,26 +28,7 @@ function boundedOpaqueId(value) {
         return codePoint < 0x20 || codePoint === 0x7f;
     });
 }
-export const OUTCOME_STATES = new Set([
-    "queued",
-    "running",
-    "completed",
-    "failed",
-    "paused",
-    "cancelled",
-    "continued",
-]);
-export const ACCEPTANCE_STATUSES = new Set([
-    "not-required",
-    "claimed",
-    "attested",
-    "checked",
-    "verified",
-    "reviewed",
-    "accepted",
-    "rejected",
-    "skipped",
-]);
+export { TELEMETRY_STATES as OUTCOME_STATES, ACCEPTANCE_STATUSES, } from "../../extensions/subagents/src/shared/telemetry-contract.js";
 function strictOptionalFiniteFields(value, fields) {
     return fields.every((field) => !hasOwn(value, field) || finiteNonNegativeNumber(value[field]));
 }
