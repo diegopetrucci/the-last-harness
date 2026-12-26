@@ -13,6 +13,7 @@ import {
   removeTempDir,
 } from "../support/helpers.ts";
 import type { MockPi } from "../support/helpers.ts";
+import { reserveFreshRun } from "../../src/runs/background/async-execution.ts";
 import { scaleTestTimeout } from "../support/scale-timeout.ts";
 import {
   ASYNC_DIR,
@@ -220,7 +221,7 @@ describe("async execution output and event streaming", () => {
   it("background summaries preserve empty aggregation after a prequeued interrupt", async () => {
     const id = `async-summary-prequeued-interrupt-${Date.now().toString(36)}`;
     const asyncDir = path.join(ASYNC_DIR, id);
-    fs.mkdirSync(asyncDir, { recursive: true });
+    const reservation = reserveFreshRun(() => id);
     const interruptPath = requestAsyncInterrupt(asyncDir, {
       source: "async-summary-empty-test",
       reason: "before-runner-start",
@@ -228,6 +229,7 @@ describe("async execution output and event streaming", () => {
     assert.ok(fs.existsSync(interruptPath));
 
     const start = executeAsyncSingle(id, {
+      reservation,
       agent: "worker",
       task: "This task must not start",
       agentConfig: makeAgent("worker"),
