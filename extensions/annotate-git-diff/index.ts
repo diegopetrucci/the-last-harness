@@ -2,6 +2,7 @@
 // Adapted from @ryan_nookpi/pi-extension-diff-review (MIT), itself inspired by
 // badlogic/pi-diff-review. See ./README.md for attribution details and
 // ../../docs/upstream-sync-inventory.md for sync/review guidance.
+import { inlineJson } from "../shared/annotation-html.js";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { readSystemClipboard, writeSystemClipboard } from "./clipboard.js";
 import { getCommitFiles, getReviewWindowData, loadReviewFileContents } from "./git.js";
@@ -158,10 +159,6 @@ function parseWindowMessage(data: unknown): ReviewWindowMessage | null {
     default:
       return null;
   }
-}
-
-function escapeForInlineScript(value: string): string {
-  return value.replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
 }
 
 function hasReviewFeedback(payload: ReviewSubmitPayload): boolean {
@@ -327,7 +324,7 @@ export function createAnnotateGitDiffController(
 
       const sendWindowMessage = (message: ReviewHostMessage): void => {
         if (!windows.owns(window)) return;
-        const payload = escapeForInlineScript(JSON.stringify(message));
+        const payload = inlineJson(message);
         window.send(`window.__reviewReceive(${payload});`);
       };
 

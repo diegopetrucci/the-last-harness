@@ -1,4 +1,5 @@
 // Generated from extensions/annotate-git-diff/index.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { inlineJson } from "../shared/annotation-html.js";
 import { readSystemClipboard, writeSystemClipboard } from "./clipboard.js";
 import { getCommitFiles, getReviewWindowData, loadReviewFileContents } from "./git.js";
 import { composeReviewPrompt } from "./prompt.js";
@@ -107,9 +108,6 @@ function parseWindowMessage(data) {
         default:
             return null;
     }
-}
-function escapeForInlineScript(value) {
-    return value.replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
 }
 function hasReviewFeedback(payload) {
     return (payload.overallComment.trim().length > 0 ||
@@ -232,7 +230,7 @@ export function createAnnotateGitDiffController(pi, dependencies = {}) {
             const sendWindowMessage = (message) => {
                 if (!windows.owns(window))
                     return;
-                const payload = escapeForInlineScript(JSON.stringify(message));
+                const payload = inlineJson(message);
                 window.send(`window.__reviewReceive(${payload});`);
             };
             let watcherWarningShown = false;
