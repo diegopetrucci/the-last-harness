@@ -768,18 +768,19 @@ class TlhSubscriptionUsageService {
             return existing;
         }
         this.lastAttempts.set(cacheKey, nowMs);
-        const pending = (async () => {
-            const snapshot = await fetchTlhSubscriptionUsage(target, {
-                fetch: this.fetch,
-                nowMs,
-                timeoutMs: this.timeoutMs,
-            });
-            if (snapshot?.provider === provider && this.activeCacheKeys.get(provider) === cacheKey) {
+        const pending = fetchTlhSubscriptionUsage(target, {
+            fetch: this.fetch,
+            nowMs,
+            timeoutMs: this.timeoutMs,
+        }).then((snapshot) => {
+            if (snapshot?.provider === provider &&
+                this.activeCacheKeys.get(provider) === cacheKey &&
+                this.inFlight.get(cacheKey) === pending) {
                 this.snapshots.set(cacheKey, snapshot);
                 return snapshot;
             }
             return this.snapshotForCacheKey(provider, cacheKey);
-        })();
+        });
         this.inFlight.set(cacheKey, pending);
         try {
             return await pending;
