@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { describe, it, mock } from "node:test";
 import {
   advanceLifecycleContinuation,
+  recoverStaleLifecycleContinuationStatus,
   boundSupervisorSummary,
   isTerminalLifecycleState,
   LifecycleLockExhaustedError,
@@ -1144,6 +1145,81 @@ describe("lifecycle state helpers", () => {
       assert.equal(blocked.recovered, false);
       assert.equal(blocked.liveness, "blocked");
       assert.equal(readStatus(asyncDir)?.lifecycle?.continuation?.continuationRunId, "revived-2");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reclaims a dead launch only before the gate, with session admission and no conflicting evidence", () => {
+    const root = tempRoot("pi-lifecycle-launched-");
+    try {
+      const asyncDir = path.join(root, "source");
+      const dir = path.join(root, "new-run");
+      fs.mkdirSync(dir);
+      writeNormalizedLifecycleStatus(asyncDir, {
+        runId: "source",
+        mode: "single",
+        state: "paused",
+        startedAt: 100,
+        steps: [{ agent: "worker", status: "paused" }],
+        lifecycle: {
+          generation: 0,
+          continuation: {
+            phase: "reserved",
+            claimToken: "claim",
+            ownerPid: 123,
+            claimedAt: 110,
+            continuationRunId: "new-run",
+          },
+        },
+      });
+      const options = {
+        kill: () => {
+          throw Object.assign(new Error(), { code: "ESRCH" });
+        },
+        sessionAdmitted: true,
+        resultsDir: root,
+      };
+      const recover = (overrides: Partial<typeof options> = {}) =>
+        recoverStaleLifecycleContinuationStatus(readStatus(asyncDir)!, asyncDir, 0, {
+          ...options,
+          ...overrides,
+        });
+      assert.equal(recover().recovered, true);
+      advanceLifecycleContinuation(asyncDir, 0, "claim", "new-run", false, () => 120, 456);
+      assert.equal(readStatus(asyncDir)?.lifecycle?.continuation?.ownerPid, 456);
+      assert.equal(recover({ sessionAdmitted: false }).recovered, false);
+      assert.equal(
+        recover({
+          kill: () => {
+            throw new Error("unknown");
+          },
+        }).recovered,
+        false,
+      );
+      for (const file of [
+        path.join(root, "new-run.json"),
+        path.join(root, "new-run.json.claim"),
+        path.join(dir, "status.json"),
+      ]) {
+        fs.writeFileSync(file, "evidence");
+        assert.equal(recover().recovered, false);
+        fs.unlinkSync(file);
+      }
+      assert.equal(recover().recovered, true);
+      for (const pid of [999, 456]) {
+        writeNormalizedLifecycleStatus(dir, {
+          runId: "new-run",
+          mode: "single",
+          pid,
+          state: "running",
+          startedAt: 125,
+          steps: [{ agent: "worker", status: "pending" }],
+        });
+        assert.equal(recover().recovered, pid === 456);
+      }
+      advanceLifecycleContinuation(asyncDir, 0, "claim", "new-run", true, () => 130);
+      assert.equal(recover().recovered, false);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

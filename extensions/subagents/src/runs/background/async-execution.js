@@ -912,6 +912,7 @@ export function executeAsyncSingle(id, params) {
         return awaitedOwner ? awaitedOwner.fail(message) : formatAsyncStartError("single", message);
     }
     if (spawnResult.pid) {
+        params.onSpawned?.(spawnResult.pid);
         awaitedOwner?.markSpawned(spawnResult.pid, spawnResult.ownership);
         ctx.pi.events.emit(SUBAGENT_ASYNC_STARTED_EVENT, {
             lifecycleArtifactVersion: SUBAGENT_LIFECYCLE_ARTIFACT_VERSION,

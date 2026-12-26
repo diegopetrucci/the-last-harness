@@ -181,6 +181,7 @@ export function reserveFreshRun(nextId: () => string = randomUUID) {
 }
 
 interface AsyncSingleParams {
+  onSpawned?: (pid: number) => void;
   reservation?: ReturnType<typeof reserveRun>;
   /** Internal-only opt-in; public schemas intentionally do not expose this. */
   awaited?: boolean;
@@ -1422,6 +1423,7 @@ export function executeAsyncSingle<T extends AsyncSingleParams>(
   }
 
   if (spawnResult.pid) {
+    params.onSpawned?.(spawnResult.pid);
     awaitedOwner?.markSpawned(spawnResult.pid, spawnResult.ownership);
     ctx.pi.events.emit(SUBAGENT_ASYNC_STARTED_EVENT, {
       lifecycleArtifactVersion: SUBAGENT_LIFECYCLE_ARTIFACT_VERSION,

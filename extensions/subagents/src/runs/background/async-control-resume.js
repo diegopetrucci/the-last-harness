@@ -139,7 +139,11 @@ function claimPausedAwaitingSupervisorTarget(target, continuationRunId, callerKe
         }
         revalidateOwnerEvidence(target, callerKey, persisted.sessionId);
         let current = persisted;
-        const recovered = recoverStaleLifecycleContinuationStatus(current, asyncDir, target.index);
+        const recovered = recoverStaleLifecycleContinuationStatus(current, asyncDir, target.index, {
+            kill: options.kill,
+            resultsDir: RESULTS_DIR,
+            sessionAdmitted: true,
+        });
         if (recovered.recovered)
             current = recovered.status;
         const currentStep = current.steps?.[target.index];
@@ -224,8 +228,8 @@ function claimPausedAwaitingSupervisorTarget(target, continuationRunId, callerKe
                 }),
             });
         },
-        markSpawned: () => {
-            advanceLifecycleContinuation(asyncDir, target.index, decision.claimToken, continuationRunId, false);
+        markSpawned: (pid) => {
+            advanceLifecycleContinuation(asyncDir, target.index, decision.claimToken, continuationRunId, false, undefined, pid);
         },
     };
 }
@@ -796,10 +800,14 @@ export async function resumeAsyncRun(input) {
         const continuationTelemetry = continuationTelemetryMetadata(sourceTelemetry, target.runId, "index" in target ? target.index : undefined);
         const continuationTelemetryProvenance = continuationTelemetry.provenance ?? input.deps.telemetryProvenance;
         const continuationTelemetryLineage = continuationTelemetry.lineage;
+        let spawnedPid;
         let result;
         try {
             result = (input.deps.executeAsyncSingle ?? executeAsyncSingle)(runId, {
                 reservation,
+                onSpawned: (pid) => {
+                    spawnedPid = pid;
+                },
                 agent: target.agent,
                 ...(claimedPause
                     ? {
@@ -869,7 +877,7 @@ export async function resumeAsyncRun(input) {
         }
         const revivedId = result.details.asyncId ?? runId;
         if (claimedPause)
-            claimedPause.markSpawned();
+            claimedPause.markSpawned(spawnedPid);
         else if (result.details.asyncId)
             persistContinuationTelemetry(target, result.details.asyncId);
         return {

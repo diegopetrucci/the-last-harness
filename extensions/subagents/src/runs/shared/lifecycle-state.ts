@@ -907,16 +907,56 @@ function readFallback(asyncDir: string, error: LifecycleLockExhaustedError): Asy
   return persisted;
 }
 
-function continuationTargetExists(
+function continuationTargetBlocks(
   sourceAsyncDir: string,
-  id: string,
-  options: { asyncDirRoot?: string; resultsDir?: string },
+  continuation: AsyncLifecycleContinuationMetadata,
+  options: ContinuationRecoveryOptions,
 ): boolean {
-  const root = path.resolve(options.asyncDirRoot ?? path.dirname(path.resolve(sourceAsyncDir)));
-  return (
-    fs.existsSync(path.join(root, id)) ||
-    Boolean(options.resultsDir && fs.existsSync(path.join(options.resultsDir, `${id}.json`)))
-  );
+  const id = continuation.continuationRunId;
+  if (!id) return continuation.phase === "launched";
+  if (path.basename(id) !== id || id === "." || id === "..") return true;
+  const dir = path.join(options.asyncDirRoot ?? path.dirname(path.resolve(sourceAsyncDir)), id);
+  try {
+    if (options.resultsDir) {
+      const result = path.join(options.resultsDir, id + ".json");
+      if (
+        fs.lstatSync(result, { throwIfNoEntry: false }) ||
+        fs.lstatSync(result + ".claim", { throwIfNoEntry: false })
+      )
+        return true;
+    }
+    const target = fs.lstatSync(dir, { throwIfNoEntry: false });
+    // Before the gate commits, the runner cannot start child work. Only a
+    // locked replacement claim can fence out a late gate on this same source.
+    if (continuation.phase === "launched") {
+      if (!options.sessionAdmitted || !options.resultsDir || continuation.launchedAt === undefined)
+        return true;
+      if (!target) return false;
+      if (!target.isDirectory()) return true;
+      const file = fs.lstatSync(path.join(dir, "status.json"), { throwIfNoEntry: false });
+      if (!file) return false;
+      if (!file.isFile()) return true;
+      // The runner publishes its initial pending step just before taking the gate.
+      const status = readStatus(dir, { cache: false });
+      return (
+        status?.runId !== id ||
+        status.pid !== continuation.ownerPid ||
+        status.state !== "running" ||
+        status.steps?.length !== 1 ||
+        status.steps[0]?.status !== "pending"
+      );
+    }
+    if (!target) return false;
+    return !(
+      options.sessionAdmitted &&
+      options.resultsDir &&
+      continuation.phase === "reserved" &&
+      target.isDirectory() &&
+      fs.readdirSync(dir).length === 0
+    );
+  } catch {
+    return true;
+  }
 }
 
 const continuationDone = (continuation?: AsyncLifecycleContinuationMetadata): boolean =>
@@ -1018,6 +1058,7 @@ export function advanceLifecycleContinuation(
   runId: string,
   finalize: boolean,
   now?: () => number,
+  runnerPid?: number,
 ): ContinuationAdvance {
   // A generation conflict means another writer committed, so retrying makes system
   // progress; loop (not recurse) so sustained contention cannot grow the stack.
@@ -1057,7 +1098,7 @@ export function advanceLifecycleContinuation(
                   lifecycle: withLifecycleContinuation(status, index, {
                     ...gate.continuation,
                     phase: "launched",
-                    ownerPid: undefined,
+                    ownerPid: runnerPid,
                     launchedAt: at,
                     continuationRunId: runId,
                   }),
@@ -1075,6 +1116,8 @@ export function advanceLifecycleContinuation(
 }
 
 interface ContinuationRecoveryOptions {
+  /** Only the locked resume path, after checking the session writer lease. */
+  sessionAdmitted?: boolean;
   kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
   now?: () => number;
   asyncDirRoot?: string;
@@ -1102,10 +1145,7 @@ export function recoverStaleLifecycleContinuationStatus(
 
   const liveness = checkPidLiveness(continuation.ownerPid, options.kill);
   if (liveness !== "dead") return { status: current, recovered: false, liveness };
-  if (
-    continuation.continuationRunId &&
-    continuationTargetExists(asyncDir, continuation.continuationRunId, options)
-  )
+  if (continuationTargetBlocks(asyncDir, continuation, options))
     return { status: current, recovered: false, liveness: "blocked" };
   return {
     status: {

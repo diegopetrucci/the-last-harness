@@ -233,7 +233,7 @@ type PausedContinuationClaim = {
   asyncDir: string;
   claimToken: string;
   rollbackReserved: () => void;
-  markSpawned: () => void;
+  markSpawned: (pid?: number) => void;
 };
 
 function revivedPressureOptions(
@@ -313,7 +313,11 @@ function claimPausedAwaitingSupervisorTarget(
     // result) before any reconciliation or claim write.
     revalidateOwnerEvidence(target, callerKey, persisted.sessionId);
     let current = persisted;
-    const recovered = recoverStaleLifecycleContinuationStatus(current, asyncDir, target.index);
+    const recovered = recoverStaleLifecycleContinuationStatus(current, asyncDir, target.index, {
+      kill: options.kill,
+      resultsDir: RESULTS_DIR,
+      sessionAdmitted: true,
+    });
     if (recovered.recovered) current = recovered.status;
     const currentStep = current.steps?.[target.index];
     if (current.state === "cancelled" || currentStep?.status === "cancelled")
@@ -421,13 +425,15 @@ function claimPausedAwaitingSupervisorTarget(
         }),
       });
     },
-    markSpawned: () => {
+    markSpawned: (pid) => {
       advanceLifecycleContinuation(
         asyncDir,
         target.index,
         decision.claimToken,
         continuationRunId,
         false,
+        undefined,
+        pid,
       );
     },
   };
@@ -1135,6 +1141,7 @@ export async function resumeAsyncRun(input: {
       continuationTelemetry.provenance ?? input.deps.telemetryProvenance;
     const continuationTelemetryLineage: SubagentTelemetryLineage | undefined =
       continuationTelemetry.lineage;
+    let spawnedPid: number | undefined;
     let result: {
       content: Array<{ type: "text"; text: string }>;
       details: Details;
@@ -1143,6 +1150,9 @@ export async function resumeAsyncRun(input: {
     try {
       result = (input.deps.executeAsyncSingle ?? executeAsyncSingle)(runId, {
         reservation,
+        onSpawned: (pid: number) => {
+          spawnedPid = pid;
+        },
         agent: target.agent,
         ...(claimedPause
           ? {
@@ -1215,7 +1225,7 @@ export async function resumeAsyncRun(input: {
     }
 
     const revivedId = result.details.asyncId ?? runId;
-    if (claimedPause) claimedPause.markSpawned();
+    if (claimedPause) claimedPause.markSpawned(spawnedPid);
     else if (result.details.asyncId) persistContinuationTelemetry(target, result.details.asyncId);
 
     return {

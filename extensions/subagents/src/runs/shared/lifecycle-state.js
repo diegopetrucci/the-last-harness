@@ -655,10 +655,51 @@ function readFallback(asyncDir, error) {
         throw error;
     return persisted;
 }
-function continuationTargetExists(sourceAsyncDir, id, options) {
-    const root = path.resolve(options.asyncDirRoot ?? path.dirname(path.resolve(sourceAsyncDir)));
-    return (fs.existsSync(path.join(root, id)) ||
-        Boolean(options.resultsDir && fs.existsSync(path.join(options.resultsDir, `${id}.json`))));
+function continuationTargetBlocks(sourceAsyncDir, continuation, options) {
+    const id = continuation.continuationRunId;
+    if (!id)
+        return continuation.phase === "launched";
+    if (path.basename(id) !== id || id === "." || id === "..")
+        return true;
+    const dir = path.join(options.asyncDirRoot ?? path.dirname(path.resolve(sourceAsyncDir)), id);
+    try {
+        if (options.resultsDir) {
+            const result = path.join(options.resultsDir, id + ".json");
+            if (fs.lstatSync(result, { throwIfNoEntry: false }) ||
+                fs.lstatSync(result + ".claim", { throwIfNoEntry: false }))
+                return true;
+        }
+        const target = fs.lstatSync(dir, { throwIfNoEntry: false });
+        if (continuation.phase === "launched") {
+            if (!options.sessionAdmitted || !options.resultsDir || continuation.launchedAt === undefined)
+                return true;
+            if (!target)
+                return false;
+            if (!target.isDirectory())
+                return true;
+            const file = fs.lstatSync(path.join(dir, "status.json"), { throwIfNoEntry: false });
+            if (!file)
+                return false;
+            if (!file.isFile())
+                return true;
+            const status = readStatus(dir, { cache: false });
+            return (status?.runId !== id ||
+                status.pid !== continuation.ownerPid ||
+                status.state !== "running" ||
+                status.steps?.length !== 1 ||
+                status.steps[0]?.status !== "pending");
+        }
+        if (!target)
+            return false;
+        return !(options.sessionAdmitted &&
+            options.resultsDir &&
+            continuation.phase === "reserved" &&
+            target.isDirectory() &&
+            fs.readdirSync(dir).length === 0);
+    }
+    catch {
+        return true;
+    }
 }
 const continuationDone = (continuation) => continuation?.phase === "completed" ||
     continuation?.phase === "continued" ||
@@ -711,7 +752,7 @@ function continuationGate(status, index, claimToken, runId) {
     return { kind: continuation.phase === "launched" ? "launched" : "ready", continuation };
 }
 const MAX_CONTINUATION_LOCK_RETRIES = 3;
-export function advanceLifecycleContinuation(asyncDir, index, claimToken, runId, finalize, now) {
+export function advanceLifecycleContinuation(asyncDir, index, claimToken, runId, finalize, now, runnerPid) {
     let lockExhaustions = 0;
     for (;;) {
         const current = readStatus(asyncDir, { cache: false });
@@ -743,7 +784,7 @@ export function advanceLifecycleContinuation(asyncDir, index, claimToken, runId,
                             lifecycle: withLifecycleContinuation(status, index, {
                                 ...gate.continuation,
                                 phase: "launched",
-                                ownerPid: undefined,
+                                ownerPid: runnerPid,
                                 launchedAt: at,
                                 continuationRunId: runId,
                             }),
@@ -777,8 +818,7 @@ export function recoverStaleLifecycleContinuationStatus(current, asyncDir, index
     const liveness = checkPidLiveness(continuation.ownerPid, options.kill);
     if (liveness !== "dead")
         return { status: current, recovered: false, liveness };
-    if (continuation.continuationRunId &&
-        continuationTargetExists(asyncDir, continuation.continuationRunId, options))
+    if (continuationTargetBlocks(asyncDir, continuation, options))
         return { status: current, recovered: false, liveness: "blocked" };
     return {
         status: {
