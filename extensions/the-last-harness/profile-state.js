@@ -1,5 +1,5 @@
 // Generated from extensions/the-last-harness/profile-state.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { closeSync, constants, lstatSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync, } from "node:fs";
+import { closeSync, constants, lstatSync, mkdirSync, openSync, renameSync, rmdirSync, unlinkSync, writeFileSync, } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -174,6 +174,41 @@ export function writeGuardedTlhStateFile(statePath, content, resolveExpectedPath
     }
     return writeTlhStateFileAtomically(statePath, content);
 }
+export function withTlhStateLock(resolvePath, update) {
+    try {
+        const file = resolvePath();
+        if (!file ||
+            dirname(file) !== tlhStateDir() ||
+            !canUseTlhStateDir(file, resolvePath) ||
+            !canReplaceTlhStateFile(file))
+            return;
+        const lock = file + ".lock";
+        for (let attempt = 0;; attempt++) {
+            try {
+                mkdirSync(lock, { mode: 0o700 });
+                break;
+            }
+            catch (error) {
+                if (!isRecord(error) || error.code !== "EEXIST" || attempt >= 10)
+                    return;
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+            }
+        }
+        const owner = lstatSync(lock);
+        try {
+            if (resolvePath() === file && canReplaceTlhStateFile(file))
+                return update();
+        }
+        finally {
+            const current = lstatSync(lock);
+            if (current.dev === owner.dev && current.ino === owner.ino)
+                rmdirSync(lock);
+        }
+    }
+    catch {
+    }
+    return undefined;
+}
 function writeTlhStartupState(state) {
     try {
         const statePath = tlhStartupStatePath();
@@ -186,7 +221,21 @@ function writeTlhStartupState(state) {
     }
 }
 export function updateTlhStartupState(updates) {
-    writeTlhStartupState({ ...readTlhStartupState(), ...updates });
+    withTlhStateLock(tlhStartupStatePath, () => {
+        const current = readTlhStartupState();
+        writeTlhStartupState({
+            ...current,
+            ...updates,
+            ...(updates.updateCheck
+                ? {
+                    updateCheck: {
+                        ...(isRecord(current.updateCheck) ? current.updateCheck : {}),
+                        ...updates.updateCheck,
+                    },
+                }
+                : {}),
+        });
+    });
 }
 export function tlhSettingsPathForWrite() {
     const agentDir = getAgentDir();

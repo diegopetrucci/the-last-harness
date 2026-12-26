@@ -249,7 +249,6 @@ function maybeNotifyCachedTlhUpdate(ctx, currentVersion, state, options = {}) {
     if (!latestRelease || !isNewerTlhVersion(latestRelease.version, currentVersion)) {
         return false;
     }
-    const updateCheck = getTlhUpdateCheckState(state);
     const notificationKey = notifiedTlhUpdateKey(latestRelease.version);
     if (notifiedTlhUpdateVersions.has(notificationKey) || !canNotifyTlhUpdate(options)) {
         return false;
@@ -258,7 +257,6 @@ function maybeNotifyCachedTlhUpdate(ctx, currentVersion, state, options = {}) {
     notifiedTlhUpdateVersions.add(notificationKey);
     updateTlhStartupState({
         updateCheck: {
-            ...updateCheck,
             latestVersion: latestRelease.version,
             latestTagName: latestRelease.tagName,
             latestReleaseUrl: latestRelease.releaseUrl,
@@ -278,7 +276,7 @@ function safelyRunTlhUpdateCheck(operation) {
 async function runMaybeNotifyAvailableTlhUpdate(installNotice) {
     const currentVersion = getTlhVersion();
     const mainTrackCommitSha = getMainTrackCommitSha(installNotice);
-    let state = readTlhStartupState();
+    const state = readTlhStartupState();
     if (!shouldRefreshTlhLatestRelease(state)) {
         return {
             currentVersion,
@@ -287,7 +285,6 @@ async function runMaybeNotifyAvailableTlhUpdate(installNotice) {
     }
     updateTlhStartupState({
         updateCheck: {
-            ...getTlhUpdateCheckState(state),
             checkedAt: new Date(tlhUpdateCheckHooks.now()).toISOString(),
         },
     });
@@ -299,14 +296,11 @@ async function runMaybeNotifyAvailableTlhUpdate(installNotice) {
         latestReleasePromise,
         mainTrackComparisonPromise,
     ]);
-    state = readTlhStartupState();
-    const updateCheck = getTlhUpdateCheckState(state);
     const normalizedComparison = mainTrackCommitSha
         ? (normalizeMainTrackComparison(mainTrackComparison) ?? { status: "unavailable" })
         : undefined;
     updateTlhStartupState({
         updateCheck: {
-            ...updateCheck,
             ...(latestRelease
                 ? {
                     latestVersion: latestRelease.version,

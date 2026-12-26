@@ -366,7 +366,6 @@ function maybeNotifyCachedTlhUpdate(
   if (!latestRelease || !isNewerTlhVersion(latestRelease.version, currentVersion)) {
     return false;
   }
-  const updateCheck = getTlhUpdateCheckState(state);
   const notificationKey = notifiedTlhUpdateKey(latestRelease.version);
   if (notifiedTlhUpdateVersions.has(notificationKey) || !canNotifyTlhUpdate(options)) {
     return false;
@@ -375,7 +374,6 @@ function maybeNotifyCachedTlhUpdate(
   notifiedTlhUpdateVersions.add(notificationKey);
   updateTlhStartupState({
     updateCheck: {
-      ...updateCheck,
       latestVersion: latestRelease.version,
       latestTagName: latestRelease.tagName,
       latestReleaseUrl: latestRelease.releaseUrl,
@@ -400,7 +398,7 @@ async function runMaybeNotifyAvailableTlhUpdate(
 ): Promise<TlhUpdateCheckResult> {
   const currentVersion = getTlhVersion();
   const mainTrackCommitSha = getMainTrackCommitSha(installNotice);
-  let state = readTlhStartupState();
+  const state = readTlhStartupState();
   if (!shouldRefreshTlhLatestRelease(state)) {
     return {
       currentVersion,
@@ -410,7 +408,6 @@ async function runMaybeNotifyAvailableTlhUpdate(
 
   updateTlhStartupState({
     updateCheck: {
-      ...getTlhUpdateCheckState(state),
       checkedAt: new Date(tlhUpdateCheckHooks.now()).toISOString(),
     },
   });
@@ -428,14 +425,11 @@ async function runMaybeNotifyAvailableTlhUpdate(
     mainTrackComparisonPromise,
   ]);
 
-  state = readTlhStartupState();
-  const updateCheck = getTlhUpdateCheckState(state);
   const normalizedComparison = mainTrackCommitSha
     ? (normalizeMainTrackComparison(mainTrackComparison) ?? { status: "unavailable" as const })
     : undefined;
   updateTlhStartupState({
     updateCheck: {
-      ...updateCheck,
       ...(latestRelease
         ? {
             latestVersion: latestRelease.version,

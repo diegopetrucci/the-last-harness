@@ -10,7 +10,7 @@ import {
   type ProviderModelReference,
 } from "./model-defaults.js";
 import { getTlhPrimaryEffortOverride } from "./primary-agent-runtime-settings.js";
-import { tlhStatePath, writeGuardedTlhStateFile } from "./profile-state.js";
+import { tlhStatePath, writeGuardedTlhStateFile, withTlhStateLock } from "./profile-state.js";
 import type { AgentPrompt, SubagentMetadata, ThinkingLevel, TlhSettings } from "./types.js";
 
 /** Cross-module contract: a provider is known only when it is a non-empty string. */
@@ -182,10 +182,6 @@ export function readReconcileState(): ReconcileState {
   }
 }
 
-/**
- * Best-effort write. Concurrent sessions can race and drop one acknowledgment;
- * the only consequence is a repeated startup notice, so this stays unlocked.
- */
 export function writeReconcileState(state: ReconcileState): boolean {
   try {
     const statePath = tlhReconcileStatePath();
@@ -211,36 +207,39 @@ export function writeReconcileState(state: ReconcileState): boolean {
  * that acknowledging under one provider does not erase prior acknowledgments
  * recorded under a different provider.
  *
- * Returns `true` when state is successfully persisted, `false` otherwise (see
- * `writeReconcileState` for the accepted concurrency limitation).
+ * Returns true when the merge was persisted.
  */
 export function updateReconcileAcknowledgedSnapshot(
   snapshot: Record<string, AcknowledgedRoleSnapshot>,
   lastDecisionAt?: string,
 ): boolean {
-  const current = readReconcileState();
-  const merged: Record<string, AcknowledgedRoleSnapshot> = {
-    ...current.acknowledgedSnapshot,
-  };
-  for (const [name, incoming] of Object.entries(snapshot)) {
-    const existing = merged[name];
-    if (existing != null && incoming.byProvider != null) {
-      // Deep-merge byProvider so a new-provider acknowledgment does not erase
-      // previous ones recorded under other providers.
-      merged[name] = {
-        ...existing,
-        byProvider: { ...existing.byProvider, ...incoming.byProvider },
+  return (
+    withTlhStateLock(tlhReconcileStatePath, () => {
+      const current = readReconcileState();
+      const merged: Record<string, AcknowledgedRoleSnapshot> = {
+        ...current.acknowledgedSnapshot,
       };
-    } else {
-      // No existing entry, or incoming lacks byProvider (old-shape passthrough): replace.
-      merged[name] = incoming;
-    }
-  }
-  return writeReconcileState({
-    ...current,
-    acknowledgedSnapshot: merged,
-    ...(lastDecisionAt !== undefined ? { lastDecisionAt } : {}),
-  });
+      for (const [name, incoming] of Object.entries(snapshot)) {
+        const existing = merged[name];
+        if (existing != null && incoming.byProvider != null) {
+          // Deep-merge byProvider so a new-provider acknowledgment does not erase
+          // previous ones recorded under other providers.
+          merged[name] = {
+            ...existing,
+            byProvider: { ...existing.byProvider, ...incoming.byProvider },
+          };
+        } else {
+          // No existing entry, or incoming lacks byProvider (old-shape passthrough): replace.
+          merged[name] = incoming;
+        }
+      }
+      return writeReconcileState({
+        ...current,
+        acknowledgedSnapshot: merged,
+        ...(lastDecisionAt !== undefined ? { lastDecisionAt } : {}),
+      });
+    }) ?? false
+  );
 }
 
 type PackagedAgent = Pick<AgentPrompt, "name" | "tlhModelDefaults" | "tlhModelDefaultsSource"> &
