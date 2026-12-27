@@ -1,3 +1,9 @@
+import type {
+  SupervisorReason,
+  ContactSupervisorParams,
+  SupervisorRequestToolDetails,
+  ParentSupervisorToolDetails,
+} from "../../src/supervisor/native-supervisor-channel.ts";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -22,35 +28,9 @@ import {
 } from "../../src/runs/shared/pi-args.ts";
 import type { SubagentState } from "../../src/shared/types.ts";
 
-type SupervisorReason = "need_decision" | "interview_request" | "progress_update";
-
-interface SupervisorRequestToolDetails {
-  delivered: boolean;
-  requestId: string;
-  reason: SupervisorReason;
-}
-
-interface PublicPendingSupervisorRequest {
-  id: string;
-  runId: string;
-  agent: string;
-  childIndex: number;
-  reason: SupervisorReason;
-  expectsReply: boolean;
-}
-
-type ParentSupervisorToolDetails =
-  | { active: true; pending: number; root: string }
-  | { pending: PublicPendingSupervisorRequest[] };
-
-type NativeSupervisorToolResult = {
-  content: Array<{ type: "text"; text: string }>;
-  details: ParentSupervisorToolDetails;
-};
-type ContactSupervisorToolResult = {
-  content: Array<{ type: "text"; text: string }>;
-  details: SupervisorRequestToolDetails;
-};
+type SupervisorToolResult<T> = { content: Array<{ type: "text"; text: string }>; details: T };
+type NativeSupervisorToolResult = SupervisorToolResult<ParentSupervisorToolDetails>;
+type ContactSupervisorToolResult = SupervisorToolResult<SupervisorRequestToolDetails>;
 
 function supervisorText(result: NativeSupervisorToolResult): string {
   return result.content[0]?.text ?? "";
@@ -876,7 +856,7 @@ describe("native supervisor channel", () => {
       {
         execute: (
           _id: string,
-          params: { reason: SupervisorReason; message?: string; interview?: unknown },
+          params: ContactSupervisorParams,
           signal?: AbortSignal,
         ) => Promise<ContactSupervisorToolResult>;
       }
@@ -887,7 +867,7 @@ describe("native supervisor channel", () => {
         name: string;
         execute: (
           _id: string,
-          params: { reason: SupervisorReason; message?: string; interview?: unknown },
+          params: ContactSupervisorParams,
           signal?: AbortSignal,
         ) => Promise<ContactSupervisorToolResult>;
       }) => {
@@ -946,7 +926,7 @@ describe("native supervisor channel", () => {
       {
         execute: (
           _id: string,
-          params: { reason: SupervisorReason; message?: string },
+          params: Pick<ContactSupervisorParams, "reason" | "message">,
         ) => Promise<ContactSupervisorToolResult>;
       }
     >();
@@ -956,7 +936,7 @@ describe("native supervisor channel", () => {
         name: string;
         execute: (
           _id: string,
-          params: { reason: SupervisorReason; message?: string },
+          params: Pick<ContactSupervisorParams, "reason" | "message">,
         ) => Promise<ContactSupervisorToolResult>;
       }) => {
         registeredTools.set(tool.name, tool);

@@ -26,6 +26,11 @@ const require = createRequire(import.meta.url);
 const builtinFs = require("node:fs") as typeof fs;
 const mutableProcess = process as typeof process & { kill: typeof process.kill };
 const originalKill = process.kill;
+type DirectoryReadOptions =
+  | BufferEncoding
+  | { encoding?: BufferEncoding | null; withFileTypes?: boolean; recursive?: boolean }
+  | null;
+
 const originalReaddirSync = builtinFs.readdirSync;
 
 function readDirectoryEntries(target: fs.PathLike): Dirent<string>[] {
@@ -33,13 +38,7 @@ function readDirectoryEntries(target: fs.PathLike): Dirent<string>[] {
 }
 
 function onlyAsyncDir(asyncDir: string): void {
-  builtinFs.readdirSync = ((
-    target: fs.PathLike,
-    options?:
-      | BufferEncoding
-      | { encoding?: BufferEncoding | null; withFileTypes?: boolean; recursive?: boolean }
-      | null,
-  ) => {
+  builtinFs.readdirSync = ((target: fs.PathLike, options?: DirectoryReadOptions) => {
     if (target === NESTED_RUNS_DIR) return [];
     if (target === ASYNC_DIR)
       return readDirectoryEntries(target).filter((entry) => entry.name === path.basename(asyncDir));
@@ -104,13 +103,7 @@ describe("pause-all shortcut handler", () => {
     });
 
     const kills = stubPortableInterruptKill();
-    builtinFs.readdirSync = ((
-      target: fs.PathLike,
-      options?:
-        | BufferEncoding
-        | { encoding?: BufferEncoding | null; withFileTypes?: boolean; recursive?: boolean }
-        | null,
-    ) => {
+    builtinFs.readdirSync = ((target: fs.PathLike, options?: DirectoryReadOptions) => {
       if (target === ASYNC_DIR || target === NESTED_RUNS_DIR) return [];
       return originalReaddirSync(target, options as never);
     }) as typeof fs.readdirSync;
@@ -176,13 +169,7 @@ describe("pause-all shortcut handler", () => {
     );
 
     const kills = stubPortableInterruptKill();
-    builtinFs.readdirSync = ((
-      target: fs.PathLike,
-      options?:
-        | BufferEncoding
-        | { encoding?: BufferEncoding | null; withFileTypes?: boolean; recursive?: boolean }
-        | null,
-    ) => {
+    builtinFs.readdirSync = ((target: fs.PathLike, options?: DirectoryReadOptions) => {
       if (target === NESTED_RUNS_DIR) {
         const error = new Error("permission denied") as NodeJS.ErrnoException;
         error.code = "EACCES";
@@ -228,13 +215,7 @@ describe("pause-all shortcut handler", () => {
     );
 
     const kills = stubPortableInterruptKill();
-    builtinFs.readdirSync = ((
-      target: fs.PathLike,
-      options?:
-        | BufferEncoding
-        | { encoding?: BufferEncoding | null; withFileTypes?: boolean; recursive?: boolean }
-        | null,
-    ) => {
+    builtinFs.readdirSync = ((target: fs.PathLike, options?: DirectoryReadOptions) => {
       if (target === ASYNC_DIR) return [];
       const entries = originalReaddirSync(target, options as never);
       // Production readdirSync on nested directories uses { withFileTypes: true }, so entries are Dirents.
@@ -281,13 +262,7 @@ describe("pause-all shortcut handler", () => {
       kills.push({ pid, signal });
       return true;
     }) as typeof process.kill;
-    builtinFs.readdirSync = ((
-      target: fs.PathLike,
-      options?:
-        | BufferEncoding
-        | { encoding?: BufferEncoding | null; withFileTypes?: boolean; recursive?: boolean }
-        | null,
-    ) => {
+    builtinFs.readdirSync = ((target: fs.PathLike, options?: DirectoryReadOptions) => {
       if (target === ASYNC_DIR) return [];
       const entries = originalReaddirSync(target, options as never);
       // Production readdirSync on nested directories uses { withFileTypes: true }, so entries are Dirents.
