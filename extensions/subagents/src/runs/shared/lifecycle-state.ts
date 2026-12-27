@@ -10,6 +10,9 @@ import type {
   AsyncLifecycleContinuationPhase,
   AsyncPauseMetadata,
   AsyncStatus,
+  AsyncStatusStep,
+  KillFn,
+  PidLiveness,
 } from "../../shared/types.ts";
 import {
   boundSubagentAttemptFacts,
@@ -44,7 +47,7 @@ const TERMINAL_RUN_STATES = new Set(["complete", "failed", "cancelled", "paused"
 
 const ACTIVE_RUN_STATES = new Set(["queued", "running", "pausing"]);
 
-type StatusStep = NonNullable<AsyncStatus["steps"]>[number];
+type StatusStep = AsyncStatusStep;
 
 type AnyRecord = Record<string, unknown>;
 
@@ -63,7 +66,7 @@ export const isCompletedLifecycleStepState = (value: unknown): boolean =>
 export const statusStepIsTerminal = (status: string): boolean =>
   isCompletedLifecycleStepState(status) || status === "failed" || status === "cancelled";
 
-export type PidLiveness = "alive" | "dead" | "unknown";
+export type { PidLiveness };
 
 type ContinuationClaimLiveness =
   | PidLiveness
@@ -90,7 +93,7 @@ export const isLifecycleTransitionContentionError = (error: unknown): boolean =>
   error instanceof LifecycleGenerationConflictError || error instanceof LifecycleLockExhaustedError;
 
 export type LifecycleLockOptions = {
-  kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+  kill?: KillFn;
   now?: () => number;
   retryDelaysMs?: readonly number[];
 };
@@ -385,10 +388,7 @@ function completeOwner(owner: TransitionLockOwner): owner is Required<Transition
   return owner.token !== undefined && owner.pid !== undefined && owner.acquiredAt !== undefined;
 }
 
-export function checkPidLiveness(
-  pid: number,
-  kill: (pid: number, signal?: NodeJS.Signals | 0) => boolean = process.kill,
-): PidLiveness {
+export function checkPidLiveness(pid: number, kill: KillFn = process.kill): PidLiveness {
   try {
     kill(pid, 0);
     return "alive";
@@ -1130,7 +1130,7 @@ export function advanceLifecycleContinuation(
 interface ContinuationRecoveryOptions {
   /** Only the locked resume path, after checking the session writer lease. */
   sessionAdmitted?: boolean;
-  kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+  kill?: KillFn;
   now?: () => number;
   asyncDirRoot?: string;
   resultsDir?: string;
@@ -1221,7 +1221,7 @@ export function recoverStaleLifecycleContinuationClaim(
 export function recoverStoppedLifecycleOwnership(
   status: AsyncStatus,
   options: {
-    kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+    kill?: KillFn;
     now?: () => number;
     /**
      * Whether a session file is a resume checkpoint (see `isResumableSessionCheckpoint`).

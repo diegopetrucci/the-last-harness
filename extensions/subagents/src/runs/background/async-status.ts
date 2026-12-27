@@ -1,3 +1,4 @@
+import type { ReconciliationOptions } from "./stale-run-reconciler.ts";
 import { latestTimestamp } from "./async-status-boundary.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -8,24 +9,12 @@ import {
   shortenPath,
 } from "../../shared/formatters.ts";
 import { formatActivityLabel, formatParallelOutcome } from "../../shared/status-format.ts";
-import {
-  type ChildLocationSnapshot,
-  parsePersistedChildLocationSnapshot,
-} from "../../shared/child-location.ts";
+import { parsePersistedChildLocationSnapshot } from "../../shared/child-location.ts";
 import {
   type ActivityState,
-  type AsyncJobStep,
   type AsyncStatus,
-  type CostSummary,
-  type ContextPressureProjection,
-  type ContextPressureThreshold,
-  type ContextUsageDiagnostics,
-  type SubagentModelIdentity,
-  type SubagentModelResolution,
-  type SubagentRunMode,
+  type AsyncStatusStep,
   normalizeSubagentRunMode,
-  type SubagentTerminationReason,
-  type TokenUsage,
 } from "../../shared/types.ts";
 import { readInterruptRequest } from "./control-channel.ts";
 import { readStatus } from "../../shared/utils.ts";
@@ -36,100 +25,97 @@ import {
   MAX_UNREADABLE_STATUS_REPORTS,
   type AsyncStatusReadError,
 } from "./async-status-boundary.ts";
-import type { AsyncStatusReadOptions } from "../../shared/utils.ts";
 import { isProtectedPausedLifecycle, protectedLifecycleText } from "../shared/lifecycle-privacy.ts";
 import { immutableTerminal, isCompletedLifecycleStepState } from "../shared/lifecycle-state.ts";
 import { openFinishedRuns } from "./finished-runs.ts";
 import { safeTerminalDocument, safeTerminalText } from "../../shared/display-text.ts";
-import type { RecentTool } from "../../shared/recent-progress.ts";
 import { normalizeSubagentRunTelemetry } from "../../shared/telemetry.ts";
 
-interface AsyncRunStepSummary {
+interface AsyncRunStepSummary extends Pick<
+  AsyncStatusStep,
+  | "agent"
+  | "status"
+  | "activityState"
+  | "idleEpisodeId"
+  | "compaction"
+  | "lastActivityAt"
+  | "currentTool"
+  | "currentToolArgs"
+  | "currentToolStartedAt"
+  | "currentPath"
+  | "interruptRequestedAt"
+  | "recentTools"
+  | "recentOutput"
+  | "turnCount"
+  | "toolCount"
+  | "steerCount"
+  | "lastSteerAt"
+  | "durationMs"
+  | "timeoutMs"
+  | "deadlineAt"
+  | "tokens"
+  | "totalCost"
+  | "skills"
+  | "skillsWarning"
+  | "model"
+  | "thinking"
+  | "modelIdentity"
+  | "modelResolution"
+  | "contextUsage"
+  | "contextPressure"
+  | "contextPressureCrossedThresholds"
+  | "terminationReason"
+  | "sessionFile"
+  | "attemptedModels"
+  | "error"
+  | "timedOut"
+  | "projectAgent"
+  | "childLocation"
+  | "ticketId"
+> {
   index: number;
-  agent: string;
-  status: AsyncJobStep["status"];
-  activityState?: ActivityState;
-  idleEpisodeId?: string;
-  compaction?: { reason: import("../../shared/types.ts").CompactionReason };
-  lastActivityAt?: number;
-  currentTool?: string;
-  currentToolArgs?: string;
-  currentToolStartedAt?: number;
-  currentPath?: string;
-  interruptRequestedAt?: number;
-  recentTools?: RecentTool[];
-  recentOutput?: string[];
-  turnCount?: number;
-  toolCount?: number;
-  steerCount?: number;
-  lastSteerAt?: number;
-  durationMs?: number;
-  timeoutMs?: number;
-  deadlineAt?: number;
-  tokens?: TokenUsage;
-  totalCost?: CostSummary;
-  skills?: string[];
-  skillsWarning?: string;
-  model?: string;
-  thinking?: string;
-  modelIdentity?: SubagentModelIdentity;
-  modelResolution?: SubagentModelResolution;
-  contextUsage?: ContextUsageDiagnostics;
-  contextPressure?: ContextPressureProjection;
-  contextPressureCrossedThresholds?: ContextPressureThreshold[];
-  terminationReason?: SubagentTerminationReason;
-  sessionFile?: string;
-  attemptedModels?: string[];
-  error?: string;
-  timedOut?: boolean;
-  projectAgent?: import("../../agents/project-agent-loader.ts").ProjectAgentIdentity;
-  /**
-   * Dispatch-time snapshot of child location facts. Carried verbatim from the
-   * persisted step so the tracker's restore path exposes it on AsyncJobState
-   * steps before the first poll.
-   */
-  childLocation?: ChildLocationSnapshot;
-  ticketId?: string;
 }
 
-export interface AsyncRunSummary {
+export interface AsyncRunSummary extends Pick<
+  AsyncStatus,
+  | "awaited"
+  | "sessionId"
+  | "pid"
+  | "state"
+  | "lifecycle"
+  | "error"
+  | "activityState"
+  | "lastActivityAt"
+  | "currentTool"
+  | "currentToolStartedAt"
+  | "currentPath"
+  | "turnCount"
+  | "toolCount"
+  | "steerCount"
+  | "lastSteerAt"
+  | "mode"
+  | "cwd"
+  | "startedAt"
+  | "lastUpdate"
+  | "endedAt"
+  | "timeoutMs"
+  | "deadlineAt"
+  | "timedOut"
+  | "currentStep"
+  | "pendingAppends"
+  | "sessionDir"
+  | "outputFile"
+  | "totalTokens"
+  | "totalCost"
+  | "sessionFile"
+  | "pause"
+  | "projectAgents"
+  | "telemetry"
+> {
   id: string;
   asyncDir: string;
-  awaited?: boolean;
-  sessionId?: string;
-  pid?: number;
-  state: AsyncStatus["state"];
-  lifecycle?: AsyncStatus["lifecycle"];
-  error?: string;
-  activityState?: ActivityState;
-  lastActivityAt?: number;
-  currentTool?: string;
-  currentToolStartedAt?: number;
-  currentPath?: string;
   interruptRequestedAt?: number;
-  turnCount?: number;
-  toolCount?: number;
-  steerCount?: number;
-  lastSteerAt?: number;
-  mode: SubagentRunMode;
-  cwd?: string;
-  startedAt: number;
-  lastUpdate?: number;
-  endedAt?: number;
-  timeoutMs?: number;
-  deadlineAt?: number;
-  timedOut?: boolean;
-  currentStep?: number;
-  pendingAppends?: number;
   steps: AsyncRunStepSummary[];
-  sessionDir?: string;
-  outputFile?: string;
-  totalTokens?: TokenUsage;
-  totalCost?: CostSummary;
-  sessionFile?: string;
-  pause?: AsyncStatus["pause"];
-  projectAgents?: import("../../agents/project-agent-loader.ts").ProjectAgentIdentity[];
-  telemetry?: import("../../shared/telemetry.ts").SubagentRunTelemetry;
 }
 
 export interface AsyncRunUnreadableStatusIssue {
@@ -149,15 +135,11 @@ interface AsyncRunRestoreScanResult {
   unsafeIssues: AsyncRunUnsafeEntryIssue[];
 }
 
-interface AsyncRunListOptions {
+interface AsyncRunListOptions extends ReconciliationOptions {
   states?: Array<AsyncRunSummary["state"]>;
   sessionId?: string;
   limit?: number;
-  resultsDir?: string;
-  kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
-  now?: () => number;
   reconcile?: boolean;
-  statusRead?: AsyncStatusReadOptions;
   onUnreadable?: (issue: AsyncRunUnreadableStatusIssue) => void;
   onUnsafe?: (issue: AsyncRunUnsafeEntryIssue) => void;
   onFinished?: (entry: string) => void;
@@ -484,19 +466,21 @@ export function scanAsyncRunsForRestore(
   return { runs: finalizeRunList(collector.runs, options.limit), issues, unsafeIssues };
 }
 
-function formatActivityFacts(input: {
-  activityState?: ActivityState;
-  lastActivityAt?: number;
-  currentTool?: string;
-  currentToolStartedAt?: number;
-  currentPath?: string;
-  turnCount?: number;
-  toolCount?: number;
-  interruptRequestedAt?: number;
-  steerCount?: number;
-  lastSteerAt?: number;
-  privacySafe?: boolean;
-}): string | undefined {
+function formatActivityFacts(
+  input: Pick<
+    AsyncRunSummary,
+    | "activityState"
+    | "lastActivityAt"
+    | "currentTool"
+    | "currentToolStartedAt"
+    | "currentPath"
+    | "turnCount"
+    | "toolCount"
+    | "interruptRequestedAt"
+    | "steerCount"
+    | "lastSteerAt"
+  > & { privacySafe?: boolean },
+): string | undefined {
   if (input.interruptRequestedAt !== undefined) return "pausing…";
   const facts: string[] = [];
   const currentTool = input.currentTool ? safeTerminalText(input.currentTool) : undefined;

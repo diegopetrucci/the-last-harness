@@ -1,3 +1,8 @@
+import type { ExecutionTimeoutOwner } from "../../agents/execution-ceiling.ts";
+import type { ReconciliationOptions } from "./stale-run-reconciler.ts";
+import type { AsyncRunLocation } from "./async-resume.ts";
+import type { AsyncRunUnreadableStatusIssue } from "./async-status.ts";
+import type { AsyncRunSelector, AsyncStatusStep } from "../../shared/types.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -32,7 +37,6 @@ import { resolveSubagentRunId } from "./run-id-resolver.ts";
 import { reconcileAsyncRun } from "./stale-run-reconciler.ts";
 import { formatOwnedProcessGroupCleanup } from "../shared/process-group-cleanup.ts";
 import { formatUnreadableStatus, isAsyncStatusReadError } from "./async-status-boundary.ts";
-import type { AsyncStatusReadOptions } from "../../shared/utils.ts";
 import { formatSupervisorPauseMessage } from "../../shared/pause-messages.ts";
 import { lifecycleContinuationForIndex } from "../shared/lifecycle-state.ts";
 import {
@@ -46,25 +50,14 @@ import {
   safeTerminalText,
 } from "../../shared/display-text.ts";
 
-export interface RunStatusParams {
+export interface RunStatusParams extends AsyncRunSelector {
   action?: "status";
-  id?: string;
-  /** Internal directory override used by trusted control callers; not model-facing. */
-  dir?: string;
-  /** Select a direct async child for pause/continuation guidance. */
-  index?: number;
 }
 
-interface RunStatusDeps {
+interface RunStatusDeps extends ReconciliationOptions {
   asyncDirRoot?: string;
-  resultsDir?: string;
-  kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
-  now?: () => number;
-  statusRead?: AsyncStatusReadOptions;
   state?: SubagentState;
 }
-
-type AsyncStatusStep = NonNullable<AsyncStatus["steps"]>[number];
 
 type AsyncResultStatusData = {
   id?: string;
@@ -78,7 +71,7 @@ type AsyncResultStatusData = {
   pause?: { kind?: string };
   sessionId?: unknown;
   timedOut?: boolean;
-  timeoutOwner?: "role" | "run";
+  timeoutOwner?: ExecutionTimeoutOwner;
   terminationReason?: string;
   sessionFile?: string;
   results?: Array<{
@@ -90,7 +83,7 @@ type AsyncResultStatusData = {
     success?: boolean;
     exitCode?: number | null;
     timedOut?: boolean;
-    timeoutOwner?: "role" | "run";
+    timeoutOwner?: ExecutionTimeoutOwner;
     terminationReason?: string;
   }>;
 };
@@ -147,10 +140,7 @@ function isPausedAwaitingSupervisorStatus(status: AsyncStatus): boolean {
   return status.state === "paused" && status.pause?.kind === "awaiting_supervisor";
 }
 
-function isPausedAwaitingSupervisorStep(
-  status: AsyncStatus,
-  step: NonNullable<AsyncStatus["steps"]>[number],
-): boolean {
+function isPausedAwaitingSupervisorStep(status: AsyncStatus, step: AsyncStatusStep): boolean {
   return (
     status.state === "paused" &&
     step.status === "paused" &&
@@ -158,19 +148,13 @@ function isPausedAwaitingSupervisorStep(
   );
 }
 
-function isPausedCohortStep(
-  status: AsyncStatus,
-  step: NonNullable<AsyncStatus["steps"]>[number],
-): boolean {
+function isPausedCohortStep(status: AsyncStatus, step: AsyncStatusStep): boolean {
   return (
     status.state === "paused" && step.status === "paused" && step.pause?.kind === "cohort_pause"
   );
 }
 
-function isPausingLifecycleStep(
-  status: AsyncStatus,
-  step: NonNullable<AsyncStatus["steps"]>[number],
-): boolean {
+function isPausingLifecycleStep(status: AsyncStatus, step: AsyncStatusStep): boolean {
   return Boolean(step.pause?.kind) && (status.state === "pausing" || step.status === "pausing");
 }
 
@@ -499,11 +483,7 @@ export function inspectSubagentStatus(
   const currentSessionId = deps.state?.currentSessionId ?? undefined;
   if (!params.id && !params.dir) {
     try {
-      const unreadableStatuses: Array<{
-        entry: string;
-        asyncDir: string;
-        statusPath: string;
-      }> = [];
+      const unreadableStatuses: AsyncRunUnreadableStatusIssue[] = [];
       const runs = listAsyncRuns(asyncDirRoot, {
         states: ["queued", "running"],
         sessionId: currentSessionId,
@@ -529,11 +509,7 @@ export function inspectSubagentStatus(
     }
   }
 
-  let location: {
-    asyncDir: string | null;
-    resultPath: string | null;
-    resolvedId?: string;
-  };
+  let location: AsyncRunLocation;
   try {
     const requestedId = params.id;
     if (!params.dir && requestedId) {

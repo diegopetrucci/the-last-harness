@@ -1,3 +1,4 @@
+import type { KillFn } from "../../shared/types.ts";
 import { isRoleBudgetExhausted } from "./resume-evidence.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -279,7 +280,7 @@ function claimPausedAwaitingSupervisorTarget(
   callerKey: string,
   effectiveContextWindow?: number,
   options: {
-    kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+    kill?: KillFn;
     /** Latest context usage from the session record; wins over the lifecycle step's. */
     recordContextUsage?: ContextUsageDiagnostics;
   } = {},
@@ -452,7 +453,7 @@ async function queueLiveAsyncResume(input: {
   target: AsyncResumeSourceTarget & { kind: "live" };
   followUp: string;
   state: SubagentState;
-  kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+  kill?: KillFn;
 }): Promise<SubagentToolResult<Details>> {
   if (!input.target.asyncDir) {
     return {
