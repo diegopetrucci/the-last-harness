@@ -1245,8 +1245,84 @@ test("failure after linking the target removes the linked copy", () => {
   });
   assert.deepEqual(linkedCopy, readFileSync(linkFailure.globalLegacy), result.output);
   assert.equal(result.exitCode, 1);
+  assert.match(result.output, /no required copies remain/);
   assert.equal(existsSync(linkFailure.globalNative), false);
   assert.match(readFileSync(linkFailure.settings, "utf8"), /2\.36\.0/);
+});
+
+test("a post-link edit survives and does not prevent rollback of an earlier copy", () => {
+  const value = twoSettingsFixture();
+  const inputs = [value.settings, value.projectSettings, value.globalLegacy, value.projectLegacy];
+  const before = inputs.map((path) => readFileSync(path));
+  let linked;
+  const result = applyTwoSettings(value, {
+    afterTargetLink: (_source, target, index) => {
+      if (index !== 1) return;
+      linked = readFileSync(target);
+      writeFileSync(target, "editor contents\n");
+      throw new Error("failure after concurrent edit");
+    },
+  });
+  assert.deepEqual(linked, before[3]);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /rollback could not be fully verified/);
+  assert.match(result.output, /copies were retained \(1\)/);
+  assert.doesNotMatch(result.output, /editor contents|no required copies remain/);
+  assert.equal(existsSync(value.globalNative), false);
+  assert.equal(readFileSync(value.projectNative, "utf8"), "editor contents\n");
+  assert.deepEqual(
+    inputs.map((path) => readFileSync(path)),
+    before,
+  );
+  assert.deepEqual(readdirSync(value.agent).sort(), ["mcp.json", "settings.json"]);
+  assert.deepEqual(readdirSync(value.projectPi).sort(), [
+    "mcp-adapter.json",
+    "mcp.json",
+    "settings.json",
+  ]);
+});
+
+test("post-link replacement with identical bytes is retained and reported", () => {
+  const value = twoSettingsFixture();
+  let replacement;
+  const result = applyTwoSettings(value, {
+    afterTargetLink: (source, target) => {
+      writeFileSync(target + ".new", readFileSync(source));
+      renameSync(target + ".new", target);
+      replacement = lstatSync(target).ino;
+    },
+  });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /rollback could not be fully verified/);
+  assert.equal(lstatSync(value.globalNative).ino, replacement);
+  assert.deepEqual(readFileSync(value.globalNative), readFileSync(value.globalLegacy));
+  assert.equal(existsSync(value.projectNative), false);
+});
+
+test("failed unlink during post-link rollback reports the retained copy", (t) => {
+  const value = twoSettingsFixture();
+  const unlink = fs.unlinkSync;
+  let refused = false;
+  fs.unlinkSync = (path) => {
+    if (path !== value.globalNative) return unlink(path);
+    refused = true;
+    throw new Error("cannot remove published target");
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    fs.unlinkSync = unlink;
+    syncBuiltinESMExports();
+  });
+  const result = applyTwoSettings(value, {
+    afterTargetLink: () => {
+      throw new Error("failure before copy returns");
+    },
+  });
+  assert.equal(refused, true);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /copies were retained \(1\)/);
+  assert.doesNotMatch(result.output, /no required copies remain/);
+  assert.deepEqual(readFileSync(value.globalNative), readFileSync(value.globalLegacy));
 });
 
 test("a source edit after copying removes the copy and preserves the edit", () => {
