@@ -202,7 +202,8 @@ export function acquireProfileOperation(agentDir) {
     mkdirSync(root, { recursive: true });
     const lock = join(root, ".tlh-profile-operation.lock");
     const host = Buffer.from(hostname()).toString("hex");
-    const owner = join(lock, host + "-" + process.pid + "-" + randomUUID());
+    const token = host + "-" + process.pid + "-" + randomUUID();
+    let owner = join(lock, "staging-" + token);
     try {
         mkdirSync(lock, { mode: 0o700 });
     }
@@ -222,13 +223,22 @@ export function acquireProfileOperation(agentDir) {
         rmdirSync(lock);
         throw error;
     }
-    return () => {
-        rmdirSync(owner);
-        rmdirSync(lock);
+    return {
+        beginProfileWrites() {
+            // A child writing the shared profile can outlive its parent. Switch
+            // before spawning so a crash cannot leave a reclaimable staging token.
+            const writer = join(lock, "writer-" + token);
+            renameSync(owner, writer);
+            owner = writer;
+        },
+        release() {
+            rmdirSync(owner);
+            rmdirSync(lock);
+        },
     };
 }
-// Only a dead same-host installer can be reclaimed. An uninstaller,
-// malformed marker or uncertain liveness always blocks. Only the contender
+// Only a dead same-host owner still in staging can be reclaimed. A writer,
+// uninstaller or unknown marker always blocks. Only the contender
 // that removes this exact unique owner name may remove the empty parent.
 function recoverProfileOperation(lock, host) {
     if (!lstatSync(lock).isDirectory())
@@ -237,7 +247,7 @@ function recoverProfileOperation(lock, host) {
     if (entries.length !== 1)
         return false;
     const token = entries[0];
-    const match = /^([a-f0-9]+)-([1-9][0-9]*)-([a-f0-9-]{36})$/.exec(token);
+    const match = /^staging-([a-f0-9]+)-([1-9][0-9]*)-([a-f0-9-]{36})$/.exec(token);
     if (!match || match[1] !== host)
         return false;
     try {

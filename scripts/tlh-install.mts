@@ -31,6 +31,7 @@ import {
 import {
   type DEFAULT_VALID_UPDATE_TRACKS as VALID_UPDATE_TRACKS,
   acquireProfileOperation,
+  type ProfileOperation,
   assertSafeSettingsTarget,
   copySafeProfileFile,
   ensureSafeProfileDir,
@@ -1840,15 +1841,18 @@ async function runInstallFlow(config: InstallConfig): Promise<void> {
   requireCommand(config, "git");
   await preflightRuntimeSupportFiles(config, supportFileIo(config));
 
-  const release = config.dryRun ? undefined : acquireProfileOperation(config.agentDir);
+  const operation = config.dryRun ? undefined : acquireProfileOperation(config.agentDir);
   try {
-    await applyInstall(config);
+    await applyInstall(config, operation);
   } finally {
-    release?.();
+    operation?.release();
   }
 }
 
-async function applyInstall(config: InstallConfig): Promise<void> {
+async function applyInstall(
+  config: InstallConfig,
+  operation: ProfileOperation | undefined,
+): Promise<void> {
   const piInstalledByTlhPreference = readPiInstalledByTlhPreference(config);
   invalidatePreviousReadiness(config);
   const { installed: piInstalledByTlh, piCmd, runtimePrefix } = installPiIfNeeded(config);
@@ -1862,6 +1866,7 @@ async function applyInstall(config: InstallConfig): Promise<void> {
       ? piInstalledByTlhPreference
       : false;
   config.piCmd = piCmd;
+  operation?.beginProfileWrites();
   installHarnessPackage(config);
   await installSupportFilesToProfile(config);
   const retiredSubagentPackages = config.noSettings

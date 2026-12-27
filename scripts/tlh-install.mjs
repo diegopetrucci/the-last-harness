@@ -1365,15 +1365,15 @@ async function runInstallFlow(config) {
     requireCommand(config, "npm");
     requireCommand(config, "git");
     await preflightRuntimeSupportFiles(config, supportFileIo(config));
-    const release = config.dryRun ? undefined : acquireProfileOperation(config.agentDir);
+    const operation = config.dryRun ? undefined : acquireProfileOperation(config.agentDir);
     try {
-        await applyInstall(config);
+        await applyInstall(config, operation);
     }
     finally {
-        release?.();
+        operation?.release();
     }
 }
-async function applyInstall(config) {
+async function applyInstall(config, operation) {
     const piInstalledByTlhPreference = readPiInstalledByTlhPreference(config);
     invalidatePreviousReadiness(config);
     const { installed: piInstalledByTlh, piCmd, runtimePrefix } = installPiIfNeeded(config);
@@ -1387,6 +1387,7 @@ async function applyInstall(config) {
             ? piInstalledByTlhPreference
             : false;
     config.piCmd = piCmd;
+    operation?.beginProfileWrites();
     installHarnessPackage(config);
     await installSupportFilesToProfile(config);
     const retiredSubagentPackages = config.noSettings

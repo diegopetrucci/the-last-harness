@@ -608,15 +608,15 @@ function reportSubagentExtensionConfigMigration(args, result) {
 function runPackageUpdate(args) {
     assertPackageUpdateTargetSafe(args.agentDir);
     assertPackageUpdateArgs(args);
-    const release = args.dryRun ? undefined : acquireProfileOperation(args.agentDir);
+    const operation = args.dryRun ? undefined : acquireProfileOperation(args.agentDir);
     try {
-        applyPackageUpdate(args);
+        applyPackageUpdate(args, operation);
     }
     finally {
-        release?.();
+        operation?.release();
     }
 }
-function applyPackageUpdate(args) {
+function applyPackageUpdate(args, operation) {
     assertMcpAdapterExtensionUpdateSafe(args.agentDir);
     const sanitizedEnv = envWithSanitizedPath(process.env, args.agentDir);
     // Always use the absolute private TLH runtime pi binary rather than resolving
@@ -638,6 +638,7 @@ function applyPackageUpdate(args) {
         if (args.verbose)
             console.log(`Pi: ${piCommand}`);
     }
+    operation?.beginProfileWrites();
     const result = spawnSync(piCommand, [...PACKAGE_UPDATE_ARGS], {
         stdio: "inherit",
         env: {

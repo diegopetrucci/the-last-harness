@@ -23,6 +23,7 @@ import type { JsonValue } from "@earendil-works/pi-ai";
 
 import {
   acquireProfileOperation,
+  type ProfileOperation,
   DEFAULT_VALID_UPDATE_TRACKS,
   pathIsProtectedPiConfig,
 } from "./lib/tlh-install-paths.mjs";
@@ -761,14 +762,14 @@ function reportSubagentExtensionConfigMigration(
 function runPackageUpdate(args: CliArgs): void {
   assertPackageUpdateTargetSafe(args.agentDir);
   assertPackageUpdateArgs(args);
-  const release = args.dryRun ? undefined : acquireProfileOperation(args.agentDir);
+  const operation = args.dryRun ? undefined : acquireProfileOperation(args.agentDir);
   try {
-    applyPackageUpdate(args);
+    applyPackageUpdate(args, operation);
   } finally {
-    release?.();
+    operation?.release();
   }
 }
-function applyPackageUpdate(args: CliArgs): void {
+function applyPackageUpdate(args: CliArgs, operation: ProfileOperation | undefined): void {
   assertMcpAdapterExtensionUpdateSafe(args.agentDir);
   const sanitizedEnv = envWithSanitizedPath(process.env, args.agentDir);
   // Always use the absolute private TLH runtime pi binary rather than resolving
@@ -794,6 +795,7 @@ function applyPackageUpdate(args: CliArgs): void {
     console.log("Updating The Last Harness isolated extensions...");
     if (args.verbose) console.log(`Pi: ${piCommand}`);
   }
+  operation?.beginProfileWrites();
   const result = spawnSync(piCommand, [...PACKAGE_UPDATE_ARGS], {
     stdio: "inherit",
     env: {
