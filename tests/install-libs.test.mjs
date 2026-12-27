@@ -313,14 +313,17 @@ test("writeSafeProfileFile preserves existing file mode when overwriting", (t) =
   const root = tempFixture(t);
   const agentDir = join(root, "agent");
   const homeDir = join(root, "home");
+  const profilePath = join(agentDir, "settings.json");
   mkdirSync(homeDir, { recursive: true });
   mkdirSync(agentDir, { recursive: true });
-  writeFileSync(join(agentDir, "settings.json"), "before\n", { mode: 0o640 });
+  writeFileSync(profilePath, "before\n");
+  chmodSync(profilePath, 0o640);
+  assert.equal(lstatSync(profilePath).mode & 0o777, 0o640);
 
   writeSafeProfileFile({ agentDir }, "settings.json", "after\n", "isolated settings", { homeDir });
 
-  assert.equal(readFileSync(join(agentDir, "settings.json"), "utf8"), "after\n");
-  assert.equal(lstatSync(join(agentDir, "settings.json")).mode & 0o777, 0o640);
+  assert.equal(readFileSync(profilePath, "utf8"), "after\n");
+  assert.equal(lstatSync(profilePath).mode & 0o777, 0o640);
 });
 
 test("writeProfileFileWithBackup preserves backup bytes and modes", (t) => {
@@ -331,7 +334,9 @@ test("writeProfileFileWithBackup preserves backup bytes and modes", (t) => {
   const previousContent = Buffer.from([0x00, 0xff, 0x10, 0x80]);
   const nextContent = Buffer.from([0xfe, 0x01, 0x7f]);
   mkdirSync(agentDir, { recursive: true });
-  writeFileSync(profilePath, previousContent, { mode: 0o640 });
+  writeFileSync(profilePath, previousContent);
+  chmodSync(profilePath, 0o640);
+  assert.equal(lstatSync(profilePath).mode & 0o777, 0o640);
 
   const result = writeProfileFileWithBackup(profilePath, nextContent, {
     targetLabel: "profile target",

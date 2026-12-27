@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { type as osType } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { parseEnv } from "node:util";
 
 import { createJiti } from "jiti";
 
@@ -562,11 +564,36 @@ test("launch telemetry honours a project-scope disabled override", async (t) => 
   );
 });
 
+function expectedOsName() {
+  if (process.platform === "darwin") return "macOS";
+  if (process.platform === "win32") return "Windows";
+  if (process.platform !== "linux") return osType();
+
+  let release;
+  try {
+    release = readFileSync("/etc/os-release", "utf8");
+  } catch {
+    return "Linux";
+  }
+  const { NAME, ID } = parseEnv(release);
+  return (NAME || ID || "Linux").trim() || "unknown";
+}
+
+function assertNoTelemetryPaths(payload) {
+  // A distribution name can contain a slash. Require the exact independently read OS name.
+  const { "Tlh.Device.osName": osName, ...otherFields } = payload;
+  assert.equal(osName, expectedOsName(), "Tlh.Device.osName must match the host OS name");
+  for (const [key, value] of Object.entries(otherFields)) {
+    assert.doesNotMatch(value, /[/\\]/, `${key} must not contain a path separator`);
+  }
+}
+
 test("project settings are filtered when launch telemetry is sent", async (t) => {
   // No payload value may carry a path, project name, or other user string: the reported values
   // are the same privacy-filtered sentinels regardless of where the project root lives.
   const payload = await captureSubagentPayload(t, {
     projectSettings: {
+      theme: "private-project-theme",
       subagents: { agentOverrides: { developer: { model: "/Users/someone/private/model.gguf" } } },
     },
   });
@@ -577,12 +604,22 @@ test("project settings are filtered when launch telemetry is sent", async (t) =>
     "custom:unknown",
     "unrecognised model strings must be filtered to 'custom'; combined as modelEffort",
   );
-  for (const value of Object.values(payload)) {
-    assert.doesNotMatch(
-      String(value),
-      /[/\\]/,
-      `telemetry value must not contain a path separator: ${value}`,
-    );
+  assert.doesNotMatch(JSON.stringify(payload), /private-project-theme|someone|model\.gguf/);
+  assertNoTelemetryPaths(payload);
+});
+
+test("launch telemetry privacy checks reject private paths in model and device fields", async (t) => {
+  const payload = await captureSubagentPayload(t);
+  assertNoTelemetryPaths(payload);
+  for (const [key, value] of [
+    ["Tlh.Subagent.developer.modelEffort", "/Users/someone/private/model.gguf:unknown"],
+    ["Tlh.Device.osVersion", "C:\\Users\\someone\\private"],
+    ["Tlh.Device.osName", `${payload["Tlh.Device.osName"]}/private/project`],
+  ]) {
+    assert.throws(() => assertNoTelemetryPaths({ ...payload, [key]: value }), {
+      code: "ERR_ASSERTION",
+      actual: value,
+    });
   }
 });
 
