@@ -1,15 +1,13 @@
 #!/usr/bin/env node
 // Generated from scripts/tlh-gnosis.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, fchmodSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
-import { assignOptionValue, backupPathWithTimestamp, expandHomePath, readJsonFile, resolveTlhAgentDir, } from "./lib/tlh-install-utils.mjs";
+import { assignOptionValue, downloadHelperAsset, sha256File, backupPathWithTimestamp, fetchHelperAsset, expandHomePath, readJsonFile, resolveTlhAgentDir, } from "./lib/tlh-install-utils.mjs";
 import { commitSettings, SettingsConflictError, settingsSnapshotText, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
 const VALIDATION_TIMEOUT_MS = 5_000;
-const DOWNLOAD_TIMEOUT_MS = 30_000;
 const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
 const DEFAULT_GNOSIS_VERSION = "0.5.5";
 function usage() {
@@ -184,25 +182,11 @@ function gnosisPlatform() {
 function unsupportedGnosisPlatformMessage() {
     return `Unsupported platform for managed Gnosis install: ${process.platform}/${process.arch}. Prebuilt gn binaries are only available for darwin/linux on x64/arm64.`;
 }
-async function fetchWithTimeout(url, options = {}) {
-    const response = await fetch(url, {
-        ...options,
-        headers: {
-            "User-Agent": "tlh-gnosis-installer",
-            ...options.headers,
-        },
-        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-        throw new Error(`${response.status} ${response.statusText}`);
-    }
-    return response;
-}
 async function resolveGnosisVersion(args) {
     if (args.gnosisVersion && args.gnosisVersion !== "latest") {
         return args.gnosisVersion.replace(/^v/, "");
     }
-    const response = await fetchWithTimeout(`https://github.com/${args.gnosisRepo}/releases/latest`, {
+    const response = await fetchHelperAsset("tlh-gnosis-installer", `https://github.com/${args.gnosisRepo}/releases/latest`, {
         method: "HEAD",
         redirect: "follow",
     });
@@ -213,19 +197,9 @@ async function resolveGnosisVersion(args) {
     }
     return version;
 }
-async function downloadToFile(url, path) {
-    const response = await fetchWithTimeout(url);
-    const content = Buffer.from(await response.arrayBuffer());
-    writeFileSync(path, content);
-}
 async function fetchText(url) {
-    const response = await fetchWithTimeout(url);
+    const response = await fetchHelperAsset("tlh-gnosis-installer", url);
     return response.text();
-}
-function sha256File(path) {
-    const hash = createHash("sha256");
-    hash.update(readFileSync(path));
-    return hash.digest("hex");
 }
 function checksumForAsset(checksumsText, assetName) {
     for (const line of checksumsText.split(/\r?\n/)) {
@@ -361,7 +335,7 @@ async function installManagedGnosis(args, agentDir, resolvedVersion) {
         // rejection if one request fails while the other is still in flight. Archive errors
         // surface first, matching the previous sequential behavior.
         const [archiveResult, checksumsResult] = await Promise.allSettled([
-            downloadToFile(url, archivePath),
+            downloadHelperAsset("tlh-gnosis-installer", url, archivePath),
             fetchText(checksumsUrl),
         ]);
         if (archiveResult.status === "rejected")

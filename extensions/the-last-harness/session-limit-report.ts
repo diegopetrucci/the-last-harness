@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "../shared/map-with-concurrency.js";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -23,6 +24,9 @@ import {
   renderTable,
   TOKENS_REPORT_CSS,
   type TokensReportSessionManager,
+  formatInteger,
+  formatCurrency,
+  PERCENT_FORMATTER,
   writeLocalTokensReport,
 } from "./tokens.js";
 import type { TlhSubscriptionUsageSnapshot } from "./types.js";
@@ -30,19 +34,6 @@ import type { TlhSubscriptionUsageSnapshot } from "./types.js";
 export const SESSION_LIMIT_REPORT_COMMAND_NAME = "what-consumed-my-session-limit-and-tokens";
 const COMMAND_HELP = `Usage: /${SESSION_LIMIT_REPORT_COMMAND_NAME}`;
 const REPORT_FILE_NAME = "session-limit-report.html";
-
-const INTEGER_FORMATTER = new Intl.NumberFormat("en-US");
-const USD_FORMATTER = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 4,
-});
-const PERCENT_FORMATTER = new Intl.NumberFormat("en-US", {
-  style: "percent",
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 1,
-});
 
 type SessionLimitReportDependencies = {
   /** Override for opening the report (injectable for tests). */
@@ -58,23 +49,6 @@ type SessionLimitReportDependencies = {
 const SESSION_PARSE_CONCURRENCY = 8;
 
 /** Maps items with at most `limit` calls in flight; results keep input order. */
-async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = Array.from({ length: items.length });
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await fn(items[index] as T);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
-}
-
 /** Canonical file identity; falls back to a lexical resolve when the path cannot be resolved. */
 function canonicalPath(path: string): string {
   try {
@@ -424,14 +398,6 @@ function renderProviderTotalsTable(result: SessionAggregateResult): string {
 // ---------------------------------------------------------------------------
 // Formatting helpers
 // ---------------------------------------------------------------------------
-
-function formatInteger(value: number): string {
-  return INTEGER_FORMATTER.format(value);
-}
-
-function formatCurrency(value: number): string {
-  return USD_FORMATTER.format(value);
-}
 
 function formatResetsIn(deltaMs: number): string {
   if (deltaMs <= 0) {

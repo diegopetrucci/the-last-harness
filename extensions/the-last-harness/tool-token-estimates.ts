@@ -23,3 +23,14 @@ export function estimateToolResultTokens(content: unknown, images: "include" | "
 export function estimateTokensFromChars(charCount: number): number {
   return charCount > 0 ? Math.ceil(charCount / CHARS_PER_TOKEN) : 0;
 }
+
+export function safeJsonLength(value: unknown): number {
+  if (value == null) {
+    return 0;
+  }
+  try {
+    return JSON.stringify(value).length;
+  } catch {
+    return 0;
+  }
+}

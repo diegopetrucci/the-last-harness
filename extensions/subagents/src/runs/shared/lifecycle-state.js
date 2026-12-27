@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/runs/shared/lifecycle-state.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { isSupervisorPauseReason } from "../../shared/types.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -74,9 +75,7 @@ function normalizePause(value) {
             ["tool", "contact_supervisor"],
             [
                 "reason",
-                value.request.reason === "need_decision" || value.request.reason === "interview_request"
-                    ? value.request.reason
-                    : undefined,
+                isSupervisorPauseReason(value.request.reason) ? value.request.reason : undefined,
             ],
             ["requestId", boundedToken(value.request.requestId)],
             ["summary", boundSupervisorSummary(value.request.summary)],

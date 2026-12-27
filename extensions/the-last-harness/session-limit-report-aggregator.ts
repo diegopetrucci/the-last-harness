@@ -1,3 +1,4 @@
+import { hasStandaloneUsage } from "../shared/usage.js";
 import { basename, dirname, isAbsolute, relative } from "node:path";
 
 import type { TlhUsageCoverage, TlhUsageTotals } from "./tokens-analyzer.js";
@@ -156,7 +157,7 @@ function aggregateFile(
     // Non-turn spend (matches upstream Pi footer): usage entries, toolResult
     // messages, compaction/branch_summary. Adds tokens/cost but no turn counts.
     let nonTurnSource: Record<string, unknown> | undefined;
-    if (entry.type === "usage" || entry.type === "branch_summary" || entry.type === "compaction") {
+    if (hasStandaloneUsage(entry.type)) {
       nonTurnSource = entry;
     } else if (
       entry.type === "message" &&

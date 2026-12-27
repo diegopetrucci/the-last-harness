@@ -111,6 +111,77 @@ test("launch allocation attributes base runtime instructions to TLH and carves o
   });
 });
 
+test("large skill inventories keep first-match order across context, skills and tool guidelines", () => {
+  const skill = (name, description = "", filePath = "") => ({ name, description, filePath });
+  const skills = [
+    skill("repeat", "longer repeat", "abcde"),
+    skill("bcde", "abcde", "xyz"),
+    skill("AaAa", "🪴", "a&b"),
+    skill("tool rule", "missing", "xyz"),
+  ];
+  const baseSystemPrompt = [
+    "Project context. ".repeat(8000),
+    "AGENTS.md",
+    "hidden repeat",
+    "repeat | longer repeat | abcde | xyz | BBBB | 🪴 | a&amp;b | tool rule | mcp rule",
+  ].join("\n");
+  const options = {
+    contextWindow: 200_000,
+    baseSystemPrompt,
+    launchSystemPrompt: baseSystemPrompt,
+    promptMetadata: { contextFiles: [{ path: "AGENTS.md", content: "hidden repeat" }], skills },
+    activeToolNames: ["read", "mcp"],
+    allTools: [
+      { name: "read", promptGuidelines: ["tool rule"] },
+      { name: "mcp", promptGuidelines: ["mcp rule"] },
+    ],
+  };
+  const expected = estimateTlhLaunchContextAllocation(options);
+  // Only the first abcde and xyz can be claimed. Neither a partial overlap
+  // nor a different string with the same hash (AaAa and BBBB) is a match.
+  assert.equal(
+    expected.estimatedTokens.skills,
+    estimateTokens("repeatlonger repeatabcdexyz🪴a&amp;btool rule".length),
+  );
+  const missing = Array.from({ length: 512 }, (_, i) => skill(`not-here-${i}`));
+  assert.deepEqual(
+    estimateTlhLaunchContextAllocation({
+      ...options,
+      promptMetadata: { ...options.promptMetadata, skills: [...skills, ...missing] },
+    }),
+    expected,
+  );
+});
+
+test("literal NULs can match earlier claim masks in large launch prompts", () => {
+  const skills = Array.from({ length: 512 }, (_, i) => ({
+    name: `task-${i}-end`,
+    description: "😀",
+    filePath: `/skills/task-${i}/SKILL.md`,
+  }));
+  const baseSystemPrompt =
+    "Instructions ".repeat(10500) +
+    skills
+      .map(({ name, description, filePath }) => [name, description, filePath].join("|"))
+      .join("\n") +
+    "\nHEADtail more";
+  const claimed = skills.reduce(
+    (total, { name, description, filePath }) =>
+      total + name.length + description.length + filePath.length,
+    0,
+  );
+  skills.push({ name: "HEAD", description: "\0\0tail", filePath: "more" });
+  const result = estimateTlhLaunchContextAllocation({
+    contextWindow: 200_000,
+    baseSystemPrompt,
+    launchSystemPrompt: baseSystemPrompt,
+    promptMetadata: { contextFiles: [], skills },
+    activeToolNames: ["read"],
+    allTools: [],
+  });
+  assert.equal(result.estimatedTokens.skills, estimateTokens(claimed + "HEAD\0\0tailmore".length));
+});
+
 test("launch allocation requires a context window and excludes skill metadata without the read tool", () => {
   const options = {
     contextWindow: 100_000,

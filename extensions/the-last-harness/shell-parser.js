@@ -498,30 +498,29 @@ export function getEnvLeadingOptionParseResult(tokens, index) {
     }
     return { kind: "not-an-option" };
 }
+export function scanEnvOptions(tokens, start) {
+    let index = start;
+    while (index < tokens.length) {
+        if (tokens[index] === "--") {
+            index++;
+            break;
+        }
+        const parseResult = getEnvLeadingOptionParseResult(tokens, index);
+        if (parseResult.kind !== "continue")
+            return { index, parseResult };
+        index = parseResult.nextIndex;
+    }
+    return { index, parseResult: { kind: "not-an-option" } };
+}
 export function unwrapLeadingEnvCommandTokens(tokens) {
     if (!isSupportedEnvCommand(tokens[0] ?? "")) {
         return undefined;
     }
-    let index = 1;
-    while (index < tokens.length) {
-        const token = tokens[index];
-        if (token === "--") {
-            index += 1;
-            break;
-        }
-        const parseResult = getEnvLeadingOptionParseResult(tokens, index);
-        if (parseResult.kind === "continue") {
-            index = parseResult.nextIndex;
-            continue;
-        }
-        if (parseResult.kind === "missing-value") {
-            return [];
-        }
-        if (parseResult.kind === "split-string" || parseResult.kind === "unknown-option") {
-            return undefined;
-        }
-        break;
-    }
+    const { index, parseResult } = scanEnvOptions(tokens, 1);
+    if (parseResult.kind === "missing-value")
+        return [];
+    if (parseResult.kind !== "not-an-option")
+        return undefined;
     return tokens.slice(index);
 }
 export function normalizeShellCommandTokensFromTokens(tokens) {
