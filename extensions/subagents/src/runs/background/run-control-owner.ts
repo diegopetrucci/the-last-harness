@@ -25,7 +25,7 @@ import {
   shouldNotifyControlEvent,
 } from "../shared/subagent-control.ts";
 import { usageTokens } from "../../../../shared/usage.ts";
-import { appendRecentProgressItem, appendRecentStepOutput } from "../../shared/recent-progress.ts";
+import { appendRecentStepOutput, appendRecentTool } from "../../shared/recent-progress.ts";
 import { createInFlightTools, type InFlightTool } from "../shared/in-flight-tools.ts";
 import { resolveCurrentPath } from "../shared/long-running-guard.ts";
 import { extractTextFromContent, extractToolArgsPreview, readStatus } from "../../shared/utils.ts";
@@ -434,19 +434,16 @@ export function createBackgroundRunControlOwner(
       if (endedTool) {
         // Record the call that actually ended; a parallel sibling may still be running.
         step.recentTools ??= [];
-        appendRecentProgressItem(step.recentTools, {
-          tool: endedTool.tool,
-          args: endedTool.args || "",
-          endMs: now,
-        });
+        const result = event.result as { content?: unknown } | null | undefined;
+        const showsOutput = endedTool.tool !== "read" || event.isError === true;
+        appendRecentTool(
+          step.recentTools,
+          { tool: endedTool.tool, args: endedTool.args || "", endMs: now },
+          showsOutput ? extractTextFromContent(result?.content) : "",
+        );
       }
       showInFlightStepTool(index);
-    } else if (event.type === "tool_result_end" && event.message)
-      appendRecentStepOutput(
-        step,
-        extractTextFromContent(event.message.content).split("\n").slice(-10),
-      );
-    else if (event.type === "message_end" && event.message?.role === "assistant") {
+    } else if (event.type === "message_end" && event.message?.role === "assistant") {
       // The next assistant turn starts only after the tool batch ended, so any call still
       // tracked missed its end event; drop it rather than pausing idle detection forever.
       clearStepInFlightTools(index);

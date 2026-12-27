@@ -3,10 +3,16 @@
  */
 
 import { type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import {
+  stripTerminalSequences,
+  truncateToWidth,
+  visibleWidth,
+  wrapTextWithAnsi,
+} from "@earendil-works/pi-tui";
 import { liveDetailShortcutDisplay } from "../shared/subagent-shortcuts.ts";
 import { type ActivityState, type AgentProgress } from "../shared/types.ts";
 import { formatDuration, formatModelThinking, formatTokens } from "../shared/formatters.ts";
+import { SHOWN_RECENT_TOOLS, type RecentTool } from "../shared/recent-progress.ts";
 import { formatActivityLabel } from "../shared/status-format.ts";
 import { safeTerminalDocumentLeaf, safeTerminalText } from "../shared/display-text.ts";
 import { whimsicalThinkingPhrase } from "./whimsical-phrases.ts";
@@ -33,6 +39,18 @@ export function wrapDisplayLine(text: string, maxWidth: number): string[] {
 export function wrapDisplayLines(lines: readonly string[], maxWidth: number): string[] {
   return lines.flatMap((line) => wrapDisplayLine(line, maxWidth));
 }
+
+/** Finished tools for live detail, each with its output below it, one row per line. */
+export function recentToolLines(tools: readonly RecentTool[] = [], width: number): string[] {
+  return tools.slice(-SHOWN_RECENT_TOOLS).flatMap((tool) => {
+    const args = safeTerminalText(tool.args);
+    const output = (tool.output ?? []).map((line) =>
+      truncateToWidth(`  ${safeTerminalText(line)}`, width, "…"),
+    );
+    return [`${safeTerminalText(tool.tool)}${args ? `: ${args}` : ""}`, ...output];
+  });
+}
+
 export function fitInlineThinkingActivity(
   prefix: string,
   phrase: string,

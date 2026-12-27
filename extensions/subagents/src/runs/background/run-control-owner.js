@@ -9,7 +9,7 @@ import { contextWindowForModel, runtimeModelReference } from "./pi-streaming.js"
 import { isSupervisorPauseReason, } from "../../shared/types.js";
 import { buildControlEvent, deriveActivityState, formatControlNoticeMessage, normalizeIdleEpisodeId, shouldNotifyControlEvent, } from "../shared/subagent-control.js";
 import { usageTokens } from "../../../../shared/usage.js";
-import { appendRecentProgressItem, appendRecentStepOutput } from "../../shared/recent-progress.js";
+import { appendRecentStepOutput, appendRecentTool } from "../../shared/recent-progress.js";
 import { createInFlightTools } from "../shared/in-flight-tools.js";
 import { resolveCurrentPath } from "../shared/long-running-guard.js";
 import { extractTextFromContent, extractToolArgsPreview, readStatus } from "../../shared/utils.js";
@@ -326,16 +326,12 @@ export function createBackgroundRunControlOwner(input) {
             });
             if (endedTool) {
                 step.recentTools ??= [];
-                appendRecentProgressItem(step.recentTools, {
-                    tool: endedTool.tool,
-                    args: endedTool.args || "",
-                    endMs: now,
-                });
+                const result = event.result;
+                const showsOutput = endedTool.tool !== "read" || event.isError === true;
+                appendRecentTool(step.recentTools, { tool: endedTool.tool, args: endedTool.args || "", endMs: now }, showsOutput ? extractTextFromContent(result?.content) : "");
             }
             showInFlightStepTool(index);
         }
-        else if (event.type === "tool_result_end" && event.message)
-            appendRecentStepOutput(step, extractTextFromContent(event.message.content).split("\n").slice(-10));
         else if (event.type === "message_end" && event.message?.role === "assistant") {
             clearStepInFlightTools(index);
             appendRecentStepOutput(step, extractTextFromContent(event.message.content).split("\n").slice(-10));

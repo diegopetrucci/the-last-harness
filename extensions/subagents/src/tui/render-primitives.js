@@ -1,9 +1,10 @@
 // Generated from extensions/subagents/src/tui/render-primitives.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import {} from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi, } from "@earendil-works/pi-tui";
 import { liveDetailShortcutDisplay } from "../shared/subagent-shortcuts.js";
 import {} from "../shared/types.js";
 import { formatDuration, formatModelThinking, formatTokens } from "../shared/formatters.js";
+import { SHOWN_RECENT_TOOLS } from "../shared/recent-progress.js";
 import { formatActivityLabel } from "../shared/status-format.js";
 import { safeTerminalDocumentLeaf, safeTerminalText } from "../shared/display-text.js";
 import { whimsicalThinkingPhrase } from "./whimsical-phrases.js";
@@ -21,6 +22,13 @@ export function wrapDisplayLine(text, maxWidth) {
 }
 export function wrapDisplayLines(lines, maxWidth) {
     return lines.flatMap((line) => wrapDisplayLine(line, maxWidth));
+}
+export function recentToolLines(tools = [], width) {
+    return tools.slice(-SHOWN_RECENT_TOOLS).flatMap((tool) => {
+        const args = safeTerminalText(tool.args);
+        const output = (tool.output ?? []).map((line) => truncateToWidth(`  ${safeTerminalText(line)}`, width, "…"));
+        return [`${safeTerminalText(tool.tool)}${args ? `: ${args}` : ""}`, ...output];
+    });
 }
 export function fitInlineThinkingActivity(prefix, phrase, freshness, theme, maxWidth) {
     const separator = ` ${theme.fg("dim", "·")} `;

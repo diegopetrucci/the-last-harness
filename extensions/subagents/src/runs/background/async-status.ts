@@ -41,6 +41,7 @@ import { isProtectedPausedLifecycle, protectedLifecycleText } from "../shared/li
 import { immutableTerminal, isCompletedLifecycleStepState } from "../shared/lifecycle-state.ts";
 import { openFinishedRuns } from "./finished-runs.ts";
 import { safeTerminalDocument, safeTerminalText } from "../../shared/display-text.ts";
+import type { RecentTool } from "../../shared/recent-progress.ts";
 import { normalizeSubagentRunTelemetry } from "../../shared/telemetry.ts";
 
 interface AsyncRunStepSummary {
@@ -56,7 +57,7 @@ interface AsyncRunStepSummary {
   currentToolStartedAt?: number;
   currentPath?: string;
   interruptRequestedAt?: number;
-  recentTools?: Array<{ tool: string; args: string; endMs: number }>;
+  recentTools?: RecentTool[];
   recentOutput?: string[];
   turnCount?: number;
   toolCount?: number;
