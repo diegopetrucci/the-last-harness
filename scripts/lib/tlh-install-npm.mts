@@ -25,6 +25,11 @@ import {
   MCP_ADAPTER_CUTOVER_EXTENSION_ID,
 } from "./mcp-adapter-cutover.mjs";
 import type { InstallerPathConfig } from "./tlh-install-paths.mjs";
+import {
+  packageSourceInstallDir,
+  packageSourcePiSource,
+  piUpdateMarkerPath,
+} from "./tlh-install-package-source.mjs";
 import { assertProfilePathWithinAgent, isSymlink } from "./tlh-install-paths.mjs";
 import { readJsonFile } from "./tlh-install-utils.mjs";
 
@@ -200,6 +205,38 @@ export function pinnedNpmInstallPresent(
     `Skipping pi install for ${source}: pinned version already present in the npm root.`,
   );
   return true;
+}
+
+/** The source configured for a package. Pi and the settings merge use the first entry that matches. */
+export function configuredPackageSource(settingsPath: string, source: string): string | undefined {
+  const settings = readSettingsLayerForInstall(settingsPath);
+  if (settings.kind !== "settings" || !Array.isArray(settings.value.packages)) return undefined;
+  const identity = packageIdentity(source);
+  return packageSourceOf(
+    settings.value.packages.find((entry) => packageIdentity(entry) === identity),
+  );
+}
+
+/**
+ * True when `pi update --extensions` has nothing to do. Pi skips exact npm pins there (split into
+ * name and version as below). This run has already installed the harness package, so Pi would go
+ * back to it only to finish a clean install that failed.
+ */
+export function extensionRefreshHasNoWork(
+  config: Pick<NpmPreinstallConfig, "agentDir" | "settingsPath"> & { packageSource: string },
+): boolean {
+  const settings = readSettingsLayerForInstall(config.settingsPath);
+  const project = readSettingsLayerForInstall(join(config.agentDir, ".pi", "settings.json"));
+  if (settings.kind !== "settings" || project.kind !== "absent") return false;
+  if (!Array.isArray(settings.value.packages)) return false;
+  const checkout = packageSourceInstallDir(config.packageSource, config);
+  if (checkout && existsSync(piUpdateMarkerPath(checkout))) return false;
+  const installedSource = packageSourcePiSource(config.packageSource, config);
+  return settings.value.packages.every((entry) => {
+    const source = packageSourceOf(entry);
+    const version = /^npm:@?[^@]+@(.+)$/.exec(source ?? "")?.[1];
+    return source === installedSource || EXACT_NPM_VERSION_RE.test(version ?? "");
+  });
 }
 
 function readNpmPreinstallSettings(

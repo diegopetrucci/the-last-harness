@@ -135,6 +135,19 @@ remain recorded here for provenance and are not part of the benchmark's `pinChan
   revalidation of the direct-dependency checks, reconciliation paths, and any
   benchmark conclusions. The benchmark records the observed private-runtime
   version separately from package/support revisions.
+- **Reused release installs**: TLH leaves out the Pi pass when an earlier run
+  already covers it. The dependency-aware marker records the release tag and a
+  digest of the `node_modules` that npm built from nothing for it. The same
+  release needs nothing. A release that locks the same runtime dependencies
+  needs only Pi's Git steps, which TLH then runs under Pi's own
+  interrupted-update marker, provided that `node_modules` still has that digest.
+  The digest covers the OS release and Node ABI, so an upgrade of either rebuilds
+  the dependencies. Installs from `main`, other refs, forks, or with a custom
+  `npmCommand`, and any missing record, difference, or failed step use the full
+  Pi pass. Only a failed fetch ends the update, because Pi would repeat it.
+  The settings-wide `pi update --extensions` is left out when every configured
+  package is an exact npm pin and Pi's marker is absent, and stage 0 downloads
+  only the support files whose SHA-256 differs from the installed ones.
 - **Repair exceptions**: TLH may run a local package-manager repair when the
   dependency-aware marker or direct dependency tree is incomplete, after an
   interrupted/partial install, or when custom package-manager semantics require

@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 interface SplitGitRefResult {
@@ -192,4 +192,9 @@ export function packageSourceInstallDir(
   const trimmed = String(source ?? "").trim();
   if (trimmed && isLocalPackageSource(trimmed)) return resolveLocalPackageSource(trimmed, options);
   return "";
+}
+
+/** Pi keeps this file next to a checkout while it replaces the contents, and rebuilds a checkout that still has it. */
+export function piUpdateMarkerPath(targetDir: string): string {
+  return join(dirname(targetDir), `.${basename(targetDir)}.pi-update-incomplete`);
 }

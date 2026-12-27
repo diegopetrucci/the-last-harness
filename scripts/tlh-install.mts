@@ -50,6 +50,8 @@ import {
 } from "./lib/tlh-install-profile-cleanup.mjs";
 import type { ProfileCleanupConfig, ProfileCleanupIo } from "./lib/tlh-install-profile-cleanup.mjs";
 import {
+  configuredPackageSource,
+  extensionRefreshHasNoWork,
   mcpAdapterCutoverHeldForInstall,
   pinnedNpmInstallPresent,
   preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl,
@@ -1106,6 +1108,12 @@ function installHarnessPackage(config: InstallConfig): void {
     repo: managedPackageSpec.repo,
     label: "The Last Harness package checkout",
     missingMessage: `expected installed package checkout not found or invalid: ${managedPackageSpec.targetDir}`,
+    releaseRef: isPinnedTagRef(config.ref) ? config.ref : undefined,
+    // Pi would also move the package entry in the settings. The merge does that for this entry.
+    mayReuse:
+      !config.noSettings &&
+      config.repo === DEFAULT_REPO &&
+      configuredPackageSource(config.settingsPath, piPackageSource) !== undefined,
   };
   gitInstall.installManagedGitCheckout(
     { ...config, npmCommand },
@@ -1476,6 +1484,10 @@ function updateNonCriticalDefaultExtensions(
       "MCP adapter cutover is held; skipping the settings-wide extension refresh and updating only non-MCP defaults.",
     );
     return updateDefaultExtensionSourcesBestEffort(config, sources);
+  }
+  if (!config.dryRun && extensionRefreshHasNoWork(config)) {
+    verboseLog(config, "Every package is pinned; skipping the settings-wide extension refresh.");
+    return 0;
   }
   if (config.dryRun) {
     log(config, "Dry run: settings-wide extension refresh will run from merged settings.");
@@ -1971,6 +1983,7 @@ export {
   buildInstallConfig,
   expandPath,
   installDefaultExtensions,
+  installHarnessPackage,
   nodeVersionMeetsMinimum,
   preInstallNpmDefaultExtensions,
   repairStaleMcpAdapter,

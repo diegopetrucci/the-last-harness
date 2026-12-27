@@ -6,11 +6,13 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  readdirSync,
   readFileSync,
+  readlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { homedir, release } from "node:os";
+import { join, relative } from "node:path";
 import process from "node:process";
 
 import {
@@ -541,6 +543,30 @@ export function outputLines(output: string): string[] {
     .split(/\r?\n/)
     .map((line: string) => line.trim())
     .filter(Boolean);
+}
+
+/**
+ * Digest of the names, modes and contents below a directory, for this OS release and the ABI of this
+ * Node. After an upgrade of either, compiled files may have to be built again.
+ */
+export function directoryDigest(root: string): string | undefined {
+  const { platform, arch, versions } = process;
+  const hash = createHash("sha256").update(`${platform}-${arch}-${release()}-${versions.modules}`);
+  try {
+    const paths = readdirSync(root, { recursive: true, withFileTypes: true })
+      .map((entry) => join(entry.parentPath, entry.name))
+      .sort();
+    for (const path of paths) {
+      const stats = lstatSync(path);
+      let content: string | Buffer = "";
+      if (stats.isSymbolicLink()) content = readlinkSync(path);
+      else if (stats.isFile()) content = readFileSync(path);
+      hash.update(`\0${relative(root, path)}\0${stats.mode}\0${content.length}\0`).update(content);
+    }
+    return hash.digest("hex");
+  } catch {
+    return undefined;
+  }
 }
 
 // Keep in sync with TLH_MIN_NODE_VERSIONS in install.sh.
