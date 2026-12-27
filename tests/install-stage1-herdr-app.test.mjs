@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -390,6 +391,58 @@ test("herdr: a non-directory TLH icon path is skipped with a warning", (t) => {
   assert.deepEqual(herdrTempFiles(fixture.appHomePath), []);
   assert.equal(readFileSync(join(fixture.appHomePath, "tlh"), "utf8"), "not a directory");
 });
+
+for (const swap of [false, true]) {
+  test(`herdr: skips a ${swap ? "swapped" : "static"} icon FIFO without a writer`, (t) => {
+    const programsJson = '{"programs":{}}';
+    const { env, appHomePath, agentDir } = setupHerdrInstall(t, { programsJson });
+    const dir = join(realpathSync(appHomePath), "tlh");
+    mkdirSync(dir);
+    const icon = join(dir, "tlh.svg");
+    if (swap) writeFileSync(icon, "old icon");
+    const pipe = swap ? icon + ".pipe" : icon;
+    const made = spawnSync("mkfifo", [pipe]);
+    if (made.error?.code === "ENOENT") return t.skip("mkfifo unavailable");
+    assert.equal(made.status, 0, made.stderr?.toString());
+    const inode = lstatSync(pipe).ino;
+
+    // A blocking open cannot be interrupted by a timer in the reader's own process.
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import fs from "node:fs";
+         import { syncBuiltinESMExports } from "node:module";
+         import { configureHerdrPrograms } from "./scripts/lib/tlh-install-herdr-app.mjs";
+         const [icon, iconSourcePath, settingsPath] = process.argv.slice(1);
+         for (const method of ["openSync", "readFileSync"]) {
+           const original = fs[method];
+           fs[method] = (path, ...args) => {
+             if (path === icon && fs.existsSync(icon + ".pipe")) fs.renameSync(icon + ".pipe", icon);
+             return original(path, ...args);
+           };
+         }
+         syncBuiltinESMExports();
+         configureHerdrPrograms({
+           env: process.env, homeDir: process.env.HOME, settingsPath, iconSourcePath,
+           noWrapper: true, wrapperPath: "", dryRun: false, ref: "main",
+         }, { log() {}, detail() {}, warn: console.warn });`,
+        icon,
+        ICON_SOURCE,
+        join(agentDir, "settings.json"),
+      ],
+      { cwd: repoRoot, env, encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" },
+    );
+    assert.ifError(result.error);
+    assertInstalled(result);
+    assert.match(result.stderr, /Herdr.*tlh\.svg/);
+    assert.equal(lstatSync(icon).isFIFO(), true);
+    assert.equal(lstatSync(icon).ino, inode);
+    assert.equal(readFileSync(join(appHomePath, "programs.json"), "utf8"), programsJson);
+    assert.deepEqual(herdrBackupFiles(appHomePath), []);
+  });
+}
 
 test("herdr: the packaged icon copy matches the brand source mark", () => {
   // assets/brand is excluded from the npm package, so config/herdr/ carries the
