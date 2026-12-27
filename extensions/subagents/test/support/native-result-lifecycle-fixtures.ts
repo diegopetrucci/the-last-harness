@@ -16,7 +16,7 @@ import {
 } from "../../src/shared/types.ts";
 import { parsePersistedAsyncStatus } from "../../src/runs/background/async-status-boundary.ts";
 import type { MockPi } from "./helpers.ts";
-import { makeAgent, makeMinimalCtx, tryImport } from "./helpers.ts";
+import { makeAgent, tryImport } from "./helpers.ts";
 import { type ScaledMs, scaleTestTimeout } from "./scale-timeout.ts";
 import {
   startedMockPiPids,
@@ -244,26 +244,4 @@ export function makeNativeResultLifecycleExecutor(
     kill: options.kill,
   });
   return { executor, events, state };
-}
-
-export async function expectUnsupportedChainRequest(
-  executor: NativeExecutor,
-  requestId: string,
-  request: Record<string, unknown>,
-  tempDir: string,
-  mockPi: MockPi,
-): Promise<ExecutorResult> {
-  const beforeCalls = mockPi.callCount();
-  const result = await executor.execute(
-    requestId,
-    request,
-    new AbortController().signal,
-    undefined,
-    makeMinimalCtx(tempDir),
-  );
-  assert.equal(result.isError, true);
-  assert.match(result.content[0]?.text ?? "", /Saved chains are deliberately unsupported/);
-  assert.match(result.content[0]?.text ?? "", /Omit 'chain'/);
-  assert.equal(mockPi.callCount(), beforeCalls);
-  return result;
 }

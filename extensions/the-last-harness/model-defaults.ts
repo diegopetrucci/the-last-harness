@@ -2,10 +2,11 @@ import { splitKnownThinkingSuffix as splitSuffix } from "../shared/thinking-leve
 import { THINKING_LEVELS } from "./constants.js";
 import { getAvailableThinkingLevels, isThinkingLevel } from "./thinking.js";
 import type {
-  ReasoningModel,
+  AgentPrompt,
+  ProviderModelReference,
+  ReasoningProviderModelReference,
   ThinkingLevel,
   TlhModelDefault,
-  TlhModelDefaultsSource,
   TlhSubagentOverride,
 } from "./types.js";
 
@@ -15,24 +16,19 @@ import {
   PROVIDER_AWARE_FALLBACK_MODELS,
 } from "../the-last-harness-subagent-safety.mjs";
 
-export type ProviderModelReference = {
-  provider: string;
-  id: string;
-};
+export type { ProviderModelReference };
 
-export type AgentModelDefaults = {
-  name: string;
-  model?: string;
-  /** Primary-only preferred model preserving the former generic default precedence. */
-  preferredModel?: ProviderModelReference;
-  /** Normalized provider entries produced by the frontmatter loader. */
+export type AgentModelDefaults = Pick<
+  AgentPrompt,
+  | "name"
+  | "model"
+  | "preferredModel"
+  | "tlhModelDefaultsSource"
+  | "thinking"
+  | "preferCurrentOpenaiModel"
+  | "preferOppositeProvider"
+> & {
   tlhModelDefaults: readonly TlhModelDefault[];
-  /** Required provenance prevents direct constructors from silently changing semantics. */
-  tlhModelDefaultsSource: TlhModelDefaultsSource;
-  /** Generic compatibility fields are retained for legacy frontmatter only. */
-  thinking?: ThinkingLevel;
-  preferCurrentOpenaiModel?: boolean;
-  preferOppositeProvider?: boolean;
 };
 
 type ProviderAwareAgentDefaults<T extends ProviderModelReference = ProviderModelReference> = {
@@ -40,10 +36,8 @@ type ProviderAwareAgentDefaults<T extends ProviderModelReference = ProviderModel
   thinking?: ThinkingLevel;
 };
 
-type ProviderAwareSubagentFallback<T extends ProviderModelReference = ProviderModelReference> = {
-  model: T;
-  thinking?: ThinkingLevel;
-};
+type ProviderAwareSubagentFallback<T extends ProviderModelReference = ProviderModelReference> =
+  ProviderAwareAgentDefaults<T> & { model: T };
 
 type ProviderAwareSubagentResolution<T extends ProviderModelReference = ProviderModelReference> = {
   model?: T;
@@ -60,8 +54,6 @@ type ApplyProviderAwareSubagentModelOptions = {
   agentOverrides?: ReadonlyMap<string, TlhSubagentOverride>;
   onWarning?: (warning: { agent: string; message: string; source?: "stored" }) => void;
 };
-
-type ReasoningProviderModelReference = ProviderModelReference & Partial<ReasoningModel>;
 
 import { OPENAI_PROVIDERS, ANTHROPIC_PROVIDERS } from "../shared/model-identifiers.js";
 const XAI_PROVIDERS = new Set(["xai"]);

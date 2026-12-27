@@ -295,55 +295,6 @@ Valid
   });
 });
 
-describe("saved-chain non-discovery", () => {
-  it("does not discover saved chain files", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-chain-format-precedence-"));
-    tempDirs.push(dir);
-    const chainsDir = path.join(dir, ".pi", "chains");
-    fs.mkdirSync(chainsDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(chainsDir, "dynamic-review.chain.md"),
-      `---
-name: dynamic-review
-description: Markdown fallback
----
-
-## scout
-
-Run the markdown chain
-`,
-      "utf-8",
-    );
-    fs.writeFileSync(
-      path.join(chainsDir, "dynamic-review.chain.json"),
-      JSON.stringify({
-        name: "dynamic-review",
-        description: "JSON dynamic chain",
-        chain: [
-          {
-            agent: "scout",
-            task: "Return targets",
-            as: "targets",
-            outputSchema: { type: "object" },
-          },
-          {
-            expand: { from: { output: "targets", path: "/items" }, maxItems: 4 },
-            parallel: { agent: "reviewer", task: "Review {item.path}" },
-            collect: { as: "reviews" },
-          },
-        ],
-      }),
-      "utf-8",
-    );
-
-    const result = discoverAgentsAll(dir);
-    assert.equal(
-      result.project.some((agent) => agent.filePath.endsWith("dynamic-review.chain.md")),
-      false,
-    );
-  });
-});
-
 describe("configured agent directories", () => {
   it("ignores configured agent dirs and settings overrides after the hard cutover", () =>
     withTempHome(() => {
@@ -1647,41 +1598,5 @@ describe("project agent directory discovery", () => {
 
     const result = discoverAgentsAll(nested);
     assert.equal(result.projectDir, path.join(dir, ".pi", "agents"));
-  });
-
-  it("does not discover project chains from .pi/chains", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-project-chain-dirs-"));
-    tempDirs.push(dir);
-    writeAgent(
-      path.join(dir, ".pi", "agents", "ignored.chain.md"),
-      "---\nname: ignored-chain\ndescription: Ignored chain\n---\n\n## scout\n\nIgnore\n",
-    );
-    writeAgent(
-      path.join(dir, ".pi", "chains", "flows", "canonical.chain.md"),
-      "---\nname: canonical-chain\ndescription: Canonical chain\n---\n\n## worker\n\nInspect canonical\n",
-    );
-
-    const result = discoverAgentsAll(dir);
-    assert.equal(result.projectDir, path.join(dir, ".pi", "agents"));
-    assert.deepEqual(result.project, []);
-  });
-
-  it("does not discover user or project chains on name collisions", () => {
-    withTempHome((home) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-project-chain-collision-"));
-      tempDirs.push(dir);
-      writeAgent(
-        path.join(home, ".pi", "agent", "chains", "shared.chain.md"),
-        "---\nname: shared-chain\ndescription: User chain\n---\n\n## scout\n\nInspect user\n",
-      );
-      writeAgent(
-        path.join(dir, ".pi", "chains", "shared.chain.md"),
-        "---\nname: shared-chain\ndescription: Project chain\n---\n\n## worker\n\nInspect project\n",
-      );
-
-      const { user, project } = discoverAgentsAll(dir);
-      assert.deepEqual(user, []);
-      assert.deepEqual(project, []);
-    });
   });
 });

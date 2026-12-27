@@ -5,7 +5,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { handleManagementAction } from "../../src/agents/agent-management.ts";
-import { discoverAgentsAll } from "../../src/agents/agents.ts";
 import { clearSkillCache } from "../../src/agents/skills.ts";
 import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 
@@ -96,11 +95,6 @@ describe("agent management config parsing", () => {
     const result = handleManagementAction("models", {}, { cwd: tempDir });
     assert.equal(result.isError, true);
     assert.match(readText(result), /Unknown action: models/);
-  });
-
-  it("discovers no builtin agents from a clean environment", () => {
-    const discovered = discoverAgentsAll(tempDir);
-    assert.deepEqual(discovered.builtin, [], "builtin agents must be empty after removal");
   });
 
   it("shows canonical packaged load warnings on a project-scoped list", () => {

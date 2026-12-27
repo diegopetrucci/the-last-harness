@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -13,6 +14,7 @@ import {
 import { join } from "node:path";
 import test from "node:test";
 
+import { acquireProfileOperation } from "../scripts/lib/tlh-install-paths.mjs";
 import { makeTempDir } from "./install-stage1-test-helpers.mjs";
 import {
   repoRoot,
@@ -20,6 +22,7 @@ import {
   writeFakePi,
   writeVersionedWrapperPi,
 } from "./install-stage1-core-test-helpers.mjs";
+import { createSandbox, runningInGroup } from "./support/sandbox.mjs";
 
 test("tlh update rejects legacy ticket integration flags", (t) => {
   const root = makeTempDir();
@@ -143,6 +146,29 @@ test("tlh update --extensions dry-run prints the isolated package update plan an
     assert.match(result.stderr, new RegExp(flag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.equal(result.stdout, "");
   }
+});
+
+test("tlh update --extensions keeps an orphaned Pi writer exclusive", async (t) => {
+  if (process.platform === "win32") return t.skip("POSIX SIGKILL fixture");
+  const sandbox = createSandbox(t);
+  const root = sandbox.makeDir();
+  const agentDir = join(root, "agent");
+  mkdirSync(agentDir);
+  writeFakePi(join(root, "runtime", "bin"), `kill -KILL "$PPID"\nexec sleep 30`);
+  // Only the surviving Pi may keep the lock, not this test's own process group.
+  const update = sandbox.spawnGroup(
+    process.execPath,
+    [join(repoRoot, "scripts/tlh-update.mjs"), "--extensions", "--agent-dir", agentDir],
+    {
+      cwd: repoRoot,
+      env: scrubInstallerEnv({ HOME: root, PATH: process.env.PATH || "" }),
+      stdio: "ignore",
+    },
+  );
+  const [, signal] = await once(update, "exit");
+  assert.equal(signal, "SIGKILL");
+  assert.equal(runningInGroup(update.pid).length, 1);
+  assert.throws(() => acquireProfileOperation(agentDir), /Another TLH install/);
 });
 
 test("tlh update --extensions enforces the isolated subagent attention config", (t) => {

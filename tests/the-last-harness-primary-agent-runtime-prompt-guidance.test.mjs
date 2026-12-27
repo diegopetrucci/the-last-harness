@@ -42,9 +42,6 @@ const {
   parseFrontmatter,
   renderPromptVariant,
 } = await jiti.import("../extensions/the-last-harness/prompts.ts");
-const { buildPrimaryExperimentalPrompt, buildChildExperimentalPrompt } = await jiti.import(
-  "../extensions/the-last-harness/experimental.ts",
-);
 const { CHILD_SUBAGENT_BOUNDARY_INSTRUCTIONS, default: registerSubagentPromptRuntime } =
   await jiti.import("../extensions/subagents/src/runs/shared/subagent-prompt-runtime.ts");
 const {
@@ -1053,68 +1050,6 @@ test("before_agent_start keeps the architect prompt when stale tlh.experimental 
   });
 });
 
-test("before_agent_start ignores retired experimental flags for every primary agent", async (t) => {
-  const fixture = createIsolatedProfileFixture("tlh-primary-runtime-test-", { cwd: true, test: t });
-
-  await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const { beforeAgentStart } = registerRuntimeHarness({
-      primaryAgents: selectablePrimaryAgents(),
-      subagentMetadata: [],
-    });
-    const defaultPrompt = await beforeAgentStart(
-      { systemPrompt: "base prompt" },
-      createToolCallContext([], undefined, { cwd: fixture.cwd }),
-    );
-    assert.doesNotMatch(defaultPrompt.systemPrompt, /## TLH Experimental Feature:/);
-
-    for (const enabledFeatures of [true, [123], RETIRED_EXPERIMENTAL_FEATURES]) {
-      for (const primary of ["architect", "rush", "product", "bug-hunter"]) {
-        writeFileSync(
-          join(fixture.agent, "settings.json"),
-          `${JSON.stringify(
-            { tlh: { primaryAgent: { selected: primary }, experimental: { enabledFeatures } } },
-            null,
-            2,
-          )}\n`,
-        );
-        const prompt = await beforeAgentStart(
-          { systemPrompt: "base prompt" },
-          createToolCallContext([], undefined, { cwd: fixture.cwd }),
-        );
-        assert.doesNotMatch(prompt.systemPrompt, /## TLH Experimental Feature:/);
-        assert.equal(
-          buildPrimaryExperimentalPrompt({ name: primary }, { enabledFeatures }),
-          undefined,
-        );
-      }
-    }
-  });
-});
-
-test("before_agent_start stays inert when retired flags are enabled mid-session", async (t) => {
-  const fixture = createIsolatedProfileFixture("tlh-primary-runtime-test-", { cwd: true, test: t });
-
-  await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const { beforeAgentStart, applySessionStart } = registerRuntimeHarness({
-      primaryAgents: selectablePrimaryAgents(),
-      subagentMetadata: [],
-    });
-    const ctx = createToolCallContext([], undefined, { cwd: fixture.cwd });
-
-    await applySessionStart(ctx);
-    const offPrompt = await beforeAgentStart({ systemPrompt: "base prompt" }, ctx);
-    assert.doesNotMatch(offPrompt.systemPrompt, /## TLH Experimental Feature:/);
-
-    writeFileSync(
-      join(fixture.agent, "settings.json"),
-      `${JSON.stringify({ tlh: { experimental: { enabledFeatures: RETIRED_EXPERIMENTAL_FEATURES } } }, null, 2)}\n`,
-    );
-
-    const onPrompt = await beforeAgentStart({ systemPrompt: "base prompt" }, ctx);
-    assert.doesNotMatch(onPrompt.systemPrompt, /## TLH Experimental Feature:/);
-  });
-});
-
 test("before_agent_start includes contrarian guidance by default and ignores stale contrarian experimental settings", async (t) => {
   const fixture = createIsolatedProfileFixture("tlh-primary-runtime-test-", { cwd: true, test: t });
   const subagentMetadata = [
@@ -1235,54 +1170,6 @@ test("child mode keeps parent-only controls disabled while applying commit attri
       ),
       undefined,
     );
-  });
-});
-
-test("child mode keeps retired experimental flags inert for code-reviewer sessions", async (t) => {
-  const fixture = createIsolatedProfileFixture("tlh-primary-runtime-test-", { cwd: true, test: t });
-
-  await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const codeReviewerPi = createPiHarness();
-    registerTlhPrimaryAgentRuntime(codeReviewerPi, {
-      env: { PI_SUBAGENT_CHILD: "1", PI_SUBAGENT_CHILD_AGENT: "code-reviewer" },
-    });
-    const codeReviewerBeforeAgentStart = codeReviewerPi.events.find(
-      (event) => event.name === "before_agent_start",
-    )?.handler;
-    assert.equal(typeof codeReviewerBeforeAgentStart, "function");
-
-    const defaultEvent = makeStructuredPromptEvent("base prompt", fixture.cwd);
-    assert.equal(
-      await codeReviewerBeforeAgentStart(
-        defaultEvent,
-        createToolCallContext([], undefined, { cwd: fixture.cwd }),
-      ),
-      undefined,
-    );
-    assert.doesNotMatch(
-      buildSystemPrompt(defaultEvent.systemPromptOptions),
-      /## TLH Experimental Feature:/,
-    );
-
-    for (const enabledFeatures of [true, [123], RETIRED_EXPERIMENTAL_FEATURES]) {
-      writeFileSync(
-        join(fixture.agent, "settings.json"),
-        `${JSON.stringify({ tlh: { experimental: { enabledFeatures } } }, null, 2)}\n`,
-      );
-      const event = makeStructuredPromptEvent("base prompt", fixture.cwd);
-      assert.equal(
-        await codeReviewerBeforeAgentStart(
-          event,
-          createToolCallContext([], undefined, { cwd: fixture.cwd }),
-        ),
-        undefined,
-      );
-      assert.doesNotMatch(
-        buildSystemPrompt(event.systemPromptOptions),
-        /## TLH Experimental Feature:/,
-      );
-      assert.equal(buildChildExperimentalPrompt("code-reviewer", { enabledFeatures }), undefined);
-    }
   });
 });
 

@@ -4,11 +4,34 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readF
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { pathIsProtectedPiConfig as pathIsInNormalPiConfig } from "./tlh-install-paths.mjs";
+import { DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig as pathIsInNormalPiConfig, } from "./tlh-install-paths.mjs";
 export const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 /** Install/update track inference accepts historical ref spellings beyond published vX.Y.Z releases. */
 export function isPinnedTagRef(ref) {
     return /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(ref);
+}
+export function validateUpdateTarget(repo, track, ref) {
+    if (!DEFAULT_VALID_UPDATE_TRACKS.some((value) => value === track))
+        throw new Error("Unsupported update track: " + track);
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo))
+        throw new Error("Unsupported GitHub repo value: " + repo);
+    if ((track === "ref" || track === "pinned-tag") && !ref?.trim())
+        throw new Error("The selected update track requires a ref.");
+}
+export function pinnedInstallerUrl(repo, ref) {
+    validateUpdateTarget(repo, "pinned-tag", ref);
+    return ("https://github.com/" + repo + "/releases/download/" + encodeURIComponent(ref) + "/install.sh");
+}
+// A release tag need not be semver. Check the same asset the updater will use.
+export async function verifyPinnedInstaller(repo, ref, request = fetch) {
+    const url = pinnedInstallerUrl(repo, ref);
+    const response = await request(url, { method: "HEAD", signal: AbortSignal.timeout(30000) });
+    if (!response.ok)
+        throw new Error("Cannot verify pinned release installer (" +
+            response.status +
+            "): " +
+            url +
+            ". Use --track ref for branches.");
 }
 export function requiredValue(argv, index, flag) {
     const value = argv[index];
