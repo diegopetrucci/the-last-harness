@@ -9,6 +9,7 @@ import type {
 import { SUBAGENT_CHILD_ENV } from "../shared/subagent-child-env.js";
 import { resolveTempRootDir } from "../shared/subagent-temp-root.js";
 import { TLH_EFFECTIVE_ACTIVITY_EVENT } from "../shared/tlh-effective-activity.js";
+import type { TlhEffectiveActivityPayload } from "../shared/tlh-effective-activity.js";
 import {
   isBundledSubagentRestoreProviderActive,
   resetBundledSubagentRestoreProvider,
@@ -17,6 +18,7 @@ import {
   SUBAGENT_ASYNC_STARTED_EVENT,
   SUBAGENT_CONTROL_EVENT,
   type SubagentAsyncRestoredEvent,
+  type SubagentAsyncRestoredJob,
 } from "../shared/subagent-restore-contract.js";
 
 const RETRY_GRACE_REASON = "primary:retry-grace";
@@ -44,11 +46,8 @@ const LIVENESS_DRAIN_INTERVAL_MS = 5_000;
 // never touches that path. It only catches a run that never manages to spawn.
 const QUEUED_GRACE_MS = 30_000;
 
-export type TlhEffectiveActivitySnapshot = {
-  /** True when primary agent work or background async jobs are in flight. */
-  inProgress: boolean;
-  /** True while at least one blocking extension UI prompt is open. */
-  waitingForUser: boolean;
+type RunOutcome = "completed" | "aborted" | "error";
+export type TlhEffectiveActivitySnapshot = TlhEffectiveActivityPayload & {
   /**
    * Kind of the most recently opened blocking UI prompt that is still open.
    * Populated only when waitingForUser is true; undefined when no prompt is open.
@@ -56,7 +55,6 @@ export type TlhEffectiveActivitySnapshot = {
    */
   waitingForUserKind?: UIPromptKind;
   primaryReasons: string[];
-  activeAsyncJobIds: string[];
   /**
    * True while a run is active — set at before_agent_start / agent_start and
    * cleared only at agent_settled. Keeps the OSC 7501 reporter in "working"
@@ -77,7 +75,7 @@ export type TlhEffectiveActivitySnapshot = {
    * - undefined: no run has settled yet this session.
    * This is an internal detail of the snapshot and is NOT propagated on the shared bus payload.
    */
-  lastRunOutcome?: "completed" | "aborted" | "error";
+  lastRunOutcome?: RunOutcome;
   /**
    * Title (ui_prompt_start.title) of the most recently opened prompt that is still open.
    * Only set while waitingForUser and the prompt supplied a non-empty title. Prompt bodies
@@ -105,6 +103,10 @@ export type TlhEffectiveActivitySnapshot = {
   awaitedAsyncJobIds?: string[];
 };
 
+type ToolExecutionEvent = { toolCallId?: string };
+type CompactionEvent = { reason?: string; willRetry?: boolean };
+type PromptEvent = { reason?: string; kind?: string; title?: string };
+
 type TlhEffectiveActivityListener = (snapshot: TlhEffectiveActivitySnapshot) => void;
 
 export type TlhEffectiveActivityTracker = {
@@ -119,13 +121,13 @@ export type TlhEffectiveActivityTracker = {
   handleAgentEnd(event: { messages?: unknown[] }): void;
   handleAgentSettled(event?: Pick<AgentSettledEvent, "aborted">): void;
   handleTurnStart(): void;
-  handleToolExecutionStart(event: { toolCallId?: string }): void;
-  handleToolExecutionEnd(event: { toolCallId?: string }): void;
-  handleSessionBeforeCompact(event: { reason?: string; willRetry?: boolean }): void;
-  handleSessionCompact(event: { reason?: string; willRetry?: boolean }): void;
-  handleSessionCompactFailed(event?: { reason?: string; willRetry?: boolean }): void;
-  handleUIPromptStart(event?: { reason?: string; kind?: string; title?: string }): void;
-  handleUIPromptEnd(event?: { reason?: string; kind?: string; title?: string }): void;
+  handleToolExecutionStart(event: ToolExecutionEvent): void;
+  handleToolExecutionEnd(event: ToolExecutionEvent): void;
+  handleSessionBeforeCompact(event: CompactionEvent): void;
+  handleSessionCompact(event: CompactionEvent): void;
+  handleSessionCompactFailed(event?: CompactionEvent): void;
+  handleUIPromptStart(event?: PromptEvent): void;
+  handleUIPromptEnd(event?: PromptEvent): void;
   handleAsyncRestored(data: unknown): void;
   handleAsyncStarted(data: unknown): void;
   handleAsyncComplete(data: unknown): void;
@@ -187,6 +189,11 @@ type AsyncJobRecord = {
   awaited?: true;
   source: "started" | "control" | "rehydrated" | "restored";
 };
+type RestoredJob = AsyncJobRecord &
+  Pick<SubagentAsyncRestoredJob, "runId" | "asyncDir"> & {
+    source: "rehydrated" | "restored";
+  };
+type SessionJob = RestoredJob & SubagentAsyncRestoredJob;
 
 function resolveDefaultAsyncDir(): string {
   return path.join(resolveTempRootDir(), "async-subagent-runs");
@@ -285,9 +292,7 @@ function looksLikeRetryableAgentEnd(messages: readonly unknown[] | undefined): b
  * for a non-aborted settlement. The native agent_settled.aborted flag is authoritative
  * for cancellation; this preserves error/completion classification for other settlements.
  */
-function deriveAgentEndOutcome(
-  messages: readonly unknown[] | undefined,
-): "completed" | "aborted" | "error" {
+function deriveAgentEndOutcome(messages: readonly unknown[] | undefined): RunOutcome {
   if (Array.isArray(messages)) {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index];
@@ -335,9 +340,7 @@ function readAsyncDirAgentNames(asyncDir: string): string[] {
 
 function readRestorableAsyncJob(
   asyncDir: string,
-):
-  | { runId: string; sessionId: string; pid?: number; agents?: string[]; awaited?: true }
-  | undefined {
+): Pick<SessionJob, "runId" | "sessionId" | "pid" | "agents" | "awaited"> | undefined {
   const statusPath = path.join(asyncDir, "status.json");
   const raw = JSON.parse(fs.readFileSync(statusPath, "utf-8")) as unknown;
   if (
@@ -539,17 +542,7 @@ export function createTlhEffectiveActivityTracker(
   const isRestoredSource = (source: AsyncJobRecord["source"]): boolean =>
     source === "rehydrated" || source === "restored";
 
-  const replaceRestoredAsyncJobs = (
-    jobs: readonly {
-      runId: string;
-      asyncDir: string;
-      sessionId?: string;
-      pid?: number;
-      agents?: string[];
-      awaited?: true;
-      source: "rehydrated" | "restored";
-    }[],
-  ): void => {
+  const replaceRestoredAsyncJobs = (jobs: readonly RestoredJob[]): void => {
     cleanupCompletedAsyncJobTombstones();
     for (const [runId, record] of activeAsyncJobs) {
       if (isRestoredSource(record.source)) activeAsyncJobs.delete(runId);
@@ -802,15 +795,7 @@ export function createTlhEffectiveActivityTracker(
     rehydrateFromArtifacts(ctx) {
       if (disposed) return;
       activeSessionId = currentSessionId(ctx.sessionManager);
-      const restoredJobs: Array<{
-        runId: string;
-        asyncDir: string;
-        sessionId: string;
-        pid?: number;
-        agents?: string[];
-        awaited?: true;
-        source: "rehydrated";
-      }> = [];
+      const restoredJobs: Array<SessionJob & { source: "rehydrated" }> = [];
       const entries = (() => {
         try {
           return fs.readdirSync(asyncDir, { withFileTypes: true });
@@ -985,15 +970,7 @@ export function createTlhEffectiveActivityTracker(
       if (disposed || !activeSessionId || !isRecord(data)) return;
       const snapshot = data as Partial<SubagentAsyncRestoredEvent>;
       if (snapshot.sessionId !== activeSessionId || !Array.isArray(snapshot.jobs)) return;
-      const restoredJobs: Array<{
-        runId: string;
-        asyncDir: string;
-        sessionId: string;
-        pid?: number;
-        agents?: string[];
-        awaited?: true;
-        source: "restored";
-      }> = [];
+      const restoredJobs: Array<SessionJob & { source: "restored" }> = [];
       for (const candidate of snapshot.jobs) {
         if (!isRecord(candidate)) continue;
         const runId = readNonEmptyStringField(candidate, "runId");

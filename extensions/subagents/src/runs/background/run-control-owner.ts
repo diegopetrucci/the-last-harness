@@ -1,3 +1,4 @@
+import type { AsyncStatusStep } from "../../shared/types.ts";
 import { latestTimestamp } from "./async-status-boundary.ts";
 import { SAFE_LIFECYCLE_TOKEN } from "./async-status-boundary.ts";
 import * as fs from "node:fs";
@@ -100,6 +101,11 @@ export function claimAttentionNotification(
   }
 }
 
+interface InboxCallbacks {
+  onInterrupt: (request?: { reason?: string; source?: string }) => void;
+  onTimeout: () => void;
+}
+
 interface BackgroundRunControlOwnerInput {
   status: BackgroundRunStatusOwner;
   id: string;
@@ -123,10 +129,7 @@ interface BackgroundRunControlOwner {
   clearActivityState(): void;
   startActivityTimer(): void;
   disposeActivityTimer(): void;
-  watchControlInbox(input: {
-    onInterrupt: (request?: { reason?: string; source?: string }) => void;
-    onTimeout: () => void;
-  }): () => void;
+  watchControlInbox(input: InboxCallbacks): () => void;
 }
 
 function resolveSupervisorPauseMetadata(input: {
@@ -240,7 +243,7 @@ export function createBackgroundRunControlOwner(
   }
 
   function syncTopLevelCurrentTool(): void {
-    let active: NonNullable<AsyncStatus["steps"]>[number] | undefined;
+    let active: AsyncStatusStep | undefined;
     for (const step of statusPayload.steps) {
       if (
         step.status !== "running" ||
@@ -255,10 +258,7 @@ export function createBackgroundRunControlOwner(
     statusPayload.currentPath = active?.currentPath;
   }
 
-  function markActivity(
-    index: number,
-    now: number,
-  ): NonNullable<AsyncStatus["steps"]>[number] | undefined {
+  function markActivity(index: number, now: number): AsyncStatusStep | undefined {
     const step = statusPayload.steps[index];
     if (!step) return undefined;
     const previous =
@@ -689,10 +689,7 @@ export function createBackgroundRunControlOwner(
     else deliverChildMessageRequest(request);
   }
 
-  function watchControlInbox(watchInput: {
-    onInterrupt: (request?: { reason?: string; source?: string }) => void;
-    onTimeout: () => void;
-  }): () => void {
+  function watchControlInbox(watchInput: InboxCallbacks): () => void {
     return watchAsyncControlInbox(asyncDir, {
       onInterrupt: watchInput.onInterrupt,
       onTimeout: watchInput.onTimeout,

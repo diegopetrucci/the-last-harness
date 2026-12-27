@@ -114,6 +114,31 @@ export function createEventBus() {
   };
 }
 
+export interface CapturedEvent {
+  event: string;
+  data: unknown;
+}
+
+export interface TestExecutorResult<T> {
+  content: Array<{ text?: string }>;
+  isError?: boolean;
+  details?: T;
+}
+
+export interface TestExecutor<TResult, TUpdate = unknown> {
+  execute(
+    id: string,
+    params: Record<string, unknown>,
+    signal: AbortSignal,
+    onUpdate: ((result: TUpdate) => void) | undefined,
+    ctx: unknown,
+  ): Promise<TResult>;
+}
+
+export interface TestExecutorModule<TResult, TUpdate = unknown> {
+  createSubagentExecutor: (...args: unknown[]) => TestExecutor<TResult, TUpdate>;
+}
+
 export type TestEventName =
   | "tool_call"
   | "session_start"

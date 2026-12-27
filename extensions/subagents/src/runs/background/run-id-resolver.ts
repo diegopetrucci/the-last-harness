@@ -2,9 +2,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { asyncRunIdError } from "./resume-evidence.ts";
 import { ASYNC_DIR, RESULTS_DIR, type SubagentState } from "../../shared/types.ts";
-import { findAsyncRunPrefixMatches, type AsyncRunLocation } from "./async-resume.ts";
+import {
+  findAsyncRunPrefixMatches,
+  type AsyncRunLocation,
+  type AsyncRunPrefixMatch,
+} from "./async-resume.ts";
 
-export type ResolvedSubagentRunId = { kind: "async"; id: string; location: AsyncRunLocation };
+export type ResolvedSubagentRunId = AsyncRunPrefixMatch & { kind: "async" };
 
 interface ResolveSubagentRunIdDeps {
   /** Caller scope for prefix matching: state.currentSessionId unless callerKey is given. */

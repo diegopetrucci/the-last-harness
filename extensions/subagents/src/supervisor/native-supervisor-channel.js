@@ -17,13 +17,14 @@ const CHANNEL_POLL_MS = Math.min(POLL_INTERVAL_MS, 500);
 const STALE_EMPTY_CHANNEL_AGE_MS = 60 * 1000;
 const STALE_EMPTY_CHANNEL_CLEANUP_INTERVAL_MS = 60 * 1000;
 const SUPERVISOR_REASONS = [...SUPERVISOR_PAUSE_REASONS, "progress_update"];
+const SUPERVISOR_ACTIONS = ["pending", "status"];
 const ContactSupervisorParamsSchema = Type.Unsafe(Type.Object({
     reason: Type.String({ enum: [...SUPERVISOR_REASONS] }),
     message: Type.Optional(Type.String()),
     interview: Type.Optional(Type.Unsafe({ type: "object", additionalProperties: true })),
 }, { additionalProperties: false }));
 const SupervisorParamsSchema = Type.Unsafe(Type.Object({
-    action: Type.String({ enum: ["pending", "status"] }),
+    action: Type.String({ enum: [...SUPERVISOR_ACTIONS] }),
 }, { additionalProperties: false }));
 export { resolveSupervisorChannelDir } from "../runs/shared/pi-args.js";
 export function ensureSupervisorChannelDir(channelDir) {

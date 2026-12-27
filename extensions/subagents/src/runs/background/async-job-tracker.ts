@@ -1,3 +1,4 @@
+import type { ReconciliationOptions } from "./stale-run-reconciler.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -17,21 +18,16 @@ import {
 import { readStatus } from "../../shared/utils.ts";
 import { checkPidLiveness, reconcileAsyncRun } from "./stale-run-reconciler.ts";
 import { scanAsyncRunsForRestore, type AsyncRunSummary } from "./async-status.ts";
-import type { AsyncStatusReadOptions } from "../../shared/utils.ts";
 import { parsePersistedChildLocationSnapshot } from "../../shared/child-location.ts";
 import { isAwaitedRun } from "./awaited-run-registry.ts";
 import { canonicalLifecycleState } from "./async-status-boundary.ts";
 import { isCompletedLifecycleStepState } from "../shared/lifecycle-state.ts";
 import { normalizeSubagentRunTelemetry } from "../../shared/telemetry.ts";
 
-interface AsyncJobTrackerOptions {
+interface AsyncJobTrackerOptions extends ReconciliationOptions {
   completionRetentionMs?: number;
   pollIntervalMs?: number;
-  resultsDir?: string;
   finishedRunsPath?: string;
-  kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
-  now?: () => number;
-  statusRead?: AsyncStatusReadOptions;
   /** Test seam for failures while probing restored control-event logs. */
   fs?: Pick<typeof fs, "statSync" | "openSync" | "readSync" | "closeSync">;
 }
