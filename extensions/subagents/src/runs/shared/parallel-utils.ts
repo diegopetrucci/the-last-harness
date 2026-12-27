@@ -1,6 +1,7 @@
-import type { OutputMode } from "../../shared/types.ts";
+import type { ExecutionTimeoutOwner } from "../../agents/execution-ceiling.ts";
 import type {
   MaxOutputConfig,
+  OutputMode,
   ResolvedArtifactConfig,
   ResolvedControlConfig,
   SubagentPromptVariant,
@@ -57,7 +58,7 @@ export interface RunnerSubagentStep {
   /** Trusted per-instance active-time role budget for this child. */
   timeoutMs?: number;
   /** Trusted internal owner of the budget. */
-  timeoutOwner?: "role" | "run";
+  timeoutOwner?: ExecutionTimeoutOwner;
   /** Active time already consumed by this child's lineage (carried across resumes). */
   activeRuntimeMs?: number;
   activeRuntimeCheckpointAt?: number;

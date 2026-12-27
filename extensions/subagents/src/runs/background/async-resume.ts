@@ -1,3 +1,5 @@
+import type { ExecutionTimeoutOwner } from "../../agents/execution-ceiling.ts";
+import type { AsyncRunSelector, AsyncStatusStep, KillFn } from "../../shared/types.ts";
 import { canonicalLifecycleState, ROOT_STATES } from "./async-status-boundary.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -56,18 +58,13 @@ import {
   normalizeSubagentRunTelemetry,
   type SubagentRunTelemetry,
 } from "../../shared/telemetry.ts";
-interface AsyncResumeParams {
-  id?: string;
-  dir?: string;
-  index?: number;
-}
 
 interface AsyncResumeDeps {
   asyncDirRoot?: string;
   resultsDir?: string;
   /** Caller ownership key; scopes id-prefix resolution to caller-owned runs. */
   callerKey?: string;
-  kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+  kill?: KillFn;
   now?: () => number;
 }
 
@@ -114,7 +111,7 @@ type AsyncResumeTarget = {
   activeRuntimeMs?: number;
   activeRuntimeCheckpointAt?: number;
   timedOut?: boolean;
-  timeoutOwner?: "role" | "run";
+  timeoutOwner?: ExecutionTimeoutOwner;
   /** Validated source-run telemetry used to seed continuation lineage. */
   telemetry?: SubagentRunTelemetry;
 };
@@ -158,17 +155,10 @@ type AsyncResultFile = Defensive<AsyncResultArtifact> & {
   // Override results to add legacy per-item `thinking` field (written by
   // older runners but not part of the current canonical result item type).
   results?: Array<
-    {
-      [
-        IK in keyof import("../../shared/types.ts").AsyncResultArtifactResultItem
-      ]?: import("../../shared/types.ts").AsyncResultArtifactResultItem[IK] extends string
-        ? string
-        : import("../../shared/types.ts").AsyncResultArtifactResultItem[IK];
-    } & { thinking?: string }
+    NonNullable<Defensive<AsyncResultArtifact>["results"]>[number] & { thinking?: string }
   >;
 };
 
-type AsyncStatusStep = NonNullable<AsyncStatus["steps"]>[number];
 type AsyncResultStep = NonNullable<AsyncResultFile["results"]>[number];
 
 type AsyncResumeModelMetadata = Pick<AsyncResumeTarget, "modelIdentity" | "modelResolution">;
@@ -238,6 +228,11 @@ export function continuationResumeBlock(
   )
     return "claimed";
   return undefined;
+}
+
+export interface AsyncRunPrefixMatch {
+  id: string;
+  location: AsyncRunLocation;
 }
 
 export interface AsyncRunLocation {
@@ -581,7 +576,7 @@ export function findAsyncRunPrefixMatches(
   asyncDirRoot: string,
   resultsDir: string,
   callerKey: string | undefined,
-): Array<{ id: string; location: AsyncRunLocation }> {
+): AsyncRunPrefixMatch[] {
   const requestedId = assertRunId(prefix);
   if (!requestedId) return [];
   if (typeof callerKey !== "string" || callerKey.length === 0) return [];
@@ -593,7 +588,7 @@ export function findAsyncRunPrefixMatches(
       ...prefixedRunIds(resultRoot, requestedId, ".json"),
     ]),
   ].sort();
-  const matches: Array<{ id: string; location: AsyncRunLocation }> = [];
+  const matches: AsyncRunPrefixMatch[] = [];
   for (const id of matchingIds) {
     if (asyncRunIdError(id)) continue;
     const asyncDir = path.join(asyncRoot, id);
@@ -616,7 +611,7 @@ export function findAsyncRunPrefixMatches(
 }
 
 export function resolveAsyncRunLocation(
-  params: AsyncResumeParams,
+  params: AsyncRunSelector,
   asyncDirRoot: string,
   resultsDir: string,
   callerKey?: string,
@@ -1455,7 +1450,7 @@ function readRawStatusRecord(
 }
 
 export function resolveAsyncResumeTarget(
-  params: AsyncResumeParams,
+  params: AsyncRunSelector,
   deps: AsyncResumeDeps = {},
   options: AsyncResumeOptions = {},
 ): AsyncResumeTarget {

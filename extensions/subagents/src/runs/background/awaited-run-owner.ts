@@ -6,6 +6,7 @@
  * terminal artifact into the same native tool result as synchronous paths.
  */
 
+import type { AsyncStatusStep } from "../../shared/types.ts";
 import * as fs from "node:fs";
 import {
   SUBAGENT_ASYNC_COMPLETE_EVENT,
@@ -371,7 +372,7 @@ function statusRecord(status: AsyncStatus | null): RecordValue | undefined {
 function pausedSyntheticOutput(
   input: AwaitedRunOwnerOptions,
   status: AsyncStatus,
-  step: NonNullable<AsyncStatus["steps"]>[number],
+  step: AsyncStatusStep,
   index: number,
 ): string {
   if (status.pause?.kind !== "awaiting_supervisor")
