@@ -10,6 +10,13 @@ import {
   MCPORTER_EXTENSION_ID,
   RETIRED_TLH_DEFAULT_PACKAGE_SOURCES,
   defaultExtensionPackageFilterDisables,
+  removeAnthropicWarning,
+  BUILTIN_MCP_EXCLUSION,
+  isBuiltinMcpExclusionManaged,
+  markBuiltinMcpExclusionManaged,
+  clearBuiltinMcpExclusionManaged,
+  defaultExtensionDisabled,
+  replacementPackageIdentities,
   disabledDefaultExtensionIds as disabledIdsFromSettings,
   managedDefaultExtensionPackageIdentities,
   packageIdentity,
@@ -40,6 +47,7 @@ import {
 import { parseMcpMigrationArgs, runMcpAdapterMigration } from "./lib/mcp-adapter-migration.mjs";
 import {
   commitSettings,
+  MAX_CONFLICT_RETRIES,
   SettingsConflictError,
   SettingsWriteError,
   settingsSnapshotText,
@@ -62,8 +70,6 @@ type Settings = JsonObject & {
   tlh?: JsonObject;
   warnings?: unknown;
 };
-
-const BUILTIN_MCP_EXCLUSION = "-builtin:mcp";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -264,8 +270,11 @@ function isDefaultDisabled(
   extension: DefaultExtensionEntry,
   defaultExtensions: readonly DefaultExtensionEntry[],
 ): boolean {
-  if (disabledIdsFromSettings(settings, defaultExtensions).has(extension.id)) return true;
-  return defaultExtensionPackageFilterDisables(settings, extension);
+  return defaultExtensionDisabled(
+    settings,
+    extension,
+    disabledIdsFromSettings(settings, defaultExtensions),
+  );
 }
 
 function disablePackage(settings: Settings, extension: DefaultExtensionEntry): void {
@@ -277,13 +286,7 @@ function disablePackage(settings: Settings, extension: DefaultExtensionEntry): v
 function enablePackage(settings: Settings, extension: DefaultExtensionEntry): void {
   const packages = settingsPackages(settings);
   const canonicalIdentity = packageIdentity(extension.source);
-  const replacementIdentities = new Set(
-    extension.replaces
-      .map(packageIdentity)
-      .filter((identity): identity is string =>
-        Boolean(identity && identity !== canonicalIdentity),
-      ),
-  );
+  const replacementIdentities = replacementPackageIdentities(extension, canonicalIdentity);
   const identities = new Set(
     [canonicalIdentity, ...replacementIdentities].filter((identity): identity is string =>
       Boolean(identity),
@@ -470,8 +473,6 @@ function loadSettingsAdvisory(settingsPath: string): Settings {
   return parseSettingsText(settingsPath, readFileSync(settingsPath, "utf8").replace(/^\uFEFF/, ""));
 }
 
-const MAX_CONFLICT_RETRIES = 2;
-
 interface MutationPlan {
   /** Whether the settings content changed. */
   changed: boolean;
@@ -644,23 +645,6 @@ function commandSources(
   }
 }
 
-function isBuiltinMcpExclusionManaged(settings: Settings): boolean {
-  return settings.tlh?.builtinMcpExclusionManaged === true;
-}
-
-function markBuiltinMcpExclusionManaged(settings: Settings): void {
-  settings.tlh ??= {};
-  settings.tlh.builtinMcpExclusionManaged = true;
-}
-
-function clearBuiltinMcpExclusionManaged(settings: Settings): boolean {
-  if (!settings.tlh || !Object.hasOwn(settings.tlh, "builtinMcpExclusionManaged")) {
-    return false;
-  }
-  delete settings.tlh.builtinMcpExclusionManaged;
-  return true;
-}
-
 /**
  * Remove only TLH-owned -builtin:mcp entries when mcporter is disabled so
  * Pi's native builtin:mcp can own /mcp without a warning. Unmarked entries
@@ -701,11 +685,7 @@ function applyAnthropicWarningOnDisable(settings: Settings): boolean {
   const warnings = settings.warnings;
   if (!isPlainObject(warnings)) return false;
   if (warnings.anthropicExtraUsage !== false) return false;
-  delete warnings.anthropicExtraUsage;
-  if (Object.keys(warnings).length === 0) {
-    delete settings.warnings;
-  }
-  return true;
+  return removeAnthropicWarning(settings);
 }
 
 function applyAnthropicWarningOnEnable(settings: Settings): boolean {

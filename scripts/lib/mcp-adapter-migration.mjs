@@ -1,18 +1,15 @@
 // Generated from scripts/lib/mcp-adapter-migration.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME } from "./mcp-adapter-cutover.mjs";
 import { accessSync, chmodSync, closeSync, constants, fsyncSync, fstatSync, lstatSync, linkSync, mkdtempSync, openSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeSync, } from "node:fs";
 import { homedir } from "node:os";
 import process from "node:process";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defaultExtensionPackageFilterDisables, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, packageIdentity, packageSourceOf, readDefaultExtensions, readDefaultExtensionProvenance, } from "./default-extensions.mjs";
-import { evaluateMcpAdapterCutover } from "./mcp-adapter-cutover.mjs";
+import { defaultExtensionPackageFilterDisables, BUILTIN_MCP_EXCLUSION, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, packageIdentity, packageSourceOf, readDefaultExtensions, readDefaultExtensionProvenance, } from "./default-extensions.mjs";
+import { MCP_ADAPTER_NATIVE_MAJOR, MCP_ADAPTER_CUTOVER_EXTENSION_ID as MCP_ADAPTER_ID, evaluateMcpAdapterCutover, } from "./mcp-adapter-cutover.mjs";
 import { backupPathWithTimestamp, defaultTlhSettingsPath } from "./tlh-install-utils.mjs";
 import { commitSettings, SettingsCommitUncertainError, SettingsWriteError, snapshotSettings, } from "./tlh-settings-cas.mjs";
 const ACK_FLAG = "--acknowledge-unverified-mcp-configs";
-const MCP_CONFIG_NAME = "mcp.json";
-const MCP_ADAPTER_CONFIG_NAME = "mcp-adapter.json";
-const MCP_ADAPTER_ID = "mcporter";
-const BUILTIN_MCP_EXCLUSION = "-builtin:mcp";
 const O_NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 const O_NONBLOCK = constants.O_NONBLOCK ?? 0;
 const READ_FLAGS = constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK;
@@ -562,7 +559,7 @@ function selectionForSettings(settings, settingsPath, extension, homeDir) {
             settingsPath,
         };
     }
-    if (match.version.major >= 5) {
+    if (match.version.major >= MCP_ADAPTER_NATIVE_MAJOR) {
         return { kind: "manual", reason: "adapter-native", settingsPath };
     }
     return { kind: "manual", reason: "adapter-version-unsupported", settingsPath };
