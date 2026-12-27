@@ -1,3 +1,4 @@
+import { isBundledDeveloperName } from "../../../shared/project-agent-provenance.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as path from "node:path";
 import {
@@ -58,16 +59,12 @@ function allAgents(d: {
   return [...d.builtin, ...d.package, ...d.user, ...d.project];
 }
 
-function isBundledDeveloperName(name: string): boolean {
-  return name === "developer";
-}
-
 function isHiddenByNoDeveloper(
   entry: { name?: string; filePath?: string },
   noDeveloperActive: boolean,
 ): boolean {
   if (!noDeveloperActive) return false;
-  if (entry.name === "developer") return true;
+  if (isBundledDeveloperName(entry.name)) return true;
   // A malformed canonical definition has no parsed name, but its diagnostic
   // still must not advertise the hidden executable role.
   return isCanonicalPackagedMinorAgent({ name: "developer", filePath: entry.filePath });

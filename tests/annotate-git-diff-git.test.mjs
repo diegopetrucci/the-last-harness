@@ -499,7 +499,7 @@ test("getReviewWindowData issues branch, upstream, and origin HEAD lookups concu
   const isLookup = (args) =>
     args.join(" ") === "branch --show-current" ||
     args.join(" ") === "rev-parse --abbrev-ref --symbolic-full-name @{upstream}" ||
-    args.join(" ") === "symbolic-ref refs/remotes/origin/HEAD --short";
+    args.join(" ") === "symbolic-ref --short refs/remotes/origin/HEAD";
   let inFlight = 0;
   let maxInFlight = 0;
   let release;

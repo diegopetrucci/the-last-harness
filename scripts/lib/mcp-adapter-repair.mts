@@ -1,3 +1,4 @@
+import { MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME } from "./mcp-adapter-cutover.mjs";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -278,7 +279,7 @@ export interface McpAdapterAutoCutoverIo extends McpAdapterRepairIo {
   afterWrite?(): void;
 }
 
-const GLOBAL_MCP_CONFIG_FILES = ["mcp.json", "mcp-adapter.json"] as const;
+const GLOBAL_MCP_CONFIG_FILES = [MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME] as const;
 
 const formatSemver = (v: { major: number; minor: number; patch: number }): string =>
   `${v.major}.${v.minor}.${v.patch}`;

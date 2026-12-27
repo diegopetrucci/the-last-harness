@@ -1,6 +1,6 @@
 // Generated from extensions/the-last-harness/attribution.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import {} from "@earendil-works/pi-coding-agent";
-import { commandBasename, extractHereDocBodies, getEnvLeadingOptionParseResult, getProcessSubstitutionOutput, getWrappedShellCommand, getWrappedShellCommandFromTokens, isSupportedEnvCommand, MAX_WRAPPED_SHELL_GIT_COMMIT_RECURSION_DEPTH, normalizeShellCommandTokens, normalizeShellCommandTokensFromTokens, normalizeTrailingLineEnding, splitShellCommandSegments, stripLeadingOptionTerminator, stripLeadingShellCommandPrefixes, tokenizeShellWords, } from "./shell-parser.js";
+import { commandBasename, extractHereDocBodies, scanEnvOptions, getProcessSubstitutionOutput, getWrappedShellCommand, getWrappedShellCommandFromTokens, isSupportedEnvCommand, MAX_WRAPPED_SHELL_GIT_COMMIT_RECURSION_DEPTH, normalizeShellCommandTokens, normalizeShellCommandTokensFromTokens, normalizeTrailingLineEnding, splitShellCommandSegments, stripLeadingOptionTerminator, stripLeadingShellCommandPrefixes, tokenizeShellWords, } from "./shell-parser.js";
 export const TLH_DEFAULT_COMMIT_ATTRIBUTION = `Co-authored-by: The Last Harness <hi@thelastharness.com>`;
 const TLH_GIT_COMMIT_ATTRIBUTION_PROMPT_HEADING = "## TLH Git Commit Attribution";
 const TLH_GIT_COMMIT_BLOCK_REASON = "Blocked TLH bash git commit because the commit message is missing the required TLH attribution footer.";
@@ -240,29 +240,17 @@ function getEnvContextGitCommitAttributionBlockReasonFromTokens(tokens, footer, 
         return buildTlhGitCommitAttributionBlockReason(footer);
     }
     const envTokens = isSupportedEnvCommand(tokens[0] ?? "") ? tokens.slice(1) : tokens;
-    let index = 0;
-    while (index < envTokens.length) {
-        if (envTokens[index] === "--") {
-            index += 1;
-            break;
-        }
-        const parseResult = getEnvLeadingOptionParseResult(envTokens, index);
-        if (parseResult.kind === "continue") {
-            index = parseResult.nextIndex;
-            continue;
-        }
-        if (parseResult.kind === "missing-value") {
-            return undefined;
-        }
-        if (parseResult.kind === "split-string") {
-            return parseResult.effectiveTokens !== undefined
-                ? getEnvContextGitCommitAttributionBlockReasonFromTokens(parseResult.effectiveTokens, footer, sourceSegment, depth + 1, failClosedOnCommitLike)
-                : undefined;
-        }
-        if (parseResult.kind === "unknown-option") {
-            return getEnvContextGitCommitAttributionBlockReasonFromTokens(stripLeadingOptionTerminator(envTokens.slice(index + 1)), footer, sourceSegment, depth + 1, true);
-        }
-        break;
+    const { index, parseResult } = scanEnvOptions(envTokens, 0);
+    if (parseResult.kind === "missing-value") {
+        return undefined;
+    }
+    if (parseResult.kind === "split-string") {
+        return parseResult.effectiveTokens !== undefined
+            ? getEnvContextGitCommitAttributionBlockReasonFromTokens(parseResult.effectiveTokens, footer, sourceSegment, depth + 1, failClosedOnCommitLike)
+            : undefined;
+    }
+    if (parseResult.kind === "unknown-option") {
+        return getEnvContextGitCommitAttributionBlockReasonFromTokens(stripLeadingOptionTerminator(envTokens.slice(index + 1)), footer, sourceSegment, depth + 1, true);
     }
     return getWrappedShellGitCommitAttributionBlockReasonFromTokens(envTokens.slice(index), footer, depth + 1, failClosedOnCommitLike, sourceSegment);
 }
@@ -271,28 +259,17 @@ function getUnsupportedEnvGitCommitAttributionBlockReason(segment, footer, depth
     if (!isSupportedEnvCommand(tokens[0] ?? "")) {
         return undefined;
     }
-    let index = 1;
-    while (index < tokens.length) {
-        if (tokens[index] === "--") {
-            break;
-        }
-        const parseResult = getEnvLeadingOptionParseResult(tokens, index);
-        if (parseResult.kind === "continue") {
-            index = parseResult.nextIndex;
-            continue;
-        }
-        if (parseResult.kind === "missing-value") {
-            return undefined;
-        }
-        if (parseResult.kind === "split-string") {
-            return parseResult.effectiveTokens !== undefined
-                ? getEnvContextGitCommitAttributionBlockReasonFromTokens(parseResult.effectiveTokens, footer, sourceSegment, depth + 1)
-                : undefined;
-        }
-        if (parseResult.kind === "unknown-option") {
-            return getEnvContextGitCommitAttributionBlockReasonFromTokens(stripLeadingOptionTerminator(tokens.slice(index + 1)), footer, sourceSegment, depth + 1, true);
-        }
-        break;
+    const { index, parseResult } = scanEnvOptions(tokens, 1);
+    if (parseResult.kind === "missing-value") {
+        return undefined;
+    }
+    if (parseResult.kind === "split-string") {
+        return parseResult.effectiveTokens !== undefined
+            ? getEnvContextGitCommitAttributionBlockReasonFromTokens(parseResult.effectiveTokens, footer, sourceSegment, depth + 1)
+            : undefined;
+    }
+    if (parseResult.kind === "unknown-option") {
+        return getEnvContextGitCommitAttributionBlockReasonFromTokens(stripLeadingOptionTerminator(tokens.slice(index + 1)), footer, sourceSegment, depth + 1, true);
     }
     return undefined;
 }

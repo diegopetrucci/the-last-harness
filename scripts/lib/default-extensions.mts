@@ -345,13 +345,7 @@ export function defaultExtensionPackageFilterDisables(
   if (canonicalEntries.some(packageEntryDisablesExtensions)) return true;
   if (canonicalEntries.length > 0) return false;
 
-  const replacementIdentities = new Set(
-    extension.replaces
-      .map(packageIdentity)
-      .filter((identity): identity is string =>
-        Boolean(identity && identity !== canonicalIdentity),
-      ),
-  );
+  const replacementIdentities = replacementPackageIdentities(extension, canonicalIdentity);
   return settings.packages.some((entry) => {
     const identity = packageIdentity(entry);
     return (
@@ -441,4 +435,66 @@ export function managedDefaultExtensionPackageIdentities(
   }
 
   return managedIdentities;
+}
+
+export function replacementPackageIdentities(
+  extension: DefaultExtensionEntry,
+  canonicalIdentity = packageIdentity(extension.source),
+): Set<string> {
+  return new Set(
+    extension.replaces
+      .map(packageIdentity)
+      .filter((identity): identity is string =>
+        Boolean(identity && identity !== canonicalIdentity),
+      ),
+  );
+}
+
+/** A user package filter can opt out without creating a persistent disabled marker. */
+export function defaultExtensionDisabled(
+  settings: unknown,
+  extension: DefaultExtensionEntry,
+  disabledIds: ReadonlySet<string>,
+): boolean {
+  return (
+    disabledIds.has(extension.id) || defaultExtensionPackageFilterDisables(settings, extension)
+  );
+}
+
+export const BUILTIN_MCP_EXCLUSION = "-builtin:mcp";
+
+export function isBuiltinMcpExclusionManaged(settings: unknown): boolean {
+  return (
+    isPlainObject(settings) &&
+    isPlainObject(settings.tlh) &&
+    settings.tlh.builtinMcpExclusionManaged === true
+  );
+}
+
+export function markBuiltinMcpExclusionManaged(settings: PlainObject): boolean {
+  const tlh = settings.tlh;
+  if (tlh === undefined) {
+    settings.tlh = { builtinMcpExclusionManaged: true };
+    return true;
+  }
+  if (!isPlainObject(tlh)) return false;
+  if (tlh.builtinMcpExclusionManaged === true) return false;
+  tlh.builtinMcpExclusionManaged = true;
+  return true;
+}
+
+export function clearBuiltinMcpExclusionManaged(settings: PlainObject): boolean {
+  if (!isPlainObject(settings.tlh)) return false;
+  if (!Object.hasOwn(settings.tlh, "builtinMcpExclusionManaged")) return false;
+  delete settings.tlh.builtinMcpExclusionManaged;
+  return true;
+}
+
+/** Remove an owned warning value without dropping sibling warning preferences. */
+export function removeAnthropicWarning(settings: PlainObject): boolean {
+  const warnings = settings.warnings;
+  if (!isPlainObject(warnings) || warnings.anthropicExtraUsage === undefined) return false;
+  delete warnings.anthropicExtraUsage;
+  if (Object.keys(warnings).length === 0) delete settings.warnings;
+  return true;
 }

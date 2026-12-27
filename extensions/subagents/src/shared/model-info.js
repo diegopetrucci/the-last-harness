@@ -1,4 +1,7 @@
 // Generated from extensions/subagents/src/shared/model-info.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { modelIdentityKey } from "../../../shared/model-context-window-policy-keys.js";
+import { SAFE_PROVIDER_ID as SAFE_RUNTIME_PROVIDER, SAFE_MODEL_ID as SAFE_RUNTIME_MODEL, } from "../../../shared/model-identifiers.js";
+import { THINKING_LEVELS, splitKnownThinkingSuffix } from "../../../shared/thinking-levels.js";
 const MODEL_CONTEXT_WINDOW_POLICY_KEY = Symbol.for("the-last-harness.model-context-window-policy");
 const MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY = Symbol.for("the-last-harness.model-context-window-policy-state");
 function positiveFiniteNumber(value) {
@@ -42,14 +45,6 @@ function getSharedContextWindowPolicyState() {
     const state = globalState[MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY];
     return isSharedContextWindowPolicyState(state) && state.active ? state : undefined;
 }
-function modelIdentityKey(model) {
-    if (typeof model.provider !== "string" ||
-        typeof model.id !== "string" ||
-        model.provider.length === 0 ||
-        model.id.length === 0)
-        return undefined;
-    return JSON.stringify([model.provider, model.id]);
-}
 function getGlobalContextWindowPolicy(model) {
     const state = getSharedContextWindowPolicyState();
     if (!state)
@@ -91,7 +86,7 @@ function getModelContextWindowPolicy(model) {
         developerChildContextWindow: policy.developerChildContextWindow,
     };
 }
-export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+export { THINKING_LEVELS, splitKnownThinkingSuffix };
 export function parseThinkingLevel(value) {
     return typeof value === "string" ? THINKING_LEVELS.find((level) => level === value) : undefined;
 }
@@ -138,18 +133,6 @@ export function resolveEffectiveThinking(model, configThinking) {
         return thinkingSuffix.slice(1);
     return THINKING_LEVELS.find((level) => level === configThinking);
 }
-export function splitKnownThinkingSuffix(model) {
-    const colonIdx = model.lastIndexOf(":");
-    if (colonIdx === -1)
-        return { baseModel: model, thinkingSuffix: "" };
-    const suffix = THINKING_LEVELS.find((level) => level === model.substring(colonIdx + 1));
-    if (!suffix)
-        return { baseModel: model, thinkingSuffix: "" };
-    return {
-        baseModel: model.substring(0, colonIdx),
-        thinkingSuffix: `:${suffix}`,
-    };
-}
 export function findModelInfo(model, availableModels, preferredProvider) {
     if (!model || !availableModels || availableModels.length === 0)
         return undefined;
@@ -165,8 +148,6 @@ export function findModelInfo(model, availableModels, preferredProvider) {
     }
     return matches.length === 1 ? matches[0] : undefined;
 }
-const SAFE_RUNTIME_PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const SAFE_RUNTIME_MODEL = /^(?!\/)(?!.*\/$)[^\s\0]+$/;
 function runtimeIdentityFromFullId(fullId, thinkingSuffix) {
     const separator = fullId.indexOf("/");
     if (separator <= 0 || separator === fullId.length - 1)
