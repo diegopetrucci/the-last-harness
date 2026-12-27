@@ -5,12 +5,11 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { ANTHROPIC_AUTH_EXTENSION_ID, MCPORTER_EXTENSION_ID, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, defaultExtensionPackageFilterDisables, disabledDefaultExtensionIds as disabledIdsFromSettings, managedDefaultExtensionPackageIdentities, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
+import { ANTHROPIC_AUTH_EXTENSION_ID, MCPORTER_EXTENSION_ID, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, defaultExtensionPackageFilterDisables, removeAnthropicWarning, BUILTIN_MCP_EXCLUSION, isBuiltinMcpExclusionManaged, markBuiltinMcpExclusionManaged, clearBuiltinMcpExclusionManaged, defaultExtensionDisabled, replacementPackageIdentities, disabledDefaultExtensionIds as disabledIdsFromSettings, managedDefaultExtensionPackageIdentities, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
 import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, } from "./lib/tlh-install-utils.mjs";
 import { evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
 import { parseMcpMigrationArgs, runMcpAdapterMigration } from "./lib/mcp-adapter-migration.mjs";
-import { commitSettings, SettingsConflictError, SettingsWriteError, settingsSnapshotText, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
-const BUILTIN_MCP_EXCLUSION = "-builtin:mcp";
+import { commitSettings, MAX_CONFLICT_RETRIES, SettingsConflictError, SettingsWriteError, settingsSnapshotText, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const RETIRED_DEFAULT_PACKAGE_IDENTITIES = new Set(RETIRED_TLH_DEFAULT_PACKAGE_SOURCES.map(packageIdentity).filter((value) => Boolean(value)));
@@ -161,9 +160,7 @@ function isDefaultSourceDeferred(settings, extension) {
         Boolean(replacedPackageSource(settings, extension)));
 }
 function isDefaultDisabled(settings, extension, defaultExtensions) {
-    if (disabledIdsFromSettings(settings, defaultExtensions).has(extension.id))
-        return true;
-    return defaultExtensionPackageFilterDisables(settings, extension);
+    return defaultExtensionDisabled(settings, extension, disabledIdsFromSettings(settings, defaultExtensions));
 }
 function disablePackage(settings, extension) {
     for (const source of [extension.source, ...extension.replaces]) {
@@ -173,9 +170,7 @@ function disablePackage(settings, extension) {
 function enablePackage(settings, extension) {
     const packages = settingsPackages(settings);
     const canonicalIdentity = packageIdentity(extension.source);
-    const replacementIdentities = new Set(extension.replaces
-        .map(packageIdentity)
-        .filter((identity) => Boolean(identity && identity !== canonicalIdentity)));
+    const replacementIdentities = replacementPackageIdentities(extension, canonicalIdentity);
     const identities = new Set([canonicalIdentity, ...replacementIdentities].filter((identity) => Boolean(identity)));
     // Any configured canonical identity owns its source pin, whether it is a
     // string or an object. Only replacement objects move to the bundled source;
@@ -334,7 +329,6 @@ function loadSettingsAdvisory(settingsPath) {
         return parseSettingsText(settingsPath, undefined);
     return parseSettingsText(settingsPath, readFileSync(settingsPath, "utf8").replace(/^\uFEFF/, ""));
 }
-const MAX_CONFLICT_RETRIES = 2;
 function planMutation(args, settings, settingsPath, defaultExtensions) {
     ensureMutableSettings(settings);
     const before = JSON.stringify(settings);
@@ -467,20 +461,6 @@ function commandSources(settings, defaultExtensions, { criticalOnly = false, mcp
         }
     }
 }
-function isBuiltinMcpExclusionManaged(settings) {
-    return settings.tlh?.builtinMcpExclusionManaged === true;
-}
-function markBuiltinMcpExclusionManaged(settings) {
-    settings.tlh ??= {};
-    settings.tlh.builtinMcpExclusionManaged = true;
-}
-function clearBuiltinMcpExclusionManaged(settings) {
-    if (!settings.tlh || !Object.hasOwn(settings.tlh, "builtinMcpExclusionManaged")) {
-        return false;
-    }
-    delete settings.tlh.builtinMcpExclusionManaged;
-    return true;
-}
 /**
  * Remove only TLH-owned -builtin:mcp entries when mcporter is disabled so
  * Pi's native builtin:mcp can own /mcp without a warning. Unmarked entries
@@ -525,11 +505,7 @@ function applyAnthropicWarningOnDisable(settings) {
         return false;
     if (warnings.anthropicExtraUsage !== false)
         return false;
-    delete warnings.anthropicExtraUsage;
-    if (Object.keys(warnings).length === 0) {
-        delete settings.warnings;
-    }
-    return true;
+    return removeAnthropicWarning(settings);
 }
 function applyAnthropicWarningOnEnable(settings) {
     const warnings = settings.warnings;

@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/agents/project-agent-loader.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { PROJECT_AGENT_SLUG_PATTERN } from "../../../shared/project-agent-provenance.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { resolveValidatedGitWorktreeRoot, } from "../../../shared/project-agent-worktree.js";
@@ -9,8 +10,6 @@ import { resolveCustomAgentMaxExecutionTimeMs } from "./execution-ceiling.js";
 export const PROJECT_AGENT_DIRECTORY = path.join(".tlh", "agents", "custom");
 export const PROJECT_AGENT_PACKAGE = "embedded";
 export const MAX_PROJECT_AGENT_FILE_BYTES = 64 * 1024;
-const PROJECT_AGENT_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
-const PROJECT_AGENT_NAME_PATTERN = /^embedded\.([a-z0-9][a-z0-9-]*)$/;
 const PROJECT_AGENT_FILE_PATTERN = /^[A-Z0-9][A-Z0-9-]*\.md$/;
 const DEFAULT_FILE_SYSTEM = {
     lstatSync: (filePath) => fs.lstatSync(filePath),
@@ -429,9 +428,4 @@ export function normalizeProjectAgentIdentity(value) {
     }
     return { slug: raw.slug, root: raw.root, cwd: raw.cwd };
 }
-export function embeddedSlugFromName(value) {
-    if (typeof value !== "string")
-        return undefined;
-    const match = PROJECT_AGENT_NAME_PATTERN.exec(value);
-    return match?.[1];
-}
+export { embeddedSlugFromName } from "../../../shared/project-agent-provenance.js";

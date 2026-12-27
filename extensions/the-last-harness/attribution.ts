@@ -2,7 +2,7 @@ import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   commandBasename,
   extractHereDocBodies,
-  getEnvLeadingOptionParseResult,
+  scanEnvOptions,
   getProcessSubstitutionOutput,
   getWrappedShellCommand,
   getWrappedShellCommandFromTokens,
@@ -327,41 +327,29 @@ function getEnvContextGitCommitAttributionBlockReasonFromTokens(
   }
 
   const envTokens = isSupportedEnvCommand(tokens[0] ?? "") ? tokens.slice(1) : tokens;
-  let index = 0;
-  while (index < envTokens.length) {
-    if (envTokens[index] === "--") {
-      index += 1;
-      break;
-    }
-    const parseResult = getEnvLeadingOptionParseResult(envTokens, index);
-    if (parseResult.kind === "continue") {
-      index = parseResult.nextIndex;
-      continue;
-    }
-    if (parseResult.kind === "missing-value") {
-      return undefined;
-    }
-    if (parseResult.kind === "split-string") {
-      return parseResult.effectiveTokens !== undefined
-        ? getEnvContextGitCommitAttributionBlockReasonFromTokens(
-            parseResult.effectiveTokens,
-            footer,
-            sourceSegment,
-            depth + 1,
-            failClosedOnCommitLike,
-          )
-        : undefined;
-    }
-    if (parseResult.kind === "unknown-option") {
-      return getEnvContextGitCommitAttributionBlockReasonFromTokens(
-        stripLeadingOptionTerminator(envTokens.slice(index + 1)),
-        footer,
-        sourceSegment,
-        depth + 1,
-        true,
-      );
-    }
-    break;
+  const { index, parseResult } = scanEnvOptions(envTokens, 0);
+  if (parseResult.kind === "missing-value") {
+    return undefined;
+  }
+  if (parseResult.kind === "split-string") {
+    return parseResult.effectiveTokens !== undefined
+      ? getEnvContextGitCommitAttributionBlockReasonFromTokens(
+          parseResult.effectiveTokens,
+          footer,
+          sourceSegment,
+          depth + 1,
+          failClosedOnCommitLike,
+        )
+      : undefined;
+  }
+  if (parseResult.kind === "unknown-option") {
+    return getEnvContextGitCommitAttributionBlockReasonFromTokens(
+      stripLeadingOptionTerminator(envTokens.slice(index + 1)),
+      footer,
+      sourceSegment,
+      depth + 1,
+      true,
+    );
   }
 
   return getWrappedShellGitCommitAttributionBlockReasonFromTokens(
@@ -384,40 +372,30 @@ function getUnsupportedEnvGitCommitAttributionBlockReason(
     return undefined;
   }
 
-  let index = 1;
-  while (index < tokens.length) {
-    if (tokens[index] === "--") {
-      break;
-    }
-    const parseResult = getEnvLeadingOptionParseResult(tokens, index);
-    if (parseResult.kind === "continue") {
-      index = parseResult.nextIndex;
-      continue;
-    }
-    if (parseResult.kind === "missing-value") {
-      return undefined;
-    }
-    if (parseResult.kind === "split-string") {
-      return parseResult.effectiveTokens !== undefined
-        ? getEnvContextGitCommitAttributionBlockReasonFromTokens(
-            parseResult.effectiveTokens,
-            footer,
-            sourceSegment,
-            depth + 1,
-          )
-        : undefined;
-    }
-    if (parseResult.kind === "unknown-option") {
-      return getEnvContextGitCommitAttributionBlockReasonFromTokens(
-        stripLeadingOptionTerminator(tokens.slice(index + 1)),
-        footer,
-        sourceSegment,
-        depth + 1,
-        true,
-      );
-    }
-    break;
+  const { index, parseResult } = scanEnvOptions(tokens, 1);
+  if (parseResult.kind === "missing-value") {
+    return undefined;
   }
+  if (parseResult.kind === "split-string") {
+    return parseResult.effectiveTokens !== undefined
+      ? getEnvContextGitCommitAttributionBlockReasonFromTokens(
+          parseResult.effectiveTokens,
+          footer,
+          sourceSegment,
+          depth + 1,
+        )
+      : undefined;
+  }
+  if (parseResult.kind === "unknown-option") {
+    return getEnvContextGitCommitAttributionBlockReasonFromTokens(
+      stripLeadingOptionTerminator(tokens.slice(index + 1)),
+      footer,
+      sourceSegment,
+      depth + 1,
+      true,
+    );
+  }
+
   return undefined;
 }
 

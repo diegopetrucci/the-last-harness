@@ -1,10 +1,10 @@
 // Generated from extensions/the-last-harness/model-defaults.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { splitKnownThinkingSuffix as splitSuffix } from "../shared/thinking-levels.js";
 import { THINKING_LEVELS } from "./constants.js";
 import { getAvailableThinkingLevels, isThinkingLevel } from "./thinking.js";
 import { isRecord } from "./common.js";
 import { isEmbeddedSubagentTarget, PROVIDER_AWARE_FALLBACK_MODELS, } from "../the-last-harness-subagent-safety.mjs";
-const OPENAI_PROVIDERS = new Set(["openai-codex", "openai"]);
-const ANTHROPIC_PROVIDERS = new Set(["anthropic"]);
+import { OPENAI_PROVIDERS, ANTHROPIC_PROVIDERS } from "../shared/model-identifiers.js";
 const XAI_PROVIDERS = new Set(["xai"]);
 const OPENROUTER_PROVIDERS = new Set(["openrouter"]);
 const OPPOSITE_PROVIDER_FALLBACK_NOTICE = "TLH fell back to a same-provider review model; review independence is reduced.";
@@ -57,18 +57,7 @@ export function formatResolvedProviderModelReference(model, thinking) {
     return `${formatProviderModelReference(model)}:${thinking}`;
 }
 export function splitKnownThinkingSuffix(model) {
-    if (!model) {
-        return { baseModel: model, thinkingSuffix: "" };
-    }
-    const colon = model.lastIndexOf(":");
-    if (colon === -1) {
-        return { baseModel: model, thinkingSuffix: "" };
-    }
-    const suffix = model.slice(colon + 1);
-    if (!THINKING_LEVELS.includes(suffix)) {
-        return { baseModel: model, thinkingSuffix: "" };
-    }
-    return { baseModel: model.slice(0, colon), thinkingSuffix: `:${suffix}` };
+    return model === undefined ? { baseModel: undefined, thinkingSuffix: "" } : splitSuffix(model);
 }
 export function applyThinkingSuffix(model, thinking) {
     if (!model || !thinking) {

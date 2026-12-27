@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { acceptChildMessageRequest, enqueueStepChildMessage, watchAsyncControlInbox, writeChildMessageAcceptanceForRequest, } from "./control-channel.js";
 import { contextWindowForModel, runtimeModelReference } from "./pi-streaming.js";
+import { isSupervisorPauseReason, } from "../../shared/types.js";
 import { buildControlEvent, deriveActivityState, formatControlNoticeMessage, normalizeIdleEpisodeId, shouldNotifyControlEvent, } from "../shared/subagent-control.js";
 import { usageTokens } from "../../../../shared/usage.js";
 import { appendRecentProgressItem } from "../../shared/recent-progress.js";
@@ -78,7 +79,8 @@ export function claimAttentionNotification(asyncDir, input) {
 }
 function resolveSupervisorPauseMetadata(input) {
     if (input.toolName !== "contact_supervisor" ||
-        (input.toolArgs?.reason !== "need_decision" && input.toolArgs?.reason !== "interview_request"))
+        !input.toolArgs ||
+        !isSupervisorPauseReason(input.toolArgs.reason))
         return undefined;
     const summary = boundSupervisorSummary(input.toolArgs.message);
     return {

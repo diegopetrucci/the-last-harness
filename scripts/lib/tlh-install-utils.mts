@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -6,6 +7,7 @@ import {
   lstatSync,
   openSync,
   readFileSync,
+  writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -586,4 +588,40 @@ export function assertSupportedNodeRuntime(currentVersion = process.versions.nod
       `${NODE_REQUIREMENT_TEXT} is required (found ${formatNodeVersion(currentVersion)}). Install or upgrade Node.js, then rerun the installer.`,
     );
   }
+}
+
+const DOWNLOAD_TIMEOUT_MS = 30_000;
+export async function fetchHelperAsset(
+  userAgent: string,
+  url: string,
+  options: RequestInit = {},
+): Promise<Response> {
+  const response = await fetch(url, {
+    ...options,
+    headers: {
+      "User-Agent": userAgent,
+      ...options.headers,
+    },
+    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`${response.status} ${response.statusText}`);
+  }
+  return response;
+}
+
+export async function downloadHelperAsset(
+  userAgent: string,
+  url: string,
+  path: string,
+): Promise<void> {
+  const response = await fetchHelperAsset(userAgent, url);
+  const content = Buffer.from(await response.arrayBuffer());
+  writeFileSync(path, content);
+}
+
+export function sha256File(path: string): string {
+  const hash = createHash("sha256");
+  hash.update(readFileSync(path));
+  return hash.digest("hex");
 }

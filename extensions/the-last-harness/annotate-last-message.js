@@ -1,5 +1,5 @@
 // Generated from extensions/the-last-harness/annotate-last-message.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { openQuietGlimpse } from "../shared/quiet-glimpse.js";
+import { openQuietGlimpse, AnnotationWindows, ANNOTATION_CLOSE_DELAY_MS, } from "../shared/quiet-glimpse.js";
 import { composeAnnotateLastMessagePrompt, hasAnnotateLastMessageFeedback, } from "./annotate-last-message/prompt.js";
 import { findLastAssistantMessage } from "./annotate-last-message/session.js";
 import { buildAnnotateLastMessageHtml } from "./annotate-last-message/ui.js";
@@ -44,30 +44,13 @@ export function buildAnnotateLastMessageCommand(dependencies) {
     const setTimer = dependencies.setTimeoutFn ?? setTimeout;
     const clearTimer = dependencies.clearTimeoutFn ?? clearTimeout;
     const sendUserMessage = dependencies.sendUserMessage;
-    let activeWindow = null;
-    let lifecycleGeneration = 0;
-    let openingGeneration = null;
-    const suppressedWindows = new WeakSet();
-    function closeActiveWindow(options = {}) {
-        if (activeWindow == null)
-            return;
-        const windowToClose = activeWindow;
-        activeWindow = null;
-        if (options.suppressResults) {
-            suppressedWindows.add(windowToClose);
-        }
-        try {
-            windowToClose.close();
-        }
-        catch {
-        }
-    }
+    const windows = new AnnotationWindows();
     async function openWindowForContext(ctx, n) {
         if (!ctx.hasUI) {
             ctx.ui.notify("annotate-last-message requires interactive mode.", "error");
             return;
         }
-        if (activeWindow != null || openingGeneration != null) {
+        if (windows.busy) {
             ctx.ui.notify("A last-message annotation window is already open.", "warning");
             return;
         }
@@ -77,8 +60,7 @@ export function buildAnnotateLastMessageCommand(dependencies) {
             return;
         }
         const messageData = messageResult.data;
-        const generation = lifecycleGeneration;
-        openingGeneration = generation;
+        const generation = windows.begin();
         try {
             const html = buildAnnotateLastMessageHtml(messageData, dependencies.getTheme);
             const window = await openAnnotationWindow(html, {
@@ -86,17 +68,8 @@ export function buildAnnotateLastMessageCommand(dependencies) {
                 height: 980,
                 title: "TLH annotate last message",
             });
-            if (generation !== lifecycleGeneration) {
-                suppressedWindows.add(window);
-                try {
-                    window.close();
-                }
-                catch {
-                }
+            if (!windows.attach(window, generation))
                 return;
-            }
-            activeWindow = window;
-            openingGeneration = null;
             const terminalMessagePromise = new Promise((resolve, reject) => {
                 let settled = false;
                 let closeTimer = null;
@@ -108,9 +81,7 @@ export function buildAnnotateLastMessageCommand(dependencies) {
                     window.removeListener("message", onMessage);
                     window.removeListener("closed", onClosed);
                     window.removeListener("error", onError);
-                    if (activeWindow === window) {
-                        activeWindow = null;
-                    }
+                    windows.release(window);
                 };
                 const settle = (value) => {
                     if (settled)
@@ -130,7 +101,7 @@ export function buildAnnotateLastMessageCommand(dependencies) {
                     closeTimer = setTimer(() => {
                         closeTimer = null;
                         settle(null);
-                    }, 250);
+                    }, ANNOTATION_CLOSE_DELAY_MS);
                 };
                 const onError = (error) => {
                     if (settled)
@@ -146,9 +117,9 @@ export function buildAnnotateLastMessageCommand(dependencies) {
             void (async (windowMessageSource, sourceData, windowLifecycleGeneration) => {
                 try {
                     const result = await terminalMessagePromise;
-                    if (suppressedWindows.has(windowMessageSource))
+                    if (windows.suppressed(windowMessageSource))
                         return;
-                    if (windowLifecycleGeneration !== lifecycleGeneration)
+                    if (!windows.current(windowLifecycleGeneration))
                         return;
                     if (result == null)
                         return;
@@ -165,9 +136,9 @@ export function buildAnnotateLastMessageCommand(dependencies) {
                     ctx.ui.notify("Annotation feedback sent to the agent.", "info");
                 }
                 catch (error) {
-                    if (suppressedWindows.has(windowMessageSource))
+                    if (windows.suppressed(windowMessageSource))
                         return;
-                    if (windowLifecycleGeneration !== lifecycleGeneration)
+                    if (!windows.current(windowLifecycleGeneration))
                         return;
                     const message = error instanceof Error ? error.message : String(error);
                     ctx.ui.notify(`Annotation failed: ${message}`, "error");
@@ -176,17 +147,15 @@ export function buildAnnotateLastMessageCommand(dependencies) {
             ctx.ui.notify("Opened native annotation window.", "info");
         }
         catch (error) {
-            if (generation !== lifecycleGeneration) {
+            if (!windows.current(generation)) {
                 return;
             }
-            closeActiveWindow({ suppressResults: true });
+            windows.close();
             const message = error instanceof Error ? error.message : String(error);
             ctx.ui.notify(`Annotation failed: ${message}`, "error");
         }
         finally {
-            if (openingGeneration === generation) {
-                openingGeneration = null;
-            }
+            windows.finishOpening(generation);
         }
     }
     return {
@@ -203,9 +172,7 @@ export function buildAnnotateLastMessageCommand(dependencies) {
             await openWindowForContext(ctx, n);
         },
         handleSessionShutdown: () => {
-            lifecycleGeneration += 1;
-            openingGeneration = null;
-            closeActiveWindow({ suppressResults: true });
+            windows.shutdown();
         },
     };
 }

@@ -8,10 +8,7 @@ import { packageRoot } from "./package-version.js";
 import { isThinkingLevel } from "./thinking.js";
 import { formatProjectAgentGuidance, } from "../shared/project-agent-guidance.js";
 export { formatProjectAgentGuidance } from "../shared/project-agent-guidance.js";
-const SAFE_PROVIDER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const SAFE_MODEL_ID = /^(?!\/)(?!.*\/$)[^\s\0]+$/;
-const LEGACY_OPENAI_PROVIDERS = new Set(["openai", "openai-codex"]);
-const LEGACY_ANTHROPIC_PROVIDERS = new Set(["anthropic"]);
+import { SAFE_PROVIDER_ID, SAFE_MODEL_ID, OPENAI_PROVIDERS as LEGACY_OPENAI_PROVIDERS, ANTHROPIC_PROVIDERS as LEGACY_ANTHROPIC_PROVIDERS, } from "../shared/model-identifiers.js";
 const PROMPT_VARIANT_MARKER = /^\s*<!-- tlh:prompt-variant:(normal|ticket-free):(start|end) -->\s*$/;
 const PROMPT_VARIANT_MARKER_PREFIX = /<!--\s*tlh:prompt-variant\b/;
 export function renderPromptVariant(source, variant = "normal", options = {}) {
@@ -298,7 +295,7 @@ export function parseFrontmatter(content) {
     const frontmatter = {};
     let modelDefaultsRaw;
     let hasModelDefaults = false;
-    const lines = content.slice(3, end).split(/\r?\n/);
+    const lines = content.slice(3, end).replace(/\r$/, "").split(/\r?\n/);
     for (let index = 0; index < lines.length; index += 1) {
         const line = lines[index];
         const match = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);

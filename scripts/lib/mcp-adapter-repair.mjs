@@ -1,4 +1,5 @@
 // Generated from scripts/lib/mcp-adapter-repair.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME } from "./mcp-adapter-cutover.mjs";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { defaultExtensionPackageFilterDisables, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, packageEntryDisablesExtensions, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, } from "./default-extensions.mjs";
@@ -176,7 +177,7 @@ export function repairMcpAdapterExactPin(config, io) {
         io.warn(`MCP adapter repair skipped: ${message}`);
     }
 }
-const GLOBAL_MCP_CONFIG_FILES = ["mcp.json", "mcp-adapter.json"];
+const GLOBAL_MCP_CONFIG_FILES = [MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME];
 const formatSemver = (v) => `${v.major}.${v.minor}.${v.patch}`;
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const ineligible = (reason) => ({

@@ -23,7 +23,8 @@ export interface MaxOutputConfig {
   lines?: number;
 }
 
-export type OutputMode = "inline" | "file-only";
+export const OUTPUT_MODES = ["inline", "file-only"] as const;
+export type OutputMode = (typeof OUTPUT_MODES)[number];
 
 export type { AgentToolResult as SubagentToolResult } from "@earendil-works/pi-agent-core";
 
@@ -186,10 +187,11 @@ export interface ControlEvent {
 export type SubagentResultStatus = "completed" | "failed" | "paused";
 export type SubagentRunMode = "single" | "parallel";
 /** Internal prompt policy captured per child and carried through durable runs. */
-export type SubagentPromptVariant = "normal" | "ticket-free";
+const PROMPT_VARIANTS = ["normal", "ticket-free"] as const;
+export type SubagentPromptVariant = (typeof PROMPT_VARIANTS)[number];
 
 export function isSubagentPromptVariant(value: unknown): value is SubagentPromptVariant {
-  return value === "normal" || value === "ticket-free";
+  return PROMPT_VARIANTS.some((variant) => value === variant);
 }
 
 export function normalizeSubagentPromptVariant(value: unknown): SubagentPromptVariant {
@@ -263,7 +265,7 @@ export interface AsyncCancellationMetadata {
 
 export interface AwaitedSupervisorRequestMetadata {
   tool: "contact_supervisor";
-  reason?: "need_decision" | "interview_request";
+  reason?: SupervisorPauseReason;
   requestId?: string;
   summary?: string;
 }
@@ -1089,4 +1091,10 @@ export function truncateOutput(
     originalLines: lines.length,
     artifactPath,
   };
+}
+
+export const SUPERVISOR_PAUSE_REASONS = ["need_decision", "interview_request"] as const;
+type SupervisorPauseReason = (typeof SUPERVISOR_PAUSE_REASONS)[number];
+export function isSupervisorPauseReason(reason: unknown): reason is SupervisorPauseReason {
+  return SUPERVISOR_PAUSE_REASONS.some((value) => value === reason);
 }
