@@ -78,6 +78,7 @@ export interface SettingsCommitResult {
 }
 
 export interface SettingsLockOptions {
+  label?: string;
   /** Total monotonic wait for a foreign lock to clear. Default 500ms. */
   lockTimeoutMs?: number;
   /** Home directory used to locate the protected normal Pi config tree. Default os.homedir(). */
@@ -92,13 +93,14 @@ export interface SettingsLockOptions {
 }
 
 export interface SettingsCommitOptions extends SettingsLockOptions {
+  /** Recheck immediately before replacement and exclusively publish an absent file. */
+  protectIndependentEdits?: boolean;
   /** true = timestamped backup beside the target; string = explicit base path in the same directory. */
   backup?: boolean | string;
   /** Applies only when the target is absent. Existing file permissions are preserved. */
   createMode?: number;
   /** Require the original file to be writable and singly linked before publishing a backup. */
   requireWritableSingleLink?: boolean;
-  label?: string;
   /** When set, the current file must have exactly this dev/ino under the commit lock, else SettingsConflictError. */
   expectedIdentity?: FileIdentity;
 }
@@ -594,7 +596,7 @@ export function snapshotSettings(
     const bound = bindParent(path, options.homeDir ?? homedir());
     if (bound === undefined) return { path, state: "absent" } as SettingsSnapshot;
     const snapshot = withLock(`${path}.lock`, bound, lockTiming(options), () =>
-      readTarget(path, "Pi settings"),
+      readTarget(path, options.label ?? "Pi settings"),
     );
     return snapshot.state === "absent" ? { path, state: "absent" } : { ...snapshot, path };
   });
@@ -788,7 +790,15 @@ function commitSettingsUnchecked(
               stagedIdentity = { dev: staged.dev, ino: staged.ino };
             },
             // Latest possible point: after the safe writer's final validation.
-            beforeRename: () => assertLockLive(lock),
+            createOnly: options.protectIndependentEdits && snapshot.state === "absent",
+            beforeRename: () => {
+              assertLockLive(lock);
+              if (
+                options.protectIndependentEdits &&
+                !sameState(readTarget(opPath, label, options.requireWritableSingleLink), snapshot)
+              )
+                throw new SettingsConflictError(path);
+            },
           });
           if (stagedIdentity === undefined) throw new Error("staged settings identity unavailable");
           // Past the rename: nothing below may throw.

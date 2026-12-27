@@ -2,6 +2,8 @@
  * Async execution logic for subagent tool
  */
 
+import { randomUUID } from "node:crypto";
+import { asyncRunIdError } from "./resume-evidence.ts";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -135,7 +137,52 @@ interface AsyncExecutionContext {
   modelScope?: ModelScopeConfig;
 }
 
+// The leaf is the reservation. Only its creator may hand it off to a launch.
+// A consumed reservation belongs to the runner and its normal cleanup policy.
+function reserveRun(id: string) {
+  if (asyncRunIdError(id)) throw new Error("Invalid async run id");
+  fs.mkdirSync(ASYNC_DIR, { recursive: true });
+  const dir = path.join(ASYNC_DIR, id);
+  fs.mkdirSync(dir);
+  let taken = false;
+  function release() {
+    if (taken) return;
+    taken = true;
+    fs.rmdirSync(dir);
+  }
+  try {
+    const result = path.join(RESULTS_DIR, id + ".json");
+    for (const artifact of [result, result + ".claim", getAsyncConfigPath(id)]) {
+      if (fs.lstatSync(artifact, { throwIfNoEntry: false }))
+        throw Object.assign(new Error("Async run id is already in use"), { code: "EEXIST" });
+    }
+  } catch (error) {
+    release();
+    throw error;
+  }
+  return {
+    id,
+    release,
+    take(expected: string) {
+      if (taken || id !== expected) throw new Error("Invalid async run reservation");
+      taken = true;
+    },
+  };
+}
+
+export function reserveFreshRun(nextId: () => string = randomUUID) {
+  for (let tries = 0; ; tries++) {
+    try {
+      return reserveRun(nextId());
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || tries >= 7) throw error;
+    }
+  }
+}
+
 interface AsyncSingleParams {
+  onSpawned?: (pid: number) => void;
+  reservation?: ReturnType<typeof reserveRun>;
   /** Internal-only opt-in; public schemas intentionally do not expose this. */
   awaited?: boolean;
   signal?: AbortSignal;
@@ -217,6 +264,7 @@ interface AsyncParallelTaskParams {
 }
 
 interface AsyncParallelParams {
+  reservation?: ReturnType<typeof reserveRun>;
   /** Internal-only opt-in; public schemas intentionally do not expose this. */
   awaited?: boolean;
   signal?: AbortSignal;
@@ -827,7 +875,7 @@ export function executeAsyncParallel<T extends AsyncParallelParams>(
   const runStartedAt = Date.now();
   const asyncDir = path.join(ASYNC_DIR, id);
   try {
-    fs.mkdirSync(asyncDir, { recursive: true });
+    (params.reservation ?? reserveRun(id)).take(id);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
@@ -1250,7 +1298,7 @@ export function executeAsyncSingle<T extends AsyncSingleParams>(
 
   const asyncDir = path.join(ASYNC_DIR, id);
   try {
-    fs.mkdirSync(asyncDir, { recursive: true });
+    (params.reservation ?? reserveRun(id)).take(id);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
@@ -1375,6 +1423,7 @@ export function executeAsyncSingle<T extends AsyncSingleParams>(
   }
 
   if (spawnResult.pid) {
+    params.onSpawned?.(spawnResult.pid);
     awaitedOwner?.markSpawned(spawnResult.pid, spawnResult.ownership);
     ctx.pi.events.emit(SUBAGENT_ASYNC_STARTED_EVENT, {
       lifecycleArtifactVersion: SUBAGENT_LIFECYCLE_ARTIFACT_VERSION,

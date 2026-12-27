@@ -38,6 +38,7 @@ import {
 } from "./test-concurrency.mjs";
 import { runLanes } from "./run-lane.mjs";
 import {
+  decoyHomeArgs,
   findLeaks,
   formatLeakReport,
   readTempDirOwners,
@@ -224,6 +225,7 @@ export function buildLanes(
     const timing = timingFor(lane, index, "root");
     const rootCommand = [
       process.execPath,
+      ...decoyHomeArgs,
       "--test",
       "--test-reporter=dot",
       ...(config ? ciTimingReporterArgs({ env: timing.commandEnv, reporterPath }) : []),

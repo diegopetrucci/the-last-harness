@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import {
   chmodSync,
   existsSync,
@@ -171,3 +173,37 @@ test("symlinked and non-regular targets are refused", (t) => {
   assert.throws(() => snapshotSettings(dirTarget.path, quick));
   assert.equal(existsSync(dirTarget.lock), false);
 });
+
+for (const initial of [undefined, "old"]) {
+  test(
+    "default installation preserves an independent edit during staging (" +
+      (initial ?? "absent") +
+      ")",
+    (t) => {
+      const { path } = fixture(t, initial);
+      const snapshot = snapshotSettings(path);
+      const write = fs.writeFileSync;
+      let edited = false;
+      fs.writeFileSync = (target, ...args) => {
+        write(target, ...args);
+        if (!edited && String(target).includes(".settings.json.tmp.")) {
+          edited = true;
+          write(path, "user edit");
+        }
+      };
+      syncBuiltinESMExports();
+      try {
+        assert.throws(
+          () =>
+            commitSettings(path, snapshot, "merged defaults", { protectIndependentEdits: true }),
+          SettingsConflictError,
+        );
+        assert.equal(edited, true);
+        assert.equal(readFileSync(path, "utf8"), "user edit");
+      } finally {
+        fs.writeFileSync = write;
+        syncBuiltinESMExports();
+      }
+    },
+  );
+}

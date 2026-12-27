@@ -403,7 +403,7 @@ export function snapshotSettings(target, options = {}) {
         const bound = bindParent(path, options.homeDir ?? homedir());
         if (bound === undefined)
             return { path, state: "absent" };
-        const snapshot = withLock(`${path}.lock`, bound, lockTiming(options), () => readTarget(path, "Pi settings"));
+        const snapshot = withLock(`${path}.lock`, bound, lockTiming(options), () => readTarget(path, options.label ?? "Pi settings"));
         return snapshot.state === "absent" ? { path, state: "absent" } : { ...snapshot, path };
     });
 }
@@ -546,7 +546,13 @@ function commitSettingsUnchecked(target, snapshot, content, options) {
                         stagedIdentity = { dev: staged.dev, ino: staged.ino };
                     },
                     // Latest possible point: after the safe writer's final validation.
-                    beforeRename: () => assertLockLive(lock),
+                    createOnly: options.protectIndependentEdits && snapshot.state === "absent",
+                    beforeRename: () => {
+                        assertLockLive(lock);
+                        if (options.protectIndependentEdits &&
+                            !sameState(readTarget(opPath, label, options.requireWritableSingleLink), snapshot))
+                            throw new SettingsConflictError(path);
+                    },
                 });
                 if (stagedIdentity === undefined)
                     throw new Error("staged settings identity unavailable");

@@ -1220,7 +1220,6 @@ describe("async execution runner launch and configuration validation", () => {
       "message_end",
       "tool_execution_start",
       "tool_execution_end",
-      "tool_result_end",
       "future_child_event",
       "subagent.child.stdout",
       "subagent.child.stderr",
