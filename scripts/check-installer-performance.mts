@@ -83,18 +83,7 @@ interface PhaseMeasurementMap {
 }
 
 export type ReconciliationEvent =
-  | { type: "pi-reconciliation"; phase: "start" | "failed" }
-  | { type: "pi-reconciliation"; phase: "complete"; headChanged: boolean }
-  | {
-      type: "tlh-repair";
-      phase: "start" | "complete" | "failed" | "skipped";
-      reason: "invalid-marker-or-dependencies" | "pi-repaired-dependencies";
-    }
-  | {
-      type: "managed-checkout-summary";
-      tlhGitFetches: number;
-      tlhPackageManagerInstalls: number;
-    };
+  import("./lib/tlh-install-git.mjs").GitCheckoutInstrumentationEvent;
 
 export type ReconciliationAvailability = "available" | "no-summary" | "no-trace";
 

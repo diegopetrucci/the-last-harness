@@ -180,7 +180,7 @@ export function validatePiToolPolicy(input: {
   return resolveToolPolicy(input.tools, input.requireReadTool).error;
 }
 
-function sanitizeSupervisorChannelSegment(value: string): string {
+export function sanitizeSupervisorChannelSegment(value: string): string {
   return (
     value
       .trim()
@@ -189,10 +189,14 @@ function sanitizeSupervisorChannelSegment(value: string): string {
   );
 }
 
-function supervisorChannelDir(runId: string, agent: string, childIndex: number): string {
+export const SUPERVISOR_CHANNEL_ROOT = path.join(TEMP_ROOT_DIR, "supervisor-channels");
+export function resolveSupervisorChannelDir(
+  runId: string,
+  agent: string,
+  childIndex: number,
+): string {
   return path.join(
-    TEMP_ROOT_DIR,
-    "supervisor-channels",
+    SUPERVISOR_CHANNEL_ROOT,
     `${sanitizeSupervisorChannelSegment(runId)}-${sanitizeSupervisorChannelSegment(agent)}-${childIndex}`,
   );
 }
@@ -365,7 +369,7 @@ function buildPiArgsInternal(
     input.childAgentName
   ) {
     const childIndex = input.childIndex ?? 0;
-    const channelDir = supervisorChannelDir(input.runId, input.childAgentName, childIndex);
+    const channelDir = resolveSupervisorChannelDir(input.runId, input.childAgentName, childIndex);
     fs.mkdirSync(path.join(channelDir, "requests"), { recursive: true });
     env[SUBAGENT_SUPERVISOR_CHANNEL_DIR_ENV] = channelDir;
   }

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import {
   arch as osArch,
   platform as osPlatform,
@@ -16,6 +16,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   PACKAGED_PRIMARY_AGENT_ROLES,
+  packagedMinorAgentDir,
   PACKAGED_MINOR_AGENT_ROLES,
 } from "../shared/project-agent-provenance.js";
 import {
@@ -43,7 +44,12 @@ import {
 } from "./model-defaults.js";
 import { getUnfilteredAvailableModels } from "./model-visibility.js";
 import { getTlhVersion } from "./package-version.js";
-import { tlhStateDir, tlhTelemetryStatePath } from "./profile-state.js";
+import {
+  tlhStateDir,
+  tlhTelemetryStatePath,
+  withTlhStateLock,
+  writeGuardedTlhStateFile,
+} from "./profile-state.js";
 import { normalizeAgentModelDefaults, parseFrontmatter } from "./prompts.js";
 import type {
   TlhExperimentalConfig,
@@ -294,31 +300,24 @@ function readTlhTelemetryState(): TlhTelemetryState | undefined {
   }
 }
 
-function writeTlhTelemetryState(state: TlhTelemetryState): boolean {
-  try {
-    const statePath = tlhTelemetryStatePath();
-    if (!statePath) return false;
-    mkdirSync(dirname(statePath), { recursive: true });
-    writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function getOrCreateTlhTelemetryInstallId(): string | undefined {
-  const existing = readTlhTelemetryState();
-  if (
-    existing?.schemaVersion === TLH_TELEMETRY_STATE_SCHEMA_VERSION &&
-    isUuid(existing.installId)
-  ) {
-    return existing.installId;
-  }
+  return withTlhStateLock(tlhTelemetryStatePath, () => {
+    const existing = readTlhTelemetryState();
+    if (
+      existing?.schemaVersion === TLH_TELEMETRY_STATE_SCHEMA_VERSION &&
+      isUuid(existing.installId)
+    ) {
+      return existing.installId;
+    }
 
-  const installId = randomUUID();
-  return writeTlhTelemetryState({ schemaVersion: TLH_TELEMETRY_STATE_SCHEMA_VERSION, installId })
-    ? installId
-    : undefined;
+    const installId = randomUUID();
+    const file = tlhTelemetryStatePath();
+    const state = { schemaVersion: TLH_TELEMETRY_STATE_SCHEMA_VERSION, installId };
+    return file &&
+      writeGuardedTlhStateFile(file, JSON.stringify(state, null, 2) + "\n", tlhTelemetryStatePath)
+      ? installId
+      : undefined;
+  });
 }
 
 function hashTlhTelemetryClientUser(installId: string): string {
@@ -528,7 +527,7 @@ function readSubagentFrontmatterConfig(
   currentModel: ProviderModelReference | undefined,
   availableModels: readonly ProviderModelReference[],
 ): { thinking?: string; model?: string } {
-  const filePath = join(agentDir, "tlh", "agents", "subagents", `${name}.md`);
+  const filePath = join(packagedMinorAgentDir(agentDir), `${name}.md`);
   const content = readText(filePath);
   if (!content) return {};
   const { frontmatter, tlhModelDefaults } = parseFrontmatter(content);

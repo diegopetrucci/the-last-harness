@@ -5,6 +5,7 @@
  * This module consumes entries retained by the streaming session scanner. It
  * never opens session files, async artifacts, or run-history.jsonl itself.
  */
+import { analysisToolName } from "./subagent-analysis-parser.mjs";
 import { aggregateCoverage } from "./session-analysis-coverage.mjs";
 import { SUBAGENT_ACTIONS, TARGETING_ACTIONS, finiteNonNegativeNumber, hasOwn, isObject, mergeTelemetrySnapshots, parseLegacyModel, parseLegacyOutcome, parseLegacyStepTiming, parseLegacyUsage, parseNormalizedTelemetry, parsedCallOperation, safeMetadataString, safeRunId, safeStepIndex, telemetryExecutionFromRaw, } from "./subagent-analysis-parser.mjs";
 import { addStepMetrics, addSubagentUsage, collectRunLineage, createAggregate, createRunCoverageBucket, createTelemetryCoverageBucket, effectiveRunSteps, emptySubagentUsage, groupMapToObject, incrementAggregateMap, modelKey, outcomeForRun, runContinuation, runRuntime, runUsage, } from "./subagent-analysis-aggregation.mjs";
@@ -98,6 +99,22 @@ function addLaunchRoleHints(run, operation) {
 function compareTelemetrySnapshots(a, b) {
     return a.order.scan - b.order.scan || a.order.entry - b.order.entry || a.arrival - b.arrival;
 }
+function mergeRunTelemetry(run) {
+    const entries = run.telemetrySnapshots?.entries;
+    if (!entries || entries.length < 2)
+        return;
+    entries.sort(compareTelemetrySnapshots);
+    let merged = entries[0].telemetry;
+    for (let i = 1; i < entries.length; i++) {
+        merged = mergeTelemetrySnapshots(merged, entries[i].telemetry);
+    }
+    run.telemetry = merged;
+}
+/**
+ * Analyze subagent evidence already collected by the streaming session reader.
+ * This function is intentionally synchronous: callers decide how to scan files,
+ * and no analyzer path ever opens run-history.jsonl or an async artifact file.
+ */
 export function analyzeSubagentSessions(scanResults, baseCoverage = aggregateCoverage(scanResults), options = {}) {
     const runs = new Map();
     const telemetrySourceIdentities = new Set();
@@ -222,17 +239,16 @@ export function analyzeSubagentSessions(scanResults, baseCoverage = aggregateCov
         run.telemetryRecordCount++;
         // Unpositioned snapshots sort after positioned ones within the same pass.
         const order = { scan: currentScanIndex, entry: currentEntryIndex ?? Infinity };
-        const snapshots = (run.telemetrySnapshots ??= []);
-        snapshots.push({ telemetry: normalized, order, arrival: telemetryArrival++ });
-        // Fold in (scan, entry, arrival) order; unpositioned snapshots sort after
-        // positioned ones within the same pass and keep arrival order.
-        const sorted = [...snapshots].sort(compareTelemetrySnapshots);
-        run.telemetry = sorted
-            .slice(1)
-            .reduce((acc, item) => mergeTelemetrySnapshots(acc, item.telemetry), sorted[0].telemetry);
-        const last = sorted[sorted.length - 1].telemetry;
-        run.execution = last.run.execution;
-        run.mode = last.run.mode;
+        const entry = { telemetry: normalized, order, arrival: telemetryArrival++ };
+        const snapshots = (run.telemetrySnapshots ??= { latest: entry, entries: [] });
+        snapshots.entries.push(entry);
+        if (compareTelemetrySnapshots(entry, snapshots.latest) > 0)
+            snapshots.latest = entry;
+        // Wakeups and legacy hints need the latest envelope during scanning. Only summaries
+        // need the accumulated steps, so defer the ordered merge until all sources arrive.
+        run.telemetry = snapshots.latest.telemetry;
+        run.execution = run.telemetry.run.execution;
+        run.mode = run.telemetry.run.mode;
         for (const step of normalized.steps) {
             run.roles.add(step.agent);
             if (step.model)
@@ -286,11 +302,7 @@ export function analyzeSubagentSessions(scanResults, baseCoverage = aggregateCov
                 const rawItem = message.content[itemIndex];
                 if (!isObject(rawItem) || rawItem.type !== "toolCall")
                     continue;
-                const toolName = typeof rawItem.toolName === "string"
-                    ? rawItem.toolName
-                    : typeof rawItem.name === "string"
-                        ? rawItem.name
-                        : undefined;
+                const toolName = analysisToolName(rawItem);
                 if (toolName !== "subagent")
                     continue;
                 const callId = typeof rawItem.toolCallId === "string"
@@ -444,6 +456,7 @@ export function analyzeSubagentSessions(scanResults, baseCoverage = aggregateCov
     let totalSteps = 0;
     let unresolvedLineageReferences = 0;
     for (const run of runs.values()) {
+        mergeRunTelemetry(run);
         const steps = effectiveRunSteps(run);
         const usage = runUsage(run, steps);
         const runtime = runRuntime(run, steps);

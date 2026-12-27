@@ -4,6 +4,11 @@
  * The detached runner owns run-scoped status/control state. This module owns
  * one step's lifecycle and receives diagnostic event persistence as a callback.
  */
+import {
+  saturatingDeadlineAt as saturatingStepDeadlineAt,
+  remainingExecutionTimeMs,
+} from "../../agents/execution-ceiling.ts";
+export { saturatingStepDeadlineAt };
 import { hash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -360,10 +365,6 @@ interface SingleStepSetup {
   state: SingleStepExecutionState;
 }
 
-export function saturatingStepDeadlineAt(stepStartedAt: number, stepTimeoutMs: number): number {
-  return Math.min(Number.MAX_SAFE_INTEGER, stepStartedAt + stepTimeoutMs);
-}
-
 /**
  * The role budget is per instance and measured in active child runtime: this
  * attempt may only spend what earlier attempts and resumes left over.
@@ -376,7 +377,7 @@ function computeAttemptDeadlines(
 ): { attemptDeadlineAt?: number; childDeadlineAt?: number } {
   const roleRemainingMs =
     step.timeoutOwner !== "run" && step.timeoutMs !== undefined
-      ? Math.max(0, step.timeoutMs - activeRuntimeMs)
+      ? remainingExecutionTimeMs(step.timeoutMs, activeRuntimeMs)
       : undefined;
   const attemptDeadlineAt =
     roleRemainingMs !== undefined

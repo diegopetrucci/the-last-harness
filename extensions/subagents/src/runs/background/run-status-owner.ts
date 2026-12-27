@@ -18,7 +18,7 @@ import {
 } from "../shared/child-protocol.ts";
 import {
   isActiveLifecycleState,
-  isCompletedLifecycleStepState,
+  statusStepIsTerminal,
   isLifecycleTransitionContentionError,
   isTerminalLifecycleState,
   lifecycleGeneration,
@@ -278,9 +278,6 @@ function normalizeAttemptResult(
     ? { state: parsed.state, facts: { attempts: boundSubagentAttemptFacts(parsed.facts.attempts) } }
     : undefined;
 }
-
-const statusStepIsTerminal = (status: string): boolean =>
-  isCompletedLifecycleStepState(status) || status === "failed" || status === "cancelled";
 
 export type RunnerStatusPayload = AsyncStatus & {
   cwd: string;

@@ -1,8 +1,9 @@
 // Generated from extensions/annotate-git-diff/index.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { inlineJson } from "../shared/annotation-html.js";
 import { readSystemClipboard, writeSystemClipboard } from "./clipboard.js";
 import { getCommitFiles, getReviewWindowData, loadReviewFileContents } from "./git.js";
 import { composeReviewPrompt } from "./prompt.js";
-import { openQuietGlimpse } from "../shared/quiet-glimpse.js";
+import { openQuietGlimpse, AnnotationWindows, ANNOTATION_CLOSE_DELAY_MS, } from "../shared/quiet-glimpse.js";
 import { buildReviewHtml } from "./ui.js";
 import { createRepoChangeWatcher } from "./watch.js";
 function isRecord(value) {
@@ -108,9 +109,6 @@ function parseWindowMessage(data) {
             return null;
     }
 }
-function escapeForInlineScript(value) {
-    return value.replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
-}
 function hasReviewFeedback(payload) {
     return (payload.overallComment.trim().length > 0 ||
         payload.comments.some((comment) => comment.body.trim().length > 0));
@@ -131,42 +129,23 @@ export function createAnnotateGitDiffController(pi, dependencies = {}) {
     const startRepoChangeWatcher = dependencies.createRepoChangeWatcher ?? createRepoChangeWatcher;
     const setTimer = dependencies.setTimeoutFn ?? setTimeout;
     const clearTimer = dependencies.clearTimeoutFn ?? clearTimeout;
-    let activeWindow = null;
+    const windows = new AnnotationWindows(stopActiveWatcher);
     let activeWatcher = null;
-    let lifecycleGeneration = 0;
-    let openingGeneration = null;
-    const suppressedWindows = new WeakSet();
     function stopActiveWatcher() {
         if (activeWatcher == null)
             return;
         activeWatcher.dispose();
         activeWatcher = null;
     }
-    function closeActiveWindow(options = {}) {
-        if (activeWindow == null)
-            return;
-        const windowToClose = activeWindow;
-        activeWindow = null;
-        stopActiveWatcher();
-        if (options.suppressResults) {
-            suppressedWindows.add(windowToClose);
-        }
-        try {
-            windowToClose.close();
-        }
-        catch {
-        }
-    }
     const handler = async (_args, ctx) => {
-        if (activeWindow != null || openingGeneration != null) {
+        if (windows.busy) {
             ctx.ui.notify("A review window is already open.", "warning");
             return;
         }
-        const generation = lifecycleGeneration;
-        openingGeneration = generation;
+        const generation = windows.begin();
         try {
             let reviewData = await loadReviewWindowData(pi, ctx.cwd);
-            if (generation !== lifecycleGeneration)
+            if (!windows.current(generation))
                 return;
             const { repoRoot } = reviewData;
             if (reviewData.files.length === 0 && reviewData.commits.length === 0) {
@@ -179,17 +158,8 @@ export function createAnnotateGitDiffController(pi, dependencies = {}) {
                 height: 1020,
                 title: "TLH annotate-git-diff",
             });
-            if (generation !== lifecycleGeneration) {
-                suppressedWindows.add(window);
-                try {
-                    window.close();
-                }
-                catch {
-                }
+            if (!windows.attach(window, generation))
                 return;
-            }
-            activeWindow = window;
-            openingGeneration = null;
             let reviewSnapshotVersion = 0;
             let latestRefreshRequestSequence = 0;
             const retainedImmutablePromiseVersions = new WeakMap();
@@ -258,9 +228,9 @@ export function createAnnotateGitDiffController(pi, dependencies = {}) {
                 return [...files.values()];
             };
             const sendWindowMessage = (message) => {
-                if (activeWindow !== window)
+                if (!windows.owns(window))
                     return;
-                const payload = escapeForInlineScript(JSON.stringify(message));
+                const payload = inlineJson(message);
                 window.send(`window.__reviewReceive(${payload});`);
             };
             let watcherWarningShown = false;
@@ -268,7 +238,7 @@ export function createAnnotateGitDiffController(pi, dependencies = {}) {
                 sendWindowMessage({ type: "working-tree-changed", changedAt: Date.now() });
             }, {
                 onError: (error) => {
-                    if (watcherWarningShown || activeWindow !== window)
+                    if (watcherWarningShown || !windows.owns(window))
                         return;
                     watcherWarningShown = true;
                     ctx.ui.notify(`Review change watcher failed: ${error.message}`, "warning");
@@ -313,10 +283,7 @@ export function createAnnotateGitDiffController(pi, dependencies = {}) {
                     window.removeListener("message", onMessage);
                     window.removeListener("closed", onClosed);
                     window.removeListener("error", onError);
-                    if (activeWindow === window) {
-                        activeWindow = null;
-                        stopActiveWatcher();
-                    }
+                    windows.release(window);
                 };
                 const settle = (value) => {
                     if (settled)
@@ -549,7 +516,7 @@ export function createAnnotateGitDiffController(pi, dependencies = {}) {
                     closeTimer = setTimer(() => {
                         closeTimer = null;
                         settle(null);
-                    }, 250);
+                    }, ANNOTATION_CLOSE_DELAY_MS);
                 };
                 const onError = (error) => {
                     if (settled)
@@ -570,7 +537,7 @@ export function createAnnotateGitDiffController(pi, dependencies = {}) {
             void (async () => {
                 try {
                     const message = await terminalMessagePromise;
-                    if (suppressedWindows.has(window))
+                    if (windows.suppressed(window))
                         return;
                     if (message == null)
                         return;
@@ -591,7 +558,7 @@ export function createAnnotateGitDiffController(pi, dependencies = {}) {
                     }
                 }
                 catch (error) {
-                    if (suppressedWindows.has(window))
+                    if (windows.suppressed(window))
                         return;
                     const message = error instanceof Error ? error.message : String(error);
                     ctx.ui.notify(`Review failed: ${message}`, "error");
@@ -600,24 +567,20 @@ export function createAnnotateGitDiffController(pi, dependencies = {}) {
             ctx.ui.notify("Opened native review window.", "info");
         }
         catch (error) {
-            if (generation !== lifecycleGeneration)
+            if (!windows.current(generation))
                 return;
-            closeActiveWindow({ suppressResults: true });
+            windows.close();
             const message = error instanceof Error ? error.message : String(error);
             ctx.ui.notify(`Review failed: ${message}`, "error");
         }
         finally {
-            if (openingGeneration === generation) {
-                openingGeneration = null;
-            }
+            windows.finishOpening(generation);
         }
     };
     return {
         handler,
         shutdown: () => {
-            lifecycleGeneration += 1;
-            openingGeneration = null;
-            closeActiveWindow({ suppressResults: true });
+            windows.shutdown();
         },
     };
 }

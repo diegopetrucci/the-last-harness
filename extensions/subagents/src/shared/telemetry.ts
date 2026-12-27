@@ -1,3 +1,8 @@
+import {
+  TELEMETRY_STATES,
+  ACCEPTANCE_STATUSES,
+  type SubagentTelemetryState,
+} from "./telemetry-contract.ts";
 import { isSubagentTerminationReason } from "./termination-reasons.ts";
 import { splitKnownThinkingSuffix } from "./model-info.ts";
 import type {
@@ -9,18 +14,10 @@ import type {
   Usage,
 } from "./types.ts";
 
-/** The version of the local, privacy-safe telemetry envelope. */
-export const SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION = 1 as const;
-
+import { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION } from "./telemetry-contract.ts";
+export { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION };
 export type SubagentTelemetryExecution = "foreground" | "async";
-export type SubagentTelemetryState =
-  | "queued"
-  | "running"
-  | "completed"
-  | "failed"
-  | "paused"
-  | "cancelled"
-  | "continued";
+export type { SubagentTelemetryState } from "./telemetry-contract.ts";
 
 export interface SubagentTelemetryUsage {
   inputTokens: number;
@@ -136,31 +133,11 @@ export type BuildSubagentRunTelemetryInput = {
   lineage?: SubagentTelemetryLineage;
 };
 
-const TELEMETRY_STATES: ReadonlySet<SubagentTelemetryState> = new Set([
-  "queued",
-  "running",
-  "completed",
-  "failed",
-  "paused",
-  "cancelled",
-  "continued",
-]);
 const TERMINAL_STEP_OUTCOME_STATES: ReadonlySet<SubagentTelemetryState> = new Set([
   "completed",
   "failed",
   "cancelled",
   "continued",
-]);
-const ACCEPTANCE_STATUSES: ReadonlySet<AcceptanceLedgerStatus> = new Set([
-  "not-required",
-  "claimed",
-  "attested",
-  "checked",
-  "verified",
-  "reviewed",
-  "accepted",
-  "rejected",
-  "skipped",
 ]);
 const NOTIFY_ON: ReadonlySet<"needs_attention"> = new Set(["needs_attention"]);
 const NOTIFY_CHANNELS: ReadonlySet<"event" | "async"> = new Set(["event", "async"]);

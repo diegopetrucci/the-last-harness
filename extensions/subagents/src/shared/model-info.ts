@@ -1,3 +1,9 @@
+import { modelIdentityKey } from "../../../shared/model-context-window-policy-keys.ts";
+import {
+  SAFE_PROVIDER_ID as SAFE_RUNTIME_PROVIDER,
+  SAFE_MODEL_ID as SAFE_RUNTIME_MODEL,
+} from "../../../shared/model-identifiers.ts";
+import { THINKING_LEVELS, splitKnownThinkingSuffix } from "../../../shared/thinking-levels.ts";
 import type { SubagentModelIdentity } from "./types.ts";
 
 const MODEL_CONTEXT_WINDOW_POLICY_KEY = Symbol.for("the-last-harness.model-context-window-policy");
@@ -74,17 +80,6 @@ function getSharedContextWindowPolicyState(): SharedContextWindowPolicyState | u
   return isSharedContextWindowPolicyState(state) && state.active ? state : undefined;
 }
 
-function modelIdentityKey(model: { provider?: unknown; id?: unknown }): string | undefined {
-  if (
-    typeof model.provider !== "string" ||
-    typeof model.id !== "string" ||
-    model.provider.length === 0 ||
-    model.id.length === 0
-  )
-    return undefined;
-  return JSON.stringify([model.provider, model.id]);
-}
-
 function getGlobalContextWindowPolicy(
   model: RegistryModelLike,
 ): ModelContextWindowPolicy | undefined {
@@ -132,7 +127,7 @@ function getModelContextWindowPolicy(model: unknown): ModelContextWindowPolicy |
   };
 }
 
-export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export { THINKING_LEVELS, splitKnownThinkingSuffix };
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 /** Parse a persisted thinking level against the canonical runtime vocabulary. */
 export function parseThinkingLevel(value: unknown): ThinkingLevel | undefined {
@@ -222,20 +217,6 @@ export function resolveEffectiveThinking(
   return THINKING_LEVELS.find((level) => level === configThinking);
 }
 
-export function splitKnownThinkingSuffix(model: string): {
-  baseModel: string;
-  thinkingSuffix: string;
-} {
-  const colonIdx = model.lastIndexOf(":");
-  if (colonIdx === -1) return { baseModel: model, thinkingSuffix: "" };
-  const suffix = THINKING_LEVELS.find((level) => level === model.substring(colonIdx + 1));
-  if (!suffix) return { baseModel: model, thinkingSuffix: "" };
-  return {
-    baseModel: model.substring(0, colonIdx),
-    thinkingSuffix: `:${suffix}`,
-  };
-}
-
 export function findModelInfo(
   model: string | undefined,
   availableModels: readonly ModelInfo[] | undefined,
@@ -259,12 +240,6 @@ export interface RuntimeModelContextResolution {
   identity: SubagentModelIdentity;
   contextWindow: number;
 }
-
-const SAFE_RUNTIME_PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-// Model ids are registry-owned values. Keep the boundary conservative without
-// treating `/` or `:` as separators: providers such as OpenRouter and Ollama
-// legitimately report those characters in the model id itself.
-const SAFE_RUNTIME_MODEL = /^(?!\/)(?!.*\/$)[^\s\0]+$/;
 
 function runtimeIdentityFromFullId(
   fullId: string,

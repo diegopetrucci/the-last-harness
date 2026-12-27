@@ -1,5 +1,11 @@
 /** Strict validation for persisted subagent telemetry before normalization. */
 
+import type { TelemetryUsage } from "./subagent-analysis-aggregation.mjs";
+import {
+  TELEMETRY_STATES as OUTCOME_STATES,
+  ACCEPTANCE_STATUSES,
+  SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION,
+} from "../../extensions/subagents/src/shared/telemetry-contract.js";
 import { TERMINATION_REASONS } from "../../extensions/subagents/src/shared/termination-reasons.js";
 
 export { TERMINATION_REASONS };
@@ -20,40 +26,28 @@ function safeStepIndex(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-const MAX_OPAQUE_ID_LENGTH = 512;
-
-/** Structured telemetry IDs are opaque, bounded map keys (not file paths). */
-function boundedOpaqueId(value: unknown): boolean {
-  if (typeof value !== "string") return false;
+export function safeOpaqueString(value: unknown, maxLength = 512): string | undefined {
+  if (typeof value !== "string") return undefined;
   const normalized = value.trim();
-  if (!normalized || [...normalized].length > MAX_OPAQUE_ID_LENGTH) return false;
-  return ![...normalized].some((character) => {
-    const codePoint = character.codePointAt(0) ?? 0;
-    return codePoint < 0x20 || codePoint === 0x7f;
-  });
+  if (!normalized || [...normalized].length > maxLength) return undefined;
+  if (
+    [...normalized].some((char) => {
+      const codePoint = char.codePointAt(0) ?? 0;
+      return codePoint < 0x20 || codePoint === 0x7f;
+    })
+  )
+    return undefined;
+  return normalized;
 }
 
-export const OUTCOME_STATES = new Set([
-  "queued",
-  "running",
-  "completed",
-  "failed",
-  "paused",
-  "cancelled",
-  "continued",
-]);
-export const ACCEPTANCE_STATUSES = new Set([
-  "not-required",
-  "claimed",
-  "attested",
-  "checked",
-  "verified",
-  "reviewed",
-  "accepted",
-  "rejected",
-  "skipped",
-]);
+function boundedOpaqueId(value: unknown): boolean {
+  return safeOpaqueString(value) !== undefined;
+}
 
+export {
+  TELEMETRY_STATES as OUTCOME_STATES,
+  ACCEPTANCE_STATUSES,
+} from "../../extensions/subagents/src/shared/telemetry-contract.js";
 function strictOptionalFiniteFields(
   value: Record<string, unknown>,
   fields: readonly string[],
@@ -71,22 +65,39 @@ function strictOptionalNonEmptyStrings(
   );
 }
 
-function isStrictTelemetryUsage(value: unknown): boolean {
-  return (
-    isObject(value) &&
-    finiteNonNegativeNumber(value.inputTokens) &&
-    finiteNonNegativeNumber(value.outputTokens) &&
-    finiteNonNegativeNumber(value.cacheReadTokens) &&
-    finiteNonNegativeNumber(value.cacheWriteTokens) &&
-    finiteNonNegativeNumber(value.costUsd)
-  );
+export function parseTelemetryUsage(value: unknown): TelemetryUsage | undefined {
+  if (!isObject(value)) return undefined;
+  if (
+    !finiteNonNegativeNumber(value.inputTokens) ||
+    !finiteNonNegativeNumber(value.outputTokens) ||
+    !finiteNonNegativeNumber(value.cacheReadTokens) ||
+    !finiteNonNegativeNumber(value.cacheWriteTokens) ||
+    !finiteNonNegativeNumber(value.costUsd)
+  )
+    return undefined;
+  return {
+    inputTokens: value.inputTokens,
+    outputTokens: value.outputTokens,
+    cacheReadTokens: value.cacheReadTokens,
+    cacheWriteTokens: value.cacheWriteTokens,
+    costUsd: value.costUsd,
+  };
 }
 
+function isStrictTelemetryUsage(value: unknown): boolean {
+  return parseTelemetryUsage(value) !== undefined;
+}
+export const TELEMETRY_TIMING_FIELDS = [
+  "startedAt",
+  "endedAt",
+  "durationMs",
+  "activeRuntimeMs",
+] as const;
 function isStrictTelemetryTiming(value: unknown): boolean {
   return (
     isObject(value) &&
-    strictOptionalFiniteFields(value, ["startedAt", "endedAt", "durationMs", "activeRuntimeMs"]) &&
-    ["startedAt", "endedAt", "durationMs", "activeRuntimeMs"].some((field) => hasOwn(value, field))
+    strictOptionalFiniteFields(value, TELEMETRY_TIMING_FIELDS) &&
+    TELEMETRY_TIMING_FIELDS.some((field) => hasOwn(value, field))
   );
 }
 
@@ -216,7 +227,12 @@ function isStrictTelemetryControls(value: unknown): boolean {
 }
 
 export function isStrictTelemetryEnvelope(value: unknown): boolean {
-  if (!isObject(value) || value.schemaVersion !== 1 || !isObject(value.run)) return false;
+  if (
+    !isObject(value) ||
+    value.schemaVersion !== SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION ||
+    !isObject(value.run)
+  )
+    return false;
   if (
     !boundedOpaqueId(value.run.id) ||
     (value.run.execution !== "foreground" && value.run.execution !== "async") ||

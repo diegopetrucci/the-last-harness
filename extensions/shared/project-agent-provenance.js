@@ -26,6 +26,9 @@ function agentDir() {
     }
     return path.join(os.homedir(), ".pi", "agent");
 }
+export function packagedMinorAgentDir(profile) {
+    return path.join(profile, "tlh", "agents", "subagents");
+}
 export function isCanonicalPackagedMinorAgent(agent) {
     if (typeof agent !== "object" || agent === null || Array.isArray(agent))
         return false;
@@ -36,10 +39,23 @@ export function isCanonicalPackagedMinorAgent(agent) {
         return false;
     }
     try {
-        const canonicalPath = path.join(agentDir(), "tlh", "agents", "subagents", `${candidate.name}.md`);
+        const canonicalPath = path.join(packagedMinorAgentDir(agentDir()), `${candidate.name}.md`);
         return path.resolve(candidate.filePath) === path.resolve(canonicalPath);
     }
     catch {
         return false;
     }
+}
+export function isBundledDeveloperName(name) {
+    return name === "developer";
+}
+export const PROJECT_AGENT_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+export function embeddedSlugFromName(value) {
+    if (typeof value !== "string")
+        return undefined;
+    const prefix = "embedded.";
+    if (!value.startsWith(prefix))
+        return undefined;
+    const slug = value.slice(prefix.length);
+    return PROJECT_AGENT_SLUG_PATTERN.test(slug) ? slug : undefined;
 }

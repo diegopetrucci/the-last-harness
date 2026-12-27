@@ -1,3 +1,4 @@
+import { latestTimestamp } from "./async-status-boundary.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -40,6 +41,7 @@ import { isProtectedPausedLifecycle, protectedLifecycleText } from "../shared/li
 import { immutableTerminal, isCompletedLifecycleStepState } from "../shared/lifecycle-state.ts";
 import { openFinishedRuns } from "./finished-runs.ts";
 import { safeTerminalDocument, safeTerminalText } from "../../shared/display-text.ts";
+import type { RecentTool } from "../../shared/recent-progress.ts";
 import { normalizeSubagentRunTelemetry } from "../../shared/telemetry.ts";
 
 interface AsyncRunStepSummary {
@@ -55,7 +57,7 @@ interface AsyncRunStepSummary {
   currentToolStartedAt?: number;
   currentPath?: string;
   interruptRequestedAt?: number;
-  recentTools?: Array<{ tool: string; args: string; endMs: number }>;
+  recentTools?: RecentTool[];
   recentOutput?: string[];
   turnCount?: number;
   toolCount?: number;
@@ -203,13 +205,6 @@ function outputFileMtime(outputFile: string | undefined): number | undefined {
       },
     );
   }
-}
-
-function latestTimestamp(...values: Array<number | undefined>): number | undefined {
-  const finite = values.filter(
-    (value): value is number => value !== undefined && Number.isFinite(value),
-  );
-  return finite.length ? Math.max(...finite) : undefined;
 }
 
 function deriveAsyncActivityState(

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { DEFAULT_REPO as TLH_REPO } from "./lib/tlh-install-utils.mjs";
 import { relative, resolve, sep } from "node:path";
 import process from "node:process";
 
@@ -9,7 +10,6 @@ import {
 } from "./lib/tlh-install-utils.mjs";
 import { writeSafeProfileFile } from "./lib/tlh-safe-profile-write.mjs";
 
-const TLH_REPO = "diegopetrucci/the-last-harness";
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
 
 function normalizeCommitSha(value) {

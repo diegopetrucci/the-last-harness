@@ -7,6 +7,7 @@ import {
   mkdirSync,
   openSync,
   renameSync,
+  rmdirSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -253,6 +254,44 @@ export function writeGuardedTlhStateFile(
   return writeTlhStateFileAtomically(statePath, content);
 }
 
+/** Keep best-effort state merges short and synchronous. Never remove a
+ * foreign lock or delay startup indefinitely if another writer is stuck. */
+export function withTlhStateLock<T>(
+  resolvePath: () => string | undefined,
+  update: () => T,
+): T | undefined {
+  try {
+    const file = resolvePath();
+    if (
+      !file ||
+      dirname(file) !== tlhStateDir() ||
+      !canUseTlhStateDir(file, resolvePath) ||
+      !canReplaceTlhStateFile(file)
+    )
+      return;
+    const lock = file + ".lock";
+    for (let attempt = 0; ; attempt++) {
+      try {
+        mkdirSync(lock, { mode: 0o700 });
+        break;
+      } catch (error) {
+        if (!isRecord(error) || error.code !== "EEXIST" || attempt >= 10) return;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      }
+    }
+    const owner = lstatSync(lock);
+    try {
+      if (resolvePath() === file && canReplaceTlhStateFile(file)) return update();
+    } finally {
+      const current = lstatSync(lock);
+      if (current.dev === owner.dev && current.ino === owner.ino) rmdirSync(lock);
+    }
+  } catch {
+    // A missed notice or skipped telemetry event must never prevent startup.
+  }
+  return undefined;
+}
+
 function writeTlhStartupState(state: TlhStartupState): void {
   try {
     const statePath = tlhStartupStatePath();
@@ -266,7 +305,21 @@ function writeTlhStartupState(state: TlhStartupState): void {
 }
 
 export function updateTlhStartupState(updates: Partial<TlhStartupState>): void {
-  writeTlhStartupState({ ...readTlhStartupState(), ...updates });
+  withTlhStateLock(tlhStartupStatePath, () => {
+    const current = readTlhStartupState();
+    writeTlhStartupState({
+      ...current,
+      ...updates,
+      ...(updates.updateCheck
+        ? {
+            updateCheck: {
+              ...(isRecord(current.updateCheck) ? current.updateCheck : {}),
+              ...updates.updateCheck,
+            },
+          }
+        : {}),
+    });
+  });
 }
 
 export function tlhSettingsPathForWrite(): string | undefined {

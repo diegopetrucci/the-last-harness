@@ -2,6 +2,7 @@
  * Type definitions for the subagent extension
  */
 
+import type { AcceptanceLedgerStatus } from "./telemetry-contract.ts";
 import * as path from "node:path";
 import { resolveTempRootDir } from "../../../shared/subagent-temp-root.ts";
 import type { Message } from "@earendil-works/pi-ai";
@@ -11,6 +12,7 @@ import type { SubagentLiveDetailController } from "./subagent-shortcuts.ts";
 import type { ProjectAgentIdentity } from "../agents/project-agent-loader.ts";
 import type { ChildLocationSnapshot } from "./child-location.ts";
 import { MAX_PARALLEL_CONCURRENCY, MAX_TOP_LEVEL_PARALLEL_TASKS } from "./parallel-limits.ts";
+import type { RecentTool } from "./recent-progress.ts";
 import type { SubagentTerminationReason } from "./termination-reasons.ts";
 import type { SubagentRunTelemetry } from "./telemetry.ts";
 
@@ -23,7 +25,8 @@ export interface MaxOutputConfig {
   lines?: number;
 }
 
-export type OutputMode = "inline" | "file-only";
+export const OUTPUT_MODES = ["inline", "file-only"] as const;
+export type OutputMode = (typeof OUTPUT_MODES)[number];
 
 export type { AgentToolResult as SubagentToolResult } from "@earendil-works/pi-agent-core";
 
@@ -186,10 +189,11 @@ export interface ControlEvent {
 export type SubagentResultStatus = "completed" | "failed" | "paused";
 export type SubagentRunMode = "single" | "parallel";
 /** Internal prompt policy captured per child and carried through durable runs. */
-export type SubagentPromptVariant = "normal" | "ticket-free";
+const PROMPT_VARIANTS = ["normal", "ticket-free"] as const;
+export type SubagentPromptVariant = (typeof PROMPT_VARIANTS)[number];
 
 export function isSubagentPromptVariant(value: unknown): value is SubagentPromptVariant {
-  return value === "normal" || value === "ticket-free";
+  return PROMPT_VARIANTS.some((variant) => value === variant);
 }
 
 export function normalizeSubagentPromptVariant(value: unknown): SubagentPromptVariant {
@@ -206,16 +210,7 @@ export function normalizeSubagentRunMode(value: unknown): SubagentRunMode {
 }
 
 /** Acceptance ledger status values; used by telemetry for schema compatibility. */
-export type AcceptanceLedgerStatus =
-  | "not-required"
-  | "claimed"
-  | "attested"
-  | "checked"
-  | "verified"
-  | "reviewed"
-  | "accepted"
-  | "rejected"
-  | "skipped";
+export type { AcceptanceLedgerStatus } from "./telemetry-contract.ts";
 
 export type { SubagentTerminationReason } from "./termination-reasons.ts";
 
@@ -263,7 +258,7 @@ export interface AsyncCancellationMetadata {
 
 export interface AwaitedSupervisorRequestMetadata {
   tool: "contact_supervisor";
-  reason?: "need_decision" | "interview_request";
+  reason?: SupervisorPauseReason;
   requestId?: string;
   summary?: string;
 }
@@ -338,7 +333,7 @@ export interface AgentProgress {
   currentToolArgs?: string;
   currentToolStartedAt?: number;
   currentPath?: string;
-  recentTools: Array<{ tool: string; args: string; endMs: number }>;
+  recentTools: RecentTool[];
   recentOutput: string[];
   toolCount: number;
   turnCount?: number;
@@ -650,7 +645,7 @@ export interface AsyncStatus {
     currentToolStartedAt?: number;
     currentPath?: string;
     interruptRequestedAt?: number;
-    recentTools?: Array<{ tool: string; args: string; endMs: number }>;
+    recentTools?: RecentTool[];
     recentOutput?: string[];
     turnCount?: number;
     toolCount?: number;
@@ -1089,4 +1084,10 @@ export function truncateOutput(
     originalLines: lines.length,
     artifactPath,
   };
+}
+
+export const SUPERVISOR_PAUSE_REASONS = ["need_decision", "interview_request"] as const;
+type SupervisorPauseReason = (typeof SUPERVISOR_PAUSE_REASONS)[number];
+export function isSupervisorPauseReason(reason: unknown): reason is SupervisorPauseReason {
+  return SUPERVISOR_PAUSE_REASONS.some((value) => value === reason);
 }

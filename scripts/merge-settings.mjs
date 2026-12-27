@@ -5,17 +5,16 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
-import { ANTHROPIC_AUTH_EXTENSION_ID, criticalDefaultExtensionOptOutIds, defaultExtensionPackageFilterDisables, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES, managedDefaultExtensionPackageIdentities, MCPORTER_EXTENSION_ID, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
+import { ANTHROPIC_AUTH_EXTENSION_ID, criticalDefaultExtensionOptOutIds, defaultExtensionPackageFilterDisables, removeAnthropicWarning, BUILTIN_MCP_EXCLUSION, isBuiltinMcpExclusionManaged, markBuiltinMcpExclusionManaged, clearBuiltinMcpExclusionManaged, defaultExtensionDisabled, replacementPackageIdentities, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES, managedDefaultExtensionPackageIdentities, MCPORTER_EXTENSION_ID, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
 import { cloneMcpAdapterEntries, evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterLegacyFloorSource, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterPackageIdentities, sameMcpAdapterEntries, } from "./lib/mcp-adapter-cutover.mjs";
 import { isLocalPackageSource, packageSourceInstallDir, packageSourcePiSource, } from "./lib/tlh-install-package-source.mjs";
 import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, readJsonFile, } from "./lib/tlh-install-utils.mjs";
-import { commitSettings, SettingsConflictError, settingsSnapshotText, SettingsWriteError, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
+import { commitSettings, MAX_CONFLICT_RETRIES, SettingsConflictError, settingsSnapshotText, SettingsWriteError, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const DEFAULT_PACKAGE_SOURCE = "git:github.com/diegopetrucci/the-last-harness";
 const TLH_CHANGELOG_SENTINEL = "9999.0.0";
 const HARNESS_PACKAGE_IDENTITY = packageIdentity(DEFAULT_PACKAGE_SOURCE);
-const BUILTIN_MCP_EXCLUSION = "-builtin:mcp";
 function usage() {
     return `Usage: node scripts/merge-settings.mjs [defaults.json] [options]
 
@@ -147,9 +146,7 @@ function hasCanonicalEntryWithReplacementObject(settings, extension) {
     const canonicalIdentity = packageIdentity(extension.source);
     if (!canonicalIdentity)
         return false;
-    const replacementIdentities = new Set(extension.replaces
-        .map(packageIdentity)
-        .filter((identity) => Boolean(identity && identity !== canonicalIdentity)));
+    const replacementIdentities = replacementPackageIdentities(extension, canonicalIdentity);
     if (replacementIdentities.size === 0)
         return false;
     return (settings.packages.some((entry) => packageIdentity(entry) === canonicalIdentity) &&
@@ -167,9 +164,7 @@ function prepareDefaults(defaults, packageSource, defaultExtensions, disabledIds
     // applyBuiltinMcpExclusionSync. A missing manifest entry also means there is
     // no adapter to coordinate with, so do not introduce the exclusion.
     const mcporterEntry = defaultExtensions.find((e) => e.id === MCPORTER_EXTENSION_ID);
-    if (!mcporterEntry ||
-        disabledIds.has(MCPORTER_EXTENSION_ID) ||
-        defaultExtensionPackageFilterDisables(existingSettings, mcporterEntry)) {
+    if (!mcporterEntry || defaultExtensionDisabled(existingSettings, mcporterEntry, disabledIds)) {
         if (Array.isArray(next.extensions)) {
             const filtered = next.extensions.filter((e) => e !== BUILTIN_MCP_EXCLUSION);
             if (filtered.length === 0) {
@@ -184,13 +179,7 @@ function prepareDefaults(defaults, packageSource, defaultExtensions, disabledIds
     // that extension is disabled, so the merge engine cannot re-introduce
     // warnings.anthropicExtraUsage into an opted-out user's settings on update.
     if (disabledIds.has(ANTHROPIC_AUTH_EXTENSION_ID)) {
-        const warnings = isPlainObject(next.warnings) ? next.warnings : undefined;
-        if (warnings?.anthropicExtraUsage !== undefined) {
-            delete warnings.anthropicExtraUsage;
-            if (Object.keys(warnings).length === 0) {
-                delete next.warnings;
-            }
-        }
+        removeAnthropicWarning(next);
     }
     const ensuredSource = packageSource || DEFAULT_PACKAGE_SOURCE;
     const existingPackages = isPlainObject(existingSettings) && Array.isArray(existingSettings.packages)
@@ -352,9 +341,7 @@ function applyReplacedDefaultExtensions(settings, defaultExtensions, disabledIds
         if (disabledIds.has(extension.id))
             continue;
         const newIdentity = packageIdentity(extension.source);
-        const oldIdentities = new Set(extension.replaces
-            .map(packageIdentity)
-            .filter((identity) => Boolean(identity && identity !== newIdentity)));
+        const oldIdentities = replacementPackageIdentities(extension, newIdentity);
         if (!newIdentity || oldIdentities.size === 0)
             continue;
         if (!packages.some((entry) => oldIdentities.has(packageIdentity(entry) || ""))) {
@@ -432,9 +419,7 @@ function applyDefaultExtensionPackageDedupes(settings, defaultExtensions, disabl
         if (!shouldMigrateDefaultExtensionReplacements(extension, { force }) &&
             !sourceUpdatedIdentities.has(identity || ""))
             continue;
-        if (disabledIds.has(extension.id))
-            continue;
-        if (isUnpersistedPackageFilter(settings, extension, disabledIds))
+        if (defaultExtensionDisabled(settings, extension, disabledIds))
             continue;
         const removedSources = removeDuplicatePackagesByIdentity(settings, identity);
         for (const removedSource of removedSources) {
@@ -449,9 +434,7 @@ function applyDefaultExtensionSourceUpdates(settings, defaultExtensions, disable
     for (const extension of defaultExtensions) {
         if (mcpAdapterMigrationFrozen(extension, mcpCutover))
             continue;
-        if (disabledIds.has(extension.id))
-            continue;
-        if (isUnpersistedPackageFilter(settings, extension, disabledIds))
+        if (defaultExtensionDisabled(settings, extension, disabledIds))
             continue;
         if (extension.critical !== true && hasCanonicalEntryWithReplacementObject(settings, extension))
             continue;
@@ -623,32 +606,6 @@ function hasBuiltinMcpExclusion(settings) {
     return (isPlainObject(settings) &&
         Array.isArray(settings.extensions) &&
         settings.extensions.includes(BUILTIN_MCP_EXCLUSION));
-}
-function isBuiltinMcpExclusionManaged(settings) {
-    return (isPlainObject(settings) &&
-        isPlainObject(settings.tlh) &&
-        settings.tlh.builtinMcpExclusionManaged === true);
-}
-function markBuiltinMcpExclusionManaged(settings) {
-    const tlh = settings.tlh;
-    if (tlh === undefined) {
-        settings.tlh = { builtinMcpExclusionManaged: true };
-        return true;
-    }
-    if (!isPlainObject(tlh))
-        return false;
-    if (tlh.builtinMcpExclusionManaged === true)
-        return false;
-    tlh.builtinMcpExclusionManaged = true;
-    return true;
-}
-function clearBuiltinMcpExclusionManaged(settings) {
-    if (!isPlainObject(settings.tlh))
-        return false;
-    if (!Object.hasOwn(settings.tlh, "builtinMcpExclusionManaged"))
-        return false;
-    delete settings.tlh.builtinMcpExclusionManaged;
-    return true;
 }
 function removeBuiltinMcpExclusion(settings) {
     if (!Array.isArray(settings.extensions))
@@ -903,7 +860,6 @@ function main() {
         return;
     }
 }
-const MAX_CONFLICT_RETRIES = 2;
 function parseSnapshot(settingsPath, snapshot) {
     const text = settingsSnapshotText(snapshot);
     if (text === undefined || !text.trim())

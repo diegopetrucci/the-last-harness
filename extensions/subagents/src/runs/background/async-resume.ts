@@ -1,3 +1,4 @@
+import { canonicalLifecycleState, ROOT_STATES } from "./async-status-boundary.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { asyncRunIdError, isPathFreeRunId } from "./resume-evidence.ts";
@@ -681,17 +682,8 @@ function persistedModelIdentity(input: {
 }
 
 function resultState(result: AsyncResultFile): AsyncStatus["state"] {
-  if (result.state === "complete" || result.state === "continued" || result.state === "completed")
-    return "complete";
-  if (
-    result.state === "failed" ||
-    result.state === "paused" ||
-    result.state === "cancelled" ||
-    result.state === "running" ||
-    result.state === "queued" ||
-    result.state === "pausing"
-  )
-    return result.state;
+  if (typeof result.state === "string" && ROOT_STATES.has(result.state))
+    return canonicalLifecycleState(result.state);
   return result.success ? "complete" : "failed";
 }
 
