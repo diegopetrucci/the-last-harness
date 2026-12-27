@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -21,6 +22,7 @@ import {
   writeFakePi,
   writeVersionedWrapperPi,
 } from "./install-stage1-core-test-helpers.mjs";
+import { createSandbox, runningInGroup } from "./support/sandbox.mjs";
 
 test("tlh update rejects legacy ticket integration flags", (t) => {
   const root = makeTempDir();
@@ -146,41 +148,27 @@ test("tlh update --extensions dry-run prints the isolated package update plan an
   }
 });
 
-test("tlh update --extensions keeps an orphaned Pi writer exclusive", (t) => {
+test("tlh update --extensions keeps an orphaned Pi writer exclusive", async (t) => {
   if (process.platform === "win32") return t.skip("POSIX SIGKILL fixture");
-  const root = makeTempDir();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const sandbox = createSandbox(t);
+  const root = sandbox.makeDir();
   const agentDir = join(root, "agent");
   mkdirSync(agentDir);
-  writeFakePi(
-    join(root, "runtime", "bin"),
-    `
-    echo "$$" > "$PI_CODING_AGENT_DIR/pi.pid"
-    kill -KILL "$PPID"
-    exec sleep 30
-  `,
-  );
-  const result = spawnSync(
+  writeFakePi(join(root, "runtime", "bin"), `kill -KILL "$PPID"\nexec sleep 30`);
+  // Only the surviving Pi may keep the lock, not this test's own process group.
+  const update = sandbox.spawnGroup(
     process.execPath,
     [join(repoRoot, "scripts/tlh-update.mjs"), "--extensions", "--agent-dir", agentDir],
     {
       cwd: repoRoot,
       env: scrubInstallerEnv({ HOME: root, PATH: process.env.PATH || "" }),
-      // Only the surviving Pi may keep the lock, not this test's own process group.
-      detached: true,
-      // The surviving Pi must not keep the updater's output pipes open.
       stdio: "ignore",
     },
   );
-  assert.equal(result.signal, "SIGKILL");
-  const child = Number(readFileSync(join(agentDir, "pi.pid"), "utf8"));
-  assert.ok(Number.isSafeInteger(child) && child > 1);
-  try {
-    process.kill(child, 0);
-    assert.throws(() => acquireProfileOperation(agentDir), /Another TLH install/);
-  } finally {
-    process.kill(child, "SIGTERM");
-  }
+  const [, signal] = await once(update, "exit");
+  assert.equal(signal, "SIGKILL");
+  assert.equal(runningInGroup(update.pid).length, 1);
+  assert.throws(() => acquireProfileOperation(agentDir), /Another TLH install/);
 });
 
 test("tlh update --extensions enforces the isolated subagent attention config", (t) => {

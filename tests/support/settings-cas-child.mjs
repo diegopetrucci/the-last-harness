@@ -8,9 +8,13 @@ import { createRequire } from "node:module";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 
-function waitForFileSync(path) {
+function waitForFileSync(path, timeoutMs = 20_000) {
   const cell = new Int32Array(new SharedArrayBuffer(4));
-  while (!existsSync(path)) Atomics.wait(cell, 0, 0, 2);
+  const deadline = Date.now() + timeoutMs;
+  while (!existsSync(path)) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${path}`);
+    Atomics.wait(cell, 0, 0, 2);
+  }
 }
 
 function waitForPathGoneSync(path, timeoutMs = 20_000) {

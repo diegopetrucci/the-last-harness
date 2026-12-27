@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -14,21 +14,25 @@ import {
   writeFakeCommand,
   writeFakePi,
 } from "./install-stage1-core-test-helpers.mjs";
-import { makeTempDir } from "./install-stage1-test-helpers.mjs";
+import { createSandbox } from "./support/sandbox.mjs";
 
-const skip = process.platform === "win32" && "POSIX process groups";
+const options = {
+  skip: process.platform === "win32" && "POSIX process groups",
+  timeout: 120_000,
+};
 const BUSY = /Another TLH install, update or uninstall may be running/;
 
-async function waitFor(condition, what) {
-  for (let waited = 0; !condition(); waited += 20) {
-    assert.ok(waited < 20_000, `timed out waiting for ${what}`);
-    await sleep(20);
+async function waitFor(t, condition, what) {
+  const deadline = Date.now() + 20_000;
+  while (!condition()) {
+    assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
+    await sleep(20, undefined, { signal: t.signal });
   }
 }
 
 function createProfile(t, origin = "created") {
-  const root = realpathSync(makeTempDir());
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const sandbox = createSandbox(t);
+  const root = sandbox.makeDir();
   const profile = join(root, "profile");
   const agentDir = join(profile, "agent");
   const runtime = join(profile, "runtime");
@@ -59,6 +63,7 @@ function createProfile(t, origin = "created") {
     profile,
     root,
     runtime,
+    sandbox,
     runtimeLock: join(runtime, RUNTIME_INSTALL_LOCK_NAME),
     env: scrubInstallerEnv({ HOME: root, PATH: `${bin}:${process.env.PATH}` }),
     owners: () => (existsSync(lock) ? readdirSync(lock) : []),
@@ -97,23 +102,24 @@ async function interruptInstaller(
     if (${orphan}) spawn("sleep", ["60"], { stdio: "ignore" });
     process.kill(process.pid, "SIGKILL");
   `;
-  const installer = spawn(process.execPath, ["--input-type=module", "-e", script], {
-    cwd: repoRoot,
-    detached: true,
-    stdio: "ignore",
-  });
+  const installer = fixture.sandbox.spawnGroup(
+    process.execPath,
+    ["--input-type=module", "-e", script],
+    { cwd: repoRoot, stdio: "ignore" },
+  );
   const [, signal] = await once(installer, "exit");
   assert.equal(signal, "SIGKILL");
   assert.match(fixture.owners().join(), writes ? /^writer-/ : /^staging-/);
   return installer.pid;
 }
 
-test("after Ctrl+C during an update, the next update runs", { skip }, async (t) => {
+test("after Ctrl+C during an update, the next update runs", options, async (t) => {
   const fixture = createProfile(t);
   const started = join(fixture.agentDir, "started");
+  // No command of its own for the marker: bash ignores Ctrl+C if it arrives while one is ending.
   writeFakePi(
     join(fixture.runtime, "bin"),
-    `[[ -e "$PI_CODING_AGENT_DIR/started" ]] || { touch "$PI_CODING_AGENT_DIR/started"; sleep 60; }`,
+    `[[ -e "$PI_CODING_AGENT_DIR/started" ]] || { : >"$PI_CODING_AGENT_DIR/started"; exec sleep 60; }`,
   );
   const command = [
     join(repoRoot, "scripts/tlh-update.mjs"),
@@ -121,22 +127,25 @@ test("after Ctrl+C during an update, the next update runs", { skip }, async (t) 
     "--agent-dir",
     fixture.agentDir,
   ];
-  const update = spawn(process.execPath, command, {
-    detached: true,
+  const update = fixture.sandbox.spawnGroup(process.execPath, command, {
     env: fixture.env,
     stdio: "ignore",
   });
-  await waitFor(() => existsSync(started), "the update to start Pi");
+  await waitFor(t, () => existsSync(started), "the update to start Pi");
   process.kill(-update.pid, "SIGINT");
   const [, signal] = await once(update, "exit");
   assert.equal(signal, "SIGINT");
   assert.match(fixture.owners().join(), /^writer-/, "the interrupted update cannot clean up");
 
   let next;
-  await waitFor(() => {
-    next = spawnSync(process.execPath, command, { env: fixture.env, encoding: "utf8" });
-    return next.status === 0 || !BUSY.test(next.stderr);
-  }, "the interrupted processes to end");
+  await waitFor(
+    t,
+    () => {
+      next = spawnSync(process.execPath, command, { env: fixture.env, encoding: "utf8" });
+      return next.status === 0 || !BUSY.test(next.stderr);
+    },
+    "the interrupted processes to end",
+  );
   assert.equal(next.status, 0, next.stderr);
   assert.deepEqual(fixture.owners(), []);
 });
@@ -144,39 +153,30 @@ test("after Ctrl+C during an update, the next update runs", { skip }, async (t) 
 for (const origin of ["created", "migrated"]) {
   for (const writes of [false, true]) {
     const phase = writes ? "writing the profile" : "installing the runtime";
-    test(
-      `uninstall works after an interruption while ${phase} (${origin})`,
-      { skip },
-      async (t) => {
-        const fixture = createProfile(t, origin);
-        await interruptInstaller(fixture, { writes, runtimeLock: !writes });
-        const before = readdirSync(fixture.profile, { recursive: true }).sort();
+    test(`uninstall works after an interruption while ${phase} (${origin})`, options, async (t) => {
+      const fixture = createProfile(t, origin);
+      await interruptInstaller(fixture, { writes, runtimeLock: !writes });
+      const before = readdirSync(fixture.profile, { recursive: true }).sort();
 
-        const preview = uninstall(fixture, "--dry-run");
-        assert.equal(preview.status, 0, preview.output);
-        assert.match(preview.output, origin === "created" ? /private runtime/ : /migrated TLH pi/);
-        assert.doesNotMatch(preview.output, /skip pi\/runtime removal/);
-        assert.deepEqual(readdirSync(fixture.profile, { recursive: true }).sort(), before);
+      const preview = uninstall(fixture, "--dry-run");
+      assert.equal(preview.status, 0, preview.output);
+      assert.match(preview.output, origin === "created" ? /private runtime/ : /migrated TLH pi/);
+      assert.doesNotMatch(preview.output, /skip pi\/runtime removal/);
+      assert.deepEqual(readdirSync(fixture.profile, { recursive: true }).sort(), before);
 
-        const removal = uninstall(fixture);
-        assert.equal(removal.status, 0, removal.output);
-        assert.equal(existsSync(fixture.agentDir), false);
-        assert.equal(existsSync(fixture.runtimeLock), false);
-        assert.deepEqual(fixture.owners(), []);
-        assert.equal(existsSync(fixture.profile), origin === "migrated");
-      },
-    );
+      const removal = uninstall(fixture);
+      assert.equal(removal.status, 0, removal.output);
+      assert.equal(existsSync(fixture.agentDir), false);
+      assert.equal(existsSync(fixture.runtimeLock), false);
+      assert.deepEqual(fixture.owners(), []);
+      assert.equal(existsSync(fixture.profile), origin === "migrated");
+    });
   }
 }
 
-test("a child that outlives its installer keeps the profile locked", { skip }, async (t) => {
+test("a child that outlives its installer keeps the profile locked", options, async (t) => {
   const fixture = createProfile(t);
   const group = await interruptInstaller(fixture, { writes: true, orphan: true });
-  t.after(() => {
-    try {
-      process.kill(-group, "SIGKILL");
-    } catch {}
-  });
   const owners = fixture.owners();
   assert.throws(() => acquireProfileOperation(fixture.agentDir), BUSY);
   for (const args of [[], ["--dry-run"]]) {
@@ -187,38 +187,24 @@ test("a child that outlives its installer keeps the profile locked", { skip }, a
   assert.deepEqual(fixture.owners(), owners);
   assert.ok(existsSync(join(fixture.agentDir, "tlh", "install-state.json")));
 
-  process.kill(-group, "SIGKILL");
-  await waitFor(() => {
-    try {
-      acquireProfileOperation(fixture.agentDir).release();
-      return true;
-    } catch (error) {
-      assert.match(error.message, BUSY);
-      return false;
-    }
-  }, "the orphan to end");
+  await fixture.sandbox.stop(group);
+  acquireProfileOperation(fixture.agentDir).release();
   assert.deepEqual(fixture.owners(), []);
 });
 
-test(
-  "a child left over from the runtime download only blocks an uninstall",
-  { skip },
-  async (t) => {
-    const fixture = createProfile(t);
-    const group = await interruptInstaller(fixture, { orphan: true });
-    t.after(() => process.kill(-group, "SIGKILL"));
-    const refused = uninstall(fixture);
-    assert.equal(refused.status, 1, refused.output);
-    assert.match(refused.output, BUSY);
-    acquireProfileOperation(fixture.agentDir).release();
-    assert.deepEqual(fixture.owners(), []);
-  },
-);
-
-test("processes missing from the process list still keep the lock", { skip }, async (t) => {
+test("a child left over from the runtime download only blocks an uninstall", options, async (t) => {
   const fixture = createProfile(t);
-  const group = await interruptInstaller(fixture, { writes: true, orphan: true });
-  t.after(() => process.kill(-group, "SIGKILL"));
+  await interruptInstaller(fixture, { orphan: true });
+  const refused = uninstall(fixture);
+  assert.equal(refused.status, 1, refused.output);
+  assert.match(refused.output, BUSY);
+  acquireProfileOperation(fixture.agentDir).release();
+  assert.deepEqual(fixture.owners(), []);
+});
+
+test("processes missing from the process list still keep the lock", options, async (t) => {
+  const fixture = createProfile(t);
+  await interruptInstaller(fixture, { writes: true, orphan: true });
   const owners = fixture.owners();
   const emptyList = `
     import fs from "node:fs";
@@ -251,7 +237,7 @@ test("processes missing from the process list still keep the lock", { skip }, as
   assert.deepEqual(fixture.owners(), owners);
 });
 
-test("only a proven end of the whole operation frees its lock", { skip }, (t) => {
+test("only a proven end of the whole operation frees its lock", options, (t) => {
   const fixture = createProfile(t);
   const operation = acquireProfileOperation(fixture.agentDir);
   const [name] = fixture.owners();
@@ -282,7 +268,7 @@ test("only a proven end of the whole operation frees its lock", { skip }, (t) =>
   assert.deepEqual(fixture.owners(), []);
 });
 
-test("an uninstall that cannot record itself leaves no lock behind", { skip }, (t) => {
+test("an uninstall that cannot record itself leaves no lock behind", options, (t) => {
   const fixture = createProfile(t);
   writeFakeCommand(
     join(fixture.root, "bin"),
@@ -296,17 +282,17 @@ test("an uninstall that cannot record itself leaves no lock behind", { skip }, (
   assert.ok(existsSync(fixture.agentDir));
 });
 
-test("exited processes that nobody collected don't keep the lock", { skip }, async (t) => {
+test("exited processes that nobody collected don't keep the lock", options, async (t) => {
   // `sleep` replaces the shell and never collects the shell's child, like the
   // first process of a container without an init.
-  const parent = spawn("bash", ["-c", "set -m; sleep 0.2 & echo $!; exec sleep 60"], {
+  const script = "set -m; sleep 0.2 & echo $!; exec sleep 60";
+  const parent = createSandbox(t).spawnGroup("bash", ["-c", script], {
     stdio: ["ignore", "pipe", "ignore"],
   });
-  t.after(() => parent.kill("SIGKILL"));
   const uncollected = Number(String((await once(parent.stdout, "data"))[0]));
   const state = () =>
     spawnSync("ps", ["-o", "stat=", "-p", String(uncollected)], { encoding: "utf8" }).stdout;
-  await waitFor(() => state().startsWith("Z"), "the child to exit");
+  await waitFor(t, () => state().startsWith("Z"), "the child to exit");
   assert.ok(process.kill(uncollected, 0), "a signal still reaches it");
 
   for (const phase of ["staging", "writer"]) {
