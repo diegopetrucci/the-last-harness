@@ -720,3 +720,10 @@ export function createNativeSupervisorChannel(
     pending,
   };
 }
+
+export type {
+  SupervisorReason,
+  ContactSupervisorParams,
+  SupervisorRequestToolDetails,
+  ParentSupervisorToolDetails,
+};
