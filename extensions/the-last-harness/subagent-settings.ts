@@ -22,7 +22,8 @@ import {
 import { withLockedTlhSettingsWrite } from "./profile-state.js";
 import { isThinkingLevel } from "./thinking.js";
 import type {
-  ReasoningModel,
+  ReasoningProviderModelReference as AvailableModel,
+  TlhSettingsWriteResult,
   SubagentMetadata,
   ThinkingLevel,
   TlhSubagentOverride,
@@ -35,15 +36,9 @@ const INDEPENDENCE_WARNING =
 const SETTINGS_WRITE_ERROR =
   "Refusing to write minor-agent settings outside the isolated TLH profile.";
 
-type AvailableModel = ProviderModelReference & Partial<ReasoningModel>;
 type OverridePatch = {
   model?: string | undefined;
   thinking?: ThinkingLevel | undefined;
-};
-type OverrideWriteResult = {
-  settingsPath: string;
-  backupPath?: string;
-  changed: boolean;
 };
 type StatusContext = Pick<ExtensionCommandContext, "cwd" | "model" | "modelRegistry">;
 
@@ -89,7 +84,7 @@ function fixedModelWarning(
 
 function notifyWriteResult(
   ctx: Pick<ExtensionCommandContext, "ui">,
-  result: OverrideWriteResult,
+  result: TlhSettingsWriteResult,
   warning?: string,
 ): void {
   const changedLabel = result.changed ? "Updated" : "No change to";
@@ -153,7 +148,7 @@ function writeSubagentOverridePatch(
   cwd: string,
   agentName: string,
   patch: OverridePatch,
-): OverrideWriteResult {
+): TlhSettingsWriteResult {
   return withLockedTlhSettingsWrite(cwd, SETTINGS_WRITE_ERROR, (current) => {
     const settings = parseTlhSettingsContent(current);
     const currentOverrides =
@@ -193,7 +188,7 @@ function resetSubagentOverride(
   cwd: string,
   agentName: string,
   field?: "model" | "thinking",
-): OverrideWriteResult {
+): TlhSettingsWriteResult {
   return withLockedTlhSettingsWrite(cwd, SETTINGS_WRITE_ERROR, (current) => {
     const settings = parseTlhSettingsContent(current);
     const rawSubagents = settings.subagents;
@@ -233,7 +228,7 @@ function resetSubagentOverride(
 function resetAllBundledSubagentOverrides(
   cwd: string,
   bundledAgentNames: readonly string[],
-): OverrideWriteResult {
+): TlhSettingsWriteResult {
   return withLockedTlhSettingsWrite(cwd, SETTINGS_WRITE_ERROR, (current) => {
     const settings = parseTlhSettingsContent(current);
     const rawSubagents = settings.subagents;

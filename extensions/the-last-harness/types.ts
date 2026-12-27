@@ -1,5 +1,14 @@
 import type { PackagedPrimaryAgentRole } from "../shared/project-agent-provenance.js";
-import type { ProviderModelReference } from "./model-defaults.js";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ThinkingLevel } from "../shared/thinking-levels.js";
+export type { ThinkingLevel };
+
+export type ProviderModelReference = Pick<
+  NonNullable<ExtensionContext["model"]>,
+  "provider" | "id"
+>;
+export type ReasoningProviderModelReference = ProviderModelReference & ReasoningModel;
+
 export type StartupResources = {
   context: string[];
   skills: string[];
@@ -81,16 +90,15 @@ export type TlhUsageRefreshOptions = {
   force?: boolean;
 };
 
-export type TlhUsageLimitsWriteResult = {
+export type TlhSettingsWriteResult = {
   settingsPath: string;
   backupPath?: string;
   changed: boolean;
 };
 
-export type TlhAttributionWriteResult = {
-  settingsPath: string;
-  backupPath?: string;
-  changed: boolean;
+export type TlhUsageLimitsWriteResult = TlhSettingsWriteResult;
+
+export type TlhAttributionWriteResult = TlhSettingsWriteResult & {
   state: TlhCommitAttributionState;
 };
 
@@ -127,23 +135,20 @@ export type TlhPrimaryAgentSessionState = {
   selected?: TlhPrimaryAgentSelection;
 };
 
-export type TlhPrimaryAgentWriteResult = {
-  settingsPath: string;
-  backupPath?: string;
-  changed: boolean;
-};
+export type TlhPrimaryAgentWriteResult = TlhSettingsWriteResult;
 
 type TlhContextCapConfig = {
   disabled?: boolean;
 };
 
-type TlhModelVisibilityConfig = {
+export type TlhModelVisibilityConfig = {
   disabled?: boolean;
   hidden?: string[];
   visible?: string[];
   unhide?: string[];
 };
 
+/** A false value explicitly clears the field and suppresses the frontmatter default. */
 export type TlhSubagentOverride = {
   model?: string | false;
   thinking?: string | false;
@@ -212,14 +217,10 @@ type TlhInstallNoticeKind =
   | "non-default-repo"
   | "unknown";
 
-export type TlhInstallNotice = {
+export type TlhInstallNotice = Pick<TlhInstallState, "commitSubject" | "commitSha"> & {
   kind: TlhInstallNoticeKind;
   summary: string;
   detail?: string;
-  /** Persisted checkout subject for the displayed `main` ref track, when available. */
-  commitSubject?: string;
-  /** Persisted full checkout SHA for the official default `main` ref track, when available. */
-  commitSha?: string;
 };
 
 export type TlhTelemetryState = {
@@ -285,15 +286,19 @@ export type TlhModelDefault = {
 /** Whether normalized defaults came from the new block or legacy frontmatter. */
 export type TlhModelDefaultsSource = "frontmatter" | "legacy";
 
-export type AgentPrompt = {
-  name: string;
-  description: string;
+export type NormalizedAgentModelDefaults = {
   model?: string;
-  /** Primary-only normalized preferred model; legacy derives it from `model`. */
+  /** Primary-only normalized preferred model. Legacy defaults derive it from model. */
   preferredModel?: ProviderModelReference;
   tlhModelDefaults: TlhModelDefault[];
+  /** Required so callers preserve the precedence of legacy defaults. */
   tlhModelDefaultsSource: TlhModelDefaultsSource;
   thinking?: ThinkingLevel;
+};
+
+export type AgentPrompt = NormalizedAgentModelDefaults & {
+  name: string;
+  description: string;
   preferCurrentOpenaiModel?: boolean;
   preferOppositeProvider?: boolean;
   applyModel?: boolean;
@@ -303,17 +308,16 @@ export type AgentPrompt = {
   filePath: string;
 };
 
-export type SubagentMetadata = {
-  name: string;
-  description: string;
-  model?: string;
-  tlhModelDefaults: TlhModelDefault[];
-  tlhModelDefaultsSource: TlhModelDefaultsSource;
-  thinking?: ThinkingLevel;
-  preferOppositeProvider?: boolean;
-};
-
-export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type SubagentMetadata = Pick<
+  AgentPrompt,
+  | "name"
+  | "description"
+  | "model"
+  | "tlhModelDefaults"
+  | "tlhModelDefaultsSource"
+  | "thinking"
+  | "preferOppositeProvider"
+>;
 
 export type ReasoningModel = {
   reasoning?: boolean;

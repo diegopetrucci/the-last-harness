@@ -11,7 +11,13 @@ import {
 } from "./model-defaults.js";
 import { getTlhPrimaryEffortOverride } from "./primary-agent-runtime-settings.js";
 import { tlhStatePath, writeGuardedTlhStateFile, withTlhStateLock } from "./profile-state.js";
-import type { AgentPrompt, SubagentMetadata, ThinkingLevel, TlhSettings } from "./types.js";
+import type {
+  AgentPrompt,
+  SubagentMetadata,
+  NormalizedAgentModelDefaults,
+  TlhSubagentOverride,
+  TlhSettings,
+} from "./types.js";
 
 /** Cross-module contract: a provider is known only when it is a non-empty string. */
 export function isKnownProvider(provider: string | undefined): provider is string {
@@ -30,7 +36,7 @@ export function isMeaningfulPrimaryOverride(value: unknown): value is string {
 export function readPrimaryOverride(
   settings: TlhSettings,
   name: string,
-): { model?: string; thinking?: ThinkingLevel } | undefined {
+): PackagedRoleDefaults | undefined {
   const primaryConfig = settings.tlh?.primaryAgent;
   const modelOverrides: unknown = primaryConfig?.modelOverrides;
   const rawModel =
@@ -83,18 +89,12 @@ type ReconcileState = {
   lastDecisionAt?: string;
 };
 
-type PackagedRoleDefaults = {
-  model?: string;
-  thinking?: ThinkingLevel;
-};
+type PackagedRoleDefaults = Pick<AgentPrompt, "model" | "thinking">;
 
 export type RoleDriftEntry = {
   role: "primary" | "subagent";
   name: string;
-  override: {
-    model?: string | false;
-    thinking?: string | false;
-  };
+  override: TlhSubagentOverride;
   packaged: PackagedRoleDefaults;
   packagedDefaultsChanged: boolean;
 };
@@ -242,17 +242,11 @@ export function updateReconcileAcknowledgedSnapshot(
   );
 }
 
-type PackagedAgent = Pick<AgentPrompt, "name" | "tlhModelDefaults" | "tlhModelDefaultsSource"> &
-  Partial<
-    Pick<
-      AgentPrompt,
-      | "model"
-      | "preferredModel"
-      | "thinking"
-      | "preferOppositeProvider"
-      | "preferCurrentOpenaiModel"
-    >
-  >;
+type PackagedAgent = Pick<
+  AgentPrompt,
+  "name" | "preferOppositeProvider" | "preferCurrentOpenaiModel"
+> &
+  NormalizedAgentModelDefaults;
 
 /**
  * Every model the agent's normalized provider entries declares, plus a legacy generic
