@@ -21,7 +21,10 @@ import { DefaultPackageManager, SettingsManager } from "@earendil-works/pi-codin
 import { getNativeHostInfo } from "glimpseui";
 
 import { installManagedGitCheckout } from "../scripts/lib/tlh-install-git.mjs";
-import { extensionRefreshHasNoWork } from "../scripts/lib/tlh-install-npm.mjs";
+import {
+  extensionRefreshHasNoWork,
+  saveConfiguredPackageSource,
+} from "../scripts/lib/tlh-install-npm.mjs";
 import { directoryDigest } from "../scripts/lib/tlh-install-utils.mjs";
 import { buildInstallConfig, installHarnessPackage, parseArgs } from "../scripts/tlh-install.mjs";
 import { gitCheckoutIo, runCommand } from "./install-git-test-helpers.mjs";
@@ -205,6 +208,7 @@ test("a release that is already installed needs neither Pi nor a download", (t) 
   assert.deepEqual(fixture.install("v1.0.0"), []);
   assert.deepEqual(fixture.install("v1.0.0"), []);
   assert.deepEqual(fixture.piRuns, ["v1.0.0"]);
+  assert.equal(fixture.tlhRepairs, 0);
   assertInstalled(fixture, "v1.0.0");
 });
 
@@ -220,6 +224,8 @@ test("releases that lock the same dependencies share node_modules and skip Pi", 
     assert.deepEqual(fixture.install(ref), [], `${ref} again`);
   }
   assert.deepEqual(fixture.piRuns, []);
+  assert.equal(fixture.tlhRepairs, 0);
+  assert.equal(readFileSync(join(fixture.targetDir, HELPER), "utf8"), "native helper");
 });
 
 const DOUBTS = {
@@ -293,6 +299,10 @@ const DOUBTS = {
   "a changed file mode in node_modules": {
     ref: "v1.1.0",
     prepare: ({ targetDir }) => chmodSync(join(targetDir, HELPER), 0o755),
+  },
+  "a changed mode of node_modules itself": {
+    ref: "v1.1.0",
+    prepare: ({ targetDir }) => chmodSync(join(targetDir, "node_modules"), 0o700),
   },
   "a node_modules that is a link": {
     ref: "v1.1.0",
@@ -502,6 +512,8 @@ test("the installer skips Pi only for official releases that the settings list",
   assert.equal(installAgainStartsPi(t, { args: ["--no-settings"] }), true);
   assert.equal(installAgainStartsPi(t, { repo: "owner/fork" }), true);
   assert.equal(installAgainStartsPi(t, { packages: ["npm:plain@1.2.3"] }), true);
+  const packages = [{}, "git:github.com/diegopetrucci/the-last-harness@v1.0.0"];
+  assert.equal(installAgainStartsPi(t, { packages }), true, "Pi reports the broken entry");
 });
 
 test("the settings name the new release as soon as the checkout has it", (t) => {
@@ -534,6 +546,20 @@ test("Pi finishes the install when TLH cannot save the settings", (t) => {
     fixture.install(ref, { options: { saveSource } });
     assert.deepEqual(fixture.piRuns, [ref]);
     assertInstalled(fixture, ref);
+  }
+});
+
+test("the source is not saved in settings that changed during the update", (t) => {
+  const { root } = createPi(t, []);
+  const settingsPath = join(root, "settings.json");
+  const save = () => saveConfiguredPackageSource({ settingsPath, homeDir: root }, HARNESS_SOURCE);
+  for (const [text, message] of [
+    ['{"packages": []}', /no longer in the settings/],
+    ["secret", (error) => !error.message.includes("secret")],
+  ]) {
+    writeFileSync(settingsPath, text);
+    assert.throws(save, message);
+    assert.equal(readFileSync(settingsPath, "utf8"), text);
   }
 });
 

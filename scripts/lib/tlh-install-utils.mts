@@ -546,15 +546,15 @@ export function outputLines(output: string): string[] {
 }
 
 /**
- * Digest of the names, modes and contents below a directory, for this OS release and the ABI of this
- * Node. After an upgrade of either, compiled files may have to be built again. Links count as links:
- * the recursive mode of readdirSync would follow them out of the directory.
+ * Digest of a directory: its mode and the names, modes and contents below it, for this OS release and
+ * the ABI of this Node. After an upgrade of either, compiled files may have to be built again. Links
+ * count as links: the recursive mode of readdirSync would follow them out of the directory.
  */
 export function directoryDigest(root: string): string | undefined {
   const { platform, arch, versions } = process;
   const hash = createHash("sha256").update(`${platform}-${arch}-${release()}-${versions.modules}`);
   try {
-    const paths: string[] = [];
+    const paths = [root];
     const collect = (dir: string) => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const path = join(dir, entry.name);

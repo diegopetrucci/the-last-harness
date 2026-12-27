@@ -31,7 +31,7 @@ import {
   piUpdateMarkerPath,
 } from "./tlh-install-package-source.mjs";
 import { assertProfilePathWithinAgent, isSymlink } from "./tlh-install-paths.mjs";
-import { isPinnedTagRef, readJsonFile } from "./tlh-install-utils.mjs";
+import { invalidJsonMessage, isPinnedTagRef, readJsonFile } from "./tlh-install-utils.mjs";
 import { commitSettings, settingsSnapshotText, snapshotSettings } from "./tlh-settings-cas.mjs";
 
 // The grammar of semver.org, which Pi applies too. npm allows a tag such as 1.2.3-a..b that only
@@ -210,10 +210,14 @@ export function pinnedNpmInstallPresent(
   return true;
 }
 
-/** The source configured for a package. Pi and the settings merge use the first entry that matches. */
+/**
+ * The source configured for a package. Pi and the settings merge use the first entry that matches.
+ * Pi fails on an entry without a source, so nothing counts as configured next to one.
+ */
 export function configuredPackageSource(settingsPath: string, source: string): string | undefined {
   const settings = readSettingsLayerForInstall(settingsPath);
   if (settings.kind !== "settings" || !Array.isArray(settings.value.packages)) return undefined;
+  if (!settings.value.packages.every(packageSourceOf)) return undefined;
   const identity = packageIdentity(source);
   return packageSourceOf(
     settings.value.packages.find((entry) => packageIdentity(entry) === identity),
@@ -230,11 +234,18 @@ export function saveConfiguredPackageSource(
   source: string,
 ): void {
   const snapshot = snapshotSettings(settingsPath, { homeDir });
-  const settings = JSON.parse(settingsSnapshotText(snapshot) ?? "{}");
+  const text = settingsSnapshotText(snapshot) ?? "";
+  let settings;
+  try {
+    settings = JSON.parse(text);
+  } catch (error) {
+    throw new Error(invalidJsonMessage(settingsPath, text, error));
+  }
   const identity = packageIdentity(source);
   const index = settings.packages.findIndex(
     (entry: unknown) => packageIdentity(entry) === identity,
   );
+  if (index === -1) throw new Error(`${source} is no longer in the settings`);
   const entry = settings.packages[index];
   if (packageSourceOf(entry) === source) return;
   settings.packages[index] = typeof entry === "string" ? source : { ...entry, source };
