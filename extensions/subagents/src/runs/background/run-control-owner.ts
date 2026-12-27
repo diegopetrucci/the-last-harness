@@ -9,10 +9,11 @@ import {
   type ChildMessageRequest,
 } from "./control-channel.ts";
 import { contextWindowForModel, runtimeModelReference, type ChildEvent } from "./pi-streaming.ts";
-import type {
-  AsyncStatus,
-  ResolvedControlConfig,
-  SubagentModelIdentity,
+import {
+  isSupervisorPauseReason,
+  type AsyncStatus,
+  type ResolvedControlConfig,
+  type SubagentModelIdentity,
 } from "../../shared/types.ts";
 import {
   buildControlEvent,
@@ -142,7 +143,8 @@ function resolveSupervisorPauseMetadata(input: {
 }): AsyncStatus["pause"] | undefined {
   if (
     input.toolName !== "contact_supervisor" ||
-    (input.toolArgs?.reason !== "need_decision" && input.toolArgs?.reason !== "interview_request")
+    !input.toolArgs ||
+    !isSupervisorPauseReason(input.toolArgs.reason)
   )
     return undefined;
   const summary = boundSupervisorSummary(input.toolArgs.message);

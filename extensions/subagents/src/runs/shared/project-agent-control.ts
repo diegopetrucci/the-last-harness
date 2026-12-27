@@ -16,8 +16,6 @@ import type { ExecutorDeps, ProjectAgentAccess, SubagentParamsLike } from "./exe
 import { isCurrentInvocationEmbeddedOnly } from "../../../../the-last-harness/project-agent-access.mjs";
 import { resolveProjectAgentSessionId } from "../../shared/session-identity.ts";
 
-const EMBEDDED_TARGET_PATTERN = /^embedded\.([a-z0-9][a-z0-9-]*)$/;
-
 export interface ProjectAgentExecutionResolution {
   params: SubagentParamsLike;
   effectiveCwd: string;
@@ -169,7 +167,9 @@ export async function resolveProjectAgentExecution(
   ];
   const whitespaceTargets = names.filter(
     (name) =>
-      typeof name === "string" && name.trim() !== name && EMBEDDED_TARGET_PATTERN.test(name.trim()),
+      typeof name === "string" &&
+      name.trim() !== name &&
+      embeddedSlugFromName(name.trim()) !== undefined,
   );
   if (whitespaceTargets.length > 0) {
     return projectExecutionError(
@@ -177,7 +177,9 @@ export async function resolveProjectAgentExecution(
     );
   }
 
-  const embeddedTargets = [...new Set(names.filter((name) => EMBEDDED_TARGET_PATTERN.test(name)))];
+  const embeddedTargets = [
+    ...new Set(names.filter((name) => embeddedSlugFromName(name) !== undefined)),
+  ];
   const discovered = deps.discoverAgents(effectiveCwd, scope);
 
   if (embeddedTargets.length === 0) {
@@ -435,7 +437,7 @@ export async function embeddedControlRestrictionError(input: {
       if (
         target.conflict === true ||
         typeof target.agent !== "string" ||
-        !EMBEDDED_TARGET_PATTERN.test(target.agent) ||
+        embeddedSlugFromName(target.agent) === undefined ||
         normalizeProjectAgentIdentity(target.projectAgent) === undefined
       ) {
         return rushReason;

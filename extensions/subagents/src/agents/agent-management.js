@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/agents/agent-management.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { isBundledDeveloperName } from "../../../shared/project-agent-provenance.js";
 import * as path from "node:path";
 import { discoverAgentsAll, frontmatterNameForConfig, } from "./agents.js";
 import { resolveExecutionAgentScope } from "./agent-scope.js";
@@ -26,13 +27,10 @@ function sanitizeName(name) {
 function allAgents(d) {
     return [...d.builtin, ...d.package, ...d.user, ...d.project];
 }
-function isBundledDeveloperName(name) {
-    return name === "developer";
-}
 function isHiddenByNoDeveloper(entry, noDeveloperActive) {
     if (!noDeveloperActive)
         return false;
-    if (entry.name === "developer")
+    if (isBundledDeveloperName(entry.name))
         return true;
     return isCanonicalPackagedMinorAgent({ name: "developer", filePath: entry.filePath });
 }

@@ -200,3 +200,69 @@ export async function openQuietGlimpse(
 
   return new QuietGlimpseWindowImpl(proc, html);
 }
+
+export const ANNOTATION_CLOSE_DELAY_MS = 250;
+
+/** One opening or active window per controller. A shutdown invalidates in-flight opens. */
+export class AnnotationWindows {
+  #active: QuietGlimpseWindow | null = null;
+  #opening: number | null = null;
+  #generation = 0;
+  #suppressed = new WeakSet<QuietGlimpseWindow>();
+  readonly #onRelease?: () => void;
+  constructor(onRelease?: () => void) {
+    this.#onRelease = onRelease;
+  }
+  get busy() {
+    return this.#active !== null || this.#opening !== null;
+  }
+  begin() {
+    return (this.#opening = this.#generation);
+  }
+  current(generation: number) {
+    return generation === this.#generation;
+  }
+  finishOpening(generation: number) {
+    if (this.#opening === generation) this.#opening = null;
+  }
+  attach(window: QuietGlimpseWindow, generation: number) {
+    if (!this.current(generation)) {
+      this.#discard(window);
+      return false;
+    }
+    this.#active = window;
+    this.finishOpening(generation);
+    return true;
+  }
+  owns(window: QuietGlimpseWindow) {
+    return this.#active === window;
+  }
+  release(window: QuietGlimpseWindow) {
+    if (!this.owns(window)) return;
+    this.#active = null;
+    this.#onRelease?.();
+  }
+  suppressed(window: QuietGlimpseWindow) {
+    return this.#suppressed.has(window);
+  }
+  #discard(window: QuietGlimpseWindow) {
+    this.#suppressed.add(window);
+    try {
+      window.close();
+    } catch {
+      /* Native close can race with shutdown. */
+    }
+  }
+  close() {
+    const window = this.#active;
+    if (window) {
+      this.release(window);
+      this.#discard(window);
+    }
+  }
+  shutdown() {
+    this.#generation++;
+    this.#opening = null;
+    this.close();
+  }
+}
