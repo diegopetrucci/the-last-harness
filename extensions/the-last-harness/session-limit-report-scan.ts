@@ -29,7 +29,7 @@ export type SessionLimitWindow = {
  */
 export type RawSessionEntry = Record<string, unknown> & { type: string };
 
-type ParsedSessionFile = {
+export type ParsedSessionFile = {
   entries: RawSessionEntry[];
   malformedLineCount: number;
 };

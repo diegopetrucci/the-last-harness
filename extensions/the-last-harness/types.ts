@@ -48,7 +48,8 @@ export type TlhCommitAttributionState = {
   footer?: string;
 };
 
-export type TlhSubscriptionUsageProvider = "openai-codex" | "anthropic";
+export type TlhSubscriptionUsageProvider =
+  (typeof import("../shared/usage.js").SUBSCRIPTION_USAGE_PROVIDERS)[number];
 
 export type TlhSubscriptionUsageWindow = {
   key: string;
