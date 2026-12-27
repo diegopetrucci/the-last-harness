@@ -84,13 +84,8 @@ type McpConfigSummary = {
   invalidCount: number;
 };
 
-type RepairLevel = "OK" | "WARN" | "FAIL" | "SKIP";
-
-type RepairAction = {
-  level: RepairLevel;
-  label: string;
-  detail: string;
-};
+type RepairLevel = CheckLevel | "SKIP";
+type RepairAction = Pick<CheckResult, "label" | "detail"> & { level: RepairLevel };
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PACKAGE_ROOT = resolve(__dirname, "..");
@@ -763,7 +758,7 @@ function diagnoseLegacyProjectMcpConfig(
   settings: JsonObject,
   extension: DefaultExtensionEntry | undefined,
   agentDir: string,
-): { level: CheckLevel; detail: string } | undefined {
+): Pick<CheckResult, "level" | "detail"> | undefined {
   try {
     const projectRoot = resolve(process.cwd());
     const nativePath = join(projectRoot, ".pi", MCP_CONFIG_NAME);
@@ -855,7 +850,7 @@ function summarizeMcpAdapterState(
   extension: DefaultExtensionEntry | undefined,
   agentDir: string,
   enabled: boolean,
-): { level: CheckLevel; detail: string } {
+): Pick<CheckResult, "level" | "detail"> {
   if (!enabled) {
     return { level: "WARN", detail: "state=opted-out; cutover is not evaluated" };
   }
