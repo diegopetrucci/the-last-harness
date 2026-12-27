@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { fauxAssistantMessage, fauxText, fauxProvider } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall, fauxProvider } from "@earendil-works/pi-ai";
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -114,7 +114,13 @@ async function main() {
   });
   modelRuntime.registerNativeProvider(faux.provider);
   const model = faux.getModel();
-  faux.setResponses([() => fauxAssistantMessage(fauxText(responseText), { stopReason: "stop" })]);
+  const command = process.env.PI_SUBAGENTS_E2E_CHILD_COMMAND;
+  faux.setResponses([
+    ...(command
+      ? [() => fauxAssistantMessage(fauxToolCall("bash", { command }), { stopReason: "toolUse" })]
+      : []),
+    () => fauxAssistantMessage(fauxText(responseText), { stopReason: "stop" }),
+  ]);
 
   const settingsManager = SettingsManager.inMemory({
     compaction: { enabled: false },

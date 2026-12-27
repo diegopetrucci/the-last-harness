@@ -17,8 +17,8 @@ const realPiTuiUrl = pathToFileURL(
 ).href;
 
 const renderPiTuiShim = `
-import { stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from ${JSON.stringify(realPiTuiUrl)};
-export { stripTerminalSequences, visibleWidth, wrapTextWithAnsi };
+import { stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi } from ${JSON.stringify(realPiTuiUrl)};
+export { stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi };
 
 function wrapText(text, width) {
   return wrapTextWithAnsi(String(text), Math.max(1, width || 1));

@@ -501,6 +501,71 @@ describe("background run-control child-event projection", () => {
     }
   });
 
+  it("stores each command's output with that command when parallel calls end out of order", () => {
+    const test = makeOwner();
+    try {
+      for (const toolCallId of ["slow", "fast"]) {
+        test.owner.updateStepFromChildEvent(0, {
+          type: "tool_execution_start",
+          toolName: "bash",
+          toolCallId,
+          args: { command: toolCallId },
+        });
+      }
+      for (const toolCallId of ["fast", "slow"]) {
+        test.owner.updateStepFromChildEvent(0, {
+          type: "tool_execution_end",
+          toolName: "bash",
+          toolCallId,
+          result: { content: [{ type: "text", text: `${toolCallId} output\n` }] },
+          isError: false,
+        });
+      }
+      const step = test.payload.steps[0]!;
+      assert.deepEqual(
+        step.recentTools?.map(({ args, output }) => ({ args, output })),
+        [
+          { args: "fast", output: ["fast output"] },
+          { args: "slow", output: ["slow output"] },
+        ],
+      );
+      // A killed run answers with `recentOutput`, which must stay the subagent's own words.
+      assert.deepEqual(step.recentOutput, []);
+    } finally {
+      cleanup(test.asyncDir);
+    }
+  });
+
+  it("stores no output for file reads that worked or results without text", () => {
+    const test = makeOwner();
+    try {
+      const text = (value: string) => ({ content: [{ type: "text", text: value }] });
+      const finish = (toolName: string, isError: boolean, result: unknown) => {
+        test.owner.updateStepFromChildEvent(0, {
+          type: "tool_execution_start",
+          toolName,
+          args: {},
+        });
+        test.owner.updateStepFromChildEvent(0, {
+          type: "tool_execution_end",
+          toolName,
+          result,
+          isError,
+        });
+        return test.payload.steps[0]?.recentTools?.at(-1)?.output;
+      };
+      assert.equal(finish("read", false, text("SECRET=1")), undefined);
+      assert.deepEqual(finish("read", true, text("ENOENT: no such file")), [
+        "ENOENT: no such file",
+      ]);
+      for (const result of [undefined, null, "text", {}, { content: [{ type: "image" }, null] }]) {
+        assert.equal(finish("bash", false, result), undefined);
+      }
+    } finally {
+      cleanup(test.asyncDir);
+    }
+  });
+
   it("clears the run-level current tool when a new attempt drops in-flight calls", () => {
     const test = makeOwner();
     try {

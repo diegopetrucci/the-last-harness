@@ -1,5 +1,5 @@
 // Generated from scripts/lib/tlh-safe-profile-write.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync, } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync, } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { assertProfilePathWithinAgent, ensureSafeProfileDir, realpathForCompare, validateProfileRelativePath, isSymlink, } from "./tlh-install-paths.mjs";
 import { readRegularFileForBackup } from "./tlh-install-utils.mjs";
@@ -208,8 +208,15 @@ export function writeSafeProfileFile(config, relativePath, content, label = "TLH
         assertTempArtifactIdentity(tempTarget, expectedTempTargetIdentity, tempFileIdentity(tempTarget), "temp file");
         if (typeof options.beforeRename === "function")
             options.beforeRename();
-        renameSync(tempTarget, target);
-        committed = true;
+        if (options.createOnly) {
+            // Publish without replacing a file created after the last absence check.
+            // Keep the staging link for the identity-checked cleanup below.
+            linkSync(tempTarget, target);
+        }
+        else {
+            renameSync(tempTarget, target);
+            committed = true;
+        }
     }
     finally {
         cleanupTempDir(tempDir, expectedTempDirIdentity, tempTarget, expectedTempTargetIdentity, committed, cleanupAncestry);

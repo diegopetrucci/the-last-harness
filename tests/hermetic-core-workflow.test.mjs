@@ -603,6 +603,7 @@ test(
     );
     const modelRuntime = await ModelRuntime.create({
       authPath: join(fixture.agentDir, "auth.json"),
+      modelsPath: null,
       allowModelNetwork: false,
     });
     const modelRegistry = new ModelRegistry(modelRuntime);
@@ -1077,6 +1078,7 @@ test(
       const credentials = createInMemoryCredentialStore();
       const modelRuntime = await ModelRuntime.create({
         credentials,
+        modelsPath: null,
         allowModelNetwork: false,
       });
       const modelRegistry = new ModelRegistry(modelRuntime);

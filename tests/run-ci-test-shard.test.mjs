@@ -1496,6 +1496,13 @@ test("buildLanes: projects adaptive local and explicit GitHub concurrency", () =
   assert.match(overriddenLaneA.commands[0].join(" "), /--test-concurrency=3/);
 });
 
+test("buildLanes: gives every root test file its own home", () => {
+  for (const layout of ["baseline", "experimental"]) {
+    const [rootLane] = buildLanes(1, "1/2", baselineLaneEnv, null, layout);
+    assert.match(rootLane.commands[0].join(" "), /tests\/support\/decoy-home\.mjs --test /);
+  }
+});
+
 test("CI shard runner reports invalid concurrency overrides without a stack", () => {
   const result = spawnSync(process.execPath, [runCiShardPath, "1/2"], {
     cwd: resolve(testDir, ".."),

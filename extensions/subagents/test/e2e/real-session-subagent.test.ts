@@ -18,6 +18,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { RealSessionRun } from "../support/real-session-runner.ts";
+import type { AsyncStatus } from "../../src/shared/types.ts";
 
 const CHILD_MARKER = "CHILD_REAL_SESSION_OK";
 // Env vars the runner must clear so a parent that was itself spawned as a
@@ -35,6 +36,7 @@ const ISOLATED_ENV_KEYS = [
   "PI_SUBAGENT_PARENT_SESSION",
   "PI_SUBAGENT_PI_BINARY",
   "PI_SUBAGENTS_PI_CODING_AGENT_PACKAGE_ROOT",
+  "PI_SUBAGENTS_E2E_CHILD_COMMAND",
 ] as const;
 
 const win32Skip =
@@ -63,6 +65,7 @@ describe("real Pi-session subagent E2E", { skip: win32Skip }, () => {
     process.env.PI_SUBAGENT_PARENT_SESSION = "polluted-parent";
     process.env.PI_SUBAGENT_PI_BINARY = BOGUS_PI_BINARY;
     process.env.PI_SUBAGENTS_PI_CODING_AGENT_PACKAGE_ROOT = BOGUS_PI_PACKAGE_ROOT;
+    process.env.PI_SUBAGENTS_E2E_CHILD_COMMAND = "echo $((6 * 7)) tests passed";
 
     try {
       run = await runRealSubagentSession({
@@ -73,7 +76,7 @@ describe("real Pi-session subagent E2E", { skip: win32Skip }, () => {
           fs.mkdirSync(path.dirname(developerPath), { recursive: true });
           fs.writeFileSync(
             developerPath,
-            "---\nname: developer\ndescription: Canonical developer subagent\ntools: read\n---\n\nReturn the task result.\n",
+            "---\nname: developer\ndescription: Canonical developer subagent\ntools: bash\n---\n\nReturn the task result.\n",
             "utf-8",
           );
         },
@@ -114,6 +117,14 @@ describe("real Pi-session subagent E2E", { skip: win32Skip }, () => {
         "awaited dispatch should expose its run directory",
       );
       assert.equal(details.awaited, true, "awaited dispatch should persist awaited ownership");
+      const status = JSON.parse(
+        fs.readFileSync(path.join(String(details.asyncDir), "status.json"), "utf-8"),
+      ) as AsyncStatus;
+      assert.deepEqual(
+        status.steps?.[0]?.recentTools?.map(({ tool, output }) => ({ tool, output })),
+        [{ tool: "bash", output: ["42 tests passed"] }],
+        "the card should get the output of a command run by a real Pi child",
+      );
       assert.match(run.responseText, new RegExp(CHILD_MARKER));
       assert.doesNotMatch(run.responseText, /CHILD_MISSING/);
       assert.ok(
