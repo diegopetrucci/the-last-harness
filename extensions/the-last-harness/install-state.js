@@ -42,7 +42,7 @@ function isDefaultPackageSource(state) {
     }
     return undefined;
 }
-function normalizedCommitSha(value) {
+export function normalizedCommitSha(value) {
     const normalized = normalizedString(value)?.toLowerCase();
     return normalized && COMMIT_SHA_PATTERN.test(normalized) ? normalized : undefined;
 }

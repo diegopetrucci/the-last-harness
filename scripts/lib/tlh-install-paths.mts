@@ -4,7 +4,9 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
+  statSync,
   renameSync,
   rmSync,
 } from "node:fs";
@@ -31,13 +33,27 @@ const DEFAULT_VALID_UPDATE_TRACKS = Object.freeze([
   "pinned-tag",
   "ref",
   "custom",
-]);
+] as const);
 
 function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
   return typeof error === "object" && error !== null && "code" in error;
 }
 
 export { DEFAULT_VALID_UPDATE_TRACKS };
+
+export const RUNTIME_COMPILE_CACHE = "node-compile-cache";
+export const DEFAULT_WRAPPER_MARKER = "Managed by The Last Harness installer";
+
+export function isManagedWrapperFile(path: string): boolean {
+  try {
+    // Never open FIFOs/devices (or symlinks to them): reading could block forever.
+    if (!statSync(path).isFile()) return false;
+    const line = readFileSync(path, "utf8").split(/\r?\n/)[2] || "";
+    return line === `# ${DEFAULT_WRAPPER_MARKER}`;
+  } catch {
+    return false;
+  }
+}
 
 export function stripTrailingSlashes(path: string): string {
   let result = String(path);
@@ -90,7 +106,7 @@ export function validateInstallerTargets(
     );
   }
   if (!config.updateTrack || !new Set(validUpdateTracks).has(config.updateTrack)) {
-    throw new Error("--track must be one of: latest-release, pinned-tag, ref, custom");
+    throw new Error(`--track must be one of: ${validUpdateTracks.join(", ")}`);
   }
   if (!config.binDir || !config.wrapperPath) {
     throw new Error("installer target validation requires binDir and wrapperPath");

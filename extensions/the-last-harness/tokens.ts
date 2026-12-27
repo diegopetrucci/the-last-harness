@@ -32,7 +32,7 @@ const USD_FORMATTER = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 4,
 });
-const PERCENT_FORMATTER = new Intl.NumberFormat("en-US", {
+export const PERCENT_FORMATTER = new Intl.NumberFormat("en-US", {
   style: "percent",
   minimumFractionDigits: 0,
   maximumFractionDigits: 1,
@@ -731,11 +731,11 @@ function dedupeParents(values: Array<string | undefined>): string[] {
   ];
 }
 
-function formatInteger(value: number): string {
+export function formatInteger(value: number): string {
   return INTEGER_FORMATTER.format(value);
 }
 
-function formatCurrency(value: number): string {
+export function formatCurrency(value: number): string {
   return USD_FORMATTER.format(value);
 }
 

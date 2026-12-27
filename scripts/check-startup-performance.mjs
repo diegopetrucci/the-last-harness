@@ -28,7 +28,7 @@ import {
   createReadinessObserver,
 } from "./lib/tlh-startup-readiness.mjs";
 import { renderShellWords } from "./lib/tlh-install-utils.mjs";
-import { renderWrapper } from "./tlh-wrapper.mjs";
+import { DEFAULT_MARKER, renderWrapper } from "./tlh-wrapper.mjs";
 
 const DEFAULT_BUDGET_MS = 1000;
 const DEFAULT_RUNS = 6;
@@ -42,7 +42,7 @@ const CONTROLLED_ENV = {
   TLH_SKIP_TELEMETRY: "1",
 };
 const BSD_SCRIPT_PLATFORMS = new Set(["darwin", "freebsd", "openbsd", "netbsd"]);
-const MANAGED_WRAPPER_MARKER = "# Managed by The Last Harness installer";
+const MANAGED_WRAPPER_MARKER = `# ${DEFAULT_MARKER}`;
 const MANAGED_WRAPPER_FIELDS = [
   ["default_agent_dir", "agentDir"],
   ["default_tlh_package_root", "packageRoot"],

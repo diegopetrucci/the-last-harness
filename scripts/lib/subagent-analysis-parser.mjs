@@ -1,8 +1,9 @@
 // Generated from scripts/lib/subagent-analysis-parser.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION } from "../../extensions/subagents/src/shared/telemetry-contract.js";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { parseProviderModelReference } from "../../extensions/the-last-harness/model-defaults.js";
-import { ACCEPTANCE_STATUSES, OUTCOME_STATES, TERMINATION_REASONS, isStrictTelemetryEnvelope, } from "./subagent-analysis-validation.mjs";
+import { ACCEPTANCE_STATUSES, OUTCOME_STATES, TERMINATION_REASONS, safeOpaqueString, parseTelemetryUsage, isStrictTelemetryEnvelope, } from "./subagent-analysis-validation.mjs";
 import { tupleKey } from "./subagent-analysis-keys.mjs";
 const require = createRequire(import.meta.url);
 const { normalizeSubagentRunTelemetry, resolveParallelSubagentTelemetryOutcome: resolveRuntimeParallelSubagentTelemetryOutcome, } = require("../../extensions/subagents/src/shared/telemetry.js");
@@ -45,40 +46,21 @@ export function finiteNonNegativeNumber(value) {
 }
 /** Legacy metadata excludes path separators; it is also used for legacy IDs. */
 export function safeMetadataString(value, maxLength = 128) {
-    if (typeof value !== "string")
-        return undefined;
-    const trimmed = value.trim();
-    if (!trimmed || [...trimmed].length > maxLength)
-        return undefined;
-    if ([...trimmed].some((char) => {
-        const codePoint = char.codePointAt(0) ?? 0;
-        return codePoint < 0x20 || codePoint === 0x7f;
-    }))
+    const trimmed = safeOpaqueString(value, maxLength);
+    if (!trimmed)
         return undefined;
     if (trimmed.includes("/") || trimmed.includes("\\"))
         return undefined;
     return trimmed;
 }
 /** Structured IDs and model components are bounded opaque values. */
-export function safeOpaqueString(value, maxLength = 512) {
-    if (typeof value !== "string")
-        return undefined;
-    const normalized = value.trim();
-    if (!normalized || [...normalized].length > maxLength)
-        return undefined;
-    if ([...normalized].some((char) => {
-        const codePoint = char.codePointAt(0) ?? 0;
-        return codePoint < 0x20 || codePoint === 0x7f;
-    }))
-        return undefined;
-    return normalized;
-}
+export { safeOpaqueString };
 export function safeRunId(value) {
     const normalized = safeMetadataString(value, 128);
     return normalized && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(normalized) ? normalized : undefined;
 }
 export function safeOpaqueRunId(value) {
-    return safeOpaqueString(value, 512);
+    return safeOpaqueString(value);
 }
 /** Project optional overall-flush metadata without retaining its raw identity. */
 export function projectCompletionBatchFlushFields(value) {
@@ -235,23 +217,7 @@ export function parseTelemetryModel(value) {
         ...(thinking ? { thinking } : {}),
     };
 }
-export function parseTelemetryUsage(value) {
-    if (!isObject(value))
-        return undefined;
-    if (!finiteNonNegativeNumber(value.inputTokens) ||
-        !finiteNonNegativeNumber(value.outputTokens) ||
-        !finiteNonNegativeNumber(value.cacheReadTokens) ||
-        !finiteNonNegativeNumber(value.cacheWriteTokens) ||
-        !finiteNonNegativeNumber(value.costUsd))
-        return undefined;
-    return {
-        inputTokens: value.inputTokens,
-        outputTokens: value.outputTokens,
-        cacheReadTokens: value.cacheReadTokens,
-        cacheWriteTokens: value.cacheWriteTokens,
-        costUsd: value.costUsd,
-    };
-}
+export { parseTelemetryUsage };
 export function parseLegacyUsage(value) {
     if (!isObject(value))
         return undefined;
@@ -423,7 +389,7 @@ export function parseNormalizedTelemetry(value) {
     if (!normalized)
         return undefined;
     const candidate = normalized;
-    if (candidate.schemaVersion !== 1 ||
+    if (candidate.schemaVersion !== SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION ||
         !isObject(candidate.run) ||
         (candidate.run.execution !== "foreground" && candidate.run.execution !== "async") ||
         (candidate.run.mode !== "single" && candidate.run.mode !== "parallel") ||
@@ -759,4 +725,11 @@ export function telemetryExecutionFromRaw(value) {
     return value.run.execution === "foreground" || value.run.execution === "async"
         ? value.run.execution
         : "unknown";
+}
+export function analysisToolName(item) {
+    return typeof item.toolName === "string"
+        ? item.toolName
+        : typeof item.name === "string"
+            ? item.name
+            : undefined;
 }

@@ -4,6 +4,7 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+  MCPORTER_EXTENSION_ID,
   defaultExtensionPackageIdentities,
   packageIdentity,
   packageSourceOf,
@@ -66,7 +67,7 @@ export interface McpAdapterCutoverOptions {
   preserveOptOut?: boolean;
 }
 
-export const MCP_ADAPTER_CUTOVER_EXTENSION_ID = "mcporter";
+export const MCP_ADAPTER_CUTOVER_EXTENSION_ID = MCPORTER_EXTENSION_ID;
 export const MCP_ADAPTER_NATIVE_MAJOR = 5;
 // Last pre-v5 adapter release. It moved host packages (@earendil-works/*,
 // typebox) from dependencies to optional peers, so held profiles on older
@@ -924,3 +925,6 @@ export function mcpAdapterLegacyFloorSource(
     identity: manifestIdentity,
   };
 }
+
+export const MCP_CONFIG_NAME = "mcp.json";
+export const MCP_ADAPTER_CONFIG_NAME = "mcp-adapter.json";

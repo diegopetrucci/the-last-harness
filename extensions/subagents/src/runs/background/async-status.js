@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/runs/background/async-status.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { latestTimestamp } from "./async-status-boundary.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { formatDuration, formatModelThinking, formatTokens, shortenPath, } from "../../shared/formatters.js";
@@ -49,10 +50,6 @@ function outputFileMtime(outputFile) {
             cause: error,
         });
     }
-}
-function latestTimestamp(...values) {
-    const finite = values.filter((value) => value !== undefined && Number.isFinite(value));
-    return finite.length ? Math.max(...finite) : undefined;
 }
 function deriveAsyncActivityState(asyncDir, status) {
     if (status.state !== "running")

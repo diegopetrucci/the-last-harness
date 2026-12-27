@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Generated from scripts/tlh-doctor.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME } from "./lib/mcp-adapter-cutover.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -8,7 +9,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { disabledDefaultExtensionIds, MCPORTER_EXTENSION_ID, packageIdentity, readDefaultExtensions, } from "./lib/default-extensions.mjs";
 import { captureManagedRetiredSubagentPackages, captureRetiredSubagentNpmCommand, cleanupManagedRetiredSubagentPackages, copyTlhSubagentPrompts, migrateSubagentExtensionConfig, missingTlhSubagentPrompts, restoreNeededTlhSubagentPrompts, } from "./lib/tlh-install-subagents.mjs";
-import { PI_PACKAGE_NAME, RUNTIME_MARKER_FILENAME, readRuntimeMarker, } from "./lib/tlh-install-runtime.mjs";
+import { PI_PACKAGE_NAME, RUNTIME_MARKER_FILENAME, installedRuntimeLockPath, runtimeLockMatches, runtimeDirForAgent, runtimePiPath, readRuntimeMarker, } from "./lib/tlh-install-runtime.mjs";
 import { pathWithinOrEqual, realpathForCompare } from "./lib/tlh-install-paths.mjs";
 import { effectiveStartupDecisions, evaluateMcpAdapterCutover, readStartupJson, } from "./lib/mcp-adapter-cutover.mjs";
 import { mcpAdapterOffline, mcpAdapterProjectLayerHeld, planMcpAdapterExactPinRepair, } from "./lib/mcp-adapter-repair.mjs";
@@ -179,9 +180,6 @@ function gnosisScript(packageRoot) {
 function ticketsScript(packageRoot) {
     return join(packageRoot, "scripts", "tlh-tickets.mjs");
 }
-function runtimeDirForAgent(agentDir) {
-    return join(dirname(agentDir), "runtime");
-}
 function addProfileChecks(results, agentDir, settingsState) {
     const levels = [];
     const details = [];
@@ -297,15 +295,13 @@ function addRuntimeLockfileCheck(results, agentDir, packageRoot) {
         return;
     }
     const runtimeDir = runtimeDirForAgent(agentDir);
-    const runtimeLockPath = join(runtimeDir, "lib", "package-lock.json");
+    const runtimeLockPath = installedRuntimeLockPath(runtimeDir);
     if (!existsSync(runtimeLockPath)) {
         recordCheck(results, "WARN", "runtime lockfile", `runtime lib/package-lock.json missing at ${runtimeLockPath}; run \`tlh update\` to reprovision`);
         return;
     }
     try {
-        const runtimeLock = readFileSync(runtimeLockPath);
-        const shippedLock = readFileSync(shippedLockPath);
-        if (runtimeLock.equals(shippedLock)) {
+        if (runtimeLockMatches(runtimeLockPath, shippedLockPath)) {
             recordCheck(results, "OK", "runtime lockfile", "runtime lock matches shipped lock");
         }
         else {
@@ -318,7 +314,7 @@ function addRuntimeLockfileCheck(results, agentDir, packageRoot) {
 }
 function addRuntimeCheck(results, agentDir, expectedPiVersion) {
     const runtimeDir = runtimeDirForAgent(agentDir);
-    const piPath = join(runtimeDir, "bin", "pi");
+    const piPath = runtimePiPath(runtimeDir);
     if (!existsSync(piPath)) {
         recordCheck(results, "FAIL", "private runtime marker/version hints", `private runtime pi missing at ${piPath}`);
         return;
@@ -426,12 +422,12 @@ function extensionPresent(settings, extension) {
 }
 function summarizeMcpConfigs(agentDir) {
     const candidates = [
-        { kind: "native", path: join(agentDir, "mcp.json") },
-        { kind: "adapter", path: join(agentDir, "mcp-adapter.json") },
+        { kind: "native", path: join(agentDir, MCP_CONFIG_NAME) },
+        { kind: "adapter", path: join(agentDir, MCP_ADAPTER_CONFIG_NAME) },
         { kind: "native", path: join(process.cwd(), ".mcp.json") },
-        { kind: "native", path: join(process.cwd(), ".pi", "mcp.json") },
-        { kind: "adapter", path: join(process.cwd(), ".pi", "mcp-adapter.json") },
-        { kind: "native", path: join(homedir(), ".config", "mcp", "mcp.json") },
+        { kind: "native", path: join(process.cwd(), ".pi", MCP_CONFIG_NAME) },
+        { kind: "adapter", path: join(process.cwd(), ".pi", MCP_ADAPTER_CONFIG_NAME) },
+        { kind: "native", path: join(homedir(), ".config", "mcp", MCP_CONFIG_NAME) },
     ];
     const unique = new Map();
     for (const candidate of candidates) {
@@ -491,7 +487,7 @@ const LEGACY_TOP_LEVEL_KEYS = ["settings", "imports", "claudePlugins", "mcp-serv
 function diagnoseLegacyProjectMcpConfig(settings, extension, agentDir) {
     try {
         const projectRoot = resolve(process.cwd());
-        const nativePath = join(projectRoot, ".pi", "mcp.json");
+        const nativePath = join(projectRoot, ".pi", MCP_CONFIG_NAME);
         if (!extension || !existsSync(nativePath))
             return undefined;
         const decisions = effectiveStartupDecisions(settings, readStartupJson(join(projectRoot, ".pi", "settings.json"), "project settings"), extension, agentDir, projectRoot, homedir()).filter((decision) => decision.selected.length > 0);
@@ -537,7 +533,7 @@ function diagnoseLegacyProjectMcpConfig(settings, extension, agentDir) {
         // Fail closed: any entry (dangling symlink, access error) counts as existing; only ENOENT is absent.
         let targetExists = true;
         try {
-            lstatSync(join(projectRoot, ".pi", "mcp-adapter.json"));
+            lstatSync(join(projectRoot, ".pi", MCP_ADAPTER_CONFIG_NAME));
         }
         catch (error) {
             targetExists = error.code !== "ENOENT";
