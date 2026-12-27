@@ -196,7 +196,8 @@ export function scheduleDetachedRuntimeCleanup(deps: DetachedRuntimeCleanupDeps 
     try {
       fs.utimesSync(markerPath, leaseDate, leaseDate);
     } catch {
-      fs.writeFileSync(markerPath, "");
+      // A runner may have published a completion since the failed touch.
+      fs.writeFileSync(markerPath, "", { flag: "wx" });
       fs.utimesSync(markerPath, leaseDate, leaseDate);
     }
   } catch {

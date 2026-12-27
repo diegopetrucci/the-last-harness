@@ -7,12 +7,14 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import * as fs from "node:fs";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import { scheduleDetachedRuntimeCleanup, type SpawnRunnerFn } from "../../src/extension/index.ts";
+import { runCleanupRunner } from "../../src/extension/runtime-cleanup-runner.ts";
 import { RUNTIME_CLEANUP_MARKER_NAME } from "../../src/extension/runtime-cleanup-constants.ts";
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -79,6 +81,32 @@ describe("scheduleDetachedRuntimeCleanup", () => {
 
       assert.equal(calls.length, 1, "should spawn exactly once when marker is missing");
     } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves a sweep completed between a missing marker and lease creation", (t) => {
+    const root = tempDir();
+    const markerPath = path.join(root, RUNTIME_CLEANUP_MARKER_NAME);
+    const now = () => 1_800_000_000_000;
+    let sweeps = 0;
+    const run = () => runCleanupRunner({ markerPath, now, cleanup: () => sweeps++ });
+    const touch = t.mock.method(fs, "utimesSync", () => {
+      // Another runner publishes its completion before the scheduler handles ENOENT.
+      touch.mock.restore();
+      syncBuiltinESMExports();
+      run();
+      throw Object.assign(new Error("missing marker"), { code: "ENOENT" });
+    });
+    syncBuiltinESMExports();
+    try {
+      scheduleDetachedRuntimeCleanup({ markerPath, now, spawnFn: recordingSpawn([]) });
+      run();
+      assert.equal(sweeps, 1);
+      assert.equal(JSON.parse(fs.readFileSync(markerPath, "utf8")).completed, now());
+    } finally {
+      touch.mock.restore();
+      syncBuiltinESMExports();
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
