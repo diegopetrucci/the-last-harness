@@ -17,8 +17,13 @@ import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 
-type ValidTrack = "latest-release" | "pinned-tag" | "ref" | "custom";
-type InstallerTrack = Exclude<ValidTrack, "custom">;
+import type {
+  UpdateOptions,
+  NormalizedInstallState as UpdateState,
+  UpdatePlan,
+  DownloadedInstaller,
+} from "./tlh-update.mjs";
+type ValidTrack = UpdateState["track"];
 type StringOptionKey =
   | "agentDir"
   | "binDir"
@@ -29,48 +34,13 @@ type StringOptionKey =
   | "packageSource";
 type ProcessEnvMap = NodeJS.ProcessEnv;
 
-interface CliArgs {
-  agentDir: string;
-  binDir: string;
-  wrapperName: string;
-  repo?: string;
-  track?: string;
-  ref?: string;
-  packageSource?: string;
-  explicitOptions: Set<string>;
-  dryRun: boolean;
-  extensions: boolean;
-  force: boolean;
-  noSettings: boolean;
-  noWrapper: boolean;
-  quiet: boolean;
-  verbose: boolean;
-  help: boolean;
-}
-
-interface NormalizedInstallState {
-  schemaVersion?: number;
-  repo: string;
-  track: ValidTrack;
-  ref?: string;
-  packageSource?: string;
-  packageSourceIsDefault: boolean;
-  piInstalledByTlh?: boolean;
-}
-
-interface UpdatePlan {
-  repo: string;
-  track: InstallerTrack;
-  ref?: string;
-  packageSource?: string;
-  packageSourceIsDefault: boolean;
-  url: string;
-}
-
-interface DownloadedInstaller {
-  dir: string;
-  installerPath: string;
-}
+// Recovery reads the raw track before validating it and resolves the source flag eagerly.
+type CliArgs = Omit<UpdateOptions, "track"> & { track?: string };
+type NormalizedInstallState = Pick<
+  UpdateState,
+  "schemaVersion" | "repo" | "track" | "ref" | "packageSource" | "piInstalledByTlh"
+> &
+  Required<Pick<UpdateState, "packageSourceIsDefault">>;
 
 const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 const DEFAULT_WRAPPER_NAME = "tlh";

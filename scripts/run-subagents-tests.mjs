@@ -155,14 +155,16 @@ export function countNamePatternExcludedFiles(output) {
   return excludedFiles;
 }
 
+/** @typedef {{ tests: number; pass: number }} TestSummary */
+
 /**
  * Return the actual selected test counts for a name-pattern diagnostic.
  * Node reports an excluded file wrapper as one passing test, so remove only
  * those wrappers and leave all real skip/cancel/todo counts untouched.
  *
  * @param {string} output
- * @param {{ tests: number; pass: number }} summary
- * @returns {{ tests: number; pass: number }}
+ * @param {TestSummary} summary
+ * @returns {TestSummary}
  */
 export function selectedNamePatternSummary(output, summary) {
   const excludedFiles = countNamePatternExcludedFiles(output);

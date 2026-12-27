@@ -304,7 +304,7 @@ function isPidAlive(pid: number): boolean {
  * (pid: number, hostname: string).  The optional token field is included when
  * present and string-typed.
  */
-function readLockOwner(lockDir: string): { pid: number; hostname: string; token?: string } | null {
+function readLockOwner(lockDir: string): ObservedLockOwner {
   try {
     const raw = JSON.parse(readFileSync(join(lockDir, "owner.json"), "utf8")) as unknown;
     if (

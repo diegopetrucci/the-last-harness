@@ -62,14 +62,12 @@ interface PendingSupervisorRequest extends SupervisorRequest {
   requestFile: string;
 }
 
-interface ContactSupervisorParams {
-  reason: SupervisorReason;
-  message?: string;
-  interview?: unknown;
-}
+type ContactSupervisorParams = Pick<SupervisorRequest, "reason" | "interview"> &
+  Partial<Pick<SupervisorRequest, "message">>;
 
+const SUPERVISOR_ACTIONS = ["pending", "status"] as const;
 interface SupervisorParams {
-  action: "pending" | "status";
+  action: (typeof SUPERVISOR_ACTIONS)[number];
 }
 
 interface SupervisorRequestToolDetails {
@@ -78,14 +76,10 @@ interface SupervisorRequestToolDetails {
   reason: SupervisorReason;
 }
 
-interface PublicPendingSupervisorRequest {
-  id: string;
-  runId: string;
-  agent: string;
-  childIndex: number;
-  reason: SupervisorReason;
-  expectsReply: boolean;
-}
+type PublicPendingSupervisorRequest = Pick<
+  SupervisorRequest,
+  "id" | "runId" | "agent" | "childIndex" | "reason" | "expectsReply"
+>;
 
 type ParentSupervisorToolDetails =
   | { active: true; pending: number; root: string }
@@ -105,7 +99,7 @@ const ContactSupervisorParamsSchema = Type.Unsafe<ContactSupervisorParams>(
 const SupervisorParamsSchema = Type.Unsafe<SupervisorParams>(
   Type.Object(
     {
-      action: Type.String({ enum: ["pending", "status"] }),
+      action: Type.String({ enum: [...SUPERVISOR_ACTIONS] }),
     },
     { additionalProperties: false },
   ),
@@ -126,13 +120,10 @@ function readTextEnv(name: string): string | undefined {
 }
 
 function readChildMetadata():
-  | {
-      channelDir: string;
-      runId: string;
-      agent: string;
-      childIndex: number;
-      orchestratorSessionId?: string;
-    }
+  | Pick<
+      PendingSupervisorRequest,
+      "channelDir" | "runId" | "agent" | "childIndex" | "orchestratorSessionId"
+    >
   | undefined {
   const channelDir = readTextEnv(SUBAGENT_SUPERVISOR_CHANNEL_DIR_ENV);
   const runId = readTextEnv(SUBAGENT_RUN_ID_ENV);
@@ -163,14 +154,9 @@ function reasonHeading(reason: SupervisorReason): string {
   return "Subagent needs a supervisor decision.";
 }
 
-function formatChildMessage(input: {
-  reason: SupervisorReason;
-  message?: string;
-  interview?: unknown;
-  runId: string;
-  agent: string;
-  childIndex: number;
-}): string {
+function formatChildMessage(
+  input: ContactSupervisorParams & Pick<SupervisorRequest, "runId" | "agent" | "childIndex">,
+): string {
   const lines = [
     reasonHeading(input.reason),
     `Run: ${input.runId}`,
@@ -720,3 +706,10 @@ export function createNativeSupervisorChannel(
     pending,
   };
 }
+
+export type {
+  SupervisorReason,
+  ContactSupervisorParams,
+  SupervisorRequestToolDetails,
+  ParentSupervisorToolDetails,
+};

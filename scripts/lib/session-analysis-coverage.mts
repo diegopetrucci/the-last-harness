@@ -1,5 +1,7 @@
 /** Shared, read-only session scan coverage calculation. */
 
+import type { pairToolCalls } from "../../extensions/the-last-harness/tool-pairing.js";
+
 /** Privacy-safe reasons a correlation evidence join was not trusted. */
 export interface CorrelationEvidenceFailureCounts {
   /** Scan-time bounded evidence capture exceeded its ID/occurrence limits. */
@@ -15,11 +17,10 @@ export interface CorrelationEvidenceFailureCounts {
 }
 
 /** Failure keys emitted by correlation rescans; scan overflow is pre-counted. */
-export type CorrelationEvidenceRescanFailureReason =
-  | "rescanCaptureOverflow"
-  | "rescanReadFailed"
-  | "digestMismatch"
-  | "generationMismatch";
+export type CorrelationEvidenceRescanFailureReason = Exclude<
+  keyof CorrelationEvidenceFailureCounts,
+  "scanCaptureOverflow"
+>;
 
 /** Coverage summary aggregated across multiple scan results. */
 export interface ScanCoverage {
@@ -48,20 +49,20 @@ export interface ScanCoverage {
 }
 
 /** Extra counters gathered outside the per-file scan that belong in coverage. */
-export interface ExtraCoverageData {
-  filesDiscovered?: number;
-  failedScans?: number;
-  unreadableDirectories?: number;
-}
+export type ExtraCoverageData = Partial<
+  Pick<ScanCoverage, "filesDiscovered" | "failedScans" | "unreadableDirectories">
+>;
 
 /** The bounded fields needed from each streaming session scan. */
-export interface ScanCoverageInput {
+export interface ScanCoverageInput extends Pick<
+  ReturnType<typeof pairToolCalls>,
+  | "unmatchedToolCallCount"
+  | "unmatchedToolResultCount"
+  | "duplicateToolCallIdCount"
+  | "invalidTimestampPairCount"
+> {
   malformedLines: number;
-  unmatchedToolCallCount: number;
-  unmatchedToolResultCount: number;
   fileSizeChangedDuringScan: boolean;
-  duplicateToolCallIdCount: number;
-  invalidTimestampPairCount: number;
   /** Number of bounded message values that could not be projected. */
   projectionGapCount?: number;
   /** True when the scan-time bounded correlation evidence capture overflowed. */

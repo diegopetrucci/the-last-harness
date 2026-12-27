@@ -40,6 +40,11 @@ function singleParams(
   };
 }
 
+interface DescendantPids {
+  childPid: number;
+  grandchildPid: number;
+}
+
 describe("awaited abort hard-kill", () => {
   let tempDir: string;
   let mockPi: MockPi;
@@ -137,7 +142,7 @@ describe("awaited abort hard-kill", () => {
     const leaderPid = startedMockPiPids(mockPi)[0]!;
     const { childPid, grandchildPid } = JSON.parse(
       fs.readFileSync(path.join(mockPi.dir, `descendants-${leaderPid}.json`), "utf-8"),
-    ) as { childPid: number; grandchildPid: number };
+    ) as DescendantPids;
     const abortedAt = Date.now();
     controller.abort();
     await pending;
@@ -187,7 +192,7 @@ describe("awaited abort hard-kill", () => {
       const leaderPid = startedMockPiPids(mockPi)[0]!;
       const { childPid, grandchildPid } = JSON.parse(
         fs.readFileSync(path.join(mockPi.dir, `descendants-${leaderPid}.json`), "utf-8"),
-      ) as { childPid: number; grandchildPid: number };
+      ) as DescendantPids;
       const pids = [childPid, grandchildPid];
       await waitForLeaderExit(leaderPid);
       assert.ok(pids.every(isAlive), "descendants must outlive the leader");
@@ -217,7 +222,7 @@ describe("awaited abort hard-kill", () => {
       const leaderPid = startedMockPiPids(mockPi)[0]!;
       const { childPid, grandchildPid } = JSON.parse(
         fs.readFileSync(path.join(mockPi.dir, `descendants-${leaderPid}.json`), "utf-8"),
-      ) as { childPid: number; grandchildPid: number };
+      ) as DescendantPids;
       const pids = [childPid, grandchildPid];
       await pending;
       await waitForPidsToExit(pids, "stubborn descendants without abort");

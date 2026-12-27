@@ -1,7 +1,17 @@
 import type { ESTree } from "@oxlint/plugins";
 
+export type Parameter = ESTree.ParamPattern;
+export type ParameterOwner =
+  | ESTree.ArrowFunctionExpression
+  | ESTree.Function
+  | ESTree.TSCallSignatureDeclaration
+  | ESTree.TSConstructSignatureDeclaration
+  | ESTree.TSConstructorType
+  | ESTree.TSFunctionType
+  | ESTree.TSMethodSignature;
+
 export function parameterAnnotation(
-  parameter: ESTree.ParamPattern,
+  parameter: Parameter,
 ): ESTree.TSTypeAnnotation | null | undefined {
   if (parameter.type === "TSParameterProperty") {
     return parameterAnnotation(parameter.parameter);

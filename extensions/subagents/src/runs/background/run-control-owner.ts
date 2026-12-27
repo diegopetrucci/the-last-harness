@@ -101,6 +101,11 @@ export function claimAttentionNotification(
   }
 }
 
+interface InboxCallbacks {
+  onInterrupt: (request?: { reason?: string; source?: string }) => void;
+  onTimeout: () => void;
+}
+
 interface BackgroundRunControlOwnerInput {
   status: BackgroundRunStatusOwner;
   id: string;
@@ -124,10 +129,7 @@ interface BackgroundRunControlOwner {
   clearActivityState(): void;
   startActivityTimer(): void;
   disposeActivityTimer(): void;
-  watchControlInbox(input: {
-    onInterrupt: (request?: { reason?: string; source?: string }) => void;
-    onTimeout: () => void;
-  }): () => void;
+  watchControlInbox(input: InboxCallbacks): () => void;
 }
 
 function resolveSupervisorPauseMetadata(input: {
@@ -687,10 +689,7 @@ export function createBackgroundRunControlOwner(
     else deliverChildMessageRequest(request);
   }
 
-  function watchControlInbox(watchInput: {
-    onInterrupt: (request?: { reason?: string; source?: string }) => void;
-    onTimeout: () => void;
-  }): () => void {
+  function watchControlInbox(watchInput: InboxCallbacks): () => void {
     return watchAsyncControlInbox(asyncDir, {
       onInterrupt: watchInput.onInterrupt,
       onTimeout: watchInput.onTimeout,

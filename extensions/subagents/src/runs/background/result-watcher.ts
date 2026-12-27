@@ -1,3 +1,4 @@
+import type { ClaimCleanupMode } from "./result-artifact-consumer.ts";
 import * as fs from "node:fs";
 import type { FSWatcher } from "node:fs";
 import * as path from "node:path";
@@ -252,7 +253,7 @@ export function createResultWatcher(
     string,
     {
       claim: ResultArtifactClaim;
-      mode: "release" | "commit";
+      mode: ClaimCleanupMode;
       attempts: number;
       timer: ReturnType<ResultWatcherTimers["setTimeout"]>;
     }
@@ -277,7 +278,7 @@ export function createResultWatcher(
 
   const reportClaimCleanupExhausted = (
     claim: ResultArtifactClaim,
-    mode: "release" | "commit",
+    mode: ClaimCleanupMode,
     error?: unknown,
   ): void => {
     if (claimCleanupDiagnostics.has(claim.path)) return;
@@ -323,7 +324,7 @@ export function createResultWatcher(
 
   const scheduleClaimCleanup = (
     claim: ResultArtifactClaim,
-    mode: "release" | "commit",
+    mode: ClaimCleanupMode,
     attempts = 0,
   ): void => {
     if (stopped) return;

@@ -55,6 +55,12 @@ function isAsyncInterruptNotRunning(
 ): result is Extract<AsyncInterruptFailure, { kind: "not_running" }> {
   return result.kind === "not_running";
 }
+interface InterruptSummary {
+  asyncRunIds: string[];
+  skippedAsyncRunIds: string[];
+  errors: string[];
+}
+
 export function buildRunStatusParams(
   params: SubagentParamsLike,
 ): RunStatusParams & { action: "status" } {
@@ -286,16 +292,8 @@ function discoverDiskOnlyRunningAsyncTargets(
 export function requestInterruptAllRunningSubagentRuns(
   state: SubagentState,
   callerKey: string | undefined,
-): {
-  asyncRunIds: string[];
-  skippedAsyncRunIds: string[];
-  errors: string[];
-} {
-  const result: {
-    asyncRunIds: string[];
-    skippedAsyncRunIds: string[];
-    errors: string[];
-  } = {
+): InterruptSummary {
+  const result: InterruptSummary = {
     asyncRunIds: [],
     skippedAsyncRunIds: [],
     errors: [],
@@ -490,11 +488,13 @@ export function steerAsyncRun(input: {
     details: { mode: "management", results: [] },
   };
 }
-export async function authorizeProjectSteerTarget(input: {
+
+interface TargetAuthorizationInput {
   params: SubagentParamsLike;
   ctx: ExtensionContext;
   deps: ExecutorDeps;
-}): Promise<void> {
+}
+export async function authorizeProjectSteerTarget(input: TargetAuthorizationInput): Promise<void> {
   let location;
   try {
     location = resolveAsyncRunLocation(
@@ -553,11 +553,9 @@ export async function authorizeProjectSteerTarget(input: {
   }
 }
 
-export async function authorizeProjectInterruptTarget(input: {
-  params: SubagentParamsLike;
-  ctx: ExtensionContext;
-  deps: ExecutorDeps;
-}): Promise<void> {
+export async function authorizeProjectInterruptTarget(
+  input: TargetAuthorizationInput,
+): Promise<void> {
   let location;
   try {
     location = resolveAsyncRunLocation(

@@ -79,6 +79,11 @@ interface CliArgs extends Record<string, unknown> {
 
 type JsonObject = Record<string, unknown>;
 
+interface PackageMergeOptions {
+  force: boolean;
+  managedPackageIdentities?: Set<string>;
+  mcpCutover?: McpAdapterCutoverDecision;
+}
 interface MergeOptions {
   force: boolean;
   path: string[];
@@ -218,10 +223,7 @@ function isUnpinnedNpmSource(source: unknown): boolean {
 function shouldMigrateManagedDefaultExtensionSource(
   currentSource: unknown,
   extension: DefaultExtensionEntry,
-  {
-    force,
-    managedPackageIdentities = new Set<string>(),
-  }: { force: boolean; managedPackageIdentities?: Set<string> },
+  { force, managedPackageIdentities = new Set<string>() }: PackageMergeOptions,
 ): boolean {
   if (force || extension.critical === true) return true;
   const identity = packageIdentity(extension.source);
@@ -293,7 +295,7 @@ function prepareDefaults(
   defaultExtensions: readonly DefaultExtensionEntry[],
   disabledIds: Set<string>,
   existingSettings: unknown,
-  { force, mcpCutover }: { force: boolean; mcpCutover?: McpAdapterCutoverDecision },
+  { force, mcpCutover }: Pick<PackageMergeOptions, "force" | "mcpCutover">,
 ): JsonObject {
   const next = clone(defaults);
   next.lastChangelogVersion = TLH_CHANGELOG_SENTINEL;
@@ -525,7 +527,7 @@ function applyReplacedDefaultExtensions(
   defaultExtensions: readonly DefaultExtensionEntry[],
   disabledIds: Set<string>,
   changes: string[],
-  { force, mcpCutover }: { force: boolean; mcpCutover?: McpAdapterCutoverDecision },
+  { force, mcpCutover }: Pick<PackageMergeOptions, "force" | "mcpCutover">,
 ): void {
   const initialPackages = settings.packages;
   if (!Array.isArray(initialPackages)) return;
@@ -658,15 +660,7 @@ function applyDefaultExtensionSourceUpdates(
   defaultExtensions: readonly DefaultExtensionEntry[],
   disabledIds: Set<string>,
   changes: string[],
-  {
-    force,
-    managedPackageIdentities = new Set<string>(),
-    mcpCutover,
-  }: {
-    force: boolean;
-    managedPackageIdentities?: Set<string>;
-    mcpCutover?: McpAdapterCutoverDecision;
-  },
+  { force, managedPackageIdentities = new Set<string>(), mcpCutover }: PackageMergeOptions,
 ): Set<string> {
   const updatedIdentities = new Set<string>();
   if (!Array.isArray(settings.packages)) return updatedIdentities;
@@ -1139,7 +1133,10 @@ function applyMcpAdapterLegacyFloor(
   settings: JsonObject,
   extension: DefaultExtensionEntry | undefined,
   decision: McpAdapterCutoverDecision,
-  { force, managedPackageIdentities }: { force: boolean; managedPackageIdentities: Set<string> },
+  {
+    force,
+    managedPackageIdentities,
+  }: Required<Pick<PackageMergeOptions, "force" | "managedPackageIdentities">>,
 ): string | undefined {
   const floor = mcpAdapterLegacyFloorSource(extension, decision, settings);
   if (!floor || !Array.isArray(settings.packages)) return undefined;
