@@ -1,5 +1,6 @@
 // /reconcile command: review and resolve model/effort override drift from TLH packaged defaults.
 // TUI-only picker; non-TUI invocation prints read-only drift status.
+import type { TlhSettingsWriteResult } from "./types.js";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 
 import { formatHomePath } from "./common.js";
@@ -118,8 +119,6 @@ function buildAcknowledgedSnapshot(
 // Write helpers
 // ---------------------------------------------------------------------------
 
-type WriteResult = { changed: boolean; settingsPath: string; backupPath?: string };
-
 /**
  * Outcome of attempting to clear one role's override.
  *
@@ -128,11 +127,13 @@ type WriteResult = { changed: boolean; settingsPath: string; backupPath?: string
  * outcomes may be acknowledged — acknowledging an `unrecognized` role would suppress
  * future drift reporting for an override that was never actually removed.
  */
-type ClearOutcome = { status: "cleared"; result: WriteResult } | { status: "unrecognized" };
+type ClearOutcome =
+  | { status: "cleared"; result: TlhSettingsWriteResult }
+  | { status: "unrecognized" };
 
 function notifyResetResult(
   ctx: Pick<ExtensionCommandContext, "ui">,
-  result: WriteResult,
+  result: TlhSettingsWriteResult,
   agentName: string,
 ): void {
   const label = result.changed ? "Reset override for" : "No change for";
