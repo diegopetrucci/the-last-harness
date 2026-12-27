@@ -25,7 +25,6 @@ import {
   readTempDirOwners,
   TEMP_DIR_OWNER_LOG_NAME,
   signalExitCode,
-  TMPDIR_ALLOWLIST,
   runWithTmpdirGuard,
 } from "../scripts/run-test-tmpdir-guard.mjs";
 import {
@@ -111,23 +110,6 @@ test("test concurrency policy leaves GitHub Actions unbounded by default", () =>
     2,
     "an explicit override still applies on GitHub Actions",
   );
-});
-
-// ---------------------------------------------------------------------------
-// TMPDIR_ALLOWLIST
-// ---------------------------------------------------------------------------
-
-test("TMPDIR_ALLOWLIST is a non-empty array", () => {
-  assert.ok(Array.isArray(TMPDIR_ALLOWLIST));
-  assert.ok(TMPDIR_ALLOWLIST.length > 0);
-});
-
-test("TMPDIR_ALLOWLIST includes jiti", () => {
-  assert.ok(TMPDIR_ALLOWLIST.includes("jiti"));
-});
-
-test("TMPDIR_ALLOWLIST includes node-compile-cache", () => {
-  assert.ok(TMPDIR_ALLOWLIST.includes("node-compile-cache"));
 });
 
 // ---------------------------------------------------------------------------

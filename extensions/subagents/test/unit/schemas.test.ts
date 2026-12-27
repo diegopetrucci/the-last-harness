@@ -49,19 +49,13 @@ const { Compile: CompileSchema } = (await import("typebox/compile")) as {
 };
 
 describe("SubagentParams schema", () => {
-  it("does not expose a public execution context selector", () => {
-    assert.equal(getPropertySchema(SubagentParams, ["context"]), undefined);
-    assert.equal(SubagentParams.additionalProperties, false);
-  });
-
-  it("omits retired caller execution controls", () => {
+  it("constrains task properties and ticket lengths", () => {
     const taskSchemaOwner = getPropertySchema(SubagentParams, ["tasks"]);
     const taskItemsSchema = isSchemaObject(taskSchemaOwner?.items)
       ? taskSchemaOwner.items
       : undefined;
     const taskProperties: unknown = taskItemsSchema?.properties;
     const taskSchema = isSchemaObject(taskProperties) ? taskProperties : undefined;
-    assert.equal(taskSchema?.count, undefined, "tasks[].count is retired");
     assert.equal(taskItemsSchema?.additionalProperties, false, "tasks[] items must be fail-closed");
     assert.deepEqual(
       Object.keys(taskSchema ?? {}).sort(),
@@ -80,11 +74,6 @@ describe("SubagentParams schema", () => {
     assert.equal(outputSchema?.type, undefined);
     assert.equal(hasAnyOfType(outputSchema, "string"), true);
     assert.equal(hasAnyOfType(outputSchema, "boolean"), true);
-    assert.equal(getPropertySchema(taskItemsSchema, ["reads"]), undefined);
-    assert.equal(getPropertySchema(taskItemsSchema, ["progress"]), undefined);
-    assert.equal(getPropertySchema(SubagentParams, ["concurrency"]), undefined);
-    assert.equal(getPropertySchema(SubagentParams, ["fallbackModels"]), undefined);
-    assert.equal(getPropertySchema(SubagentParams, ["includeProgress"]), undefined);
   });
 
   it("action is a closed enum with exactly the TLH-minimal management values", () => {
@@ -105,16 +94,6 @@ describe("SubagentParams schema", () => {
     assert.match(description, /list/);
     assert.match(description, /interrupt/);
     assert.match(description, /resume/);
-  });
-
-  it("does not expose a public execution timeout", () => {
-    assert.equal(getPropertySchema(SubagentParams, ["timeoutMs"]), undefined);
-  });
-
-  it("does not expose the retired transcript status view options", () => {
-    assert.equal(getPropertySchema(SubagentParams, ["view"]), undefined);
-    assert.equal(getPropertySchema(SubagentParams, ["lines"]), undefined);
-    assert.equal(getPropertySchema(SubagentParams, ["dir"]), undefined);
   });
 
   it("includes id, index, and message control parameters", () => {

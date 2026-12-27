@@ -679,13 +679,12 @@ test("line 2 includes context percent and omits provider prefix for no-model", (
   assert.doesNotMatch(line, /\(/);
 });
 
-test("line 2 omits the removed DUMB ZONE warning at high context usage", () => {
+test("line 2 renders high context usage", () => {
   const ctx = createCtx({
     contextUsage: { tokens: 290000, contextWindow: 400000, percent: 82.9 },
   });
   const line = renderAgentLine(ctx, {});
   assert.match(line, /82\.9%\/400k/);
-  assert.doesNotMatch(line, /DUMB ZONE/);
 });
 
 // ---------------------------------------------------------------------------

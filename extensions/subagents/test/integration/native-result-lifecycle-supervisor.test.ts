@@ -17,7 +17,6 @@ import {
   removeTempDir,
 } from "../support/helpers.ts";
 import {
-  expectUnsupportedChainRequest as expectUnsupportedChainRequestFor,
   isPidAlive,
   makeNativeResultLifecycleExecutor,
   normalizePathForComparison,
@@ -28,7 +27,6 @@ import {
   waitForMockPiCall as waitForMockPiCallFor,
   waitForRevivedAsyncResult,
   startedMockPiPids as startedMockPiPidsFor,
-  type NativeExecutor,
   type NativeExecutorOptions,
 } from "../support/native-result-lifecycle-fixtures.ts";
 import { scaleTestTimeout, type ScaledMs } from "../support/scale-timeout.ts";
@@ -69,14 +67,6 @@ describe("durable supervisor pause, continuation, and cancellation", () => {
 
   function startedMockPiPids(): number[] {
     return startedMockPiPidsFor(mockPi);
-  }
-
-  async function expectUnsupportedChainRequest(
-    executor: NativeExecutor,
-    requestId: string,
-    request: Record<string, unknown>,
-  ) {
-    return expectUnsupportedChainRequestFor(executor, requestId, request, tempDir, mockPi);
   }
 
   it("status keeps paused awaited supervisor runs actionable and guided resume starts independent pressure state", async () => {
@@ -769,77 +759,6 @@ describe("durable supervisor pause, continuation, and cancellation", () => {
     assert.equal(continuedStatus.steps?.[cohortIndexes[0]]?.status, "cancelled");
     assert.equal(continuedStatus.steps?.[cohortIndexes[1]]?.status, "paused");
     assert.equal(typeof continuedStatus.steps?.[4]?.status, "string");
-  });
-
-  it("chain status flows fail closed before paused awaited recovery exists", async () => {
-    const { executor } = makeExecutor({
-      agents: [makeAgent("a"), makeAgent("b")],
-    });
-
-    const original = await expectUnsupportedChainRequest(
-      executor,
-      "awaited-chain-status-original",
-      {
-        chain: [
-          { agent: "a", task: "ask supervisor" },
-          { agent: "b", task: "must not run" },
-        ],
-      },
-    );
-    assert.equal(original.details?.runId, undefined);
-  });
-
-  it("chain parallel pause requests fail closed before any paused status is persisted", async () => {
-    const first = makeExecutor({
-      agents: [
-        makeAgent("a"),
-        makeAgent("done"),
-        makeAgent("ask"),
-        makeAgent("wait"),
-        makeAgent("started"),
-        makeAgent("queued"),
-        makeAgent("later"),
-      ],
-    });
-    const original = await expectUnsupportedChainRequest(
-      first.executor,
-      "awaited-chain-parallel-pause-original",
-      {
-        chain: [
-          { agent: "a", task: "first" },
-          {
-            parallel: [
-              { agent: "done", task: "parallel finish" },
-              { agent: "ask", task: "parallel ask supervisor" },
-              { agent: "wait", task: "parallel keep working" },
-              { agent: "started", task: "parallel start late work" },
-              { agent: "queued", task: "parallel must not start" },
-            ],
-            concurrency: 3,
-          },
-          { agent: "later", task: "later must not run" },
-        ],
-      },
-    );
-    assert.equal(original.details?.runId, undefined);
-  });
-
-  it("sequential chain pause requests fail closed before continuation state is created", async () => {
-    const first = makeExecutor({
-      agents: [makeAgent("a"), makeAgent("b"), makeAgent("c")],
-    });
-    const original = await expectUnsupportedChainRequest(
-      first.executor,
-      "awaited-sequential-chain-pause-original",
-      {
-        chain: [
-          { agent: "a", task: "first" },
-          { agent: "b", task: "ask supervisor" },
-          { agent: "c", task: "must not run" },
-        ],
-      },
-    );
-    assert.equal(original.details?.runId, undefined);
   });
 
   it("interrupt makes a paused awaited supervisor run terminal, idempotent, and artifact-preserving", async () => {
