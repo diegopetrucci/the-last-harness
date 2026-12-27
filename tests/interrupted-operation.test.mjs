@@ -1,20 +1,30 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import fs, { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { basename, join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { acquireProfileOperation } from "../scripts/lib/tlh-install-paths.mjs";
-import { RUNTIME_INSTALL_LOCK_NAME } from "../scripts/lib/tlh-install-runtime.mjs";
+import {
+  cleanupStaleRuntimeDirs,
+  RUNTIME_INSTALL_LOCK_NAME,
+  RUNTIME_STAGING_DIR_PREFIX,
+} from "../scripts/lib/tlh-install-runtime.mjs";
 import {
   repoRoot,
+  runInstaller,
+  safeInstallerPath,
   scrubInstallerEnv,
   writeFakeCommand,
+  writeFakeNpmCiInstaller,
   writeFakePi,
+  writeFakeTk,
+  writeLoggingPi,
 } from "./install-stage1-core-test-helpers.mjs";
-import { createSandbox } from "./support/sandbox.mjs";
+import { createSandbox, runningInGroup, selfEnding } from "./support/sandbox.mjs";
 
 const options = {
   skip: process.platform === "win32" && "POSIX process groups",
@@ -148,6 +158,109 @@ test("after Ctrl+C during an update, the next update runs", options, async (t) =
   );
   assert.equal(next.status, 0, next.stderr);
   assert.deepEqual(fixture.owners(), []);
+});
+
+// Like npm after Ctrl+C, this goes on for a while and puts folders back that the next install removes.
+// It never makes more than these folders, and it rests between its writes.
+const FOLDERS = 1_000;
+const LINGERING_NPM = `
+  const { mkdirSync } = require("node:fs");
+  process.on("SIGINT", () => {});
+  ${selfEnding(60_000)}
+  const modules = process.cwd() + "/node_modules/";
+  let next = 0;
+  const putBack = (count) => {
+    for (let i = 0; i < count; i++) {
+      try {
+        mkdirSync(modules + (next++ % ${FOLDERS}), { recursive: true });
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error; // The parent was removed meanwhile.
+      }
+    }
+  };
+  putBack(${FOLDERS});
+  setInterval(putBack, 10, 10);
+`;
+
+// Only macOS shows the error that this is about: on Linux, Node looks into a folder again before it
+// removes it. The test after this one checks the same on every system.
+test("an install runs while npm of an interrupted one still tidies up", options, async (t) => {
+  const sandbox = createSandbox(t);
+  const root = sandbox.makeDir();
+  const [bin, packageDir, runtime, template] = ["bin", "package", "runtime", "template"].map(
+    (name) => join(root, name),
+  );
+  mkdirSync(packageDir);
+  writeFakeTk(bin);
+  writeFakeCommand(bin, "git", "exit 0");
+  writeLoggingPi(template, join(root, "pi.log"));
+  const lingeringNpm = join(root, "npm.cjs");
+  writeFileSync(lingeringNpm, LINGERING_NPM);
+  writeFakeCommand(bin, "npm", `[[ "$1" != ci ]] || exec "${process.execPath}" "${lingeringNpm}"`);
+  const env = scrubInstallerEnv({
+    HOME: root,
+    PATH: safeInstallerPath(bin),
+    TLH_PACKAGE_SOURCE: packageDir,
+    TLH_SKIP_GNOSIS_INSTALL: "1",
+  });
+  const agentDir = join(root, "agent");
+  const args = ["--agent-dir", agentDir, "--bin-dir", join(root, "wrapper-bin")];
+  args.push("--no-settings", "--no-wrapper");
+  const staging = () =>
+    existsSync(runtime)
+      ? readdirSync(runtime).filter((name) => name.startsWith(RUNTIME_STAGING_DIR_PREFIX))
+      : [];
+
+  const interrupted = sandbox.spawnGroup(
+    process.execPath,
+    [join(repoRoot, "scripts/tlh-install.mjs"), ...args],
+    { env, stdio: "ignore" },
+  );
+  const lastFolder = join("node_modules", String(FOLDERS - 1));
+  await waitFor(
+    t,
+    () => staging().some((name) => existsSync(join(runtime, name, lastFolder))),
+    "npm to install the runtime",
+  );
+  process.kill(-interrupted.pid, "SIGINT");
+  const [, signal] = await once(interrupted, "exit");
+  assert.equal(signal, "SIGINT");
+
+  writeFakeNpmCiInstaller(bin, {
+    npmLog: join(root, "npm.log"),
+    templatePiPath: join(template, "pi"),
+  });
+  const next = runInstaller(args, env);
+  assert.equal(next.status, 0, next.stderr);
+  assert.equal(runningInGroup(interrupted.pid).length, 1, "npm must still have been writing");
+  assert.equal(staging().length, 1);
+
+  await sandbox.stop(interrupted.pid);
+  assert.equal(runInstaller(args, env).status, 0);
+  assert.deepEqual(staging(), []);
+});
+
+test("cleanup leaves a folder to the process that still writes to it", (t) => {
+  const runtime = createSandbox(t).makeDir();
+  const [busy, idle] = ["1", "2"].map((id) => join(runtime, RUNTIME_STAGING_DIR_PREFIX + id));
+  mkdirSync(busy);
+  mkdirSync(idle);
+  let code = "ENOTEMPTY";
+  const { rmSync: remove } = fs;
+  fs.rmSync = (path, how) => {
+    if (path === busy) throw Object.assign(new Error(code), { code });
+    remove(path, how);
+  };
+  syncBuiltinESMExports();
+  try {
+    cleanupStaleRuntimeDirs(runtime);
+    assert.deepEqual(readdirSync(runtime), [basename(busy)]);
+    code = "EACCES";
+    assert.throws(() => cleanupStaleRuntimeDirs(runtime), { code });
+  } finally {
+    fs.rmSync = remove;
+    syncBuiltinESMExports();
+  }
 });
 
 for (const origin of ["created", "migrated"]) {
