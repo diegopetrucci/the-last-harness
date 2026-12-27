@@ -245,7 +245,7 @@ export function createCiTimingConfig({
  * Build a unique raw event path for one test command.
  *
  * @param {TimingConfig} config
- * @param {{ lane: string; index: number; suite: string }} command
+ * @param {Pick<TimingCommandRecord,"lane"|"index"|"suite">} command
  * @returns {string}
  */
 export function timingEventFile(config, { lane, index, suite }) {
@@ -263,7 +263,7 @@ export function timingEventFile(config, { lane, index, suite }) {
  * Build the environment passed to one timed test command.
  *
  * @param {TimingConfig} config
- * @param {{ suite: string; eventFile: string }} command
+ * @param {TimingCommandFiles} command
  * @returns {Record<string, string>}
  */
 export function timingCommandEnvironment(config, { suite, eventFile }) {
@@ -420,6 +420,8 @@ function commandFiles(command) {
  *   endedAt: number | null;
  *   status: string | null;
  * }} TimingCommandRecord
+ * @typedef {Pick<TimingCommandRecord, "lane" | "suite" | "index" | "eventFile">} TimingCommandInput
+ * @typedef {Pick<TimingCommandRecord, "suite" | "eventFile">} TimingCommandFiles
  */
 
 /**
@@ -656,7 +658,7 @@ export function createCiTimingCollector(config, { now = () => performance.now() 
  *   enabled: true;
  *   startLane: (name: string) => void;
  *   endLane: (name: string, ok: boolean) => void;
- *   startCommand: (command: { lane: string; suite: string; index: number; eventFile: string }) => TimingCommandRecord;
+ *   startCommand: (command: TimingCommandInput) => TimingCommandRecord;
  *   endCommand: (command: TimingCommandRecord, result: { ok: boolean; cancelled?: boolean }) => void;
  *   finalize: (exitCode: number, options?: { cancellation?: string }) => TimingResult;
  *   onCancellation: (signal: string) => void;
@@ -674,7 +676,7 @@ export function createCiTimingCollector(config, { now = () => performance.now() 
 
 /**
  * @param {TimingConfig} config
- * @param {{ suite: string; eventFile?: string; lane?: string; index?: number }} command
+ * @param {Pick<TimingCommandInput, "suite"> & Partial<TimingCommandInput>} command
  * @returns {Record<string, string>}
  */
 export function timingEnvironmentForCommand(config, command) {
