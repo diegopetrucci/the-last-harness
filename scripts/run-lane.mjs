@@ -32,8 +32,13 @@ export const MAX_BUFFER_BYTES = 64 * 1024 * 1024;
  *   commands: string[][];
  *   env?: Record<string, string | undefined>;
  *   commandEnvs?: Array<Record<string, string | undefined> | undefined>;
- *   timingCommands?: Array<{ suite: string; eventFile: string } | undefined>;
+ *   timingCommands?: Array<import("./ci-timings.mjs").TimingCommandFiles | undefined>;
  * }} Lane
+ * @typedef {{
+ *   stdout?: import("node:stream").Writable;
+ *   stderr?: import("node:stream").Writable;
+ *   timing?: import("./ci-timings.mjs").TimingCollector;
+ * }} LaneOutputOptions
  */
 
 // ---------------------------------------------------------------------------
@@ -361,12 +366,7 @@ export function spawnBuffered(
  *
  * @param {Lane} lane
  * @param {string} laneHomeDir - HOME directory for this lane (created if missing)
- * @param {{
- *   cwd?: string;
- *   stdout?: import("node:stream").Writable;
- *   stderr?: import("node:stream").Writable;
- *   timing?: import("./ci-timings.mjs").TimingCollector;
- * }} [opts]
+ * @param {LaneOutputOptions & { cwd?: string }} [opts]
  * @returns {Promise<boolean>} true if all commands passed
  */
 export async function runLane(lane, laneHomeDir, opts = {}) {
@@ -431,11 +431,7 @@ export async function runLane(lane, laneHomeDir, opts = {}) {
  *
  * @param {Lane[]} lanes
  * @param {{ baseHomeDir: string; cwd?: string }} options
- * @param {{
- *   stdout?: import("node:stream").Writable;
- *   stderr?: import("node:stream").Writable;
- *   timing?: import("./ci-timings.mjs").TimingCollector;
- * }} [opts]
+ * @param {LaneOutputOptions} [opts]
  * @returns {Promise<number>} 0 if all passed, 1 if any failed
  */
 export async function runLanes(lanes, { baseHomeDir, cwd }, opts = {}) {
