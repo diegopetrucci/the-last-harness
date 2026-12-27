@@ -127,7 +127,6 @@ interface NativeAwaitedChild extends SubagentResultChild {
   displayIndex?: number;
   displayTotal?: number;
   nativeAwaitedPriority?: number;
-  terminalResult?: import("./types.ts").SubagentTerminalResult;
 }
 
 function prioritizedNativeAwaitedChildren(
@@ -177,13 +176,11 @@ function resolveNativeAwaitedPerChildSummaryBudget(
   return Math.min(MAX_NATIVE_FOREGROUND_SUMMARY_CHARS, Math.floor(available / effectiveCount));
 }
 
-function formatForegroundNativeSubagentText(input: {
-  runId: string;
-  mode: SubagentRunMode;
-  status: SubagentResultStatus;
-  children: NativeAwaitedChild[];
-  errorSummary?: string;
-}): string {
+function formatForegroundNativeSubagentText(
+  input: Omit<GroupedNativeAwaitedMessageInput, "statusOverride"> & {
+    status: SubagentResultStatus;
+  },
+): string {
   const counts = countStatuses(input.children);
 
   // Build the fixed outer header lines.
@@ -406,14 +403,12 @@ export function resultSummaryForNativeAwaited(
   return lines.join("\n\n");
 }
 
-export function buildAwaitedNativeResult(input: {
-  runId: string;
-  mode: SubagentRunMode;
-  details: Details;
-  displayOutputs?: string[];
-  statusOverride?: SubagentResultStatus;
-  errorSummary?: string;
-}): { text: string; details: Details } | null {
+export function buildAwaitedNativeResult(
+  input: Pick<
+    GroupedNativeAwaitedMessageInput,
+    "runId" | "mode" | "statusOverride" | "errorSummary"
+  > & { details: Details; displayOutputs?: string[] },
+): { text: string; details: Details } | null {
   const visibleResults = input.details.results.map((result, index) => ({ result, index }));
   if (visibleResults.length === 0) return null;
   const children = visibleResults.map(({ result, index }, visibleIndex) => ({

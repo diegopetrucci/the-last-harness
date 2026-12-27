@@ -32,7 +32,10 @@ import {
   normalizeCodexWindows,
   openAiHeaders,
 } from "../extensions/the-last-harness/subscription-usage.js";
-import type { TlhSubscriptionUsageWindow } from "../extensions/the-last-harness/types.js";
+import type {
+  TlhSubscriptionUsageProvider as UsageProviderId,
+  TlhSubscriptionUsageWindow,
+} from "../extensions/the-last-harness/types.js";
 
 const SCHEMA_VERSION = 1;
 const DEFAULT_PROVIDERS: readonly UsageProviderId[] = ["anthropic", "openai-codex"];
@@ -108,7 +111,6 @@ Options:
   -h, --help        Show this help
 `;
 
-type UsageProviderId = "anthropic" | "openai-codex";
 type UsageAccountStatus =
   | "ok"
   | "not_configured"
@@ -149,20 +151,14 @@ type UsageReport = {
   accounts: UsageAccountReport[];
 };
 
-type UsageAccountDetails = {
-  accountKey?: string | null;
-  accountEmail?: string | null;
-  plan?: UsagePlan | null;
-  windows?: readonly UsageWindowReport[];
-  observedAt?: number | null;
-  retryAfterSeconds?: number | null;
-  message?: string | null;
-};
+type UsageAccountDetails = Partial<
+  Pick<
+    UsageAccountReport,
+    "accountKey" | "accountEmail" | "plan" | "observedAt" | "retryAfterSeconds" | "message"
+  >
+> & { windows?: readonly UsageWindowReport[] };
 
-type UsageIdentity = {
-  accountKey: string | null;
-  accountEmail: string | null;
-};
+type UsageIdentity = Pick<UsageAccountReport, "accountKey" | "accountEmail">;
 
 type StoredUsageCredential = {
   access: string;
@@ -178,9 +174,8 @@ type StoredUsageCredentialRead =
   | { status: "malformed" };
 
 type StoredUsageCredentialResult =
-  | { status: "ok"; credential: StoredUsageCredential }
+  | Exclude<StoredUsageCredentialRead, { status: "absent" }>
   | { status: "not-configured" }
-  | { status: "malformed" }
   | { status: "unreadable" };
 
 type AuthFileRead =
@@ -193,22 +188,15 @@ type UsageOutcome =
   | { status: "unauthenticated" | "error" }
   | { status: "rate_limited"; retryAfterSeconds: number | null };
 
-type UsageRequestArgs = {
+type UsageRequestOptions = {
   provider: UsageProviderId;
-  accessToken: string;
-  accountId: string | null;
   fetchImpl: UsageFetch;
   nowMs: number;
   timeoutMs: number;
 };
 
-type AccountReportArgs = {
-  provider: UsageProviderId;
-  agentDir: string;
-  fetchImpl: UsageFetch;
-  nowMs: number;
-  timeoutMs: number;
-};
+type UsageRequestArgs = UsageRequestOptions & { accessToken: string; accountId: string | null };
+type AccountReportArgs = UsageRequestOptions & { agentDir: string };
 
 export type UsageReportOptions = {
   agentDir: string;

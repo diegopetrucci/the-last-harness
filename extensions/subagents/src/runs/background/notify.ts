@@ -19,6 +19,7 @@
  * result cannot crowd the recovery pointers out of the message.
  */
 
+import type { SubagentResultChild, SubagentResultStatus } from "../../shared/types.ts";
 import type { ExecutionTimeoutOwner } from "../../agents/execution-ceiling.ts";
 import {
   asyncRunIdError,
@@ -51,16 +52,15 @@ const MAX_SESSION_REFERENCES = 8;
 const MAX_LABEL_CHARS = 160;
 export { BUDGET_EXHAUSTION_GUIDANCE };
 
-interface SubagentChildResult {
-  agent: string;
+interface SubagentChildResult
+  extends
+    Pick<
+      SubagentResultChild,
+      "agent" | "artifactPath" | "sessionPath" | "index" | "terminalResult"
+    >,
+    Partial<Pick<SubagentResultChild, "summary" | "status">> {
   output?: string;
   success?: boolean;
-  status?: "completed" | "failed" | "paused";
-  summary?: string;
-  artifactPath?: string;
-  sessionPath?: string;
-  index?: number;
-  terminalResult?: SubagentTerminalResult;
   timedOut?: boolean;
   timeoutOwner?: ExecutionTimeoutOwner;
   terminationReason?: string;
@@ -74,7 +74,7 @@ interface ResumeTarget {
 
 export interface SubagentNotifyDetails {
   agent: string;
-  status: "completed" | "failed" | "paused";
+  status: SubagentResultStatus;
   taskInfo?: string;
   /** Bounded child-derived summary text. */
   resultPreview: string;

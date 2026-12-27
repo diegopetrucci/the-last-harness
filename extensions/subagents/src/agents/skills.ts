@@ -27,6 +27,11 @@ interface ResolvedSkill {
   source: SkillSource;
 }
 
+interface SkillResolution {
+  resolved: ResolvedSkill[];
+  missing: string[];
+}
+
 interface SkillCacheEntry {
   mtime: number;
   skill: ResolvedSkill;
@@ -40,10 +45,7 @@ interface CachedSkillEntry {
   order: number;
 }
 
-interface SkillSearchPath {
-  path: string;
-  source: SkillSource;
-}
+type SkillSearchPath = Pick<ResolvedSkill, "path" | "source">;
 
 const skillCache = new Map<string, SkillCacheEntry>();
 const MAX_CACHE_SIZE = 50;
@@ -609,10 +611,7 @@ function getCachedSkills(cwd: string): CachedSkillEntry[] {
   return skills;
 }
 
-export function resolveSkillPath(
-  skillName: string,
-  cwd: string,
-): { path: string; source: SkillSource } | undefined {
+export function resolveSkillPath(skillName: string, cwd: string): SkillSearchPath | undefined {
   const skills = getCachedSkills(cwd);
   const skill = skills.find((s) => s.name === skillName);
   if (!skill) return undefined;
@@ -652,10 +651,7 @@ function readSkill(
   }
 }
 
-export function resolveSkills(
-  skillNames: string[],
-  cwd: string,
-): { resolved: ResolvedSkill[]; missing: string[] } {
+export function resolveSkills(skillNames: string[], cwd: string): SkillResolution {
   const resolved: ResolvedSkill[] = [];
   const missing: string[] = [];
 
@@ -687,7 +683,7 @@ export function resolveSkillsWithFallback(
   skillNames: string[],
   primaryCwd: string,
   fallbackCwd?: string,
-): { resolved: ResolvedSkill[]; missing: string[] } {
+): SkillResolution {
   const primary = resolveSkills(skillNames, primaryCwd);
   if (!fallbackCwd || primary.missing.length === 0) return primary;
   if (path.resolve(primaryCwd) === path.resolve(fallbackCwd)) return primary;
@@ -724,11 +720,9 @@ function escapeXmlText(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-export function discoverAvailableSkills(cwd: string): Array<{
-  name: string;
-  source: SkillSource;
-  description?: string;
-}> {
+export function discoverAvailableSkills(
+  cwd: string,
+): Array<Pick<ResolvedSkill, "name" | "source" | "description">> {
   const skills = getCachedSkills(cwd);
   return skills
     .filter((s) => s.name !== SUBAGENT_ORCHESTRATION_SKILL)

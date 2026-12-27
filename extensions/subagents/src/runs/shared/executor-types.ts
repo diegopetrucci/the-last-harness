@@ -1,8 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { getTlhProjectAgentAccess } from "../../../../the-last-harness/project-agent-access.mjs";
-import type { AgentConfig, AgentDiscoveryDiagnostic, AgentScope } from "../../agents/agents.ts";
-import type { ProjectAgentTrustStore } from "../../agents/project-agent-loader.ts";
+import type { AgentDiscoveryResult, AgentScope } from "../../agents/agents.ts";
+import type { ProjectAgentTrustOptions } from "../../agents/project-agent-loader.ts";
 import type {
+  AsyncRunSelector,
   ControlConfig,
   ExtensionConfig,
   KillFn,
@@ -11,7 +12,6 @@ import type {
   ResolvedArtifactConfig,
   SubagentState,
 } from "../../shared/types.ts";
-import type { ModelScopeConfig } from "./model-scope.ts";
 
 export interface TaskParam {
   agent: string;
@@ -24,15 +24,8 @@ export interface TaskParam {
   modelFallbackNotice?: string;
 }
 
-export interface SubagentParamsLike {
+export interface SubagentParamsLike extends Partial<TaskParam>, AsyncRunSelector {
   action?: string;
-  id?: string;
-  /** Internal trusted directory override; omitted from the model-facing schema. */
-  dir?: string;
-  index?: number;
-  agent?: string;
-  task?: string;
-  ticket?: string;
   message?: string;
   /** Chain-shaped input is intentionally unsupported; kept only for fail-closed validation. */
   chain?: unknown;
@@ -42,14 +35,9 @@ export interface SubagentParamsLike {
   share?: boolean;
   control?: ControlConfig;
   sessionDir?: string;
-  cwd?: string;
   maxOutput?: MaxOutputConfig;
   artifacts?: boolean;
-  model?: string;
-  modelFallbackNotice?: string;
   skill?: string | string[] | boolean;
-  output?: string | boolean;
-  outputMode?: OutputMode;
   agentScope?: unknown;
   chainDir?: string;
   schedule?: string;
@@ -58,7 +46,10 @@ export interface SubagentParamsLike {
   config?: unknown;
 }
 
-export interface ProjectAgentAccess {
+export interface ProjectAgentAccess extends Pick<
+  ProjectAgentTrustOptions,
+  "agentDir" | "trustStore" | "createProjectTrustStore"
+> {
   /** Retained project-agent controls require an enabled primary agent. */
   canManage?: boolean;
   /** True only while the architect is active; retained for compatibility diagnostics. */
@@ -77,10 +68,6 @@ export interface ProjectAgentAccess {
   /** Host-supplied rejection texts for restricted resume/steer. */
   resumeRestrictionReason?: string;
   steerRestrictionReason?: string;
-  /** Host-owned persisted trust dependencies; never model-facing. */
-  agentDir?: string;
-  trustStore?: ProjectAgentTrustStore;
-  createProjectTrustStore?: (agentDir: string) => ProjectAgentTrustStore;
 }
 
 interface ProjectAgentAccessRequest {
@@ -101,11 +88,7 @@ export interface ExecutorDeps {
   discoverAgents: (
     cwd: string,
     scope: AgentScope,
-  ) => {
-    agents: AgentConfig[];
-    modelScope?: ModelScopeConfig;
-    agentDiagnostics?: AgentDiscoveryDiagnostic[];
-  };
+  ) => Pick<AgentDiscoveryResult, "agents" | "modelScope" | "agentDiagnostics">;
   /** Consumers normalize raw host evidence once so malformed policy fields remain detectable. */
   getProjectAgentAccess?: (
     request: ProjectAgentAccessRequest,

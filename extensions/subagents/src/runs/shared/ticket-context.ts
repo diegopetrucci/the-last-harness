@@ -80,10 +80,9 @@ function ticketCwdError(ticketId: string, cwd: string): string | undefined {
   }
 }
 
-export interface TicketBodyResult {
+export interface TicketBodyResult extends NormalizedTicketId {
   ticketId: string;
   body?: string;
-  error?: string;
 }
 
 /**
