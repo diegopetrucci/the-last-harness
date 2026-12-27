@@ -23,12 +23,14 @@ export function formatSubagentControlNotice(
   return details.noticeText ?? content ?? formatControlNoticeMessage(details.event);
 }
 
-function deliverControlNotice(input: {
+interface ControlNoticeInput {
   pi: Pick<ExtensionAPI, "sendMessage">;
   visibleControlNotices: Set<string>;
   details: SubagentControlMessageDetails;
   isIdle?: () => boolean;
-}): void {
+}
+
+function deliverControlNotice(input: ControlNoticeInput): void {
   const key = controlNotificationKey(input.details.event);
   if (input.visibleControlNotices.has(key)) return;
   input.visibleControlNotices.add(key);
@@ -51,12 +53,7 @@ function deliverControlNotice(input: {
   );
 }
 
-export function handleSubagentControlNotice(input: {
-  pi: Pick<ExtensionAPI, "sendMessage">;
-  visibleControlNotices: Set<string>;
-  details: SubagentControlMessageDetails;
-  isIdle?: () => boolean;
-}): void {
+export function handleSubagentControlNotice(input: ControlNoticeInput): void {
   if (!input.details?.event) return;
   deliverControlNotice(input);
 }
