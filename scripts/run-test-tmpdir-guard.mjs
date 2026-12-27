@@ -158,6 +158,8 @@ function directoryHasEntries(dir) {
   }
 }
 
+/** @typedef {{ maxEntries?: number; maxDepth?: number }} LeakScanOptions */
+
 /**
  * Collect display paths inside one leaked directory, sorted by name and
  * depth-first. Directory entries end with "/". The listing is diagnostic only:
@@ -165,7 +167,7 @@ function directoryHasEntries(dir) {
  * instead of failing the run.
  *
  * @param {string} dir - the leaked directory
- * @param {{ maxEntries?: number; maxDepth?: number }} [opts]
+ * @param {LeakScanOptions} [opts]
  * @returns {{ paths: string[]; truncated: boolean }} paths relative to `dir`,
  *   and whether any entries were omitted by the caps
  */
@@ -215,7 +217,7 @@ export function listLeakedPaths(
  * @param {string} root - the per-run TMPDIR root the leaked names are relative to
  * @param {readonly string[]} leaks
  * @param {ReadonlyMap<string, readonly string[]>} owners
- * @param {{ maxEntries?: number; maxDepth?: number }} [opts]
+ * @param {LeakScanOptions} [opts]
  * @returns {string} newline-joined lines
  */
 export function formatLeakReport(root, leaks, owners, opts = {}) {
