@@ -16,6 +16,35 @@ import {
 } from "../support/async-job-tracker-fixtures.ts";
 
 describe("async job tracker", () => {
+  it("invalidates running rows and live activity synchronously on completion", (t) => {
+    const root = createTempDir("pi-job-event-");
+    const state = createState();
+    const tracker = trackerMod.createAsyncJobTracker(
+      createEventRecorder().pi,
+      state as never,
+      root,
+    );
+    t.after(() => {
+      tracker.resetJobs();
+      removeTempDir(root);
+    });
+    tracker.handleStarted({ id: "done", agents: ["first", "second"] });
+    const job = state.asyncJobs.get("done");
+    Object.assign(job, {
+      runningSteps: 2,
+      steps: [{ status: "running" }, { status: "running" }],
+      activityState: "needs_attention",
+      currentTool: "bash",
+      currentPath: "file",
+    });
+    tracker.handleComplete({ id: "done", state: "complete", success: true });
+    assert.equal(job.runningSteps, 0);
+    assert.equal(job.steps, undefined);
+    assert.equal(job.activityState, undefined);
+    assert.equal(job.currentTool, undefined);
+    assert.equal(job.currentPath, undefined);
+  });
+
   it("removes completed jobs after retention and requests a rerender", async () => {
     const asyncRoot = createTempDir("pi-async-job-tracker-");
     let tracker: ReturnType<AsyncJobTrackerModule["createAsyncJobTracker"]> | undefined;
@@ -919,6 +948,40 @@ describe("async job tracker", () => {
         removeTempDir(asyncRoot);
       }
     }
+  });
+
+  it("evicts a dead launch without status only after grace and without a result", async (t) => {
+    const root = createTempDir("pi-job-launch-");
+    const state = createState();
+    let now = 100;
+    const tracker = trackerMod.createAsyncJobTracker(
+      createEventRecorder().pi,
+      state as never,
+      root,
+      {
+        pollIntervalMs: 10,
+        completionRetentionMs: 100,
+        resultsDir: root,
+        now: () => now,
+        kill: (pid) => {
+          if (pid === 223) throw Object.assign(new Error(), { code: "EPERM" });
+          return pidGone();
+        },
+      },
+    );
+    t.after(() => {
+      tracker.resetJobs();
+      removeTempDir(root);
+    });
+    fs.writeFileSync(path.join(root, "received.json"), "{}");
+    for (const id of ["lost", "received", "unknown"])
+      tracker.handleStarted({ id, agent: "worker", pid: id === "unknown" ? 223 : 222 });
+    await waitForCondition(() => state.asyncJobs.get("lost")?.status === "running", "launch grace");
+    now += 30001;
+    await waitForCondition(() => state.asyncJobs.get("lost")?.status === "failed", "failed launch");
+    await waitForCondition(() => !state.asyncJobs.has("lost"), "failed launch cleanup");
+    assert.equal(state.asyncJobs.get("unknown")?.status, "running");
+    assert.equal(state.asyncJobs.get("received")?.status, "running");
   });
 
   it("repairs stale running jobs during polling", async () => {

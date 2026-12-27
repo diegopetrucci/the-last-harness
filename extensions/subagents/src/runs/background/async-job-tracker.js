@@ -5,7 +5,7 @@ import { renderWidget, widgetPhraseSlotKey, widgetRenderKey } from "../../tui/re
 import { formatControlNoticeMessage, parseControlEvent } from "../shared/subagent-control.js";
 import { normalizeSubagentRunMode, POLL_INTERVAL_MS, RESULTS_DIR, SUBAGENT_CONTROL_EVENT, SUBAGENT_ASYNC_RESTORED_EVENT, } from "../../shared/types.js";
 import { readStatus } from "../../shared/utils.js";
-import { reconcileAsyncRun } from "./stale-run-reconciler.js";
+import { checkPidLiveness, reconcileAsyncRun } from "./stale-run-reconciler.js";
 import { scanAsyncRunsForRestore } from "./async-status.js";
 import { parsePersistedChildLocationSnapshot } from "../../shared/child-location.js";
 import { isAwaitedRun } from "./awaited-run-registry.js";
@@ -15,6 +15,7 @@ import { normalizeSubagentRunTelemetry } from "../../shared/telemetry.js";
 const CONTROL_EVENT_READ_CHUNK_BYTES = 64 * 1024;
 const MAX_CONTROL_EVENT_LINE_BYTES = 1024 * 1024;
 const CONTROL_EVENT_SCAN_WINDOW_BYTES = 2 * 1024 * 1024;
+const LAUNCH_GRACE_MS = 30_000;
 const COMPLETION_RETENTION_STATES = new Set(["complete", "failed", "paused", "cancelled"]);
 function isRecordValue(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -356,7 +357,21 @@ export function createAsyncJobTracker(pi, state, asyncDirRoot, options = {}) {
                         !state.cleanupTimers.has(job.asyncId)) {
                         scheduleCleanup(job.asyncId);
                     }
-                    if (job.status === "queued") {
+                    if ((job.status === "queued" || job.status === "running") &&
+                        job.startedAt !== undefined &&
+                        phraseSlotNow - job.startedAt >= LAUNCH_GRACE_MS &&
+                        job.pid !== undefined &&
+                        Number.isSafeInteger(job.pid) &&
+                        job.pid > 0 &&
+                        checkPidLiveness(job.pid, options.kill) === "dead" &&
+                        !fs.existsSync(path.join(job.asyncDir, "status.json")) &&
+                        !fs.existsSync(path.join(resultsDir, job.asyncId + ".json"))) {
+                        job.status = "failed";
+                        job.updatedAt = phraseSlotNow;
+                        job.pid = undefined;
+                        scheduleCleanup(job.asyncId);
+                    }
+                    else if (job.status === "queued") {
                         job.status = "running";
                         job.updatedAt = Date.now();
                     }
@@ -386,7 +401,7 @@ export function createAsyncJobTracker(pi, state, asyncDirRoot, options = {}) {
         const telemetry = normalizeSubagentRunTelemetry(info.telemetry);
         if (typeof state.currentSessionId === "string" && info.sessionId !== state.currentSessionId)
             return;
-        const now = Date.now();
+        const now = nowMs();
         const asyncDir = info.asyncDir ?? path.join(asyncDirRoot, info.id);
         const agents = info.agents?.length ? info.agents : info.agent ? [info.agent] : undefined;
         const newJob = {
@@ -437,6 +452,17 @@ export function createAsyncJobTracker(pi, state, asyncDirRoot, options = {}) {
             job.updatedAt = Date.now();
             if (result.asyncDir)
                 job.asyncDir = result.asyncDir;
+            job.runningSteps = 0;
+            if (job.steps?.some((step) => step.status === "running" || step.status === "pausing" || step.status === "pending")) {
+                job.steps = undefined;
+                job.completedSteps = undefined;
+                job.currentStep = undefined;
+            }
+            job.activityState = undefined;
+            job.currentTool = undefined;
+            job.currentToolStartedAt = undefined;
+            job.currentPath = undefined;
+            job.interruptRequestedAt = undefined;
         }
         if (state.lastUiContext) {
             rerenderWidget(state.lastUiContext);

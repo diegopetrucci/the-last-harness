@@ -8,7 +8,7 @@ import { formatDuration, shortenPath } from "../shared/formatters.js";
 import { isProtectedPausedLifecycle } from "../runs/shared/lifecycle-privacy.js";
 import { isCompletedLifecycleState, isCompletedLifecycleStepState, lifecycleContinuationForIndex, } from "../runs/shared/lifecycle-state.js";
 import { safeTerminalText } from "../shared/display-text.js";
-import { buildLiveStatusLine, childLocationLine, compactThinkingPhrase, isHealthActivityState, fitInlineActivity, fitInlineThinkingActivity, fitCompactToolStatus, formatCurrentToolLines, formatTokenStat, formatToolUseStat, getTermWidth, liveDetailHintText, liveDetailKeyText, modelThinkingBadge, runningGlyph, runningSeed, statJoin, themeBold, wrapDisplayLine, wrapDisplayLines, } from "./render-primitives.js";
+import { buildLiveStatusLine, childLocationLine, compactThinkingPhrase, isHealthActivityState, fitInlineActivity, fitInlineThinkingActivity, fitCompactToolStatus, formatCurrentToolLines, formatTokenStat, formatToolUseStat, getTermWidth, liveDetailHintText, liveDetailKeyText, modelThinkingBadge, recentToolLines, runningGlyph, runningSeed, statJoin, themeBold, wrapDisplayLine, wrapDisplayLines, } from "./render-primitives.js";
 import { PHRASE_HOLD_MS } from "./whimsical-phrases.js";
 const WIDGET_ACTIVITY_PREFIX = "      ";
 const WIDGET_DETAIL_INDENT = WIDGET_ACTIVITY_PREFIX;
@@ -482,10 +482,8 @@ function awaitedStyleWidgetStepLines(job, theme, step, itemTitle, index, total, 
         const output = widgetOutputPath(job, step);
         if (output)
             lines.push(`${WIDGET_DETAIL_INDENT}${theme.fg("dim", `output: ${safeTerminalText(shortenPath(output))}`)}`);
-        for (const tool of step.recentTools?.slice(-3) ?? []) {
-            const toolName = safeTerminalText(tool.tool);
-            const toolArgs = safeTerminalText(tool.args);
-            lines.push(`${WIDGET_DETAIL_INDENT}  ${theme.fg("dim", `${toolName}${toolArgs ? `: ${toolArgs}` : ""}`)}`);
+        for (const line of recentToolLines(step.recentTools, width - visibleWidth(`${WIDGET_DETAIL_INDENT}  `))) {
+            lines.push(`${WIDGET_DETAIL_INDENT}  ${theme.fg("dim", line)}`);
         }
         for (const line of step.recentOutput?.slice(-5) ?? []) {
             lines.push(`${WIDGET_DETAIL_INDENT}  ${theme.fg("dim", safeTerminalText(line))}`);

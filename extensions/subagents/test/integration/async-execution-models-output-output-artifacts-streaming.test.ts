@@ -15,6 +15,7 @@ import {
 import type { MockPi } from "../support/helpers.ts";
 import { reserveFreshRun } from "../../src/runs/background/async-execution.ts";
 import { scaleTestTimeout } from "../support/scale-timeout.ts";
+import type { RecentTool } from "../../src/shared/recent-progress.ts";
 import {
   ASYNC_DIR,
   type AsyncResultPayload,
@@ -1388,7 +1389,10 @@ process.stdout.write(ticket.body);
         { delay: 200, jsonl: [events.toolStart("bash", { command: "ls" })] },
         {
           delay: 600,
-          jsonl: [events.toolEnd("bash"), events.toolResult("bash", "file-a\nfile-b")],
+          jsonl: [
+            events.toolEnd("bash", undefined, "file-a\nfile-b"),
+            events.toolResult("bash", "file-a\nfile-b"),
+          ],
         },
         {
           delay: 600,
@@ -1456,13 +1460,14 @@ process.stdout.write(ticket.body);
 
     const status = JSON.parse(fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8"));
     assert.deepEqual(
-      status.steps?.[0]?.recentTools?.map((tool: { tool: string; args: string }) => ({
-        tool: tool.tool,
-        args: tool.args,
+      status.steps?.[0]?.recentTools?.map(({ tool, args, output }: RecentTool) => ({
+        tool,
+        args,
+        output,
       })),
-      [{ tool: "bash", args: "ls" }],
+      [{ tool: "bash", args: "ls", output: ["file-a", "file-b"] }],
     );
-    assert.deepEqual(status.steps?.[0]?.recentOutput, ["file-a", "file-b", "Done streaming"]);
+    assert.deepEqual(status.steps?.[0]?.recentOutput, ["Done streaming"]);
   });
 
   it("keeps non-object child JSON in background output and preserves unknown object events", async () => {

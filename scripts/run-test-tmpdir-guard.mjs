@@ -20,11 +20,15 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { constants as osConstants, devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { testConcurrencyArgs } from "./test-concurrency.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 export const repoRoot = resolve(dirname(scriptPath), "..");
+export const decoyHomeArgs = [
+  "--import",
+  pathToFileURL(join(repoRoot, "tests/support/decoy-home.mjs")).href,
+];
 
 /**
  * Map a signal name to the conventional shell exit code (128 + signal number).
@@ -532,6 +536,7 @@ export async function runWithTmpdirGuard({
     if (!pendingSignal && testFiles?.length !== 0) {
       const reporterArgs = dot ? ["--test-reporter=dot"] : [];
       const result = await runChild(process.execPath, [
+        ...decoyHomeArgs,
         "--test",
         ...reporterArgs,
         ...concurrencyArgs,

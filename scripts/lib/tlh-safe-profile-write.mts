@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -50,6 +51,7 @@ interface SafeProfileWriteOptions extends InstallerPathOptions {
   beforeCommit?: (context: BeforeCommitContext) => void;
   /** Runs after every final validation, immediately before the rename. Throw to abort. */
   beforeRename?: () => void;
+  createOnly?: boolean;
 }
 
 function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
@@ -304,8 +306,14 @@ export function writeSafeProfileFile(
       "temp file",
     );
     if (typeof options.beforeRename === "function") options.beforeRename();
-    renameSync(tempTarget, target);
-    committed = true;
+    if (options.createOnly) {
+      // Publish without replacing a file created after the last absence check.
+      // Keep the staging link for the identity-checked cleanup below.
+      linkSync(tempTarget, target);
+    } else {
+      renameSync(tempTarget, target);
+      committed = true;
+    }
   } finally {
     cleanupTempDir(
       tempDir,

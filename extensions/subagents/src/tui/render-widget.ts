@@ -36,6 +36,7 @@ import {
   liveDetailHintText,
   liveDetailKeyText,
   modelThinkingBadge,
+  recentToolLines,
   runningGlyph,
   runningSeed,
   statJoin,
@@ -681,12 +682,11 @@ function awaitedStyleWidgetStepLines(
       lines.push(
         `${WIDGET_DETAIL_INDENT}${theme.fg("dim", `output: ${safeTerminalText(shortenPath(output))}`)}`,
       );
-    for (const tool of step.recentTools?.slice(-3) ?? []) {
-      const toolName = safeTerminalText(tool.tool);
-      const toolArgs = safeTerminalText(tool.args);
-      lines.push(
-        `${WIDGET_DETAIL_INDENT}  ${theme.fg("dim", `${toolName}${toolArgs ? `: ${toolArgs}` : ""}`)}`,
-      );
+    for (const line of recentToolLines(
+      step.recentTools,
+      width - visibleWidth(`${WIDGET_DETAIL_INDENT}  `),
+    )) {
+      lines.push(`${WIDGET_DETAIL_INDENT}  ${theme.fg("dim", line)}`);
     }
     for (const line of step.recentOutput?.slice(-5) ?? []) {
       lines.push(`${WIDGET_DETAIL_INDENT}  ${theme.fg("dim", safeTerminalText(line))}`);

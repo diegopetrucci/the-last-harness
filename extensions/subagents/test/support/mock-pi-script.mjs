@@ -320,7 +320,7 @@ function normalizeProtocolEntry(entry) {
   if (
     !entry ||
     typeof entry !== "object" ||
-    (entry.type !== "message_end" && entry.type !== "tool_result_end") ||
+    entry.type !== "message_end" ||
     !entry.message ||
     typeof entry.message !== "object"
   )
@@ -455,10 +455,6 @@ async function writeJsonlLine(entry) {
 function extractPlainText(entry) {
   if (!entry || typeof entry !== "object") return "";
   if (entry.type === "message_end") {
-    const text = entry.message?.content?.find?.((part) => part?.type === "text")?.text;
-    return typeof text === "string" ? text : "";
-  }
-  if (entry.type === "tool_result_end") {
     const text = entry.message?.content?.find?.((part) => part?.type === "text")?.text;
     return typeof text === "string" ? text : "";
   }

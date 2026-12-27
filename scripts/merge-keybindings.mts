@@ -10,9 +10,10 @@ import {
   defaultTlhKeybindingsPath,
   expandHomePath,
   readJsonFile,
+  invalidJsonMessage,
   readOptionValue,
 } from "./lib/tlh-install-utils.mjs";
-import { writeProfileFileWithBackup } from "./lib/tlh-safe-profile-write.mjs";
+import { commitSettings, snapshotSettings, settingsSnapshotText } from "./lib/tlh-settings-cas.mjs";
 
 interface CliArgs {
   defaultsPath?: string;
@@ -152,21 +153,13 @@ function assertKeybindingsTarget(keybindingsPath: string): void {
   );
 }
 
-function writeKeybindings(
-  keybindingsPath: string,
-  value: KeybindingMap,
-  { dryRun, existed }: { dryRun: boolean; existed: boolean },
-): string | undefined {
-  const formatted = `${JSON.stringify(value, null, 2)}\n`;
-  if (dryRun) return undefined;
-
-  const backupPath = existed ? backupPathFor(keybindingsPath) : undefined;
-  return writeProfileFileWithBackup(keybindingsPath, formatted, {
-    targetLabel: "Pi keybindings",
-    sourceLabel: "Pi keybindings",
-    backupLabel: "Pi keybindings backup",
-    backupPath,
-  });
+function parseKeybindings(path: string, raw: string | undefined): KeybindingMap {
+  if (!raw?.trim()) return {};
+  try {
+    return JSON.parse(raw) as KeybindingMap;
+  } catch (error) {
+    throw new Error(invalidJsonMessage(path, raw, error));
+  }
 }
 
 function log(args: CliArgs, message: string): void {
@@ -188,8 +181,13 @@ function main(): void {
       defaultTlhKeybindingsPath(),
   );
   assertKeybindingsTarget(keybindingsPath);
-  const existed = existsSync(keybindingsPath);
-  const existing = readJsonFile<KeybindingMap>(keybindingsPath, { missingValue: {} });
+  const snapshot = args.dryRun
+    ? undefined
+    : snapshotSettings(keybindingsPath, { label: "Pi keybindings" });
+  const existed = snapshot ? snapshot.state === "present" : existsSync(keybindingsPath);
+  const existing = snapshot
+    ? parseKeybindings(keybindingsPath, settingsSnapshotText(snapshot))
+    : readJsonFile<KeybindingMap>(keybindingsPath, { missingValue: {} });
   const defaults = readJsonFile<KeybindingMap>(defaultsPath);
   const { next, changes } = mergeKeybindings(existing, defaults);
 
@@ -203,13 +201,23 @@ function main(): void {
     log(args, `${args.dryRun ? "Would" : "Will"} ${change}`);
   }
 
-  if (args.dryRun) {
+  if (!snapshot) {
     if (existed) log(args, "Would back up existing keybindings before writing.");
     log(args, "Dry run only; no keybindings were changed.");
     return;
   }
 
-  const backupPath = writeKeybindings(keybindingsPath, next, { dryRun: args.dryRun, existed });
+  const { backupPath } = commitSettings(
+    keybindingsPath,
+    snapshot,
+    JSON.stringify(next, null, 2) + "\n",
+    {
+      label: "Pi keybindings",
+      backup: existed ? backupPathFor(keybindingsPath) : false,
+      protectIndependentEdits: true,
+      requireWritableSingleLink: true,
+    },
+  );
   if (backupPath) log(args, `Backed up previous keybindings to: ${backupPath}`);
   log(args, "Keybindings updated.");
 }
