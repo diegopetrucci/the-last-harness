@@ -27,9 +27,9 @@ import { wrapTmuxPassthrough } from "../shared/tmux-passthrough.js";
 import { TLH_EFFECTIVE_ACTIVITY_EVENT } from "../shared/tlh-effective-activity.js";
 import type { TlhEffectiveActivityPayload } from "../shared/tlh-effective-activity.js";
 
-type TerminalBackend = "auto" | "osc777" | "osc99" | "none";
-type DesktopBackend = "auto" | "macos" | "linux" | "windows-toast" | "none";
-type SoundBackend = "auto" | "macos" | "linux" | "windows-beep" | "command" | "none";
+type TerminalBackend = (typeof TERMINAL_BACKENDS)[number];
+type DesktopBackend = (typeof DESKTOP_BACKENDS)[number];
+type SoundBackend = (typeof SOUND_BACKENDS)[number];
 
 type ProjectConfigContext = {
   cwd: string;
@@ -97,12 +97,9 @@ const DEFAULT_CONFIG: NotifyConfig = {
   },
 };
 
-type NotifyConfigPatch = {
-  enabled?: boolean;
-  onlyWhenInteractive?: boolean;
-  suppressWhileActive?: boolean;
-  title?: string;
-  body?: string;
+type NotifyConfigPatch = Partial<
+  Pick<NotifyConfig, "enabled" | "onlyWhenInteractive" | "suppressWhileActive" | "title" | "body">
+> & {
   channels?: Partial<NotifyConfig["channels"]>;
   terminal?: Partial<NotifyConfig["terminal"]>;
   desktop?: Partial<NotifyConfig["desktop"]>;
@@ -395,10 +392,8 @@ const DEFAULT_SETTLE_DEBOUNCE_MS = 300;
  * path can re-evaluate guards (enabled, onlyWhenInteractive, isIdle) when work later
  * clears. Matches the subset accessed during the debounce callback.
  */
-type SettleCtx = {
-  cwd: string;
+type SettleCtx = ProjectConfigContext & {
   hasUI?: boolean;
-  isProjectTrusted?: () => boolean;
   isIdle?: () => boolean;
 };
 
