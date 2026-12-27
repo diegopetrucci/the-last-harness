@@ -584,6 +584,45 @@ test("--extensions and recovery hold project overrides with a shadowed unsafe gl
   }
 });
 
+test("normal and recovery updates trim npm specs before evaluating MCP migration", (t) => {
+  const { dir, agentDir } = createFixture(t);
+  const piLog = join(dir, "pi.log");
+  writeFakeRuntimePi(dir, piLog);
+  for (const entry of [
+    "npm: pi-mcp-adapter@2.36.0",
+    { source: "npm: @diegopetrucci/pi-mcp-adapter@2.36.0" },
+    "npm: @diegopetrucci/pi-mcp-adapter@^5.0.0",
+    { source: "npm: pi-mcp-adapter" },
+  ]) {
+    writeSettings(agentDir, { packages: [entry] });
+    for (const run of [spawnUpdate, spawnRecovery]) {
+      const result = run(agentDir, ["--extensions"], {}, dir);
+      assert.notEqual(result.status, 0, `${run.name} allowed ${JSON.stringify(entry)}`);
+      assert.match(result.stderr, /MCP adapter extension update held/);
+      assert.equal(existsSync(piLog), false);
+    }
+  }
+
+  writeInstalledMcpMetadata(agentDir, "5.0.0");
+  writeSettings(agentDir, { packages: ["npm: @diegopetrucci/pi-mcp-adapter@"] });
+  for (const run of [spawnUpdate, spawnRecovery]) {
+    const result = run(agentDir, ["--extensions"], {}, dir);
+    assert.match(result.stderr, /MCP adapter extension update held/);
+    assert.equal(existsSync(piLog), false);
+  }
+  for (const source of [
+    "npm: @diegopetrucci/pi-mcp-adapter@5.0.0",
+    "npm: @diegopetrucci/pi-mcp-adapter",
+  ]) {
+    writeSettings(agentDir, { packages: [{ source }] });
+    for (const run of [spawnUpdate, spawnRecovery]) {
+      const result = run(agentDir, ["--extensions"], {}, dir);
+      assert.equal(result.status, 0, result.stderr);
+    }
+  }
+  assert.equal(readFileSync(piLog, "utf8"), "update --extensions\n".repeat(4));
+});
+
 test("--extensions permits exact native profile/project selections and records the real executor", (t) => {
   const { dir, agentDir } = createFixture(t);
   const project = join(dir, "project");

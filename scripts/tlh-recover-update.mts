@@ -662,7 +662,7 @@ interface RecoveryGitSplit {
 function recoveryNpmPackageReference(source: string): RecoveryPackageReference | undefined {
   const trimmed = source.trim();
   if (!trimmed.startsWith("npm:")) return undefined;
-  const spec = trimmed.slice("npm:".length);
+  const spec = trimmed.slice("npm:".length).trim();
   const match = spec.match(/^(@[^@/]+\/[^@]+|[^@]+)(?:@(.*))?$/);
   return match ? { identity: `npm:${match[1]}`, selector: match[2] } : undefined;
 }

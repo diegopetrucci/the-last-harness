@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   MCPORTER_EXTENSION_ID,
   defaultExtensionPackageIdentities,
+  npmPackageReference,
   packageIdentity,
   packageSourceOf,
   readDefaultExtensions,
@@ -118,12 +119,8 @@ interface BoundedNpmSelector {
  * prove without importing a semver range parser into the startup guard.
  */
 function parseBoundedNpmSelector(source: string): BoundedNpmSelector | undefined {
-  const trimmed = source.trim();
-  if (!trimmed.startsWith("npm:")) return undefined;
-  const identity = packageIdentity(trimmed);
-  if (!identity || identity === trimmed) return undefined;
-  const selector = trimmed.slice(identity.length);
-  const match = selector.match(/^@([~^])(\d+)(?:\.(\d+))?(?:\.(\d+))?$/);
+  const selector = npmPackageReference(source)?.selector;
+  const match = selector?.match(/^([~^])(\d+)(?:\.(\d+))?(?:\.(\d+))?$/);
   if (!match) return undefined;
   const operator = match[1];
   const lower = {
@@ -157,27 +154,15 @@ function versionSatisfiesBoundedNpmSelector(
 }
 
 function exactSourceVersion(source: string): Semver | undefined {
-  const trimmed = source.trim();
-  if (trimmed.startsWith("npm:")) {
-    const identity = packageIdentity(trimmed);
-    if (!identity?.startsWith("npm:")) return undefined;
-    const packageName = identity.slice("npm:".length);
-    const spec = trimmed.slice("npm:".length);
-    if (!spec.startsWith(`${packageName}@`)) return undefined;
-    return parseReleaseVersion(spec.slice(packageName.length + 1));
-  }
-
-  const parsed = parseGitSource(trimmed);
+  const npm = npmPackageReference(source);
+  if (npm) return parseReleaseVersion(npm.selector);
+  const parsed = parseGitSource(source);
   return parsed ? parseReleaseVersion(parsed.ref) : undefined;
 }
 
 function hasExplicitUnresolvedVersionSelector(source: string): boolean {
-  const trimmed = source.trim();
-  if (trimmed.startsWith("npm:")) {
-    const identity = packageIdentity(trimmed);
-    return identity !== undefined && identity !== trimmed;
-  }
-  return parseGitSource(trimmed)?.ref !== undefined;
+  const npm = npmPackageReference(source);
+  return npm ? npm.selector !== undefined : parseGitSource(source)?.ref !== undefined;
 }
 
 function hasObviousNativeIntent(source: string): boolean {
