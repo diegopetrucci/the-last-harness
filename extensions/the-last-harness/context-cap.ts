@@ -1,5 +1,10 @@
 import { modelIdentityKey } from "../shared/model-context-window-policy-keys.js";
 import type {
+  ModelContextWindowPolicy as ContextWindowLimits,
+  NativeContextWindowRecord,
+  SharedContextWindowPolicyState as ContextWindowPolicyState,
+} from "../shared/model-context-window-policy-keys.js";
+import type {
   ExtensionAPI,
   ExtensionContext,
   ModelRegistry,
@@ -21,7 +26,7 @@ import {
   parseTlhSettingsContent,
 } from "./primary-agent-runtime-settings.js";
 import { withLockedTlhSettingsWrite } from "./profile-state.js";
-import type { TlhSettings } from "./types.js";
+import type { TlhSettings, TlhSettingsWriteResult } from "./types.js";
 
 export const DEFAULT_CONTEXT_CAP_TOKENS = 400_000;
 const CANONICAL_DEVELOPER_CONTEXT_CAP_TOKENS = 272_000;
@@ -31,9 +36,7 @@ const MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY = Symbol.for(
   MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY_NAME,
 );
 
-interface ModelContextWindowPolicy {
-  nativeContextWindow: number;
-  developerChildContextWindow: number;
+interface ModelContextWindowPolicy extends ContextWindowLimits {
   installedContextWindow: number;
   ownerToken: symbol;
 }
@@ -62,21 +65,10 @@ interface RegistryContextWindowPolicy {
   originalGetAvailable?: ModelRegistryLike["getAvailable"];
 }
 
-interface NativeContextWindowRecord {
-  contextWindow: number;
-  generation: number;
-}
-
-interface SharedContextWindowPolicyState {
-  active: boolean;
-  enabled: boolean;
-  primaryContextWindowCap: number;
-  developerContextWindowCap: number;
-  generation: number;
+interface SharedContextWindowPolicyState extends ContextWindowPolicyState {
   refreshGeneration?: number;
   activeRefreshGenerations: Set<number>;
   lifecycleToken?: symbol;
-  nativeContextWindows: Map<string, NativeContextWindowRecord>;
   registries: WeakMap<object, RegistryContextWindowPolicy>;
   activeRegistry?: object;
   hookedRegistries: WeakSet<object>;
@@ -88,17 +80,12 @@ const TOGGLE_CONTEXT_CAP_COMMAND_HELP = "Usage: /toggle-context-cap";
 // Local structural aliases derived from ExtensionContext so we never import
 // Model/Api directly from the nested @earendil-works/pi-ai transitive dep.
 type AnyModel = NonNullable<ExtensionContext["model"]>;
-type ModelRegistryLike = Pick<ModelRegistry, "getAll" | "getAvailable" | "find" | "refresh">;
-
-interface OriginalContextWindow {
-  contextWindow: number;
-  generation: number;
-}
+type ModelRegistryLike = Pick<ModelRegistry, RegistryMethodName>;
 
 // WeakMap stores the original contextWindow before a policy mutation.
 // Keyed by model object identity so each Pi model instance is tracked
 // independently across multiple concurrent sessions.
-const originalContextWindows = new WeakMap<AnyModel, OriginalContextWindow>();
+const originalContextWindows = new WeakMap<AnyModel, NativeContextWindowRecord>();
 // Weak references keep cleanup handles for every still-live model object without
 // retaining transient overlay objects strongly. The set is pruned on reads and
 // lifecycle cleanup, while the per-object WeakMap retains the current owner.
@@ -913,12 +900,7 @@ function isContextCapDisabled(cwd: string): boolean {
   }
 }
 
-type ContextCapToggleResult = {
-  changed: boolean;
-  nowDisabled: boolean;
-  settingsPath: string;
-  backupPath?: string;
-};
+type ContextCapToggleResult = TlhSettingsWriteResult & { nowDisabled: boolean };
 
 function assertContextCapSettings(settings: unknown): asserts settings is TlhSettings {
   assertTlhSettingsObject(settings);
