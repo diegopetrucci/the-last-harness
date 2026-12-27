@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Session } from "node:inspector/promises";
 import test from "node:test";
 
 import { analyzeSubagentSessions, scanSessionFile } from "../scripts/lib/session-analysis.mjs";
@@ -437,9 +438,56 @@ test("subagent analysis: a marked final chunk with triggersTurn true wakes nativ
   assert.equal(otherOut.coverage.wakeups.missingNudge, 1);
 });
 
+test("subagent analysis merges repeated telemetry once per additional snapshot", async (t) => {
+  const count = 100;
+  const file = writeFixture(t, [
+    sessionHeader("repeated-telemetry"),
+    ...Array.from({ length: count }, (_, index) =>
+      messageEntry({
+        role: "custom",
+        customType: "subagent-notify",
+        content: "Background task paused: repeated",
+        details: {
+          status: "paused",
+          asyncId: "repeated",
+          telemetry: telemetryEnvelope("repeated", "async", {
+            agent: "worker-" + index,
+            outcome: { state: "paused" },
+          }),
+        },
+      }),
+    ),
+  ]);
+  const scan = await scanSessionFile(file);
+  // Count calls in this test process instead of timing a machine-dependent workload.
+  const session = new Session();
+  session.connect();
+  try {
+    await session.post("Profiler.enable");
+    await session.post("Profiler.startPreciseCoverage", { callCount: true, detailed: false });
+    const output = analyzeSubagentSessions([scan]);
+    const coverage = await session.post("Profiler.takePreciseCoverage");
+    const parser = coverage.result.find((script) =>
+      script.url.endsWith("/subagent-analysis-parser.mjs"),
+    );
+    const merge = parser?.functions.find((fn) => fn.functionName === "mergeTelemetrySnapshots");
+    assert.equal(output.coverage.telemetry.recordsValid, count);
+    assert.equal(output.runs.length, 1);
+    assert.equal(output.runs[0].roles.length, count);
+    assert.equal(output.runs[0].steps[0].role, "worker-99");
+    assert.equal(output.aggregates.usage.costUsd, 0.25);
+    assert.equal(merge?.ranges[0].count, count - 1);
+  } finally {
+    session.disconnect();
+  }
+});
+
 test("subagent analysis: telemetry snapshots merge in transcript order across notifications and tool results", async (t) => {
   const withCost = (state, costUsd) => {
-    const envelope = telemetryEnvelope("order-run", "async", { outcome: { state } });
+    const envelope = telemetryEnvelope("order-run", state === "paused" ? "async" : "foreground", {
+      outcome: { state },
+    });
+    if (state === "completed") envelope.run.mode = "parallel";
     envelope.usage = { ...envelope.usage, costUsd };
     envelope.steps[0].usage = { ...envelope.steps[0].usage, costUsd };
     return envelope;
@@ -481,6 +529,8 @@ test("subagent analysis: telemetry snapshots merge in transcript order across no
   const output = analyzeSubagentSessions([await scanSessionFile(filePath)]);
   assert.equal(output.runs.length, 1);
   assert.equal(output.runs[0]?.telemetryRecordCount, 2);
+  assert.equal(output.runs[0]?.execution, "foreground");
+  assert.equal(output.runs[0]?.mode, "parallel");
   assert.equal(output.runs[0]?.outcome?.state, "completed");
   assert.equal(output.aggregates.usage.costUsd, 1);
 });
