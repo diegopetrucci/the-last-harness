@@ -547,7 +547,12 @@ function removeTrailingCommas(raw: string): string {
     if (current === ",") {
       let lookahead = index + 1;
       while (lookahead < raw.length && /\s/u.test(raw[lookahead] || "")) lookahead += 1;
-      if (raw[lookahead] === "}" || raw[lookahead] === "]") continue;
+      if (raw[lookahead] === "}" || raw[lookahead] === "]") {
+        // Comments are already masked. Keep a lone comma so JSON.parse rejects the missing value.
+        let previous = index - 1;
+        while (previous >= 0 && /\s/u.test(raw[previous] || "")) previous -= 1;
+        if (raw[previous] !== "[" && raw[previous] !== "{") continue;
+      }
     }
     output += current;
   }
@@ -1423,7 +1428,8 @@ function createExclusiveCopy(
   pair: MigrationPair,
   hooks: McpMigrationHooks | undefined,
   index: number,
-): CreatedTarget {
+  created: CreatedTarget[],
+): void {
   if (!revalidateSnapshot(pair.source)) throw new Error("race-detected");
   const parent = dirname(pair.targetPath);
   const parentReason = ensureDirectory(parent, false);
@@ -1438,7 +1444,6 @@ function createExclusiveCopy(
   const tempPath = join(tempDir, basename(pair.targetPath));
   let tempFd: number | undefined;
   let tempIdentity: FileIdentity | undefined;
-  let targetLinked = false;
   let tempRemoved = false;
   try {
     tempFd = openSync(tempPath, WRITE_FLAGS, 0o600);
@@ -1454,50 +1459,26 @@ function createExclusiveCopy(
     const existing = lstatSync(pair.targetPath, { throwIfNoEntry: false });
     if (existing) throw new Error("target-nonidentical");
     linkSync(tempPath, pair.targetPath);
-    targetLinked = true;
+    // Publication transfers rollback responsibility before any hook or filesystem check can fail.
+    created.push({ path: pair.targetPath, bytes: pair.source.bytes, identity: tempIdentity });
     hooks?.afterTargetLink?.(pair.sourcePath, pair.targetPath, index);
     fsyncDirectory(parent);
-    const created = lstatSync(pair.targetPath);
+    const published = lstatSync(pair.targetPath);
     if (
-      created.isSymbolicLink() ||
-      !created.isFile() ||
-      !sameIdentity({ dev: created.dev, ino: created.ino }, tempIdentity)
+      published.isSymbolicLink() ||
+      !published.isFile() ||
+      !sameIdentity(published, tempIdentity)
     ) {
       throw new Error("race-detected");
     }
-    unlinkSync(tempPath);
+    if (!removeOwnTemp(tempPath, tempIdentity)) throw new Error("race-detected");
     tempRemoved = true;
     fsyncDirectory(parent);
-    return {
-      path: pair.targetPath,
-      bytes: pair.source.bytes,
-      identity: { dev: created.dev, ino: created.ino },
-    };
-  } catch (error) {
-    if (targetLinked && tempIdentity && !tempRemoved) {
-      try {
-        tempRemoved = removeOwnTemp(tempPath, tempIdentity);
-      } catch {
-        // A changed or inaccessible temporary link is retained conservatively.
-      }
-    }
-    if (targetLinked && tempIdentity && tempRemoved) {
-      try {
-        removeOwnTarget({
-          path: pair.targetPath,
-          bytes: pair.source.bytes,
-          identity: tempIdentity,
-        });
-      } catch {
-        // The identity/bytes guard retains a concurrent user edit.
-      }
-    }
-    throw error;
   } finally {
     if (tempFd !== undefined) closeSync(tempFd);
     if (!tempRemoved && tempIdentity) {
       try {
-        tempRemoved = removeOwnTemp(tempPath, tempIdentity);
+        removeOwnTemp(tempPath, tempIdentity);
       } catch {
         // A changed or inaccessible temporary link is retained conservatively.
       }
@@ -1657,8 +1638,7 @@ function executePlan(
     for (const [index, pair] of plan.pairs.entries()) {
       hooks?.beforeCopy?.(pair.sourcePath, pair.targetPath, index);
       if (pair.action === "copy") {
-        const target = createExclusiveCopy(pair, hooks, index);
-        created.push(target);
+        createExclusiveCopy(pair, hooks, index, created);
         hooks?.afterCopy?.(pair.sourcePath, pair.targetPath, index);
       } else if (pair.action === "unchanged" && pair.target && !revalidateSnapshot(pair.target)) {
         throw new Error("race-detected");
