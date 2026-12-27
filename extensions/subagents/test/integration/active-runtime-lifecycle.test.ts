@@ -35,12 +35,7 @@ const BUDGET_MS = 600_000;
 const WORK_MS = 600;
 const PAUSED_WALL_GAP_MS = 1_500;
 
-type StatusJson = {
-  state?: string;
-  pid?: number;
-  startedAt?: number;
-  steps?: Array<{ status?: string; activeRuntimeMs?: number }>;
-};
+type StatusFields = "state" | "pid" | "startedAt" | "steps";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -97,7 +92,7 @@ describe("active-runtime lifecycle regressions (real runs)", () => {
     while (Date.now() < deadline) {
       for (const name of fs.existsSync(ASYNC_DIR) ? fs.readdirSync(ASYNC_DIR) : []) {
         try {
-          const status = readAsyncStatusJson<StatusJson & { cwd?: string }>(name);
+          const status = readAsyncStatusJson<StatusFields | "cwd">(name);
           if (status.cwd && real(status.cwd) === real(tempDir)) return name;
         } catch {
           // Directory still being written or belongs to another suite.
@@ -124,7 +119,7 @@ describe("active-runtime lifecycle regressions (real runs)", () => {
 
   async function consumed(runId: string, state: string): Promise<number> {
     await waitForAsyncState(runId, state, scaleTestTimeout(20_000));
-    const status = readAsyncStatusJson<StatusJson>(runId);
+    const status = readAsyncStatusJson<StatusFields>(runId);
     const ms = status.steps?.[0]?.activeRuntimeMs;
     assert.equal(typeof ms, "number", "consumed active runtime must be persisted");
     return ms!;

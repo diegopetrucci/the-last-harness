@@ -7,17 +7,13 @@ interface SplitGitRefResult {
   ref?: string;
 }
 
-interface ParsedGitSource {
-  repo: string;
+interface ParsedGitSource extends SplitGitRefResult {
   host: string;
   path: string;
-  ref?: string;
 }
 
-interface CriticalGitSourceSpec {
+interface CriticalGitSourceSpec extends Required<SplitGitRefResult> {
   targetDir: string;
-  repo: string;
-  ref: string;
 }
 
 interface PackageSourceOptions {

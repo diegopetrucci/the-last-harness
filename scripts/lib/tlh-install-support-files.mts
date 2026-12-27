@@ -1,3 +1,4 @@
+import type { InstallerSettingsPaths } from "./tlh-install-paths.mjs";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,16 +11,17 @@ import {
 
 const DOWNLOAD_TIMEOUT_MS = 30_000;
 
-export interface SupportFilesConfig {
+export interface SupportFilesConfig extends Pick<
+  InstallerSettingsPaths,
+  "settingsPath" | "supportFilePaths"
+> {
   supportFiles: SupportFileDescriptor[];
-  supportFilePaths: Record<string, string>;
   noSettings?: boolean;
   localRepoCandidate: string;
   tmpDir?: string;
   rawBase: string;
   ref: string;
   subagentPrompts: string[];
-  settingsPath: string;
   keybindingsPath: string;
   supportFilesDryRunSkipped?: boolean;
   noWrapper?: boolean;

@@ -1,3 +1,4 @@
+import type { CapturedEvent } from "../support/helpers.ts";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -18,7 +19,7 @@ describe("result watcher", () => {
   it("processes deferred session-scoped results after session identity is restored", async () => {
     const resultsDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-result-watcher-session-"));
     try {
-      const emitted: Array<{ event: string; data: unknown }> = [];
+      const emitted: CapturedEvent[] = [];
       const pi = {
         events: {
           on: () => () => {},
@@ -64,7 +65,7 @@ describe("result watcher", () => {
   it("ignores result files with neither sessionId nor cwd (issue #45 defense in depth)", async () => {
     const resultsDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-result-watcher-foreign-"));
     try {
-      const emitted: Array<{ event: string; data: unknown }> = [];
+      const emitted: CapturedEvent[] = [];
       const pi = {
         events: {
           on: () => () => {},
@@ -107,7 +108,7 @@ describe("result watcher", () => {
   it("delivers result files only to the exact owning session when another watcher shares the same repo", async () => {
     const resultsDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-result-watcher-scope-"));
     const createPi = () => {
-      const emitted: Array<{ event: string; data: unknown }> = [];
+      const emitted: CapturedEvent[] = [];
       const listeners = new Map<string, Set<(payload: unknown) => void>>();
       const pi = {
         events: {
@@ -820,7 +821,7 @@ describe("result watcher", () => {
   it("falls back to polling when fs.watch throws EMFILE and preserves normalized async completion delivery", async () => {
     const resultsDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-result-watcher-"));
     try {
-      const emitted: Array<{ event: string; data: unknown }> = [];
+      const emitted: CapturedEvent[] = [];
       const listeners = new Map<string, Set<(payload: unknown) => void>>();
       const pi = {
         events: {
@@ -929,7 +930,7 @@ describe("result watcher", () => {
   it("falls back to polling when an active fs.watch emits ENOSPC", async () => {
     const resultsDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-result-watcher-"));
     try {
-      const emitted: Array<{ event: string; data: unknown }> = [];
+      const emitted: CapturedEvent[] = [];
       const pi = {
         events: {
           on: () => () => {},
@@ -1000,7 +1001,7 @@ describe("result watcher", () => {
   it("rescans existing results once after a successful watcher restart", async () => {
     const resultsDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-result-watcher-"));
     try {
-      const emitted: Array<{ event: string; data: unknown }> = [];
+      const emitted: CapturedEvent[] = [];
       const pi = {
         events: {
           on: () => () => {},
@@ -1075,7 +1076,7 @@ describe("result watcher", () => {
   it("emits one async completion event with safe child session references", async () => {
     const resultsDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-result-watcher-"));
     try {
-      const emitted: Array<{ event: string; data: unknown }> = [];
+      const emitted: CapturedEvent[] = [];
       const listeners = new Map<string, Set<(payload: unknown) => void>>();
       const pi = {
         events: {
@@ -1147,7 +1148,7 @@ describe("result watcher", () => {
   it("does not advertise indexed revive from only a top-level async session file", async () => {
     const resultsDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-result-watcher-"));
     try {
-      const emitted: Array<{ event: string; data: unknown }> = [];
+      const emitted: CapturedEvent[] = [];
       const listeners = new Map<string, Set<(payload: unknown) => void>>();
       const pi = {
         events: {
@@ -1205,7 +1206,7 @@ describe("result watcher", () => {
   it("marks grouped async results as paused when the result file is paused", async () => {
     const resultsDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-result-watcher-"));
     try {
-      const emitted: Array<{ event: string; data: unknown }> = [];
+      const emitted: CapturedEvent[] = [];
       const listeners = new Map<string, Set<(payload: unknown) => void>>();
       const pi = {
         events: {
@@ -1280,7 +1281,7 @@ describe("result watcher", () => {
   it("emits a native async completion for a completed result file", async () => {
     const resultsDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-result-watcher-"));
     try {
-      const emitted: Array<{ event: string; data: unknown }> = [];
+      const emitted: CapturedEvent[] = [];
       const pi = {
         events: {
           on(_event: string, _handler: (payload: unknown) => void) {

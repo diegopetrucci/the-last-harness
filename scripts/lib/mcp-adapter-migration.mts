@@ -1,3 +1,4 @@
+import type { FileIdentity } from "./tlh-settings-cas.mjs";
 import { MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME } from "./mcp-adapter-cutover.mjs";
 import {
   accessSync,
@@ -50,11 +51,6 @@ interface JsonObject {
   [key: string]: unknown;
 }
 
-interface FileIdentity {
-  dev: number;
-  ino: number;
-}
-
 interface FileSnapshot {
   path: string;
   bytes: Buffer;
@@ -64,9 +60,13 @@ interface FileSnapshot {
   mtimeMs: number;
 }
 
-type FileReadResult =
+type FileReadResult<T = FileSnapshot> =
   | { kind: "missing" }
-  | { kind: "present"; snapshot: FileSnapshot }
+  | { kind: "present"; snapshot: T }
+  | { kind: "unsafe"; reason: MigrationReason };
+
+type JsonReadResult =
+  | { kind: "ok"; value: JsonObject }
   | { kind: "unsafe"; reason: MigrationReason };
 
 type MigrationReason =
@@ -149,11 +149,7 @@ export interface McpMigrationPlan {
   emptyPaths: readonly EmptyPathObservation[];
 }
 
-interface EmptyPathObservation {
-  path: string;
-  identity: FileIdentity;
-  mtimeMs: number;
-}
+type EmptyPathObservation = Pick<FileSnapshot, "path" | "identity" | "mtimeMs">;
 
 export interface McpMigrationResult {
   applied: boolean;
@@ -561,9 +557,7 @@ function removeTrailingCommas(raw: string): string {
   return output;
 }
 
-function parseJsoncObject(
-  bytes: Buffer,
-): { kind: "ok"; value: JsonObject } | { kind: "unsafe"; reason: MigrationReason } {
+function parseJsoncObject(bytes: Buffer): JsonReadResult {
   if (bytes.length >= 3 && bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))) {
     return { kind: "unsafe", reason: "config-bom" };
   }
@@ -634,9 +628,7 @@ function looksLikeMcpAdapterSource(source: string): boolean {
   return lower.includes("mcp-adapter") || lower.includes("mcporter") || lower.includes("pi-mcp");
 }
 
-function settingsObjectFromSnapshot(
-  snapshot: FileSnapshot,
-): { kind: "ok"; value: JsonObject } | { kind: "unsafe"; reason: MigrationReason } {
+function settingsObjectFromSnapshot(snapshot: FileSnapshot): JsonReadResult {
   if (
     snapshot.bytes.length >= 3 &&
     snapshot.bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))
@@ -749,12 +741,7 @@ function selectionForSettings(
   return { kind: "manual", reason: "adapter-version-unsupported", settingsPath };
 }
 
-function readSettingsResult(
-  path: string,
-):
-  | { kind: "missing" }
-  | { kind: "present"; snapshot: SettingsSnapshot }
-  | { kind: "unsafe"; reason: MigrationReason } {
+function readSettingsResult(path: string): FileReadResult<SettingsSnapshot> {
   const result = readRegularSnapshot(path, true);
   if (result.kind === "missing") return result;
   if (result.kind === "unsafe") return result;
@@ -921,7 +908,7 @@ function targetState(
   path: string,
   source: FileSnapshot,
   blockers: Set<MigrationReason>,
-): { target?: FileSnapshot; action: "copy" | "unchanged" | "manual"; reason?: MigrationReason } {
+): Pick<MigrationPair, "target" | "action" | "reason"> {
   const parentReason = ensureDirectory(dirname(path), false);
   if (parentReason) {
     addBlocker(blockers, "target-unsafe");
@@ -1411,11 +1398,7 @@ function fsyncDirectory(path: string): void {
   }
 }
 
-interface CreatedTarget {
-  path: string;
-  bytes: Buffer;
-  identity: FileIdentity;
-}
+type CreatedTarget = Pick<FileSnapshot, "path" | "bytes" | "identity">;
 
 function removeOwnTemp(tempPath: string, identity: FileIdentity): boolean {
   const status = lstatSync(tempPath, { throwIfNoEntry: false });
@@ -1630,7 +1613,7 @@ function existingBackupPaths(changes: readonly SettingsChange[]): string[] {
 function executePlan(
   plan: McpMigrationPlan,
   hooks: McpMigrationHooks | undefined,
-): { copied: number; unchanged: number } {
+): Pick<McpMigrationResult, "copied" | "unchanged"> {
   if (plan.blockers.length > 0) throw new Error(plan.blockers[0] || "manual-review");
   const created: CreatedTarget[] = [];
   const committedSettings: SettingsChange[] = [];
@@ -1729,7 +1712,7 @@ function executePlan(
 function formatPlan(
   plan: McpMigrationPlan,
   mode: "preview" | "apply",
-  result?: { copied: number; unchanged: number },
+  result?: Pick<McpMigrationResult, "copied" | "unchanged">,
 ): string {
   const lines = [
     `MCP migration ${mode}: ${plan.pairs.length} selected configuration file(s).`,

@@ -965,13 +965,7 @@ describe("completed-run revival", () => {
 
         assert.equal(result.isError, undefined, result.content[0]?.text ?? "");
         revivedId = await waitForRevivedAsyncResult(result);
-        const status = readAsyncStatusJson<{
-          steps?: Array<{
-            contextUsage?: { contextTokens?: number; contextWindow?: number };
-            contextPressure?: typeof contextPressure;
-            contextPressureCrossedThresholds?: string[];
-          }>;
-        }>(revivedId);
+        const status = readAsyncStatusJson<"steps">(revivedId);
         const step = status.steps?.[0];
         const expectedPressure =
           "contextPressure" in currentCase ? currentCase.contextPressure : undefined;
@@ -1061,13 +1055,7 @@ describe("completed-run revival", () => {
 
       assert.equal(result.isError, undefined, result.content[0]?.text ?? "");
       revivedId = await waitForRevivedAsyncResult(result);
-      const status = readAsyncStatusJson<{
-        steps?: Array<{
-          contextUsage?: { contextTokens?: number; contextWindow?: number };
-          contextPressure?: unknown;
-          contextPressureCrossedThresholds?: unknown;
-        }>;
-      }>(revivedId);
+      const status = readAsyncStatusJson<"steps">(revivedId);
       const step = status.steps?.[0];
       assert.equal(Object.hasOwn(step ?? {}, "contextPressure"), false);
       assert.equal(Object.hasOwn(step ?? {}, "contextPressureCrossedThresholds"), false);

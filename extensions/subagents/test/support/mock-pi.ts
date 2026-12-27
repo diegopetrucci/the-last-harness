@@ -37,17 +37,12 @@ interface MockPiResponse {
   waitForMarker?: string;
   /** Write a marker file after the response output has been flushed. */
   writeMarkerAfter?: string;
-  steps?: Array<{
-    delay?: number;
-    jsonl?: unknown[];
-    stderr?: string;
-    /** Write a marker file at this path before step delay/jsonl. */
-    writeMarker?: string;
-    /** Wait for a marker file at this path before step delay/jsonl. */
-    waitForMarker?: string;
-    /** Write a marker file after this step's output has been flushed. */
-    writeMarkerAfter?: string;
-  }>;
+  steps?: Array<
+    Pick<
+      MockPiResponse,
+      "delay" | "jsonl" | "stderr" | "writeMarker" | "waitForMarker" | "writeMarkerAfter"
+    >
+  >;
   echoEnv?: string[];
   matchArgIncludes?: string | string[];
 }

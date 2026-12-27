@@ -1,3 +1,4 @@
+import type { InstallerPathOptions } from "./tlh-install-paths.mjs";
 import { createHash } from "node:crypto";
 import {
   type BigIntStats,
@@ -58,6 +59,17 @@ export async function verifyPinnedInstaller(
         url +
         ". Use --track ref for branches.",
     );
+}
+
+export interface CommandEnvironment {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+}
+export interface SpawnCaptureOptions extends CommandEnvironment {
+  allowFailure?: boolean;
+}
+export interface RunCommandOptions extends CommandEnvironment {
+  displayArgs?: readonly string[];
 }
 
 interface JsonReadOptions<T> {
@@ -530,7 +542,7 @@ export { pathIsInNormalPiConfig };
 export function assertNotInNormalPiConfig(
   path: string,
   message: string | ((path: string) => string),
-  options: { homeDir?: string; alreadyNormalized?: boolean } = {},
+  options: Pick<InstallerPathOptions, "homeDir" | "alreadyNormalized"> = {},
 ): void {
   if (!pathIsInNormalPiConfig(path, options)) return;
   throw new Error(typeof message === "function" ? message(path) : message);

@@ -52,10 +52,7 @@ const ARTIFACT_CONFIG = {
   cleanupDays: 7,
 };
 
-type StatusJson = {
-  state?: string;
-  steps?: Array<{ status?: string; activeRuntimeMs?: number; timeoutOwner?: string }>;
-};
+type StatusFields = "state" | "steps";
 
 describe("durable active-runtime ledger", () => {
   let tempDir: string;
@@ -136,7 +133,7 @@ describe("durable active-runtime ledger", () => {
   }
 
   function assertPersistedCheckpoint(runId: string, children: number): void {
-    const persisted = readAsyncStatusJson<StatusJson>(runId);
+    const persisted = readAsyncStatusJson<StatusFields>(runId);
     assert.equal(persisted.state, "running");
     assert.equal(persisted.steps?.length, children);
     for (const step of persisted.steps ?? []) assert.equal(step.activeRuntimeMs, INTERVAL);
@@ -176,7 +173,7 @@ describe("durable active-runtime ledger", () => {
     assert.equal(revived.isError, undefined, revived.content[0]?.text ?? "");
     const revivedId = await waitForRevivedAsyncResult(revived);
     cleanup.push(path.join(ASYNC_DIR, revivedId), path.join(RESULTS_DIR, `${revivedId}.json`));
-    const revivedStatus = readAsyncStatusJson<StatusJson>(revivedId);
+    const revivedStatus = readAsyncStatusJson<StatusFields>(revivedId);
     assert.ok(
       (revivedStatus.steps?.[0]?.activeRuntimeMs ?? 0) >= INTERVAL,
       `revived run must start from the persisted ${INTERVAL}ms, got ${revivedStatus.steps?.[0]?.activeRuntimeMs}`,
@@ -194,7 +191,7 @@ describe("durable active-runtime ledger", () => {
     fs.writeFileSync(statusPath, JSON.stringify(dead), "utf-8");
     const reconciled = reconcileAsyncRun(asyncDir, { kill: DEAD_PID_KILL });
     assert.equal(reconciled.repaired, true);
-    assert.equal(readAsyncStatusJson<StatusJson>(runId).state, "failed");
+    assert.equal(readAsyncStatusJson<StatusFields>(runId).state, "failed");
     await assertRevivalCharges(runId, ["worker"]);
   });
 
@@ -214,7 +211,7 @@ describe("durable active-runtime ledger", () => {
     const runId = `ledger-awaited-${Date.now()}`;
     const { asyncDir } = checkpointedRun(runId, ["worker"], true);
     assertPersistedCheckpoint(runId, 1);
-    assert.equal(readAsyncStatusJson<{ awaited?: boolean }>(runId).awaited, true);
+    assert.equal(readAsyncStatusJson<"awaited">(runId).awaited, true);
     const statusPath = path.join(asyncDir, "status.json");
     const dead = JSON.parse(fs.readFileSync(statusPath, "utf-8")) as Record<string, unknown>;
     dead.pid = 999_993;

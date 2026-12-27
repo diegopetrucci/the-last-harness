@@ -32,20 +32,14 @@ interface WrapperRenderArgs {
   piCmd?: string;
 }
 
-interface CliArgs extends Record<string, unknown> {
-  agentDir?: string;
-  binDir?: string;
-  wrapperName?: string;
-  packageRoot?: string;
-  piCmd?: string;
+interface CliArgs extends Record<string, unknown>, Partial<WrapperRenderArgs> {
   dryRun: boolean;
   force: boolean;
   quiet: boolean;
   help: boolean;
 }
 
-type ValidatedCliArgs = CliArgs &
-  Required<Pick<CliArgs, "agentDir" | "binDir" | "wrapperName" | "packageRoot">>;
+type ValidatedCliArgs = CliArgs & WrapperRenderArgs;
 
 function usage(): string {
   return `Usage: tlh-wrapper.mjs [options]
