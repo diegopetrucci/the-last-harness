@@ -1,3 +1,4 @@
+import { isBundledDeveloperName } from "../../../shared/project-agent-provenance.ts";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -712,8 +713,8 @@ function promptVariantForCanonicalTestRunner(
 }
 
 function targetsBundledDeveloper(params: SubagentParamsLike): boolean {
-  if (params.agent === "developer") return true;
-  return (params.tasks ?? []).some((task) => task.agent === "developer");
+  if (isBundledDeveloperName(params.agent)) return true;
+  return (params.tasks ?? []).some((task) => isBundledDeveloperName(task.agent));
 }
 
 function noDeveloperExecutionError(): string {
@@ -1009,7 +1010,7 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
     // Keep management/error rosters aligned with the captured host policy
     // without mutating the underlying discovered definitions or settings.
     const agents = noDeveloperActive
-      ? discoveredAgents.filter((agent) => agent.name !== "developer")
+      ? discoveredAgents.filter((agent) => !isBundledDeveloperName(agent.name))
       : discoveredAgents;
     const runId = randomUUID().slice(0, 8);
     const shareEnabled = effectiveParams.share === true;

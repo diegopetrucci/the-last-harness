@@ -1,5 +1,6 @@
 // Generated from scripts/lib/tlh-install-utils.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, writeFileSync, } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -356,8 +357,8 @@ export function outputLines(output) {
 // Keep in sync with TLH_MIN_NODE_VERSIONS in install.sh.
 // Ordered per-line minimums: every entry except the last is bounded to its own
 // major; the last is an open floor.
-export const MIN_NODE_VERSIONS = ["24.22.1", "26.15.1"];
-export const NODE_REQUIREMENT_TEXT = "Node.js >=24.22.1 <25 or >=26.15.1";
+export const MIN_NODE_VERSIONS = ["24.24.0", "26.15.1"];
+export const NODE_REQUIREMENT_TEXT = "Node.js >=24.24.0 <25 or >=26.15.1";
 // Trim surrounding whitespace and strip one leading "v". Keep in sync with
 // normalize_node_version_stage0 in install.sh.
 export function normalizeNodeVersion(version) {
@@ -415,4 +416,29 @@ export function assertSupportedNodeRuntime(currentVersion = process.versions.nod
     if (!nodeVersionMeetsMinimum(currentVersion)) {
         throw new Error(`${NODE_REQUIREMENT_TEXT} is required (found ${formatNodeVersion(currentVersion)}). Install or upgrade Node.js, then rerun the installer.`);
     }
+}
+const DOWNLOAD_TIMEOUT_MS = 30_000;
+export async function fetchHelperAsset(userAgent, url, options = {}) {
+    const response = await fetch(url, {
+        ...options,
+        headers: {
+            "User-Agent": userAgent,
+            ...options.headers,
+        },
+        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+        throw new Error(`${response.status} ${response.statusText}`);
+    }
+    return response;
+}
+export async function downloadHelperAsset(userAgent, url, path) {
+    const response = await fetchHelperAsset(userAgent, url);
+    const content = Buffer.from(await response.arrayBuffer());
+    writeFileSync(path, content);
+}
+export function sha256File(path) {
+    const hash = createHash("sha256");
+    hash.update(readFileSync(path));
+    return hash.digest("hex");
 }

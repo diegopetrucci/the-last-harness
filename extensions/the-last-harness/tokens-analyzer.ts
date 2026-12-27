@@ -1,5 +1,9 @@
 import type { ExtensionContext, SessionEntry, ToolInfo } from "@earendil-works/pi-coding-agent";
-import { estimateToolResultTokens, estimateTokensFromChars } from "./tool-token-estimates.js";
+import {
+  safeJsonLength,
+  estimateToolResultTokens,
+  estimateTokensFromChars,
+} from "./tool-token-estimates.js";
 import { usageCostUsd, usageTokens } from "../shared/usage.js";
 import { computeMedian, pairToolCalls } from "./tool-pairing.js";
 import { getMcpToolKind } from "./mcp-tools.js";
@@ -593,7 +597,7 @@ export function analyzeSessionEntries(
             source,
           };
           existing.callCount += 1;
-          const argApproxTokens = estimateTokensFromChars(safeArgChars(block.arguments));
+          const argApproxTokens = estimateTokensFromChars(safeJsonLength(block.arguments));
           existing.approxTokens += argApproxTokens;
           toolUsage.set(block.name, existing);
 
@@ -1772,17 +1776,6 @@ function splitProviderModel(value: string): { provider?: string; modelId: string
  * Returns 0 if arguments are absent or not serializable.
  * Only the character count is used — raw payload text is never stored.
  */
-function safeArgChars(args: unknown): number {
-  if (args == null) {
-    return 0;
-  }
-  try {
-    return JSON.stringify(args).length;
-  } catch {
-    return 0;
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Targeted exports for consumers (e.g. session-limit-report-aggregator)
 // ---------------------------------------------------------------------------

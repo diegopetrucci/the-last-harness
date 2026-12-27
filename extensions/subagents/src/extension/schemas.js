@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/extension/schemas.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { OUTPUT_MODES, SUBAGENT_ACTIONS } from "../shared/types.js";
 import { Type } from "typebox";
 function keepTopLevelParameterDescriptions(schema) {
     return pruneNestedDescriptions(schema, []);
@@ -32,7 +33,7 @@ const OutputOverride = Type.Unsafe({
     description: "Output filename/path (string), or false to disable file output",
 });
 const OutputModeOverride = Type.String({
-    enum: ["inline", "file-only"],
+    enum: [...OUTPUT_MODES],
     description: "Return saved output inline (default) or only a concise file reference. file-only requires output to be a path.",
 });
 const TaskItem = Type.Object({
@@ -63,8 +64,8 @@ const SubagentParamsSchema = Type.Object({
         description: "Detached background work. Default: detached in interactive TUI and RPC sessions, awaited in one-shot print/json runs. async:false waits for the terminal result; async:true always detaches.",
     })),
     action: Type.Optional(Type.String({
-        enum: ["list", "get", "status", "interrupt", "resume", "steer", "doctor"],
-        description: "Management action. One of: list, get, status, interrupt, resume, steer, doctor. Omit for execution mode (single agent or parallel tasks).",
+        enum: [...SUBAGENT_ACTIONS],
+        description: `Management action. One of: ${SUBAGENT_ACTIONS.join(", ")}. Omit for execution mode (single agent or parallel tasks).`,
     })),
     id: Type.Optional(Type.String({
         description: "Run id or prefix for action='status', action='interrupt', action='resume', or action='steer', including durable paused-awaiting-supervisor runs.",

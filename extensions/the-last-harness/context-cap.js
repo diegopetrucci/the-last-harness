@@ -1,4 +1,5 @@
 // Generated from extensions/the-last-harness/context-cap.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { modelIdentityKey } from "../shared/model-context-window-policy-keys.js";
 import { MODEL_CONTEXT_WINDOW_POLICY_KEY_NAME, MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY_NAME, } from "../shared/model-context-window-policy-keys.js";
 import { SUBAGENT_CHILD_AGENT_ENV, SUBAGENT_CHILD_ENV, SUBAGENT_PROJECT_AGENT_GUIDANCE_ENV, } from "../shared/subagent-child-env.js";
 import { formatCompactTokenCount, formatHomePath, isPlainObject } from "./common.js";
@@ -72,15 +73,6 @@ function sharedContextWindowPolicyState() {
     return isSharedContextWindowPolicyState(globalState[MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY])
         ? globalState[MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY]
         : created;
-}
-function modelIdentityKey(model) {
-    const provider = model.provider;
-    const id = model.id;
-    if (typeof provider !== "string" || typeof id !== "string")
-        return undefined;
-    if (!provider || !id)
-        return undefined;
-    return JSON.stringify([provider, id]);
 }
 function isCanonicalDeveloperChild() {
     return (isChildSession() &&

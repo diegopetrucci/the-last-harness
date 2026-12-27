@@ -6,3 +6,9 @@ export function appendRecentProgressItem(items, item) {
         items.splice(0, items.length - RECENT_PROGRESS_ITEM_LIMIT);
     }
 }
+export function appendRecentStepOutput(step, lines) {
+    for (const line of lines) {
+        if (line.trim())
+            appendRecentProgressItem((step.recentOutput ??= []), line);
+    }
+}

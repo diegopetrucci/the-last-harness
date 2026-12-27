@@ -1,3 +1,5 @@
+import { formatDuration } from "../../shared/formatters.ts";
+import { appendRecentStepOutput } from "../../shared/recent-progress.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeAtomicJson } from "../../shared/atomic-json.ts";
@@ -40,7 +42,7 @@ import { formatOwnedProcessGroupCleanup } from "../shared/process-group-cleanup.
 import { persistedTicketId, TICKET_LOOKUP_MAX_OUTPUT_BYTES } from "../shared/ticket-context.ts";
 import {
   advanceLifecycleContinuation,
-  isCompletedLifecycleStepState,
+  statusStepIsTerminal,
   lifecycleGeneration,
   transitionLifecycleStatus,
   writeNormalizedLifecycleStatus,
@@ -99,16 +101,6 @@ function tokenUsageFromAttempts(attempts: ModelAttempt[] | undefined): TokenUsag
   return total > 0 ? { input, output, total } : null;
 }
 
-function appendRecentStepOutput(step: RunnerStatusStep, lines: string[]): void {
-  const nonEmpty = lines.filter((line) => line.trim());
-  if (nonEmpty.length === 0) return;
-  step.recentOutput ??= [];
-  step.recentOutput.push(...nonEmpty);
-  if (step.recentOutput.length > 50) {
-    step.recentOutput.splice(0, step.recentOutput.length - 50);
-  }
-}
-
 function resetStepLiveDetail(step: RunnerStatusStep): void {
   step.currentTool = undefined;
   step.currentToolArgs = undefined;
@@ -116,14 +108,6 @@ function resetStepLiveDetail(step: RunnerStatusStep): void {
   step.currentPath = undefined;
   step.recentTools = [];
   step.recentOutput = [];
-}
-
-function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-  const minutes = Math.floor(ms / 60000);
-  const seconds = Math.floor((ms % 60000) / 1000);
-  return `${minutes}m${seconds}s`;
 }
 
 function writeRunLog(
@@ -1599,9 +1583,7 @@ async function runSubagentWithInput(
         resumeBlockedReason: "supervisor_lifecycle_failure",
       };
       statusPayload.steps = statusPayload.steps.map((step) =>
-        isCompletedLifecycleStepState(step.status) ||
-        step.status === "failed" ||
-        step.status === "cancelled"
+        statusStepIsTerminal(step.status)
           ? step
           : {
               ...step,

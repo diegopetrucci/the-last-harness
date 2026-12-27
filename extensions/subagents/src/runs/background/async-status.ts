@@ -1,3 +1,4 @@
+import { latestTimestamp } from "./async-status-boundary.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -203,13 +204,6 @@ function outputFileMtime(outputFile: string | undefined): number | undefined {
       },
     );
   }
-}
-
-function latestTimestamp(...values: Array<number | undefined>): number | undefined {
-  const finite = values.filter(
-    (value): value is number => value !== undefined && Number.isFinite(value),
-  );
-  return finite.length ? Math.max(...finite) : undefined;
 }
 
 function deriveAsyncActivityState(

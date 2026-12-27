@@ -12,6 +12,7 @@
  * from the extension startup path.
  */
 
+import { mapWithConcurrency } from "../../extensions/shared/map-with-concurrency.js";
 import { createHash } from "node:crypto";
 import { parseProviderModelReference } from "../../extensions/the-last-harness/model-defaults.js";
 import { createReadStream, realpathSync, statSync } from "node:fs";
@@ -22,6 +23,8 @@ import type { ToolPair } from "../../extensions/the-last-harness/tool-pairing.js
 import {
   BACKGROUND_COMPLETION_NUDGE,
   CONTROL_NOTICE_NUDGE,
+  isLegacyCompletionText,
+  isLegacyControlText,
   isCompletionBatchCandidate,
   MAX_COMPLETION_BATCH_COUNT,
   MAX_COMPLETION_CHUNK_ENTRIES,
@@ -35,6 +38,8 @@ import {
 } from "./subagent-analysis-parser.mjs";
 import {
   ACCEPTANCE_STATUSES,
+  safeOpaqueString,
+  TELEMETRY_TIMING_FIELDS,
   OUTCOME_STATES,
   TERMINATION_REASONS,
 } from "./subagent-analysis-validation.mjs";
@@ -217,11 +222,9 @@ function safeFileSize(filePath: string): number {
  * intentionally generous for ordinary Pi metadata while preventing one
  * malformed line from retaining an unbounded string or array.
  */
-const MAX_PROJECTION_STRING_LENGTH = 512;
 const MAX_PROJECTION_PATH_LENGTH = 4096;
 const MAX_PROJECTION_ITEMS = 64;
 const MAX_NOTIFICATION_TEXT_LENGTH = 4096;
-const MAX_OPAQUE_ID_LENGTH = 512;
 const MAX_CORRELATION_TRACKED_IDS = 4096;
 const MAX_CORRELATION_OCCURRENCES_PER_ID = 128;
 const LEGACY_OUTCOME_STATES = new Set([...OUTCOME_STATES, "complete"]);
@@ -255,24 +258,7 @@ function safeIndex(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-/** Copy a bounded string while rejecting control characters. */
-function projectionString(
-  value: unknown,
-  maxLength = MAX_PROJECTION_STRING_LENGTH,
-): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  if (!trimmed || [...trimmed].length > maxLength) return undefined;
-  if (
-    [...trimmed].some((char) => {
-      const codePoint = char.codePointAt(0) ?? 0;
-      return codePoint < 0x20 || codePoint === 0x7f;
-    })
-  )
-    return undefined;
-  return trimmed;
-}
-
+const projectionString = safeOpaqueString;
 /** Legacy IDs use the stricter path-safe grammar. */
 function projectionLegacyId(value: unknown): string | undefined {
   const normalized = projectionString(value);
@@ -281,7 +267,7 @@ function projectionLegacyId(value: unknown): string | undefined {
 
 /** Structured telemetry IDs are opaque map inputs; slash and spaces are valid. */
 function projectionOpaqueId(value: unknown): string | undefined {
-  return projectionString(value, MAX_OPAQUE_ID_LENGTH);
+  return projectionString(value);
 }
 
 function projectionMetadata(value: unknown): string | undefined {
@@ -449,12 +435,7 @@ function projectTelemetryTiming(value: unknown): {
   invalid: boolean;
 } {
   if (!isObject(value)) return { invalid: true };
-  const fields = projectFiniteFields(value, [
-    "startedAt",
-    "endedAt",
-    "durationMs",
-    "activeRuntimeMs",
-  ]);
+  const fields = projectFiniteFields(value, TELEMETRY_TIMING_FIELDS);
   return { value: fields.value, invalid: fields.invalid };
 }
 
@@ -1261,17 +1242,9 @@ function projectMessageEntry(
   if (customType === SUBAGENT_NOTIFY_TYPE || customType === SUBAGENT_CONTROL_TYPE) {
     projected.customType = customType;
     const text = messageTextForProjection(message.content);
-    if (
-      customType === SUBAGENT_NOTIFY_TYPE &&
-      text !== undefined &&
-      /^Background tasks? (?:completed|failed|paused)(?:\s*\([^)]*\))?:/.test(text)
-    )
+    if (customType === SUBAGENT_NOTIFY_TYPE && isLegacyCompletionText(text))
       projected.legacyNotification = "completion";
-    if (
-      customType === SUBAGENT_CONTROL_TYPE &&
-      text !== undefined &&
-      /^Subagent(?: run)? needs attention\b/.test(text)
-    )
+    if (customType === SUBAGENT_CONTROL_TYPE && isLegacyControlText(text))
       projected.legacyNotification = "control";
     if (hasOwn(message, "details")) {
       const details = isCompletionBatchCandidate(message.details)
@@ -1413,23 +1386,7 @@ function projectionGapCountForMessage(
 export const SESSION_FILE_CONCURRENCY = 8;
 
 /** Maps items with at most `limit` calls in flight; results keep input order. */
-export async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = Array.from({ length: items.length });
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await fn(items[index] as T);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
-}
-
+export { mapWithConcurrency };
 /**
  * Scan a single session JSONL file in a streaming, read-only manner.
  *

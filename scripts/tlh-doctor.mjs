@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Generated from scripts/tlh-doctor.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME } from "./lib/mcp-adapter-cutover.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -421,12 +422,12 @@ function extensionPresent(settings, extension) {
 }
 function summarizeMcpConfigs(agentDir) {
     const candidates = [
-        { kind: "native", path: join(agentDir, "mcp.json") },
-        { kind: "adapter", path: join(agentDir, "mcp-adapter.json") },
+        { kind: "native", path: join(agentDir, MCP_CONFIG_NAME) },
+        { kind: "adapter", path: join(agentDir, MCP_ADAPTER_CONFIG_NAME) },
         { kind: "native", path: join(process.cwd(), ".mcp.json") },
-        { kind: "native", path: join(process.cwd(), ".pi", "mcp.json") },
-        { kind: "adapter", path: join(process.cwd(), ".pi", "mcp-adapter.json") },
-        { kind: "native", path: join(homedir(), ".config", "mcp", "mcp.json") },
+        { kind: "native", path: join(process.cwd(), ".pi", MCP_CONFIG_NAME) },
+        { kind: "adapter", path: join(process.cwd(), ".pi", MCP_ADAPTER_CONFIG_NAME) },
+        { kind: "native", path: join(homedir(), ".config", "mcp", MCP_CONFIG_NAME) },
     ];
     const unique = new Map();
     for (const candidate of candidates) {
@@ -486,7 +487,7 @@ const LEGACY_TOP_LEVEL_KEYS = ["settings", "imports", "claudePlugins", "mcp-serv
 function diagnoseLegacyProjectMcpConfig(settings, extension, agentDir) {
     try {
         const projectRoot = resolve(process.cwd());
-        const nativePath = join(projectRoot, ".pi", "mcp.json");
+        const nativePath = join(projectRoot, ".pi", MCP_CONFIG_NAME);
         if (!extension || !existsSync(nativePath))
             return undefined;
         const decisions = effectiveStartupDecisions(settings, readStartupJson(join(projectRoot, ".pi", "settings.json"), "project settings"), extension, agentDir, projectRoot, homedir()).filter((decision) => decision.selected.length > 0);
@@ -532,7 +533,7 @@ function diagnoseLegacyProjectMcpConfig(settings, extension, agentDir) {
         // Fail closed: any entry (dangling symlink, access error) counts as existing; only ENOENT is absent.
         let targetExists = true;
         try {
-            lstatSync(join(projectRoot, ".pi", "mcp-adapter.json"));
+            lstatSync(join(projectRoot, ".pi", MCP_ADAPTER_CONFIG_NAME));
         }
         catch (error) {
             targetExists = error.code !== "ENOENT";

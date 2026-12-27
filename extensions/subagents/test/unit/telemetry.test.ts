@@ -896,6 +896,9 @@ describe("subagent run telemetry", () => {
     const allowedGeneratedDependencies = new Set([
       path.resolve("extensions/shared/subagent-temp-root.js"),
       path.resolve("extensions/shared/usage.js"),
+      path.resolve("extensions/shared/model-context-window-policy-keys.js"),
+      path.resolve("extensions/shared/model-identifiers.js"),
+      path.resolve("extensions/shared/thinking-levels.js"),
       path.resolve("extensions/shared/subagent-overrides.js"),
       path.resolve("extensions/shared/project-agent-worktree.js"),
       path.resolve("extensions/shared/project-agent-provenance.js"),
@@ -955,6 +958,12 @@ describe("subagent run telemetry", () => {
     assert.equal(isAllowedImport(path.resolve("extensions/shared/subagent-temp-root.js")), true);
     assert.equal(isAllowedImport(path.resolve("extensions/shared/subagent-overrides.js")), true);
     assert.equal(isAllowedImport(path.resolve("extensions/shared/usage.js")), true);
+    assert.equal(
+      isAllowedImport(path.resolve("extensions/shared/model-context-window-policy-keys.js")),
+      true,
+    );
+    assert.equal(isAllowedImport(path.resolve("extensions/shared/model-identifiers.js")), true);
+    assert.equal(isAllowedImport(path.resolve("extensions/shared/thinking-levels.js")), true);
     assert.equal(
       isAllowedImport(path.resolve("extensions/shared/project-agent-worktree.js")),
       true,

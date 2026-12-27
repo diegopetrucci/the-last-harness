@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { getArtifactPaths } from "../../shared/artifacts.js";
 import { readStatus, resolveChildCwd } from "../../shared/utils.js";
 import { boundChildError, claimChildTerminalReason, formatProtocolOutputLimit, } from "../shared/child-protocol.js";
-import { isActiveLifecycleState, isCompletedLifecycleStepState, isLifecycleTransitionContentionError, isTerminalLifecycleState, lifecycleGeneration, mergeAndWriteSourceRunnerStatus, transitionLifecycleStatus, writeNormalizedLifecycleStatus, } from "../shared/lifecycle-state.js";
+import { isActiveLifecycleState, statusStepIsTerminal, isLifecycleTransitionContentionError, isTerminalLifecycleState, lifecycleGeneration, mergeAndWriteSourceRunnerStatus, transitionLifecycleStatus, writeNormalizedLifecycleStatus, } from "../shared/lifecycle-state.js";
 import { ACTIVE_RUNTIME_CHECKPOINT_INTERVAL_MS, applyActiveRuntimeCheckpoint, normalizeActiveRuntimeCheckpointAt, normalizeActiveRuntimeMs, } from "../shared/active-runtime.js";
 import { parseContextUsageDiagnostics } from "../../shared/context-diagnostics.js";
 import { appendBoundedSubagentAttemptFact, boundSubagentAttemptFacts, parseSubagentTerminalResult, terminalResultForStatusStep, } from "../../shared/terminal-result.js";
@@ -67,7 +67,6 @@ function normalizeAttemptResult(result) {
         ? { state: parsed.state, facts: { attempts: boundSubagentAttemptFacts(parsed.facts.attempts) } }
         : undefined;
 }
-const statusStepIsTerminal = (status) => isCompletedLifecycleStepState(status) || status === "failed" || status === "cancelled";
 export function createBackgroundRunStatusOwner(input) {
     const { id, asyncDir, cwd, plan, overallStartTime, artifactConfig, artifactsDir, sessionDir, sessionId, deadlineAt, projectAgents, telemetry, timeoutMessage, appendEvent, appendDiagnosticEvent, } = input;
     const flatSteps = plan.kind === "single" ? [plan.task] : plan.tasks;

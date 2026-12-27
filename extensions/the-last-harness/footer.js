@@ -1,7 +1,8 @@
 // Generated from extensions/the-last-harness/footer.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { hasStandaloneUsage } from "../shared/usage.js";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { keyText, } from "@earendil-works/pi-coding-agent";
-import { estimateToolResultTokens, estimateTokensFromChars } from "./tool-token-estimates.js";
+import { safeJsonLength, estimateToolResultTokens, estimateTokensFromChars, } from "./tool-token-estimates.js";
 import { usageCostUsd } from "../shared/usage.js";
 import { DEFAULT_PRIMARY_AGENT } from "../the-last-harness-primary-agent.mjs";
 import { formatCompactTokenCount, formatHomePath, sanitizeStatusText } from "./common.js";
@@ -29,7 +30,7 @@ function collectUsageTotals(ctx) {
     for (const entry of ctx.sessionManager.getEntries()) {
         const raw = entry;
         let usage;
-        if (raw.type === "usage" || raw.type === "branch_summary" || raw.type === "compaction") {
+        if (hasStandaloneUsage(raw.type)) {
             usage = raw.usage;
         }
         else if (raw.type === "message" &&
@@ -57,17 +58,6 @@ function getSessionStats(ctx, model, cache) {
         return cache;
     }
     return { key, totals: collectUsageTotals(ctx), contextUsage: ctx.getContextUsage() };
-}
-function safeJsonLength(value) {
-    if (value == null) {
-        return 0;
-    }
-    try {
-        return JSON.stringify(value).length;
-    }
-    catch {
-        return 0;
-    }
 }
 function estimateMcpDefinitionTokens(toolInfo) {
     return estimateTokensFromChars(safeJsonLength({

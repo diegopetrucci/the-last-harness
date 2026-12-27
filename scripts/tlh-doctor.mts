@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME } from "./lib/mcp-adapter-cutover.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -700,12 +701,12 @@ function extensionPresent(
 
 function summarizeMcpConfigs(agentDir: string): McpConfigSummary {
   const candidates: Array<{ kind: "native" | "adapter"; path: string }> = [
-    { kind: "native", path: join(agentDir, "mcp.json") },
-    { kind: "adapter", path: join(agentDir, "mcp-adapter.json") },
+    { kind: "native", path: join(agentDir, MCP_CONFIG_NAME) },
+    { kind: "adapter", path: join(agentDir, MCP_ADAPTER_CONFIG_NAME) },
     { kind: "native", path: join(process.cwd(), ".mcp.json") },
-    { kind: "native", path: join(process.cwd(), ".pi", "mcp.json") },
-    { kind: "adapter", path: join(process.cwd(), ".pi", "mcp-adapter.json") },
-    { kind: "native", path: join(homedir(), ".config", "mcp", "mcp.json") },
+    { kind: "native", path: join(process.cwd(), ".pi", MCP_CONFIG_NAME) },
+    { kind: "adapter", path: join(process.cwd(), ".pi", MCP_ADAPTER_CONFIG_NAME) },
+    { kind: "native", path: join(homedir(), ".config", "mcp", MCP_CONFIG_NAME) },
   ];
   const unique = new Map<string, "native" | "adapter">();
   for (const candidate of candidates) {
@@ -765,7 +766,7 @@ function diagnoseLegacyProjectMcpConfig(
 ): { level: CheckLevel; detail: string } | undefined {
   try {
     const projectRoot = resolve(process.cwd());
-    const nativePath = join(projectRoot, ".pi", "mcp.json");
+    const nativePath = join(projectRoot, ".pi", MCP_CONFIG_NAME);
     if (!extension || !existsSync(nativePath)) return undefined;
     const decisions = effectiveStartupDecisions(
       settings,
@@ -810,7 +811,7 @@ function diagnoseLegacyProjectMcpConfig(
     // Fail closed: any entry (dangling symlink, access error) counts as existing; only ENOENT is absent.
     let targetExists = true;
     try {
-      lstatSync(join(projectRoot, ".pi", "mcp-adapter.json"));
+      lstatSync(join(projectRoot, ".pi", MCP_ADAPTER_CONFIG_NAME));
     } catch (error) {
       targetExists = (error as { code?: unknown }).code !== "ENOENT";
     }

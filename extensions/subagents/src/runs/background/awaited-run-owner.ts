@@ -33,6 +33,7 @@ import { readStatus } from "../../shared/utils.ts";
 import {
   checkPidLiveness,
   isCompletedLifecycleState,
+  statusStepIsTerminal,
   isCompletedLifecycleStepState,
   lifecycleGeneration,
   transitionLifecycleStatus,
@@ -1858,9 +1859,7 @@ export function createAwaitedRunOwner(input: AwaitedRunOwnerOptions): AwaitedRun
             processCleanup: cloneCleanup(cleanupResult),
             ...(timedOutTelemetry ? { telemetry: timedOutTelemetry } : {}),
             steps: current.steps?.map((step) =>
-              isCompletedLifecycleStepState(step.status) ||
-              step.status === "failed" ||
-              step.status === "cancelled"
+              statusStepIsTerminal(step.status)
                 ? step
                 : {
                     ...step,

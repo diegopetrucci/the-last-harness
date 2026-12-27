@@ -34,7 +34,7 @@ import {
 import { type RunnerSubagentStep, type SubagentRunPlan } from "../shared/parallel-utils.ts";
 import { resolvePiPackageRoot } from "../shared/pi-spawn.ts";
 import { buildSkillInjection, resolveSkillsWithFallback } from "../../agents/skills.ts";
-import { remainingExecutionTimeMs } from "../../agents/execution-ceiling.ts";
+import { remainingExecutionTimeMs, saturatingDeadlineAt } from "../../agents/execution-ceiling.ts";
 import {
   normalizeActiveRuntimeCheckpointAt,
   normalizeActiveRuntimeMs,
@@ -245,11 +245,6 @@ interface AsyncParallelParams {
 /** The narrow config portion consumed when resolving detached-runner log paths. */
 interface AsyncRunnerLogPathConfig {
   asyncDir?: string;
-}
-
-/** Keep persisted absolute deadlines safe without capping the configured duration. */
-function saturatingAsyncDeadlineAt(startedAt: number, durationMs: number): number {
-  return Math.min(Number.MAX_SAFE_INTEGER, startedAt + durationMs);
 }
 
 export function formatAsyncStartedMessage(headline: string): string {
@@ -474,7 +469,7 @@ function resolveAsyncSingleRuntimePolicy(
   }
   const effectiveDeadlineAt =
     remainingAgentTimeMs !== undefined
-      ? saturatingAsyncDeadlineAt(Date.now(), remainingAgentTimeMs)
+      ? saturatingDeadlineAt(Date.now(), remainingAgentTimeMs)
       : undefined;
   return {
     activeRuntimeMs,

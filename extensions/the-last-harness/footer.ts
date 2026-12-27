@@ -1,3 +1,4 @@
+import { hasStandaloneUsage } from "../shared/usage.js";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import {
   keyText,
@@ -8,7 +9,11 @@ import {
   type Theme,
   type ToolInfo,
 } from "@earendil-works/pi-coding-agent";
-import { estimateToolResultTokens, estimateTokensFromChars } from "./tool-token-estimates.js";
+import {
+  safeJsonLength,
+  estimateToolResultTokens,
+  estimateTokensFromChars,
+} from "./tool-token-estimates.js";
 import { usageCostUsd } from "../shared/usage.js";
 import { DEFAULT_PRIMARY_AGENT } from "../the-last-harness-primary-agent.mjs";
 import { formatCompactTokenCount, formatHomePath, sanitizeStatusText } from "./common.js";
@@ -62,7 +67,7 @@ function collectUsageTotals(ctx: ExtensionContext) {
       usage?: unknown;
     };
     let usage: unknown;
-    if (raw.type === "usage" || raw.type === "branch_summary" || raw.type === "compaction") {
+    if (hasStandaloneUsage(raw.type)) {
       usage = raw.usage;
     } else if (
       raw.type === "message" &&
@@ -108,17 +113,6 @@ function getSessionStats(
     return cache;
   }
   return { key, totals: collectUsageTotals(ctx), contextUsage: ctx.getContextUsage() };
-}
-
-function safeJsonLength(value: unknown): number {
-  if (value == null) {
-    return 0;
-  }
-  try {
-    return JSON.stringify(value).length;
-  } catch {
-    return 0;
-  }
 }
 
 function estimateMcpDefinitionTokens(toolInfo: ToolInfo): number {

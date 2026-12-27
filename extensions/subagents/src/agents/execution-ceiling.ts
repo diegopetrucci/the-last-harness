@@ -75,3 +75,8 @@ export function remainingExecutionTimeMs(
   if (consumedActiveRuntimeMs === undefined) return 0;
   return Math.max(0, maxExecutionTimeMs - consumedActiveRuntimeMs);
 }
+
+/** Keep persisted absolute deadlines safe without capping the configured duration. */
+export function saturatingDeadlineAt(startedAt: number, durationMs: number): number {
+  return Math.min(Number.MAX_SAFE_INTEGER, startedAt + durationMs);
+}

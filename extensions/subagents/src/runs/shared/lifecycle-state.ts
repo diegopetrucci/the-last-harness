@@ -1,3 +1,4 @@
+import { isSupervisorPauseReason } from "../../shared/types.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -16,6 +17,9 @@ import {
   terminalResultForStatusStep,
 } from "../../shared/terminal-result.ts";
 import {
+  boundedToken,
+  continuationKey,
+  CONTINUATION_PHASES,
   canonicalLifecycleState,
   canonicalLifecycleStepState,
 } from "../background/async-status-boundary.ts";
@@ -33,10 +37,6 @@ import {
 } from "../../shared/telemetry.ts";
 
 const DEFAULT_MAX_SUMMARY_BYTES = 280;
-
-const DEFAULT_MAX_TOKEN_BYTES = 120;
-
-const SAFE_LIFECYCLE_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 
 const DEFAULT_LOCK_RETRY_DELAYS_MS = [10, 25, 50, 100, 200] as const;
 
@@ -59,6 +59,9 @@ export const isCompletedLifecycleState = (value: unknown): boolean =>
 
 export const isCompletedLifecycleStepState = (value: unknown): boolean =>
   canonicalLifecycleStepState(value) === "complete";
+
+export const statusStepIsTerminal = (status: string): boolean =>
+  isCompletedLifecycleStepState(status) || status === "failed" || status === "cancelled";
 
 export type PidLiveness = "alive" | "dead" | "unknown";
 
@@ -125,14 +128,6 @@ const finiteTimestamp = (value: unknown): number | undefined =>
 const positivePid = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 
-function boundedToken(value: unknown, maxBytes = DEFAULT_MAX_TOKEN_BYTES): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const token = value.trim();
-  return token && Buffer.byteLength(token, "utf8") <= maxBytes && SAFE_LIFECYCLE_TOKEN.test(token)
-    ? token
-    : undefined;
-}
-
 function replaceControlCharacters(value: string): string {
   return [...value]
     .map((character) => {
@@ -179,9 +174,7 @@ function normalizePause(value: unknown): AsyncPauseMetadata | undefined {
           ["tool", "contact_supervisor"],
           [
             "reason",
-            value.request.reason === "need_decision" || value.request.reason === "interview_request"
-              ? value.request.reason
-              : undefined,
+            isSupervisorPauseReason(value.request.reason) ? value.request.reason : undefined,
           ],
           ["requestId", boundedToken(value.request.requestId)],
           ["summary", boundSupervisorSummary(value.request.summary)],
@@ -196,8 +189,6 @@ function normalizePause(value: unknown): AsyncPauseMetadata | undefined {
     ["request", request],
   ]);
 }
-
-const CONTINUATION_PHASES = new Set(["claimed", "reserved", "launched", "completed", "continued"]);
 
 function normalizeContinuation(value: unknown): AsyncLifecycleContinuationMetadata | undefined {
   if (!isRecord(value)) return undefined;
@@ -215,13 +206,6 @@ function normalizeContinuation(value: unknown): AsyncLifecycleContinuationMetada
     ["continuationRunId", boundedToken(value.continuationRunId)],
   ]);
   return Object.keys(result).length ? result : undefined;
-}
-
-function continuationKey(value: unknown): string | undefined {
-  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return String(value);
-  if (typeof value !== "string" || !/^\d+$/.test(value)) return undefined;
-  const number = Number(value);
-  return Number.isSafeInteger(number) ? String(number) : undefined;
 }
 
 function normalizeContinuationMap(

@@ -3,11 +3,10 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Type } from "typebox";
-import { CONTACT_SUPERVISOR_TOOL_NAME, SUBAGENT_CHILD_AGENT_ENV, SUBAGENT_CHILD_INDEX_ENV, SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV, SUBAGENT_RUN_ID_ENV, SUBAGENT_SUPERVISOR_BRIDGE_ENV, SUBAGENT_SUPERVISOR_CHANNEL_DIR_ENV, } from "../runs/shared/pi-args.js";
-import { POLL_INTERVAL_MS, TEMP_ROOT_DIR } from "../shared/types.js";
+import { CONTACT_SUPERVISOR_TOOL_NAME, SUPERVISOR_CHANNEL_ROOT, sanitizeSupervisorChannelSegment, SUBAGENT_CHILD_AGENT_ENV, SUBAGENT_CHILD_INDEX_ENV, SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV, SUBAGENT_RUN_ID_ENV, SUBAGENT_SUPERVISOR_BRIDGE_ENV, SUBAGENT_SUPERVISOR_CHANNEL_DIR_ENV, } from "../runs/shared/pi-args.js";
+import { SUPERVISOR_PAUSE_REASONS, isSupervisorPauseReason, POLL_INTERVAL_MS, } from "../shared/types.js";
 import { writeAtomicJson } from "../shared/atomic-json.js";
 import { isCompletedLifecycleState, isCompletedLifecycleStepState, lifecycleContinuationForIndex, } from "../runs/shared/lifecycle-state.js";
-const SUPERVISOR_CHANNEL_ROOT = path.join(TEMP_ROOT_DIR, "supervisor-channels");
 const REQUESTS_DIR = "requests";
 const LEGACY_REPLIES_DIR = "replies";
 const SUPERVISOR_ASK_TIMEOUT_ENV = "PI_SUBAGENT_SUPERVISOR_ASK_TIMEOUT_MS";
@@ -17,28 +16,21 @@ const DEFAULT_ASK_TIMEOUT_MS = 10 * 60 * 1000;
 const CHANNEL_POLL_MS = Math.min(POLL_INTERVAL_MS, 500);
 const STALE_EMPTY_CHANNEL_AGE_MS = 60 * 1000;
 const STALE_EMPTY_CHANNEL_CLEANUP_INTERVAL_MS = 60 * 1000;
+const SUPERVISOR_REASONS = [...SUPERVISOR_PAUSE_REASONS, "progress_update"];
 const ContactSupervisorParamsSchema = Type.Unsafe(Type.Object({
-    reason: Type.String({ enum: ["need_decision", "interview_request", "progress_update"] }),
+    reason: Type.String({ enum: [...SUPERVISOR_REASONS] }),
     message: Type.Optional(Type.String()),
     interview: Type.Optional(Type.Unsafe({ type: "object", additionalProperties: true })),
 }, { additionalProperties: false }));
 const SupervisorParamsSchema = Type.Unsafe(Type.Object({
     action: Type.String({ enum: ["pending", "status"] }),
 }, { additionalProperties: false }));
-function safeSegment(value) {
-    return (value
-        .trim()
-        .replace(/[^A-Za-z0-9._-]+/g, "-")
-        .replace(/^-+|-+$/g, "") || "unknown");
-}
-export function resolveSupervisorChannelDir(runId, agent, childIndex) {
-    return path.join(SUPERVISOR_CHANNEL_ROOT, `${safeSegment(runId)}-${safeSegment(agent)}-${childIndex}`);
-}
+export { resolveSupervisorChannelDir } from "../runs/shared/pi-args.js";
 export function ensureSupervisorChannelDir(channelDir) {
     fs.mkdirSync(path.join(channelDir, REQUESTS_DIR), { recursive: true, mode: 0o700 });
 }
 function requestPath(channelDir, requestId) {
-    return path.join(channelDir, REQUESTS_DIR, `${safeSegment(requestId)}.json`);
+    return path.join(channelDir, REQUESTS_DIR, `${sanitizeSupervisorChannelSegment(requestId)}.json`);
 }
 function readTextEnv(name) {
     const value = process.env[name]?.trim();
@@ -206,9 +198,7 @@ function parseRequestFile(file, channelDir) {
             return undefined;
         if (typeof parsed.id !== "string" || !parsed.id)
             return undefined;
-        if (parsed.reason !== "need_decision" &&
-            parsed.reason !== "interview_request" &&
-            parsed.reason !== "progress_update")
+        if (!isSupervisorPauseReason(parsed.reason) && parsed.reason !== "progress_update")
             return undefined;
         if (typeof parsed.message !== "string" || !parsed.message)
             return undefined;

@@ -1,6 +1,10 @@
 /** @typedef {import("@earendil-works/pi-coding-agent").ExtensionAPI} ExtensionAPI */
 
-import { PACKAGED_MINOR_AGENT_ROLES } from "./shared/project-agent-provenance.js";
+import {
+  embeddedSlugFromName,
+  isBundledDeveloperName,
+  PACKAGED_MINOR_AGENT_ROLES,
+} from "./shared/project-agent-provenance.js";
 import {
   blockForcedSystemPrompt,
   CHILD_SUBAGENT_EXPLICIT_RUNTIME_SECTION,
@@ -39,16 +43,14 @@ export const PROVIDER_AWARE_FALLBACK_MODELS = Symbol.for("tlh.providerAwareFallb
 
 const DEFAULT_ALLOWED_SUBAGENTS = ALLOWED_SUBAGENTS;
 const NO_DEVELOPER_ALLOWED_SUBAGENTS = Object.freeze(
-  ALLOWED_SUBAGENTS.filter((agent) => agent !== "developer"),
+  ALLOWED_SUBAGENTS.filter((agent) => !isBundledDeveloperName(agent)),
 );
 const ALLOWED_SUBAGENTS_BY_ID = new Map(
   ALLOWED_SUBAGENTS.map((agent) => [agent.toLowerCase(), agent]),
 );
 
-const EMBEDDED_SUBAGENT_TARGET_PATTERN = /^embedded\.[a-z0-9][a-z0-9-]*$/;
-
 export function isEmbeddedSubagentTarget(value) {
-  return typeof value === "string" && EMBEDDED_SUBAGENT_TARGET_PATTERN.test(value.trim());
+  return typeof value === "string" && embeddedSlugFromName(value.trim()) !== undefined;
 }
 
 const SAFE_SUBAGENT_ACTION_SET = new Set(SAFE_SUBAGENT_ACTIONS);
