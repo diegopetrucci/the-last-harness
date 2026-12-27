@@ -1,3 +1,4 @@
+import type { AwaitedRunResult } from "./awaited-run-owner.ts";
 import type { KillFn } from "../../shared/types.ts";
 import { isRoleBudgetExhausted } from "./resume-evidence.ts";
 import { randomUUID } from "node:crypto";
@@ -1143,11 +1144,7 @@ export async function resumeAsyncRun(input: {
     const continuationTelemetryLineage: SubagentTelemetryLineage | undefined =
       continuationTelemetry.lineage;
     let spawnedPid: number | undefined;
-    let result: {
-      content: Array<{ type: "text"; text: string }>;
-      details: Details;
-      isError?: boolean;
-    };
+    let result: AwaitedRunResult;
     try {
       result = (input.deps.executeAsyncSingle ?? executeAsyncSingle)(runId, {
         reservation,

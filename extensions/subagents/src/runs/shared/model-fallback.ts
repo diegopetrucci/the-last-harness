@@ -1,19 +1,19 @@
-import { parseThinkingLevel, splitKnownThinkingSuffix } from "../../shared/model-info.ts";
-import type { SubagentModelIdentity, SubagentModelResolution, Usage } from "../../shared/types.ts";
+import {
+  type ModelInfo,
+  parseThinkingLevel,
+  splitKnownThinkingSuffix,
+} from "../../shared/model-info.ts";
+import type {
+  SubagentModelIdentity,
+  SubagentModelResolution,
+  ModelAttempt,
+} from "../../shared/types.ts";
 import {
   checkModelScope,
   type ModelScopeConfig,
   type ModelScopeViolation,
   type ModelSource,
 } from "./model-scope.ts";
-
-interface ModelAttemptSummary {
-  model: string;
-  success: boolean;
-  exitCode?: number | null;
-  error?: string;
-  usage?: Usage;
-}
 
 function sameModelIdentity(
   left: SubagentModelIdentity | undefined,
@@ -35,7 +35,7 @@ function sameModelIdentity(
  */
 export function appendRuntimeFallbackResolution(input: {
   previous?: SubagentModelResolution;
-  sourceAttempt?: ModelAttemptSummary;
+  sourceAttempt?: ModelAttempt;
   currentIdentity?: SubagentModelIdentity;
   originalIdentity?: SubagentModelIdentity;
 }): SubagentModelResolution | undefined {
@@ -135,18 +135,11 @@ export function modelReferenceFromIdentity(identity: SubagentModelIdentity): str
 }
 
 /** Minimal shape of the parent session's in-memory model (`ctx.model`). */
-export interface ParentModel {
-  provider: string;
-  id: string;
-}
+export type ParentModel = Pick<ModelInfo, "provider" | "id">;
 
-interface ResolveSubagentModelOverrideOptions {
-  /** When set with `enforce: true`, out-of-scope models are rejected. */
-  scope?: ModelScopeConfig;
-  /** Origin of the requested model: explicit caller-supplied (hard error) vs inherited (warn). Defaults to `"inherited"`. */
+interface ResolveSubagentModelOverrideOptions extends BuildModelCandidatesOptions {
+  /** Explicit requests fail when out of scope. Inherited requests warn. */
   source?: ModelSource;
-  /** Called for warn-severity violations instead of `console.warn`. */
-  onWarn?: (violation: ModelScopeViolation) => void;
 }
 
 function defaultScopeWarn(violation: ModelScopeViolation): void {
@@ -307,7 +300,7 @@ export function isRetryableModelFailure(error: string | undefined): boolean {
   return RETRYABLE_MODEL_FAILURE_PATTERNS.some((pattern) => pattern.test(error));
 }
 
-export function formatModelAttemptNote(attempt: ModelAttemptSummary, nextModel?: string): string {
+export function formatModelAttemptNote(attempt: ModelAttempt, nextModel?: string): string {
   const failure = attempt.error?.trim() || `exit ${attempt.exitCode ?? 1}`;
   return nextModel
     ? `[fallback] ${attempt.model} failed: ${failure}. Retrying with ${nextModel}.`

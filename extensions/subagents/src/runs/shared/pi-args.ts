@@ -1,3 +1,4 @@
+import type { RunnerSubagentStep } from "./parallel-utils.ts";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -78,37 +79,31 @@ export function retiredNestedLaunchError(value?: unknown): string | undefined {
     : undefined;
 }
 
-interface BuildPiArgsInput {
-  parentSessionId?: string;
+interface BuildPiArgsInput extends Pick<
+  RunnerSubagentStep,
+  | "parentSessionId"
+  | "task"
+  | "sessionFile"
+  | "model"
+  | "systemPromptMode"
+  | "inheritProjectContext"
+  | "inheritSkills"
+  | "tools"
+  | "extensions"
+  | "subagentOnlyExtensions"
+  | "supervisorBridge"
+  | "systemPrompt"
+  | "cwd"
+  | "projectAgentGuidance"
+  | "ticketId"
+> {
   baseArgs: string[];
-  task: string;
   sessionEnabled: boolean;
   sessionDir?: string;
-  sessionFile?: string;
-  model?: string;
   thinking?: string | false;
-  systemPromptMode?: "append" | "replace";
-  inheritProjectContext: boolean;
-  inheritSkills: boolean;
   requireReadTool?: boolean;
-  /**
-   * Explicit child tool policy from parsing.
-   * `undefined` inherits Pi defaults; `null` is an explicit zero-tool policy; arrays are
-   * exact named allowlists with optional extension paths.
-   */
-  tools?: string[] | null;
-  extensions?: string[];
-  subagentOnlyExtensions?: string[];
-  /** Explicit agent capability; false opts out of native supervisor coordination. */
-  supervisorBridge?: boolean;
-  systemPrompt?: string | null;
-  cwd?: string;
   runId?: string;
   childAgentName?: string;
-  /** True only when the parent selected the canonical installer-managed TLH prompt. */
-  projectAgentGuidance?: boolean;
-  /** Validated ticket identity for the canonical developer child. */
-  ticketId?: string;
   childIndex?: number;
   steerInboxDir?: string;
 }

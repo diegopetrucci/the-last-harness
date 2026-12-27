@@ -1,3 +1,4 @@
+import type { SystemPromptMode } from "../../agents/agents.ts";
 import type { ExecutionTimeoutOwner } from "../../agents/execution-ceiling.ts";
 import type {
   MaxOutputConfig,
@@ -47,7 +48,7 @@ export interface RunnerSubagentStep {
   /** Explicit agent capability controlling generic supervisor bridge support. */
   supervisorBridge?: boolean;
   systemPrompt?: string | null;
-  systemPromptMode?: "append" | "replace";
+  systemPromptMode?: SystemPromptMode;
   inheritProjectContext: boolean;
   inheritSkills: boolean;
   skills?: string[];
