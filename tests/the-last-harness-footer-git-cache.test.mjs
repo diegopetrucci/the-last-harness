@@ -1322,3 +1322,30 @@ test("cwd changes clear stale PR state and notify even when the new git read fai
     cache.dispose();
   }
 });
+
+test("a second cwd change during status collection still notifies when leaving Git", async () => {
+  let cwd = "/a";
+  const seen = [];
+  const cache = new FooterGitCache({
+    cwd: () => cwd,
+    clock: createFakeClock(),
+    skipInitialRefresh: true,
+    onChange: () => seen.push(cache.getStatusSnapshot()?.branch),
+    runner: async (_command, args, options) => {
+      if (args[0] === "symbolic-ref") return handleSymbolicRef(args);
+      if (options.cwd === "/b") cwd = "/c";
+      if (options.cwd === "/c") return { exitCode: 128, stdout: "", stderr: "not a repository" };
+      return { exitCode: 0, stdout: gitStatusStdout(), stderr: "" };
+    },
+  });
+  try {
+    await cache.refresh();
+    cwd = "/b";
+    await cache.refresh();
+    assert.deepEqual(seen, ["main", undefined]);
+    await cache.refresh();
+    assert.deepEqual(seen, ["main", undefined]);
+  } finally {
+    cache.dispose();
+  }
+});

@@ -194,14 +194,15 @@ export class FooterGitCache {
         return run;
     }
     async runRefresh() {
+        const previousStatusSnapshot = this.statusSnapshot;
+        const previousPullRequestSnapshot = this.pullRequestSnapshot;
         const cwd = this.cwd();
         await this.refreshRepository(cwd);
         if (!this.disposed && this.cwd() !== cwd)
             await this.refreshRepository(this.cwd());
+        this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
     }
     async refreshRepository(cwd) {
-        const previousStatusSnapshot = this.statusSnapshot;
-        const previousPullRequestSnapshot = this.pullRequestSnapshot;
         const cwdChanged = this.lastSeenCwd !== undefined && cwd !== this.lastSeenCwd;
         if (cwdChanged) {
             this.statusSnapshot = undefined;
@@ -216,9 +217,6 @@ export class FooterGitCache {
             return;
         }
         if (result.kind === "transient") {
-            if (cwdChanged) {
-                this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
-            }
             return;
         }
         if (result.kind === "not-a-repo") {
@@ -227,7 +225,6 @@ export class FooterGitCache {
             this.lastSeenBranch = undefined;
             this.lastSeenUpstream = undefined;
             this.lastPrFetchMs = undefined;
-            this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
             return;
         }
         const status = result.status;
@@ -245,7 +242,6 @@ export class FooterGitCache {
         this.lastSeenUpstream = upstream;
         if (!isValidBranch) {
             this.pullRequestSnapshot = undefined;
-            this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
             return;
         }
         const isDefault = await this.isDefaultBranch(branch, cwd);
@@ -254,7 +250,6 @@ export class FooterGitCache {
         }
         if (isDefault) {
             this.pullRequestSnapshot = undefined;
-            this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
             return;
         }
         const now = this.now();
@@ -277,7 +272,6 @@ export class FooterGitCache {
                 this.pullRequestSnapshot = undefined;
             }
         }
-        this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
     }
     emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot) {
         if (this.disposed) {

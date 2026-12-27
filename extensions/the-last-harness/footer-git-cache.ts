@@ -319,20 +319,17 @@ export class FooterGitCache {
   }
 
   private async runRefresh(): Promise<void> {
-    // A concurrent refresh shares this promise. If the context moved, perform
-    // one catch-up read for its new repository before releasing the promise.
+    // Both reads can clear stale state. Compare once against the last published snapshots.
+    const previousStatusSnapshot = this.statusSnapshot;
+    const previousPullRequestSnapshot = this.pullRequestSnapshot;
     const cwd = this.cwd();
     await this.refreshRepository(cwd);
     if (!this.disposed && this.cwd() !== cwd) await this.refreshRepository(this.cwd());
+    this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
   }
 
   private async refreshRepository(cwd: string): Promise<void> {
-    const previousStatusSnapshot = this.statusSnapshot;
-    const previousPullRequestSnapshot = this.pullRequestSnapshot;
     const cwdChanged = this.lastSeenCwd !== undefined && cwd !== this.lastSeenCwd;
-
-    // Clear cwd-invalid PR state after capturing the previous snapshots so the
-    // transition still reaches onChange, including when git fails early.
     if (cwdChanged) {
       this.statusSnapshot = undefined;
       this.pullRequestSnapshot = undefined;
@@ -347,13 +344,7 @@ export class FooterGitCache {
       return;
     }
     if (result.kind === "transient") {
-      // Timeout, spawn error, or exit-0-but-unparseable. Likely transient;
-      // keep last-known status and retry on the next tick. A cwd transition
-      // already invalidated PR state, so still notify about that visible
-      // change instead of losing it on this early return.
-      if (cwdChanged) {
-        this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
-      }
+      // Keep any last-known snapshots for this cwd and retry on the next tick.
       return;
     }
     if (result.kind === "not-a-repo") {
@@ -365,7 +356,6 @@ export class FooterGitCache {
       this.lastSeenBranch = undefined;
       this.lastSeenUpstream = undefined;
       this.lastPrFetchMs = undefined;
-      this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
       return;
     }
     const status = result.status;
@@ -392,7 +382,6 @@ export class FooterGitCache {
 
     if (!isValidBranch) {
       this.pullRequestSnapshot = undefined;
-      this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
       return;
     }
 
@@ -404,7 +393,6 @@ export class FooterGitCache {
     }
     if (isDefault) {
       this.pullRequestSnapshot = undefined;
-      this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
       return;
     }
 
@@ -435,8 +423,6 @@ export class FooterGitCache {
       // Otherwise (same context, gh failed): keep the prior PR snapshot.
     }
     // Within TTL and with no transition: skip gh and keep existing PR state.
-
-    this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
   }
 
   private emitChangeIfSnapshotsChanged(
