@@ -1,3 +1,5 @@
+import type { InstallerPathOptions } from "./tlh-install-paths.mjs";
+import type { FileIdentity } from "./tlh-settings-cas.mjs";
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -59,6 +61,17 @@ export async function verifyPinnedInstaller(
         url +
         ". Use --track ref for branches.",
     );
+}
+
+export interface CommandEnvironment {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+}
+export interface SpawnCaptureOptions extends CommandEnvironment {
+  allowFailure?: boolean;
+}
+export interface RunCommandOptions extends CommandEnvironment {
+  displayArgs?: readonly string[];
 }
 
 interface JsonReadOptions<T> {
@@ -292,14 +305,11 @@ function validateBackupSourcePathStats(
   if (!stats.isFile()) throwNonRegularBackupSource(path, label);
 }
 
-function backupSourceIdentity(stats: { dev: number; ino: number }): { dev: number; ino: number } {
+function backupSourceIdentity(stats: FileIdentity): FileIdentity {
   return { dev: stats.dev, ino: stats.ino };
 }
 
-function sameBackupSourceIdentity(
-  left: { dev: number; ino: number },
-  right: { dev: number; ino: number },
-): boolean {
+function sameBackupSourceIdentity(left: FileIdentity, right: FileIdentity): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
@@ -532,7 +542,7 @@ export { pathIsInNormalPiConfig };
 export function assertNotInNormalPiConfig(
   path: string,
   message: string | ((path: string) => string),
-  options: { homeDir?: string; alreadyNormalized?: boolean } = {},
+  options: Pick<InstallerPathOptions, "homeDir" | "alreadyNormalized"> = {},
 ): void {
   if (!pathIsInNormalPiConfig(path, options)) return;
   throw new Error(typeof message === "function" ? message(path) : message);

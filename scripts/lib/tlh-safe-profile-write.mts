@@ -1,3 +1,4 @@
+import type { FileIdentity } from "./tlh-settings-cas.mjs";
 import {
   chmodSync,
   existsSync,
@@ -25,14 +26,9 @@ import { readRegularFileForBackup } from "./tlh-install-utils.mjs";
 
 type ProfileWriteContent = string | NodeJS.ArrayBufferView;
 
-interface TempArtifactIdentity {
-  dev: number;
-  ino: number;
-}
-
 interface CleanupAncestryEntry {
   path: string;
-  identity: TempArtifactIdentity;
+  identity: FileIdentity;
   realpath: string;
 }
 
@@ -42,6 +38,8 @@ interface BeforeCommitContext {
   tempDir: string;
   tempTarget: string;
 }
+
+type ProfileWriteOptions = Pick<SafeProfileWriteOptions, "mode" | "encoding">;
 
 interface SafeProfileWriteOptions extends InstallerPathOptions {
   mode?: number;
@@ -107,14 +105,14 @@ function writeOptionsFor(
   content: ProfileWriteContent,
   mode: number | undefined,
   encoding: BufferEncoding | undefined,
-): { mode?: number; encoding?: BufferEncoding } {
-  const options: { mode?: number; encoding?: BufferEncoding } = {};
+): ProfileWriteOptions {
+  const options: ProfileWriteOptions = {};
   if (mode !== undefined) options.mode = mode;
   if (typeof content === "string") options.encoding = encoding || "utf8";
   return options;
 }
 
-function tempDirIdentity(tempDir: string, action = "clean up"): TempArtifactIdentity {
+function tempDirIdentity(tempDir: string, action = "clean up"): FileIdentity {
   let stats;
   try {
     stats = lstatSync(tempDir);
@@ -130,7 +128,7 @@ function tempDirIdentity(tempDir: string, action = "clean up"): TempArtifactIden
   return { dev: stats.dev, ino: stats.ino };
 }
 
-function tempFileIdentity(tempTarget: string, action = "commit"): TempArtifactIdentity {
+function tempFileIdentity(tempTarget: string, action = "commit"): FileIdentity {
   let stats;
   try {
     stats = lstatSync(tempTarget);
@@ -148,8 +146,8 @@ function tempFileIdentity(tempTarget: string, action = "commit"): TempArtifactId
 
 function assertTempArtifactIdentity(
   path: string,
-  expectedIdentity: TempArtifactIdentity,
-  actualIdentity: TempArtifactIdentity,
+  expectedIdentity: FileIdentity,
+  actualIdentity: FileIdentity,
   label: string,
   action = "commit",
 ): void {
@@ -158,10 +156,7 @@ function assertTempArtifactIdentity(
   }
 }
 
-function sameIdentity(
-  actualIdentity: TempArtifactIdentity,
-  expectedIdentity: TempArtifactIdentity,
-): boolean {
+function sameIdentity(actualIdentity: FileIdentity, expectedIdentity: FileIdentity): boolean {
   return actualIdentity.dev === expectedIdentity.dev && actualIdentity.ino === expectedIdentity.ino;
 }
 
@@ -211,9 +206,9 @@ function cleanupAncestryUnchanged(ancestry: readonly CleanupAncestryEntry[]): bo
 
 function cleanupTempDir(
   tempDir: string,
-  expectedTempDirIdentity: TempArtifactIdentity,
+  expectedTempDirIdentity: FileIdentity,
   tempTarget: string,
-  expectedTempTargetIdentity: TempArtifactIdentity | undefined,
+  expectedTempTargetIdentity: FileIdentity | undefined,
   committed: boolean,
   cleanupAncestry: readonly CleanupAncestryEntry[],
 ): void {
@@ -279,7 +274,7 @@ export function writeSafeProfileFile(
   const tempDir = mkdtempSync(join(parent, `.${base}.tmp.`));
   const expectedTempDirIdentity = tempDirIdentity(tempDir);
   const tempTarget = join(tempDir, base);
-  let expectedTempTargetIdentity: TempArtifactIdentity | undefined;
+  let expectedTempTargetIdentity: FileIdentity | undefined;
   let committed = false;
 
   try {

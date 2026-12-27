@@ -1,4 +1,10 @@
 #!/usr/bin/env node
+import type {
+  CommandEnvironment,
+  RunCommandOptions,
+  SpawnCaptureOptions,
+} from "./lib/tlh-install-utils.mjs";
+import type { InstallerPathConfig, InstallerSettingsPaths } from "./lib/tlh-install-paths.mjs";
 import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
 import { randomUUID } from "node:crypto";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
@@ -107,7 +113,6 @@ import {
   formatSupportFileManifest,
   installableSupportFiles,
   supportFileManifest,
-  type SupportFileDescriptor,
 } from "./lib/tlh-install-support-manifest.mjs";
 import {
   PI_PACKAGE_NAME,
@@ -172,30 +177,27 @@ interface ParsedArgs extends Record<string, unknown> {
   piInstalledByTlhOverride: boolean | undefined;
 }
 
-interface InstallConfig extends ParsedArgs {
+interface InstallConfig
+  extends
+    ParsedArgs,
+    InstallerSettingsPaths,
+    Required<Pick<InstallerPathConfig, "binDir" | "wrapperPath">>,
+    Pick<
+      SupportFilesConfig,
+      "keybindingsPath" | "rawBase" | "subagentPrompts" | "supportFiles" | "localRepoCandidate"
+    > {
   env: NodeJS.ProcessEnv;
-  homeDir: string;
-  agentDir: string;
-  binDir: string;
-  settingsPath: string;
-  keybindingsPath: string;
   supportDir: string;
   statePath: string;
-  wrapperPath: string;
   packageRoot: string;
   packageHelperRoot: string;
   packageSource: string;
   packageSourceIsDefault: boolean;
-  rawBase: string;
   updateTrack: UpdateTrack;
-  subagentPrompts: string[];
-  supportFiles: SupportFileDescriptor[];
   piInstalledByTlh: boolean | undefined;
   piCmd: string;
-  supportFilePaths: Record<string, string>;
   scriptPath: string;
   scriptDir: string;
-  localRepoCandidate: string;
   tmpDir: string;
   supportFilesDryRunSkipped: boolean;
   gnosisSummary: string;
@@ -207,18 +209,6 @@ interface CommandFailureContext {
   output: string;
   displayArgs: Iterable<unknown>;
   cwd?: string;
-}
-
-interface RunCommandOptions {
-  cwd?: string;
-  env?: NodeJS.ProcessEnv;
-  displayArgs?: CommandArgs;
-}
-
-interface SpawnCaptureOptions {
-  cwd?: string;
-  env?: NodeJS.ProcessEnv;
-  allowFailure?: boolean;
 }
 
 interface RunNodeScriptOptions {
@@ -754,7 +744,7 @@ function gitCheckoutIo(config: InstallConfig) {
     runCommand: (
       _gitConfig: GitInstallConfig,
       commandArgs: string[],
-      options?: { cwd?: string; env?: NodeJS.ProcessEnv },
+      options?: CommandEnvironment,
     ) => runCommand(config, commandArgs, options),
     runInDir: (_gitConfig: GitInstallConfig, dir: string, commandArgs: string[]) =>
       runCommand(config, commandArgs, { cwd: dir }),
