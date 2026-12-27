@@ -154,12 +154,7 @@ export interface ControlConfig {
   notifyChannels?: ControlNotificationChannel[];
 }
 
-export interface ResolvedControlConfig {
-  enabled: boolean;
-  needsAttentionAfterMs: number;
-  notifyOn: ControlEventType[];
-  notifyChannels: ControlNotificationChannel[];
-}
+export type ResolvedControlConfig = Required<ControlConfig>;
 
 export interface ControlEvent {
   type: ControlEventType;
@@ -347,11 +342,7 @@ interface ToolCallSummary {
   expandedText?: string;
 }
 
-interface ProgressSummary {
-  toolCount: number;
-  tokens: number;
-  durationMs: number;
-}
+type ProgressSummary = Pick<AgentProgress, "toolCount" | "tokens" | "durationMs">;
 
 // ============================================================================
 // Results
@@ -379,6 +370,9 @@ export type ChildProcessCleanupSkippedReason =
   | "soft_pause"
   | "unsupported_platform"
   | "process_group_unavailable";
+
+export type KillFn = (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+export type PidLiveness = "alive" | "dead" | "unknown";
 
 export interface ChildProcessCleanupResult {
   supported: boolean;
@@ -485,12 +479,7 @@ export interface Details {
     dir: string;
     files: ArtifactPaths[];
   };
-  truncation?: {
-    truncated: boolean;
-    originalBytes?: number;
-    originalLines?: number;
-    artifactPath?: string;
-  };
+  truncation?: Omit<TruncationResult, "text">;
   /** Number of direct children in the execution plan. */
   totalSteps?: number;
   // Aggregated child usage across all agents in the run
@@ -579,6 +568,104 @@ export interface AsyncStartedEvent {
   deadlineAt?: number;
 }
 
+export interface AsyncRunSelector {
+  id?: string;
+  /** Trusted callers can override the directory. This is never model-facing. */
+  dir?: string;
+  /** Direct child selected for pause or continuation guidance. */
+  index?: number;
+}
+
+export type AsyncStatusStep = {
+  agent: string;
+  status:
+    | "pending"
+    | "running"
+    | "pausing"
+    | "complete"
+    | "completed"
+    | "failed"
+    | "paused"
+    | "continued"
+    | "cancelled";
+  sessionFile?: string;
+  transcriptPath?: string;
+  transcriptError?: string;
+  activityState?: ActivityState;
+  /** Stable identity for the currently active idle attention episode. */
+  idleEpisodeId?: string;
+  /** Active compaction operation, when one is in progress. */
+  compaction?: { reason: CompactionReason };
+  lastActivityAt?: number;
+  currentTool?: string;
+  currentToolArgs?: string;
+  currentToolStartedAt?: number;
+  currentPath?: string;
+  interruptRequestedAt?: number;
+  recentTools?: RecentTool[];
+  recentOutput?: string[];
+  turnCount?: number;
+  toolCount?: number;
+  startedAt?: number;
+  endedAt?: number;
+  durationMs?: number;
+  /** Consumed active runtime for this child instance's role budget. */
+  activeRuntimeMs?: number;
+  /** Timestamp of the last authoritative active-runtime checkpoint. */
+  activeRuntimeCheckpointAt?: number;
+  /** Normalized ticket ID, when assigned. */
+  ticketId?: string;
+  /** Internal prompt policy captured for this child; absent legacy evidence is normal. */
+  promptVariant?: SubagentPromptVariant;
+  /** Per-child terminal state and evidence-only facts, when persisted. */
+  terminalResult?: SubagentTerminalResult;
+  timeoutMs?: number;
+  deadlineAt?: number;
+  exitCode?: number | null;
+  exitSignal?: NodeJS.Signals;
+  timedOut?: boolean;
+  /** Internal timeout boundary that owns a timed-out child, when known. */
+  timeoutOwner?: ExecutionTimeoutOwner;
+  contextUsage?: ContextUsageDiagnostics;
+  contextPressure?: ContextPressureProjection;
+  contextPressureCrossedThresholds?: ContextPressureThreshold[];
+  terminationReason?: SubagentTerminationReason;
+  tokens?: TokenUsage;
+  skills?: string[];
+  skillsWarning?: string;
+  model?: string;
+  thinking?: string;
+  modelIdentity?: SubagentModelIdentity;
+  modelResolution?: SubagentModelResolution;
+  attemptedModels?: string[];
+  modelAttempts?: ModelAttempt[];
+  modelFallbackNotice?: string;
+  totalCost?: CostSummary;
+  steerCount?: number;
+  lastSteerAt?: number;
+  error?: string;
+  stderr?: string;
+  stderrTruncated?: boolean;
+  protocolOutputLimit?: ProtocolOutputLimit;
+  processCleanup?: ChildProcessCleanupResult;
+  pause?: AsyncPauseMetadata;
+  cancel?: AsyncCancellationMetadata;
+  /** Exact approved project-agent config/provenance; never includes a capability. */
+  projectAgent?: ProjectAgentIdentity;
+  /**
+   * Dispatch-time snapshot of child location facts. Present only when the
+   * child cwd differs from the parent session cwd; absent for same-cwd steps.
+   */
+  childLocation?: ChildLocationSnapshot;
+  /**
+   * Fully resolved per-child dispatch cwd. Written by the status owner from
+   * the plan task cwd at run start. Preferred over childLocation.childCwd and
+   * run-level cwd on revival; absent in artifacts written before this field
+   * was introduced.
+   */
+  cwd?: string;
+};
+
 export interface AsyncStatus {
   lifecycleArtifactVersion?: SubagentLifecycleArtifactVersion;
   /** Internal-only marker for a caller that owns terminal settlement. */
@@ -616,100 +703,12 @@ export interface AsyncStatus {
   /** Run-level cleanup evidence retained when the owner stops the runner. */
   processCleanup?: ChildProcessCleanupResult;
   /** Internal timeout boundary that owns a timed-out child, when known. */
-  timeoutOwner?: "role" | "run";
+  timeoutOwner?: ExecutionTimeoutOwner;
   pid?: number;
   cwd?: string;
   currentStep?: number;
   pendingAppends?: number;
-  steps?: Array<{
-    agent: string;
-    status:
-      | "pending"
-      | "running"
-      | "pausing"
-      | "complete"
-      | "completed"
-      | "failed"
-      | "paused"
-      | "continued"
-      | "cancelled";
-    sessionFile?: string;
-    transcriptPath?: string;
-    transcriptError?: string;
-    activityState?: ActivityState;
-    /** Stable identity for the currently active idle attention episode. */
-    idleEpisodeId?: string;
-    /** Active compaction operation, when one is in progress. */
-    compaction?: { reason: CompactionReason };
-    lastActivityAt?: number;
-    currentTool?: string;
-    currentToolArgs?: string;
-    currentToolStartedAt?: number;
-    currentPath?: string;
-    interruptRequestedAt?: number;
-    recentTools?: RecentTool[];
-    recentOutput?: string[];
-    turnCount?: number;
-    toolCount?: number;
-    startedAt?: number;
-    endedAt?: number;
-    durationMs?: number;
-    /** Consumed active runtime for this child instance's role budget. */
-    activeRuntimeMs?: number;
-    /** Timestamp of the last authoritative active-runtime checkpoint. */
-    activeRuntimeCheckpointAt?: number;
-    /** Normalized ticket ID, when assigned. */
-    ticketId?: string;
-    /** Internal prompt policy captured for this child; absent legacy evidence is normal. */
-    promptVariant?: SubagentPromptVariant;
-    /** Per-child terminal state and evidence-only facts, when persisted. */
-    terminalResult?: SubagentTerminalResult;
-    timeoutMs?: number;
-    deadlineAt?: number;
-    exitCode?: number | null;
-    exitSignal?: NodeJS.Signals;
-    timedOut?: boolean;
-    /** Internal timeout boundary that owns a timed-out child, when known. */
-    timeoutOwner?: "role" | "run";
-    contextUsage?: ContextUsageDiagnostics;
-    contextPressure?: ContextPressureProjection;
-    contextPressureCrossedThresholds?: ContextPressureThreshold[];
-    terminationReason?: SubagentTerminationReason;
-    tokens?: TokenUsage;
-    skills?: string[];
-    skillsWarning?: string;
-    model?: string;
-    thinking?: string;
-    modelIdentity?: SubagentModelIdentity;
-    modelResolution?: SubagentModelResolution;
-    attemptedModels?: string[];
-    modelAttempts?: ModelAttempt[];
-    modelFallbackNotice?: string;
-    totalCost?: CostSummary;
-    steerCount?: number;
-    lastSteerAt?: number;
-    error?: string;
-    stderr?: string;
-    stderrTruncated?: boolean;
-    protocolOutputLimit?: ProtocolOutputLimit;
-    processCleanup?: ChildProcessCleanupResult;
-    pause?: AsyncPauseMetadata;
-    cancel?: AsyncCancellationMetadata;
-    /** Exact approved project-agent config/provenance; never includes a capability. */
-    projectAgent?: ProjectAgentIdentity;
-    /**
-     * Dispatch-time snapshot of child location facts. Present only when the
-     * child cwd differs from the parent session cwd; absent for same-cwd steps.
-     */
-    childLocation?: ChildLocationSnapshot;
-    /**
-     * Fully resolved per-child dispatch cwd. Written by the status owner from
-     * the plan task cwd at run start. Preferred over childLocation.childCwd and
-     * run-level cwd on revival; absent in artifacts written before this field
-     * was introduced.
-     */
-    cwd?: string;
-  }>;
+  steps?: AsyncStatusStep[];
   sessionDir?: string;
   outputFile?: string;
   totalTokens?: TokenUsage;
@@ -719,7 +718,7 @@ export interface AsyncStatus {
   projectAgents?: ProjectAgentIdentity[];
 }
 
-export type AsyncJobStep = NonNullable<AsyncStatus["steps"]>[number] & {
+export type AsyncJobStep = AsyncStatusStep & {
   index?: number;
 };
 
@@ -812,51 +811,50 @@ export interface AsyncResultArtifact {
   totalTasks?: number;
 }
 
-export interface AsyncJobState {
-  /** Optional privacy-safe run-level telemetry restored with the lifecycle. */
-  telemetry?: import("./telemetry.ts").SubagentRunTelemetry;
+export interface AsyncJobState
+  extends
+    Pick<
+      AsyncStatus,
+      | "telemetry"
+      | "awaited"
+      | "lifecycle"
+      | "pid"
+      | "sessionId"
+      | "activityState"
+      | "lastActivityAt"
+      | "currentTool"
+      | "currentToolStartedAt"
+      | "currentPath"
+      | "turnCount"
+      | "toolCount"
+      | "steerCount"
+      | "lastSteerAt"
+      | "currentStep"
+      | "timeoutMs"
+      | "deadlineAt"
+      | "timedOut"
+      | "sessionDir"
+      | "outputFile"
+      | "totalTokens"
+      | "sessionFile"
+      | "projectAgents"
+    >,
+    Partial<Pick<AsyncStatus, "mode" | "startedAt">> {
   asyncId: string;
   asyncDir: string;
-  /** Internal-only marker retained while an awaited run is visible. */
-  awaited?: boolean;
-  status: AsyncLifecycleState;
-  /** Continuation metadata projects launch semantics without a legacy status label. */
-  lifecycle?: AsyncStatus["lifecycle"];
-  pid?: number;
-  sessionId?: string;
-  activityState?: ActivityState;
-  lastActivityAt?: number;
-  currentTool?: string;
-  currentToolStartedAt?: number;
-  currentPath?: string;
+  status: AsyncStatus["state"];
   interruptRequestedAt?: number;
-  turnCount?: number;
-  toolCount?: number;
-  steerCount?: number;
-  lastSteerAt?: number;
-  mode?: SubagentRunMode;
   agents?: string[];
-  currentStep?: number;
   steps?: AsyncJobStep[];
   stepsTotal?: number;
   runningSteps?: number;
   completedSteps?: number;
-  startedAt?: number;
   updatedAt?: number;
-  timeoutMs?: number;
-  deadlineAt?: number;
-  timedOut?: boolean;
-  sessionDir?: string;
-  outputFile?: string;
-  totalTokens?: TokenUsage;
-  sessionFile?: string;
   controlEventCursor?: number;
   /** True while the cursor is inside an oversized JSONL record. */
   controlEventSkippingOversizedLine?: boolean;
   /** Device/inode identity of the events file at the cursor. */
   controlEventFileIdentity?: string;
-  /** Safe per-child captures retained for the run lifecycle. */
-  projectAgents?: ProjectAgentIdentity[];
 }
 
 export interface SubagentState {
@@ -908,17 +906,10 @@ export const SUBAGENT_CONTROL_EVENT = "subagent:control-event";
 // runtime imports never cross out of the generated subagents source root.
 export const SUBAGENT_ASYNC_RESTORED_EVENT = "subagent:async-restored";
 
-export type SubagentAsyncRestoredJob = {
-  runId: string;
-  asyncDir: string;
-  sessionId: string;
-  pid?: number;
-};
-
-export type SubagentAsyncRestoredEvent = {
-  sessionId: string;
-  jobs: readonly SubagentAsyncRestoredJob[];
-};
+export type {
+  SubagentAsyncRestoredJob,
+  SubagentAsyncRestoredEvent,
+} from "../../../shared/subagent-restore-contract.ts";
 
 interface TopLevelParallelConfig {
   maxTasks?: number;

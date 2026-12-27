@@ -1,4 +1,3 @@
-import type { OutputMode } from "../../shared/types.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { getTlhProjectAgentAccess } from "../../../../the-last-harness/project-agent-access.mjs";
 import type { AgentConfig, AgentDiscoveryDiagnostic, AgentScope } from "../../agents/agents.ts";
@@ -6,7 +5,9 @@ import type { ProjectAgentTrustStore } from "../../agents/project-agent-loader.t
 import type {
   ControlConfig,
   ExtensionConfig,
+  KillFn,
   MaxOutputConfig,
+  OutputMode,
   ResolvedArtifactConfig,
   SubagentState,
 } from "../../shared/types.ts";
@@ -112,7 +113,7 @@ export interface ExecutorDeps {
   /** Narrow functional seams for exercising async dispatch without spawning a child. */
   executeAsyncSingle?: typeof import("../background/async-execution.ts").executeAsyncSingle;
   executeAsyncParallel?: typeof import("../background/async-execution.ts").executeAsyncParallel;
-  kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+  kill?: KillFn;
   /** Parent-captured telemetry provenance forwarded to child runs. */
   telemetryProvenance?: import("../../shared/telemetry.ts").SubagentTelemetryProvenance;
 }
