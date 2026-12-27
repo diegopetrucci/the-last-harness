@@ -1,6 +1,6 @@
 // Generated from scripts/lib/tlh-install-package-source.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 function splitGitRef(url) {
     const hashSeparator = url.lastIndexOf("#");
@@ -171,4 +171,8 @@ export function packageSourceInstallDir(source, options = {}) {
     if (trimmed && isLocalPackageSource(trimmed))
         return resolveLocalPackageSource(trimmed, options);
     return "";
+}
+/** Pi keeps this file next to a checkout while it replaces the contents, and rebuilds a checkout that still has it. */
+export function piUpdateMarkerPath(targetDir) {
+    return join(dirname(targetDir), `.${basename(targetDir)}.pi-update-incomplete`);
 }
