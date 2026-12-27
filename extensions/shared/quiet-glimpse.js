@@ -166,3 +166,68 @@ export async function openQuietGlimpse(html, options = {}) {
     });
     return new QuietGlimpseWindowImpl(proc, html);
 }
+export const ANNOTATION_CLOSE_DELAY_MS = 250;
+export class AnnotationWindows {
+    #active = null;
+    #opening = null;
+    #generation = 0;
+    #suppressed = new WeakSet();
+    #onRelease;
+    constructor(onRelease) {
+        this.#onRelease = onRelease;
+    }
+    get busy() {
+        return this.#active !== null || this.#opening !== null;
+    }
+    begin() {
+        return (this.#opening = this.#generation);
+    }
+    current(generation) {
+        return generation === this.#generation;
+    }
+    finishOpening(generation) {
+        if (this.#opening === generation)
+            this.#opening = null;
+    }
+    attach(window, generation) {
+        if (!this.current(generation)) {
+            this.#discard(window);
+            return false;
+        }
+        this.#active = window;
+        this.finishOpening(generation);
+        return true;
+    }
+    owns(window) {
+        return this.#active === window;
+    }
+    release(window) {
+        if (!this.owns(window))
+            return;
+        this.#active = null;
+        this.#onRelease?.();
+    }
+    suppressed(window) {
+        return this.#suppressed.has(window);
+    }
+    #discard(window) {
+        this.#suppressed.add(window);
+        try {
+            window.close();
+        }
+        catch {
+        }
+    }
+    close() {
+        const window = this.#active;
+        if (window) {
+            this.release(window);
+            this.#discard(window);
+        }
+    }
+    shutdown() {
+        this.#generation++;
+        this.#opening = null;
+        this.close();
+    }
+}

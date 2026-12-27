@@ -1,3 +1,4 @@
+import { GIT_SYMBOLIC_REF_ARGS } from "../shared/git-refs.js";
 import { spawn } from "node:child_process";
 import {
   parseGitStatusPorcelainV2,
@@ -77,7 +78,6 @@ const DEFAULT_PULL_REQUEST_REFRESH_INTERVAL_MS = 300_000;
 
 const GIT_STATUS_ARGS = ["--no-optional-locks", "status", "--porcelain=v2", "--branch"] as const;
 /** Local-only default branch detection; cached per cwd and never performs network discovery. */
-const GIT_SYMBOLIC_REF_ARGS = ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"] as const;
 const GH_PR_VIEW_ARGS = ["pr", "view", "--json", "number,state,isDraft,url,title"] as const;
 
 function defaultRunner(

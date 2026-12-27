@@ -2,11 +2,16 @@
 // Adapted from @ryan_nookpi/pi-extension-diff-review (MIT), itself inspired by
 // badlogic/pi-diff-review. See ./README.md for attribution details and
 // ../../docs/upstream-sync-inventory.md for sync/review guidance.
+import { inlineJson } from "../shared/annotation-html.js";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { readSystemClipboard, writeSystemClipboard } from "./clipboard.js";
 import { getCommitFiles, getReviewWindowData, loadReviewFileContents } from "./git.js";
 import { composeReviewPrompt } from "./prompt.js";
-import { openQuietGlimpse, type QuietGlimpseWindow } from "../shared/quiet-glimpse.js";
+import {
+  openQuietGlimpse,
+  AnnotationWindows,
+  ANNOTATION_CLOSE_DELAY_MS,
+} from "../shared/quiet-glimpse.js";
 import type {
   CommentSide,
   DiffReviewComment,
@@ -156,10 +161,6 @@ function parseWindowMessage(data: unknown): ReviewWindowMessage | null {
   }
 }
 
-function escapeForInlineScript(value: string): string {
-  return value.replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
-}
-
 function hasReviewFeedback(payload: ReviewSubmitPayload): boolean {
   return (
     payload.overallComment.trim().length > 0 ||
@@ -191,44 +192,24 @@ export function createAnnotateGitDiffController(
   const setTimer = dependencies.setTimeoutFn ?? setTimeout;
   const clearTimer = dependencies.clearTimeoutFn ?? clearTimeout;
 
-  let activeWindow: QuietGlimpseWindow | null = null;
+  const windows = new AnnotationWindows(stopActiveWatcher);
   let activeWatcher: RepoChangeWatcher | null = null;
-  let lifecycleGeneration = 0;
-  let openingGeneration: number | null = null;
-  const suppressedWindows = new WeakSet<QuietGlimpseWindow>();
-
   function stopActiveWatcher(): void {
     if (activeWatcher == null) return;
     activeWatcher.dispose();
     activeWatcher = null;
   }
 
-  function closeActiveWindow(options: { suppressResults?: boolean } = {}): void {
-    if (activeWindow == null) return;
-    const windowToClose = activeWindow;
-    activeWindow = null;
-    stopActiveWatcher();
-    if (options.suppressResults) {
-      suppressedWindows.add(windowToClose);
-    }
-    try {
-      windowToClose.close();
-    } catch {
-      // Window is already closing; ignore shutdown races.
-    }
-  }
-
   const handler = async (_args: string, ctx: ExtensionCommandContext): Promise<void> => {
-    if (activeWindow != null || openingGeneration != null) {
+    if (windows.busy) {
       ctx.ui.notify("A review window is already open.", "warning");
       return;
     }
 
-    const generation = lifecycleGeneration;
-    openingGeneration = generation;
+    const generation = windows.begin();
     try {
       let reviewData = await loadReviewWindowData(pi, ctx.cwd);
-      if (generation !== lifecycleGeneration) return;
+      if (!windows.current(generation)) return;
       const { repoRoot } = reviewData;
       if (reviewData.files.length === 0 && reviewData.commits.length === 0) {
         ctx.ui.notify("No reviewable files found.", "info");
@@ -241,17 +222,7 @@ export function createAnnotateGitDiffController(
         height: 1020,
         title: "TLH annotate-git-diff",
       });
-      if (generation !== lifecycleGeneration) {
-        suppressedWindows.add(window);
-        try {
-          window.close();
-        } catch {
-          // Window is already closing; ignore shutdown races.
-        }
-        return;
-      }
-      activeWindow = window;
-      openingGeneration = null;
+      if (!windows.attach(window, generation)) return;
 
       let reviewSnapshotVersion = 0;
       let latestRefreshRequestSequence = 0;
@@ -352,8 +323,8 @@ export function createAnnotateGitDiffController(
       };
 
       const sendWindowMessage = (message: ReviewHostMessage): void => {
-        if (activeWindow !== window) return;
-        const payload = escapeForInlineScript(JSON.stringify(message));
+        if (!windows.owns(window)) return;
+        const payload = inlineJson(message);
         window.send(`window.__reviewReceive(${payload});`);
       };
 
@@ -365,7 +336,7 @@ export function createAnnotateGitDiffController(
         },
         {
           onError: (error) => {
-            if (watcherWarningShown || activeWindow !== window) return;
+            if (watcherWarningShown || !windows.owns(window)) return;
             watcherWarningShown = true;
             ctx.ui.notify(`Review change watcher failed: ${error.message}`, "warning");
           },
@@ -430,10 +401,7 @@ export function createAnnotateGitDiffController(
             window.removeListener("message", onMessage);
             window.removeListener("closed", onClosed);
             window.removeListener("error", onError);
-            if (activeWindow === window) {
-              activeWindow = null;
-              stopActiveWatcher();
-            }
+            windows.release(window);
           };
 
           const settle = (value: ReviewSubmitPayload | ReviewCancelPayload | null): void => {
@@ -673,7 +641,7 @@ export function createAnnotateGitDiffController(
             closeTimer = setTimer(() => {
               closeTimer = null;
               settle(null);
-            }, 250);
+            }, ANNOTATION_CLOSE_DELAY_MS);
           };
 
           const onError = (error: Error): void => {
@@ -699,7 +667,7 @@ export function createAnnotateGitDiffController(
       void (async () => {
         try {
           const message = await terminalMessagePromise;
-          if (suppressedWindows.has(window)) return;
+          if (windows.suppressed(window)) return;
           if (message == null) return;
           if (message.type === "cancel") {
             ctx.ui.notify("Review cancelled.", "info");
@@ -716,7 +684,7 @@ export function createAnnotateGitDiffController(
             ctx.ui.notify("Review feedback sent to the agent.", "info");
           }
         } catch (error) {
-          if (suppressedWindows.has(window)) return;
+          if (windows.suppressed(window)) return;
           const message = error instanceof Error ? error.message : String(error);
           ctx.ui.notify(`Review failed: ${message}`, "error");
         }
@@ -724,23 +692,19 @@ export function createAnnotateGitDiffController(
 
       ctx.ui.notify("Opened native review window.", "info");
     } catch (error) {
-      if (generation !== lifecycleGeneration) return;
-      closeActiveWindow({ suppressResults: true });
+      if (!windows.current(generation)) return;
+      windows.close();
       const message = error instanceof Error ? error.message : String(error);
       ctx.ui.notify(`Review failed: ${message}`, "error");
     } finally {
-      if (openingGeneration === generation) {
-        openingGeneration = null;
-      }
+      windows.finishOpening(generation);
     }
   };
 
   return {
     handler,
     shutdown: () => {
-      lifecycleGeneration += 1;
-      openingGeneration = null;
-      closeActiveWindow({ suppressResults: true });
+      windows.shutdown();
     },
   };
 }
