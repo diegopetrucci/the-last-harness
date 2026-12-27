@@ -21,7 +21,12 @@ import { fileURLToPath } from "node:url";
 
 import type { JsonValue } from "@earendil-works/pi-ai";
 
-import { DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig } from "./lib/tlh-install-paths.mjs";
+import {
+  acquireProfileOperation,
+  type ProfileOperation,
+  DEFAULT_VALID_UPDATE_TRACKS,
+  pathIsProtectedPiConfig,
+} from "./lib/tlh-install-paths.mjs";
 import {
   formatSubagentExtensionConfigMigration,
   migrateSubagentExtensionConfig,
@@ -32,6 +37,8 @@ import {
   defaultTlhBinDir,
   expandHomePath,
   isPinnedTagRef,
+  pinnedInstallerUrl,
+  validateUpdateTarget,
 } from "./lib/tlh-install-utils.mjs";
 import { packageSourceOf, readDefaultExtensions } from "./lib/default-extensions.mjs";
 import {
@@ -535,9 +542,7 @@ function resolvePlan(
     throw new Error(`Update track '${track}' requires a ref. Pass --ref <ref>.`);
   }
   const requiredRef = ref!;
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
-    throw new Error(`Unsupported GitHub repo value: ${repo}`);
-  }
+  validateUpdateTarget(repo, track, ref);
 
   if (track === "latest-release") {
     return {
@@ -556,7 +561,7 @@ function resolvePlan(
       ref: requiredRef,
       packageSource,
       packageSourceIsDefault,
-      url: `https://github.com/${repo}/releases/download/${encodeURIComponent(requiredRef)}/install.sh`,
+      url: pinnedInstallerUrl(repo, requiredRef),
     };
   }
   return {
@@ -757,6 +762,14 @@ function reportSubagentExtensionConfigMigration(
 function runPackageUpdate(args: CliArgs): void {
   assertPackageUpdateTargetSafe(args.agentDir);
   assertPackageUpdateArgs(args);
+  const operation = args.dryRun ? undefined : acquireProfileOperation(args.agentDir);
+  try {
+    applyPackageUpdate(args, operation);
+  } finally {
+    operation?.release();
+  }
+}
+function applyPackageUpdate(args: CliArgs, operation: ProfileOperation | undefined): void {
   assertMcpAdapterExtensionUpdateSafe(args.agentDir);
   const sanitizedEnv = envWithSanitizedPath(process.env, args.agentDir);
   // Always use the absolute private TLH runtime pi binary rather than resolving
@@ -782,6 +795,7 @@ function runPackageUpdate(args: CliArgs): void {
     console.log("Updating The Last Harness isolated extensions...");
     if (args.verbose) console.log(`Pi: ${piCommand}`);
   }
+  operation?.beginProfileWrites();
   const result = spawnSync(piCommand, [...PACKAGE_UPDATE_ARGS], {
     stdio: "inherit",
     env: {

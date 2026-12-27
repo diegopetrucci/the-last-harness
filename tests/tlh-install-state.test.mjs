@@ -159,3 +159,22 @@ test("tlh-install-state refuses to write install-state outside the isolated tlh 
   assert.match(result.stderr, /refusing unsafe TLH install state/);
   assert.equal(existsSync(outsideStatePath), false);
 });
+
+test("the state writer rejects tracks the updater cannot read", (t) => {
+  const fixture = tempFixture(t);
+  assert.throws(() => runInstallState(fixture, ["--track", "made-up"]), /Unsupported update track/);
+  assert.equal(existsSync(fixture.statePath), false);
+});
+test("pinned targets require an available release installer, including non-semver tags", async () => {
+  const { verifyPinnedInstaller } = await import("../scripts/lib/tlh-install-utils.mjs");
+  const probe = async (url, options) => {
+    assert.equal(options.method, "HEAD");
+    assert.match(
+      url,
+      /^https:\/\/github.com\/test\/example\/releases\/download\/(main|spring%2Fpreview)\/install.sh$/,
+    );
+    return new Response(null, { status: url.includes("/main/") ? 404 : 200 });
+  };
+  await assert.rejects(verifyPinnedInstaller("test/example", "main", probe), /Use --track ref/);
+  await verifyPinnedInstaller("test/example", "spring/preview", probe);
+});
