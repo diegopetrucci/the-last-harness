@@ -1426,11 +1426,11 @@ test("parseShard: rejects wrong total (3/3)", () => {
 });
 
 test("parseShard: rejects out-of-range shard (3/2)", () => {
-  assert.throws(() => parseShard("3/2"), /Shard number must be 1 or 2/);
+  assert.throws(() => parseShard("3/2"), /Shard number must be between 1 and 2/);
 });
 
 test("parseShard: rejects zero shard (0/2)", () => {
-  assert.throws(() => parseShard("0/2"), /Shard number must be 1 or 2/);
+  assert.throws(() => parseShard("0/2"), /Shard number must be between 1 and 2/);
 });
 
 test("parseLaneLayout: defaults to baseline and accepts experimental", () => {

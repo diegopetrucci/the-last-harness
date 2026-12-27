@@ -80,7 +80,7 @@ Artifacts for failed, cancelled, or incomplete reports are labeled `INCOMPLETE-B
 ## Routine local validation and failure handling
 
 - Run one normal `npm run validate` pass for routine local final validation; do not repeat it or turn CI-shard commands into local stress loops.
-- `node scripts/run-ci-test-shard.mjs <N>/2` is for CI-shaped diagnostics only. Its lanes reuse `<base HOME>/lane-*` directories and contend for CPU, so do not loop over shards.
+- `node scripts/run-ci-test-shard.mjs <N>/<count>` is for CI-shaped diagnostics only. Its lanes reuse `<base HOME>/lane-*` directories and contend for CPU, so do not loop over shards.
 - If a final-validation command fails, `test-runner` reports the failure and stops. An architect may separately authorize one named-test diagnostic rerun when more evidence is needed; without that authorization, do not rerun suites or shards.
 
 ## Test suites and output modes

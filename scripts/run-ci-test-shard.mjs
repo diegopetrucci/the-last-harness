@@ -2,7 +2,7 @@
 /**
  * CI test-shard entrypoint.
  *
- * Usage: node scripts/run-ci-test-shard.mjs <shard>/2 [--lane-layout=baseline|experimental]
+ * Usage: node scripts/run-ci-test-shard.mjs <shard>/<count> [--lane-layout=baseline|experimental]
  *
  * The default baseline runs two concurrent lanes for the given shard:
  *   Lane A: main tests → subagents unit → e2e (shard 1 only)
@@ -78,19 +78,19 @@ export function registerTmpdirCleanup(tmpdirRoot) {
 }
 
 /**
- * Parse and validate the shard argument (must be "<N>/2" with N in 1..2).
+ * Parse and validate the shard argument (two macOS or eight Ubuntu shards).
  *
  * @param {string | undefined} shardArg
  * @returns {{ shard: number; shardStr: string }}
  */
 export function parseShard(shardArg) {
   const match = /^(\d+)\/(\d+)$/.exec(shardArg ?? "");
-  if (!match || match[2] !== "2") {
-    throw new Error(`Expected <N>/2, got: ${shardArg}`);
+  if (!match || !["2", "8"].includes(match[2])) {
+    throw new Error(`Expected <N>/2 or <N>/8, got: ${shardArg}`);
   }
   const shard = Number.parseInt(match[1], 10);
-  if (shard < 1 || shard > 2) {
-    throw new Error(`Shard number must be 1 or 2, got: ${shard}`);
+  if (shard < 1 || shard > Number(match[2])) {
+    throw new Error(`Shard number must be between 1 and ${match[2]}, got: ${shard}`);
   }
   return { shard, shardStr: shardArg };
 }
@@ -300,7 +300,7 @@ export async function main(argv = process.argv.slice(2)) {
     // malformed runner arguments also receive the expanded usage hint.
     if (!message.startsWith(`${TEST_CONCURRENCY_ENV} `)) {
       process.stderr.write(
-        "Usage: node scripts/run-ci-test-shard.mjs <shard>/2 [--lane-layout=baseline|experimental]\n",
+        "Usage: node scripts/run-ci-test-shard.mjs <shard>/<count> [--lane-layout=baseline|experimental]\n",
       );
     }
     return 2;
