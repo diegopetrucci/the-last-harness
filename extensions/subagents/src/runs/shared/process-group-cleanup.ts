@@ -1,6 +1,8 @@
 import type {
   ChildProcessCleanupResult,
   ChildProcessCleanupSkippedReason,
+  KillFn,
+  PidLiveness,
 } from "../../shared/types.ts";
 const INT_GRACE_MS = 1000;
 const TERM_GRACE_MS = 2000;
@@ -21,8 +23,8 @@ const POSIX_PLATFORMS = new Set<NodeJS.Platform>([
   "sunos",
 ]);
 export const PROCESS_GROUP_CLEANUP_MAX_WAIT_MS = INT_GRACE_MS + TERM_GRACE_MS + KILL_GRACE_MS;
-type CleanupSignal = "SIGINT" | "SIGTERM" | "SIGKILL";
-type KillFn = (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+type CleanupSignal = NonNullable<ChildProcessCleanupResult["signals"]>[number];
+
 export interface OwnedProcessGroupChild {
   readonly pid?: number;
   readonly exitCode: number | null;
@@ -120,8 +122,8 @@ const hasClaimedOwner = (pid: number, owner: OwnedProcessGroupOwner | undefined)
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
-type Probe = "alive" | "dead" | "unknown";
-function probe(pid: number, kill: KillFn, owner: OwnedProcessGroupOwner): Probe {
+
+function probe(pid: number, kill: KillFn, owner: OwnedProcessGroupOwner): PidLiveness {
   if (!hasClaimedOwner(pid, owner)) return "unknown";
   try {
     kill(-pid, 0);
@@ -139,7 +141,7 @@ function probe(pid: number, kill: KillFn, owner: OwnedProcessGroupOwner): Probe 
 export function probeOwnedProcessGroup(
   owner: OwnedProcessGroupOwner,
   kill: KillFn = process.kill.bind(process),
-): Probe {
+): PidLiveness {
   claimOwner(owner.processGroupId, owner);
   return probe(owner.processGroupId, kill, owner);
 }
@@ -193,7 +195,7 @@ async function waitForExit(
   waitMs: number,
   deps: CleanupDeps,
   owner: OwnedProcessGroupOwner,
-): Promise<Probe> {
+): Promise<PidLiveness> {
   const kill = deps.kill ?? process.kill.bind(process);
   const now = deps.now ?? Date.now;
   const deadline = now() + Math.max(0, waitMs);

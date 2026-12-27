@@ -482,9 +482,7 @@ export function persistContinuationGateRejection(input: ContinuationGateRejectio
   const { statusPayload } = input;
   const endedAt = Date.now();
   const gateError = `Continuation launch gate rejected for source run '${input.sourceRunId}' child ${input.sourceIndex}.`;
-  const failSteps = <T extends RunnerStatusStep | NonNullable<AsyncStatus["steps"]>[number]>(
-    steps: readonly T[],
-  ): T[] =>
+  const failSteps = <T extends RunnerStatusStep>(steps: readonly T[]): T[] =>
     steps.map((step, index) =>
       index === 0
         ? {

@@ -293,13 +293,12 @@ type TlhSessionUsageAnalysisOptions = {
 
 export type TlhSessionUsageAnalysis = {
   cacheMisses: TlhCacheMisses;
-  session: {
-    sessionId?: string;
-    sessionName?: string;
-    startedAt?: string;
+  session: Pick<
+    TlhSessionUsageAnalysisOptions,
+    "sessionId" | "sessionName" | "startedAt" | "activeLeafId"
+  > & {
     entryCount: number;
     leafCount: number;
-    activeLeafId?: string | null;
     assistantTurnsOnActiveBranch: number;
     assistantTurnsOffActiveBranch: number;
   };
@@ -433,7 +432,7 @@ export function analyzeSessionEntries(
   const toolUsage = new Map<string, TlhToolUsage>();
   const toolSourceUsage = new Map<
     string,
-    { source: TlhToolSourceEstimate; callCount: number; approxTokens: number; tools: Set<string> }
+    Omit<TlhToolSourceUsage, "tools"> & { tools: Set<string> }
   >();
   const subagentRuns = new Map<string, TlhDiscoveredSubagentRun>();
   const sessionRefs = new Map<string, TlhSanitizedReference>();
@@ -1296,11 +1295,7 @@ function estimateToolSource(
 
 function addModelUsage(
   store: Map<string, TlhModelUsage>,
-  input: {
-    provider?: string;
-    modelId: string;
-    source: "primary" | "subagent" | "nested";
-    usage: TlhUsageTotals;
+  input: Pick<TlhModelUsage, "provider" | "modelId" | "source" | "usage"> & {
     countAsTurn: number;
     countAsAssistantMessage: number;
   },
@@ -1493,7 +1488,7 @@ function collectPreferredNestedSubagentRuns(
 function sanitizeSubagentRun(
   value: Record<string, unknown>,
   context: DiscoveryContext,
-  inherited: { runId?: string; mode?: string; intercomTarget?: string } = {},
+  inherited: Pick<TlhDiscoveredSubagentRun, "runId" | "mode" | "intercomTarget"> = {},
 ): TlhDiscoveredSubagentRun | undefined {
   const agent = stringFromUnknown(value.agent);
   const session = sanitizePathReference(value.sessionFile, "session");
@@ -1607,7 +1602,7 @@ function sumUsageArray(value: unknown): TlhUsageTotals | undefined {
 
 function sanitizePathReference(
   value: unknown,
-  kind: "artifact" | "session",
+  kind: TlhSanitizedReference["kind"],
 ): TlhSanitizedReference | undefined {
   if (typeof value !== "string" || value.trim().length === 0) {
     return undefined;
@@ -1637,7 +1632,7 @@ function sanitizePathReference(
 }
 
 function buildSafePathLabel(
-  kind: "artifact" | "session",
+  kind: TlhSanitizedReference["kind"],
   segments: string[],
   basename: string,
 ): string {
