@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { DEFAULT_VALID_UPDATE_TRACKS as VALID_UPDATE_TRACKS } from "./lib/tlh-install-paths.mjs";
+import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
 import { randomUUID } from "node:crypto";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
@@ -10,7 +12,6 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -33,6 +34,8 @@ import {
   copySafeProfileFile,
   ensureSafeProfileDir,
   isSymlink,
+  RUNTIME_COMPILE_CACHE,
+  isManagedWrapperFile,
   validateInstallerTargets,
 } from "./lib/tlh-install-paths.mjs";
 import {
@@ -100,20 +103,20 @@ import {
 import {
   PI_PACKAGE_NAME,
   RUNTIME_MARKER_FILENAME,
+  runtimeDirForAgent,
+  runtimePiPath,
   RUNTIME_MARKER_SCHEMA_VERSION,
   provisionPiRuntime,
   readRuntimeMarker,
   type RuntimeMarkerOrigin,
 } from "./lib/tlh-install-runtime.mjs";
 
-const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 const DEFAULT_REF = "main";
 const PINNED_PI_VERSION = "1.12.0";
 // Keep in sync with TLH_PINNED_PI_VERSION in install.sh.
 const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
 const DEFAULT_GNOSIS_VERSION = "0.5.5";
 const DEFAULT_WRAPPER_NAME = "tlh";
-const VALID_UPDATE_TRACKS = ["latest-release", "pinned-tag", "ref", "custom"] as const;
 // Runtime prefix layout after lockfile-based provisioning (npm ci staged swap):
 // the only top-level entries a TLH-owned runtime prefix should contain are
 // those created by TLH's staged npm-ci swap plus the TLH runtime ownership
@@ -129,10 +132,9 @@ const VALID_UPDATE_TRACKS = ["latest-release", "pinned-tag", "ref", "custom"] as
 const RUNTIME_OWNED_TOPLEVEL = new Set([
   "bin",
   "lib",
-  "node-compile-cache",
+  RUNTIME_COMPILE_CACHE,
   RUNTIME_MARKER_FILENAME,
 ]);
-const COMMAND_MAX_BUFFER = 20 * 1024 * 1024;
 type RuntimePrefixOwnership = { origin: RuntimeMarkerOrigin; checkpointFreshPrefix: boolean };
 type UpdateTrack = (typeof VALID_UPDATE_TRACKS)[number];
 type CommandArgs = readonly string[];
@@ -269,13 +271,13 @@ Environment overrides:
   TLH_AGENT_DIR        Isolated Pi agent dir (explicit; overrides the ref-derived default)
   TLH_BIN_DIR          Wrapper install dir
   TLH_WRAPPER_NAME     Wrapper command name (explicit; overrides the ref-derived default)
-  TLH_REPO             GitHub repo, owner/name (default: diegopetrucci/the-last-harness)
+  TLH_REPO             GitHub repo, owner/name (default: ${DEFAULT_REPO})
   TLH_REF              Raw-file ref and package ref (default: main in source; release assets pin this to their tag)
   TLH_UPDATE_TRACK     Update track for future tlh update
   TLH_PACKAGE_SOURCE   Package source passed to \`pi install\`
   TLH_RAW_BASE         Base URL for installer support files
-  TLH_GNOSIS_VERSION   Gnosis version to install (default: 0.5.5)
-  TLH_GNOSIS_REPO      Gnosis GitHub repo, owner/name (default: skorokithakis/gnosis)
+  TLH_GNOSIS_VERSION   Gnosis version to install (default: ${DEFAULT_GNOSIS_VERSION})
+  TLH_GNOSIS_REPO      Gnosis GitHub repo, owner/name (default: ${DEFAULT_GNOSIS_REPO})
 `;
 }
 
@@ -615,7 +617,7 @@ function runCommand(
     cwd,
     env: config.verbose ? inheritedCommandEnv(config, env) : quietCommandEnv(config, env),
     encoding: "utf8",
-    maxBuffer: COMMAND_MAX_BUFFER,
+    maxBuffer: gitInstall.COMMAND_MAX_BUFFER,
     stdio: config.verbose ? "inherit" : ["ignore", "pipe", "pipe"],
   });
   if (result.error || result.status !== 0) {
@@ -650,7 +652,7 @@ function spawnCapture(
     cwd,
     env: inheritedCommandEnv(config, env),
     encoding: "utf8",
-    maxBuffer: COMMAND_MAX_BUFFER,
+    maxBuffer: gitInstall.COMMAND_MAX_BUFFER,
     stdio: ["ignore", "pipe", "pipe"],
   });
   if (!allowFailure && (result.error || result.status !== 0)) {
@@ -672,7 +674,7 @@ function runNodeScript(
   const result = spawnSync(process.execPath, [scriptPath, ...args], {
     env: inheritedCommandEnv(config, { PI_CODING_AGENT_DIR: config.agentDir }),
     encoding: "utf8",
-    maxBuffer: COMMAND_MAX_BUFFER,
+    maxBuffer: gitInstall.COMMAND_MAX_BUFFER,
     stdio: captureStdout ? ["ignore", "pipe", "inherit"] : "inherit",
   });
   if (result.error || result.status !== 0) {
@@ -887,7 +889,7 @@ function runtimePrefix(config: InstallConfig): string {
   // The pinned pi binary lives at <runtimePrefix>/bin/pi.
   // Invariant: always derived from the agent dir's parent so the runtime stays
   // co-located with the isolated profile regardless of --agent-dir customisation.
-  return join(dirname(config.agentDir), "runtime");
+  return runtimeDirForAgent(config.agentDir);
 }
 
 function piInstallPrefix(config: InstallConfig): string {
@@ -901,7 +903,7 @@ function absolutePiCmd(config: InstallConfig): string {
   // config.piCmd is populated by installPiIfNeeded in non-dry-run; in dry-run it
   // is "" so we fall back to deriving the intended path from runtimePrefix for
   // sensible display output without breaking the dry-run flow.
-  return config.piCmd || join(runtimePrefix(config), "bin", "pi");
+  return config.piCmd || runtimePiPath(runtimePrefix(config));
 }
 
 /** Assert a fresh prefix or affirmative ownership; reject foreign leftovers. */
@@ -1683,16 +1685,6 @@ function configureTickets(config: InstallConfig): void {
   }).trimEnd();
 }
 
-function wrapperIsManaged(config: InstallConfig): boolean {
-  try {
-    if (!statSync(config.wrapperPath).isFile()) return false;
-    const line = readFileSync(config.wrapperPath, "utf8").split(/\r?\n/)[2] || "";
-    return line === "# Managed by The Last Harness installer";
-  } catch {
-    return false;
-  }
-}
-
 /** lstat-based: true for any entry at the path, including dangling symlinks. */
 function wrapperEntryExists(config: InstallConfig): boolean {
   try {
@@ -1704,7 +1696,7 @@ function wrapperEntryExists(config: InstallConfig): boolean {
 }
 
 function writeWrapperDryRunWithoutHelper(config: InstallConfig): void {
-  if (wrapperEntryExists(config) && !wrapperIsManaged(config) && !config.force) {
+  if (wrapperEntryExists(config) && !isManagedWrapperFile(config.wrapperPath) && !config.force) {
     warn(`would not overwrite unmanaged existing wrapper: ${config.wrapperPath}`);
     return;
   }
@@ -1781,7 +1773,7 @@ function printSummary(config: InstallConfig): void {
   } else {
     log(
       config,
-      `\`PI_CODING_AGENT_DIR="${config.agentDir}" "${dirname(config.agentDir)}/runtime/bin/pi"\``,
+      `\`PI_CODING_AGENT_DIR="${config.agentDir}" "${runtimePiPath(runtimePrefix(config))}"\``,
     );
   }
   detailLog(config, `Settings: ${config.settingsPath}`);

@@ -7,7 +7,7 @@ import { getAgentDir, getConfigDirName } from "../shared/utils.js";
 import { parseFrontmatter } from "./frontmatter.js";
 import { buildRuntimeName, parsePackageName } from "./identity.js";
 import { parseModelScopeConfig } from "../runs/shared/model-scope.js";
-import { isCanonicalPackagedMinorAgent } from "../../../shared/project-agent-provenance.js";
+import { isCanonicalPackagedMinorAgent, packagedMinorAgentDir, } from "../../../shared/project-agent-provenance.js";
 export { buildRuntimeName, frontmatterNameForConfig, parsePackageName } from "./identity.js";
 import { canonicalAgentMaxExecutionTimeMs, isPositiveSafeInteger } from "./execution-ceiling.js";
 function defaultSystemPromptMode(name) {
@@ -549,7 +549,7 @@ function loadAgentsFromDir(dir, source, agentDiagnosticsOut) {
     return agents;
 }
 function loadCanonicalPackagedAgents(agentDiagnostics) {
-    const canonicalDir = path.resolve(getAgentDir(), "tlh", "agents", "subagents");
+    const canonicalDir = path.resolve(packagedMinorAgentDir(getAgentDir()));
     const byName = new Map();
     for (const agent of loadAgentsFromDir(canonicalDir, "user", agentDiagnostics)) {
         if (!isCanonicalPackagedMinorAgent(agent))

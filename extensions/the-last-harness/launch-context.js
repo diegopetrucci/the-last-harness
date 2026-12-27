@@ -1,9 +1,6 @@
 // Generated from extensions/the-last-harness/launch-context.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { getMcpToolKind } from "./mcp-tools.js";
-const CHARS_PER_TOKEN = 4;
-function estimateTokensFromChars(charCount) {
-    return charCount > 0 ? Math.ceil(charCount / CHARS_PER_TOKEN) : 0;
-}
+import { estimateTokensFromChars } from "./tool-token-estimates.js";
 function escapeXml(value) {
     return value
         .replace(/&/g, "&amp;")

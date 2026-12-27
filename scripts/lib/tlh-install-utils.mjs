@@ -1,9 +1,11 @@
 // Generated from scripts/lib/tlh-install-utils.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, writeFileSync, } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { pathWithinOrEqual, realpathForCompare } from "./tlh-install-paths.mjs";
+import { pathIsProtectedPiConfig as pathIsInNormalPiConfig } from "./tlh-install-paths.mjs";
+export const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 /** Install/update track inference accepts historical ref spellings beyond published vX.Y.Z releases. */
 export function isPinnedTagRef(ref) {
     return /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(ref);
@@ -340,11 +342,7 @@ export function selectExpiredBackups(candidates, { maxAgeMs = 28 * 24 * 60 * 60 
     }
     return toDelete;
 }
-export function pathIsInNormalPiConfig(path, { homeDir = homedir(), alreadyNormalized = false, } = {}) {
-    const normalPiRoot = realpathForCompare(join(homeDir, ".pi"));
-    const normalizedPath = alreadyNormalized ? path : realpathForCompare(path);
-    return pathWithinOrEqual(normalPiRoot, normalizedPath);
-}
+export { pathIsInNormalPiConfig };
 export function assertNotInNormalPiConfig(path, message, options = {}) {
     if (!pathIsInNormalPiConfig(path, options))
         return;
@@ -418,4 +416,29 @@ export function assertSupportedNodeRuntime(currentVersion = process.versions.nod
     if (!nodeVersionMeetsMinimum(currentVersion)) {
         throw new Error(`${NODE_REQUIREMENT_TEXT} is required (found ${formatNodeVersion(currentVersion)}). Install or upgrade Node.js, then rerun the installer.`);
     }
+}
+const DOWNLOAD_TIMEOUT_MS = 30_000;
+export async function fetchHelperAsset(userAgent, url, options = {}) {
+    const response = await fetch(url, {
+        ...options,
+        headers: {
+            "User-Agent": userAgent,
+            ...options.headers,
+        },
+        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+        throw new Error(`${response.status} ${response.statusText}`);
+    }
+    return response;
+}
+export async function downloadHelperAsset(userAgent, url, path) {
+    const response = await fetchHelperAsset(userAgent, url);
+    const content = Buffer.from(await response.arrayBuffer());
+    writeFileSync(path, content);
+}
+export function sha256File(path) {
+    const hash = createHash("sha256");
+    hash.update(readFileSync(path));
+    return hash.digest("hex");
 }

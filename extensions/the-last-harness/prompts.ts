@@ -22,11 +22,12 @@ import type {
   TlhPrimaryAgentSelection,
 } from "./types.js";
 
-const SAFE_PROVIDER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const SAFE_MODEL_ID = /^(?!\/)(?!.*\/$)[^\s\0]+$/;
-const LEGACY_OPENAI_PROVIDERS = new Set(["openai", "openai-codex"]);
-const LEGACY_ANTHROPIC_PROVIDERS = new Set(["anthropic"]);
-
+import {
+  SAFE_PROVIDER_ID,
+  SAFE_MODEL_ID,
+  OPENAI_PROVIDERS as LEGACY_OPENAI_PROVIDERS,
+  ANTHROPIC_PROVIDERS as LEGACY_ANTHROPIC_PROVIDERS,
+} from "../shared/model-identifiers.js";
 export type TlhPromptVariant = "normal" | "ticket-free";
 
 const PROMPT_VARIANT_MARKER =
@@ -407,7 +408,8 @@ export function parseFrontmatter(content: string): ParsedFrontmatter {
   const frontmatter: Record<string, string> = {};
   let modelDefaultsRaw: string | undefined;
   let hasModelDefaults = false;
-  const lines = content.slice(3, end).split(/\r?\n/);
+  // The closing delimiter starts at LF, leaving the last header’s CR in CRLF files.
+  const lines = content.slice(3, end).replace(/\r$/, "").split(/\r?\n/);
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     const match = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);

@@ -1,5 +1,5 @@
 // Generated from extensions/the-last-harness/tokens-analyzer.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { estimateToolResultTokens, estimateTokensFromChars } from "./tool-token-estimates.js";
+import { safeJsonLength, estimateToolResultTokens, estimateTokensFromChars, } from "./tool-token-estimates.js";
 import { usageCostUsd, usageTokens } from "../shared/usage.js";
 import { computeMedian, pairToolCalls } from "./tool-pairing.js";
 import { getMcpToolKind } from "./mcp-tools.js";
@@ -198,7 +198,7 @@ export function analyzeSessionEntries(entries, { sessionId, sessionName, started
                         source,
                     };
                     existing.callCount += 1;
-                    const argApproxTokens = estimateTokensFromChars(safeArgChars(block.arguments));
+                    const argApproxTokens = estimateTokensFromChars(safeJsonLength(block.arguments));
                     existing.approxTokens += argApproxTokens;
                     toolUsage.set(block.name, existing);
                     const sourceBucket = toolSourceUsage.get(source.key) ?? {
@@ -1125,17 +1125,6 @@ function splitProviderModel(value) {
         provider: value.slice(0, slashIndex),
         modelId: value.slice(slashIndex + 1),
     };
-}
-function safeArgChars(args) {
-    if (args == null) {
-        return 0;
-    }
-    try {
-        return JSON.stringify(args).length;
-    }
-    catch {
-        return 0;
-    }
 }
 export { createUsageTotals };
 export { addUsage };

@@ -1,4 +1,5 @@
 // Generated from extensions/the-last-harness/footer-git-cache.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { GIT_SYMBOLIC_REF_ARGS } from "../shared/git-refs.js";
 import { spawn } from "node:child_process";
 import { parseGitStatusPorcelainV2, } from "./footer-git.js";
 const DEFAULT_REFRESH_INTERVAL_MS = 8_000;
@@ -6,7 +7,6 @@ const DEFAULT_GIT_TIMEOUT_MS = 1_500;
 const DEFAULT_GH_TIMEOUT_MS = 3_000;
 const DEFAULT_PULL_REQUEST_REFRESH_INTERVAL_MS = 300_000;
 const GIT_STATUS_ARGS = ["--no-optional-locks", "status", "--porcelain=v2", "--branch"];
-const GIT_SYMBOLIC_REF_ARGS = ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"];
 const GH_PR_VIEW_ARGS = ["pr", "view", "--json", "number,state,isDraft,url,title"];
 function defaultRunner(command, args, options) {
     return new Promise((resolve, reject) => {

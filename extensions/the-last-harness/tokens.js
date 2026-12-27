@@ -16,7 +16,7 @@ const USD_FORMATTER = new Intl.NumberFormat("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 4,
 });
-const PERCENT_FORMATTER = new Intl.NumberFormat("en-US", {
+export const PERCENT_FORMATTER = new Intl.NumberFormat("en-US", {
     style: "percent",
     minimumFractionDigits: 0,
     maximumFractionDigits: 1,
@@ -513,10 +513,10 @@ function dedupeParents(values) {
         ...new Set(values.filter((value) => typeof value === "string" && value.length > 0)),
     ];
 }
-function formatInteger(value) {
+export function formatInteger(value) {
     return INTEGER_FORMATTER.format(value);
 }
-function formatCurrency(value) {
+export function formatCurrency(value) {
     return USD_FORMATTER.format(value);
 }
 function getPrimaryUsageBreakdown(analysis) {

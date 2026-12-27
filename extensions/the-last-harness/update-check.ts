@@ -1,5 +1,7 @@
+import { normalizedCommitSha } from "./install-state.js";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
+  MAIN_TRACK_STATUSES,
   TLH_LATEST_RELEASE_API_URL,
   TLH_MAIN_COMPARE_API_URL,
   TLH_NAME,
@@ -22,14 +24,13 @@ import {
 } from "./profile-state.js";
 import { isRecord } from "./common.js";
 import type {
+  TlhMainTrackComparisonStatus,
   TlhHeaderUpdate,
   TlhInstallNotice,
   TlhInstallState,
   TlhLatestRelease,
   TlhStartupState,
 } from "./types.js";
-
-type TlhMainTrackComparisonStatus = "behind" | "ahead" | "identical" | "diverged" | "unavailable";
 
 type TlhMainTrackComparison = {
   status: Exclude<TlhMainTrackComparisonStatus, "unavailable">;
@@ -53,14 +54,7 @@ type TlhUpdateCheckResult = {
   latestRelease?: TlhLatestRelease;
 };
 
-const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
-const MAIN_TRACK_COMPARISON_STATUSES = new Set<TlhMainTrackComparisonStatus>([
-  "behind",
-  "ahead",
-  "identical",
-  "diverged",
-  "unavailable",
-]);
+const MAIN_TRACK_COMPARISON_STATUSES = new Set<TlhMainTrackComparisonStatus>(MAIN_TRACK_STATUSES);
 
 const defaultTlhUpdateCheckHooks: Required<TlhUpdateCheckTestHooks> = {
   now: () => Date.now(),
@@ -133,14 +127,6 @@ function getCachedTlhLatestRelease(state: TlhStartupState): TlhLatestRelease | u
       ? updateCheck.latestReleaseUrl.trim()
       : `${TLH_RELEASES_URL}/tag/${tagName}`;
   return { version, tagName, releaseUrl };
-}
-
-function normalizedCommitSha(value: unknown): string | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-  const normalized = value.trim().toLowerCase();
-  return COMMIT_SHA_PATTERN.test(normalized) ? normalized : undefined;
 }
 
 function getMainTrackCommitSha(notice: TlhInstallNotice | undefined): string | undefined {

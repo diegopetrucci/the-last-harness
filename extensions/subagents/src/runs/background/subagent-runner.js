@@ -1,4 +1,6 @@
 // Generated from extensions/subagents/src/runs/background/subagent-runner.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { formatDuration } from "../../shared/formatters.js";
+import { appendRecentStepOutput } from "../../shared/recent-progress.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeAtomicJson } from "../../shared/atomic-json.js";
@@ -15,7 +17,7 @@ import { parseSessionTokens } from "../../shared/session-tokens.js";
 import { resolveEffectiveThinking } from "../../shared/model-info.js";
 import { formatOwnedProcessGroupCleanup } from "../shared/process-group-cleanup.js";
 import { persistedTicketId, TICKET_LOOKUP_MAX_OUTPUT_BYTES } from "../shared/ticket-context.js";
-import { advanceLifecycleContinuation, isCompletedLifecycleStepState, lifecycleGeneration, transitionLifecycleStatus, writeNormalizedLifecycleStatus, } from "../shared/lifecycle-state.js";
+import { advanceLifecycleContinuation, statusStepIsTerminal, lifecycleGeneration, transitionLifecycleStatus, writeNormalizedLifecycleStatus, } from "../shared/lifecycle-state.js";
 import { formatSupervisorPauseMessage } from "../../shared/pause-messages.js";
 import { retiredNestedLaunchError } from "../shared/pi-args.js";
 import { boundedActiveRuntimeMs, createActiveRuntimeTracker, normalizeActiveRuntimeCheckpointAt, normalizeActiveRuntimeMs, } from "../shared/active-runtime.js";
@@ -40,16 +42,6 @@ function tokenUsageFromAttempts(attempts) {
     const total = input + output;
     return total > 0 ? { input, output, total } : null;
 }
-function appendRecentStepOutput(step, lines) {
-    const nonEmpty = lines.filter((line) => line.trim());
-    if (nonEmpty.length === 0)
-        return;
-    step.recentOutput ??= [];
-    step.recentOutput.push(...nonEmpty);
-    if (step.recentOutput.length > 50) {
-        step.recentOutput.splice(0, step.recentOutput.length - 50);
-    }
-}
 function resetStepLiveDetail(step) {
     step.currentTool = undefined;
     step.currentToolArgs = undefined;
@@ -57,15 +49,6 @@ function resetStepLiveDetail(step) {
     step.currentPath = undefined;
     step.recentTools = [];
     step.recentOutput = [];
-}
-function formatDuration(ms) {
-    if (ms < 1000)
-        return `${ms}ms`;
-    if (ms < 60000)
-        return `${(ms / 1000).toFixed(1)}s`;
-    const minutes = Math.floor(ms / 60000);
-    const seconds = Math.floor((ms % 60000) / 1000);
-    return `${minutes}m${seconds}s`;
 }
 function writeRunLog(logPath, input) {
     const lines = [];
@@ -1253,9 +1236,7 @@ async function runSubagentWithInput(config, plan) {
                 ...statusPayload.lifecycle,
                 resumeBlockedReason: "supervisor_lifecycle_failure",
             };
-            statusPayload.steps = statusPayload.steps.map((step) => isCompletedLifecycleStepState(step.status) ||
-                step.status === "failed" ||
-                step.status === "cancelled"
+            statusPayload.steps = statusPayload.steps.map((step) => statusStepIsTerminal(step.status)
                 ? step
                 : {
                     ...step,

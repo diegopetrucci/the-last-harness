@@ -66,25 +66,10 @@ export function resolvePrimaryAgentSessionState(data) {
     return {};
   }
 
-  if (data.enabled === false) {
-    return { selection: DEFAULT_PRIMARY_AGENT, invalidSelected: RETIRED_DISABLED_SELECTION };
+  // Session records without an explicit choice must leave the current agent alone.
+  if (data.enabled === false || hasOwn(data, "selected") || data.enabled === true) {
+    return resolvePrimaryAgentConfig(data);
   }
-
-  if (hasOwn(data, "selected")) {
-    const selected = normalizeSelection(data.selected);
-    if (selected && PRIMARY_AGENT_SELECTIONS.has(selected)) {
-      return { selection: selected };
-    }
-    return {
-      selection: DEFAULT_PRIMARY_AGENT,
-      invalidSelected: invalidSelectionLabel(data.selected),
-    };
-  }
-
-  if (data.enabled === true) {
-    return { selection: DEFAULT_PRIMARY_AGENT };
-  }
-
   return {};
 }
 

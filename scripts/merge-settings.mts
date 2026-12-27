@@ -9,6 +9,13 @@ import {
   ANTHROPIC_AUTH_EXTENSION_ID,
   criticalDefaultExtensionOptOutIds,
   defaultExtensionPackageFilterDisables,
+  removeAnthropicWarning,
+  BUILTIN_MCP_EXCLUSION,
+  isBuiltinMcpExclusionManaged,
+  markBuiltinMcpExclusionManaged,
+  clearBuiltinMcpExclusionManaged,
+  defaultExtensionDisabled,
+  replacementPackageIdentities,
   defaultExtensionPackageIdentities,
   disabledDefaultExtensionIds,
   FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES,
@@ -50,6 +57,7 @@ import {
 } from "./lib/tlh-install-utils.mjs";
 import {
   commitSettings,
+  MAX_CONFLICT_RETRIES,
   SettingsConflictError,
   settingsSnapshotText,
   SettingsWriteError,
@@ -82,7 +90,6 @@ const __dirname = dirname(__filename);
 const DEFAULT_PACKAGE_SOURCE = "git:github.com/diegopetrucci/the-last-harness";
 const TLH_CHANGELOG_SENTINEL = "9999.0.0";
 const HARNESS_PACKAGE_IDENTITY = packageIdentity(DEFAULT_PACKAGE_SOURCE);
-const BUILTIN_MCP_EXCLUSION = "-builtin:mcp";
 
 function usage(): string {
   return `Usage: node scripts/merge-settings.mjs [defaults.json] [options]
@@ -269,13 +276,7 @@ function hasCanonicalEntryWithReplacementObject(
   if (!Array.isArray(settings.packages)) return false;
   const canonicalIdentity = packageIdentity(extension.source);
   if (!canonicalIdentity) return false;
-  const replacementIdentities = new Set(
-    extension.replaces
-      .map(packageIdentity)
-      .filter((identity): identity is string =>
-        Boolean(identity && identity !== canonicalIdentity),
-      ),
-  );
+  const replacementIdentities = replacementPackageIdentities(extension, canonicalIdentity);
   if (replacementIdentities.size === 0) return false;
   return (
     settings.packages.some((entry) => packageIdentity(entry) === canonicalIdentity) &&
@@ -303,11 +304,7 @@ function prepareDefaults(
   // applyBuiltinMcpExclusionSync. A missing manifest entry also means there is
   // no adapter to coordinate with, so do not introduce the exclusion.
   const mcporterEntry = defaultExtensions.find((e) => e.id === MCPORTER_EXTENSION_ID);
-  if (
-    !mcporterEntry ||
-    disabledIds.has(MCPORTER_EXTENSION_ID) ||
-    defaultExtensionPackageFilterDisables(existingSettings, mcporterEntry)
-  ) {
+  if (!mcporterEntry || defaultExtensionDisabled(existingSettings, mcporterEntry, disabledIds)) {
     if (Array.isArray(next.extensions)) {
       const filtered = (next.extensions as unknown[]).filter(
         (e: unknown) => e !== BUILTIN_MCP_EXCLUSION,
@@ -324,13 +321,7 @@ function prepareDefaults(
   // that extension is disabled, so the merge engine cannot re-introduce
   // warnings.anthropicExtraUsage into an opted-out user's settings on update.
   if (disabledIds.has(ANTHROPIC_AUTH_EXTENSION_ID)) {
-    const warnings = isPlainObject(next.warnings) ? next.warnings : undefined;
-    if (warnings?.anthropicExtraUsage !== undefined) {
-      delete warnings.anthropicExtraUsage;
-      if (Object.keys(warnings).length === 0) {
-        delete next.warnings;
-      }
-    }
+    removeAnthropicWarning(next);
   }
 
   const ensuredSource = packageSource || DEFAULT_PACKAGE_SOURCE;
@@ -546,11 +537,7 @@ function applyReplacedDefaultExtensions(
     if (disabledIds.has(extension.id)) continue;
 
     const newIdentity = packageIdentity(extension.source);
-    const oldIdentities = new Set(
-      extension.replaces
-        .map(packageIdentity)
-        .filter((identity): identity is string => Boolean(identity && identity !== newIdentity)),
-    );
+    const oldIdentities = replacementPackageIdentities(extension, newIdentity);
     if (!newIdentity || oldIdentities.size === 0) continue;
     if (!packages.some((entry: unknown) => oldIdentities.has(packageIdentity(entry) || ""))) {
       continue;
@@ -656,8 +643,7 @@ function applyDefaultExtensionPackageDedupes(
       !sourceUpdatedIdentities.has(identity || "")
     )
       continue;
-    if (disabledIds.has(extension.id)) continue;
-    if (isUnpersistedPackageFilter(settings, extension, disabledIds)) continue;
+    if (defaultExtensionDisabled(settings, extension, disabledIds)) continue;
     const removedSources = removeDuplicatePackagesByIdentity(settings, identity);
     for (const removedSource of removedSources) {
       changes.push(
@@ -687,8 +673,7 @@ function applyDefaultExtensionSourceUpdates(
 
   for (const extension of defaultExtensions) {
     if (mcpAdapterMigrationFrozen(extension, mcpCutover)) continue;
-    if (disabledIds.has(extension.id)) continue;
-    if (isUnpersistedPackageFilter(settings, extension, disabledIds)) continue;
+    if (defaultExtensionDisabled(settings, extension, disabledIds)) continue;
     if (extension.critical !== true && hasCanonicalEntryWithReplacementObject(settings, extension))
       continue;
     const identity = packageIdentity(extension.source);
@@ -901,33 +886,6 @@ function hasBuiltinMcpExclusion(settings: unknown): boolean {
     Array.isArray(settings.extensions) &&
     settings.extensions.includes(BUILTIN_MCP_EXCLUSION)
   );
-}
-
-function isBuiltinMcpExclusionManaged(settings: unknown): boolean {
-  return (
-    isPlainObject(settings) &&
-    isPlainObject(settings.tlh) &&
-    settings.tlh.builtinMcpExclusionManaged === true
-  );
-}
-
-function markBuiltinMcpExclusionManaged(settings: JsonObject): boolean {
-  const tlh = settings.tlh;
-  if (tlh === undefined) {
-    settings.tlh = { builtinMcpExclusionManaged: true };
-    return true;
-  }
-  if (!isPlainObject(tlh)) return false;
-  if (tlh.builtinMcpExclusionManaged === true) return false;
-  tlh.builtinMcpExclusionManaged = true;
-  return true;
-}
-
-function clearBuiltinMcpExclusionManaged(settings: JsonObject): boolean {
-  if (!isPlainObject(settings.tlh)) return false;
-  if (!Object.hasOwn(settings.tlh, "builtinMcpExclusionManaged")) return false;
-  delete settings.tlh.builtinMcpExclusionManaged;
-  return true;
 }
 
 function removeBuiltinMcpExclusion(settings: JsonObject): boolean {
@@ -1261,8 +1219,6 @@ interface MergePlan {
   changes: string[];
   notice: string | undefined;
 }
-
-const MAX_CONFLICT_RETRIES = 2;
 
 function parseSnapshot(settingsPath: string, snapshot: SettingsSnapshot): JsonObject {
   const text = settingsSnapshotText(snapshot);

@@ -485,10 +485,16 @@ const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const target = process.env.HERDR_PROGRAMS_PATH;
 const appHome = path.dirname(target);
-const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
-const safe = () => {
-  if (isLink(appHome) || !fs.statSync(appHome).isDirectory()) throw new Error("app home is not a directory");
-  if (isLink(target)) throw new Error("programs.json is a symlink");
+const inspect = () => {
+  if (!fs.lstatSync(appHome).isDirectory()) throw new Error("app home is not a directory");
+  return fs.lstatSync(target, { bigint: true });
+};
+const checkFile = (file, original) => {
+  if (!file.isFile()) throw new Error("non-regular programs.json");
+  if (original && (file.dev !== original.dev || file.ino !== original.ino || file.mode !== original.mode ||
+      file.size !== original.size || file.mtimeNs !== original.mtimeNs || file.ctimeNs !== original.ctimeNs)) {
+    throw new Error("programs.json changed during uninstall");
+  }
 };
 const key = process.env.HERDR_PROGRAM_KEY;
 const physical = (p) => {
@@ -503,11 +509,22 @@ const physical = (p) => {
   }
 };
 const fail = (reason) => { process.stderr.write(reason + "\n"); process.exit(3); };
-let raw;
-try { raw = fs.readFileSync(target, "utf8").replace(/^\uFEFF/, ""); }
-catch (error) { fail("unreadable (" + error.message + ")"); }
+let original, bytes;
+try {
+  original = inspect();
+  checkFile(original);
+  // A pipe can replace a regular file before open, including during a dry run.
+  const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants;
+  const fd = fs.openSync(target, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  try {
+    checkFile(fs.fstatSync(fd, { bigint: true }), original);
+    bytes = fs.readFileSync(fd);
+  } finally { fs.closeSync(fd); }
+  checkFile(inspect(), original);
+} catch (error) { fail("unreadable (" + error.message + ")"); }
 let doc;
-try { doc = JSON.parse(raw); } catch (error) { fail("invalid JSON (" + error.message + ")"); }
+try { doc = JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, "")); }
+catch (error) { fail("invalid JSON (" + error.message + ")"); }
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 if (!isObject(doc)) fail("JSON root is not an object");
 if (doc.programs !== undefined && !isObject(doc.programs)) fail("\"programs\" is not an object");
@@ -535,14 +552,14 @@ if (process.env.HERDR_DRY_RUN === "true") {
   process.exit(0);
 }
 try {
-  safe();
-  const mode = fs.statSync(target).mode & 0o777;
+  checkFile(inspect(), original);
+  const mode = Number(original.mode & 0o777n);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const base = target + ".backup-" + process.env.HERDR_BACKUP_MARKER + "-" + stamp;
   let backup = null;
   for (let n = 0; n < 100 && backup === null; n += 1) {
     const candidate = n === 0 ? base : base + "-" + n;
-    try { fs.copyFileSync(target, candidate, fs.constants.COPYFILE_EXCL); backup = candidate; }
+    try { fs.writeFileSync(candidate, bytes, { flag: "wx", mode }); backup = candidate; }
     catch (error) { if (error.code !== "EEXIST") throw error; }
   }
   if (backup === null) throw new Error("no free backup name");
@@ -550,13 +567,26 @@ try {
   const { [key]: _removed, ...programs } = doc.programs;
   const next = JSON.stringify({ ...doc, programs }, null, 2) + "\n";
   const temp = path.join(path.dirname(target), "." + path.basename(target) + "." + randomUUID() + ".tmp");
+  checkFile(inspect(), original);
+  const fd = fs.openSync(temp, "wx", mode);
+  let owned;
+  const sameTemp = () => {
+    const file = fs.lstatSync(temp, { throwIfNoEntry: false });
+    return owned && file && file.dev === owned.dev && file.ino === owned.ino;
+  };
   try {
-    safe();
-    fs.writeFileSync(temp, next, { flag: "wx", mode });
-    fs.chmodSync(temp, mode);
-    safe();
+    try {
+      owned = fs.fstatSync(fd);
+      fs.writeFileSync(fd, next);
+      fs.fchmodSync(fd, mode);
+    } finally { fs.closeSync(fd); }
+    if (!sameTemp()) throw new Error("temporary file changed during uninstall");
+    checkFile(inspect(), original);
     fs.renameSync(temp, target);
-  } catch (error) { fs.rmSync(temp, { force: true }); throw error; }
+  } catch (error) {
+    if (sameTemp()) fs.unlinkSync(temp);
+    throw error;
+  }
 } catch (error) { fail("failed to update (" + error.message + ")"); }
 process.stdout.write("removed\n");
 '

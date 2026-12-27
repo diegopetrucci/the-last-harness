@@ -6,7 +6,7 @@ import { arch as osArch, platform as osPlatform, release as osRelease, type as o
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { CONFIG_DIR_NAME, getAgentDir, } from "@earendil-works/pi-coding-agent";
-import { PACKAGED_PRIMARY_AGENT_ROLES, PACKAGED_MINOR_AGENT_ROLES, } from "../shared/project-agent-provenance.js";
+import { PACKAGED_PRIMARY_AGENT_ROLES, packagedMinorAgentDir, PACKAGED_MINOR_AGENT_ROLES, } from "../shared/project-agent-provenance.js";
 import { readSubagentSettingsFile, resolveSubagentProjectPaths, selectSubagentOverride, } from "../shared/subagent-overrides.js";
 import { THINKING_LEVELS, TLH_LAUNCH_TELEMETRY_EVENT_TYPE, TLH_NAME, TLH_TELEMETRY_APP_ID, TLH_TELEMETRY_INGEST_BASE_URL, TLH_TELEMETRY_NAMESPACE, TLH_TELEMETRY_STATE_SCHEMA_VERSION, TLH_TELEMETRY_TIMEOUT_MS, } from "./constants.js";
 import { isFalseyEnvFlag, isPlainObject, isTruthyEnvFlag, readText } from "./common.js";
@@ -380,7 +380,7 @@ async function sendTlhTelemetry(envelopes, version, preReadLaunchSettings) {
     }
 }
 function readSubagentFrontmatterConfig(agentDir, name, providerId, currentModel, availableModels) {
-    const filePath = join(agentDir, "tlh", "agents", "subagents", `${name}.md`);
+    const filePath = join(packagedMinorAgentDir(agentDir), `${name}.md`);
     const content = readText(filePath);
     if (!content)
         return {};

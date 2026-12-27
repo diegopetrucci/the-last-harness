@@ -7,7 +7,8 @@ const TLH_SUBSCRIPTION_USAGE_CACHE_TTL_MS = 60_000;
 const TLH_SUBSCRIPTION_USAGE_MIN_FETCH_INTERVAL_MS = 60_000;
 const TLH_SUBSCRIPTION_USAGE_TIMEOUT_MS = 3_000;
 const SUPPORTED_PROVIDERS = new Set(["openai-codex", "anthropic"]);
-const ACCOUNT_ID_KEYS = [
+export const OPENAI_AUTH_CLAIM = "https://api.openai.com/auth";
+export const ACCOUNT_ID_KEYS = [
     "accountId",
     "account_id",
     "chatgptAccountId",
@@ -105,7 +106,7 @@ function accountIdFromJwt(token) {
     if (!payload) {
         return undefined;
     }
-    const authClaim = asObject(payload["https://api.openai.com/auth"]);
+    const authClaim = asObject(payload[OPENAI_AUTH_CLAIM]);
     if (authClaim) {
         const id = pickString(authClaim, ACCOUNT_ID_KEYS);
         if (id) {

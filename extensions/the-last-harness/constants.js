@@ -55,3 +55,10 @@ export const THINKING_LEVEL_DESCRIPTIONS = {
     xhigh: "Extra-high reasoning budget when the model supports it",
     max: "Maximum reasoning budget when the model supports it",
 };
+export const MAIN_TRACK_STATUSES = [
+    "behind",
+    "ahead",
+    "identical",
+    "diverged",
+    "unavailable",
+];

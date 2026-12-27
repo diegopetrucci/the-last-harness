@@ -43,8 +43,7 @@ export function formatUnreadableStatus(statusPath) {
 function isRecordValue(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-export const ROOT_STATES = new Set([
-    "queued",
+const sharedStates = [
     "running",
     "pausing",
     "complete",
@@ -53,27 +52,21 @@ export const ROOT_STATES = new Set([
     "paused",
     "continued",
     "cancelled",
-]);
-const STEP_STATES = new Set([
-    "pending",
-    "running",
-    "pausing",
-    "complete",
-    "completed",
-    "failed",
-    "paused",
-    "continued",
-    "cancelled",
-]);
+];
+export const ROOT_STATES = new Set(["queued", ...sharedStates]);
+const STEP_STATES = new Set(["pending", ...sharedStates]);
+function isCompletion(value) {
+    return value === "complete" || value === "completed" || value === "continued";
+}
 export function canonicalLifecycleState(value) {
-    if (value === "complete" || value === "completed" || value === "continued")
+    if (isCompletion(value))
         return "complete";
     return typeof value === "string" && ROOT_STATES.has(value)
         ? value
         : "failed";
 }
 export function canonicalLifecycleStepState(value) {
-    if (value === "complete" || value === "completed" || value === "continued")
+    if (isCompletion(value))
         return "complete";
     return typeof value === "string" && STEP_STATES.has(value)
         ? value
@@ -90,34 +83,27 @@ function invalidStatus(asyncDir, statusPath, message) {
 function finiteNumber(value) {
     return typeof value === "number" && Number.isFinite(value);
 }
+const ACTIVITY_TIMES = ["lastActivityAt", "currentToolStartedAt"];
+const ACTIVITY_COUNTS = ["turnCount", "toolCount", "steerCount", "lastSteerAt"];
+const TIME_LIMITS = ["timeoutMs", "deadlineAt"];
 const ROOT_FINITE_FIELDS = [
-    "lastActivityAt",
-    "currentToolStartedAt",
-    "turnCount",
-    "toolCount",
-    "steerCount",
-    "lastSteerAt",
+    ...ACTIVITY_TIMES,
+    ...ACTIVITY_COUNTS,
     "endedAt",
     "lastUpdate",
-    "timeoutMs",
-    "deadlineAt",
+    ...TIME_LIMITS,
     "currentStep",
     "pendingAppends",
     "pid",
 ];
 const STEP_FINITE_FIELDS = [
-    "lastActivityAt",
-    "currentToolStartedAt",
+    ...ACTIVITY_TIMES,
     "interruptRequestedAt",
-    "turnCount",
-    "toolCount",
-    "steerCount",
-    "lastSteerAt",
+    ...ACTIVITY_COUNTS,
     "startedAt",
     "endedAt",
     "durationMs",
-    "timeoutMs",
-    "deadlineAt",
+    ...TIME_LIMITS,
 ];
 function validateOptionalFiniteFields(asyncDir, statusPath, value, fields, prefix) {
     for (const field of fields) {
@@ -172,23 +158,34 @@ function normalizePersistedCompaction(value) {
 }
 const normalizeLifecycleState = canonicalLifecycleState;
 const normalizeStepState = canonicalLifecycleStepState;
-const CONTINUATION_PHASES = new Set(["claimed", "reserved", "launched", "completed", "continued"]);
-const CONTINUATION_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+export const CONTINUATION_PHASES = new Set([
+    "claimed",
+    "reserved",
+    "launched",
+    "completed",
+    "continued",
+]);
+const DEFAULT_MAX_TOKEN_BYTES = 120;
+export const SAFE_LIFECYCLE_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+export function boundedToken(value, maxBytes = DEFAULT_MAX_TOKEN_BYTES) {
+    if (typeof value !== "string")
+        return undefined;
+    const token = value.trim();
+    return token && Buffer.byteLength(token, "utf8") <= maxBytes && SAFE_LIFECYCLE_TOKEN.test(token)
+        ? token
+        : undefined;
+}
 function hasContinuationMetadata(value) {
     if (!isRecordValue(value))
         return false;
-    const token = (candidate) => typeof candidate === "string" &&
-        candidate.trim().length > 0 &&
-        Buffer.byteLength(candidate.trim(), "utf8") <= 120 &&
-        CONTINUATION_TOKEN.test(candidate.trim());
     return ((typeof value.phase === "string" && CONTINUATION_PHASES.has(value.phase)) ||
-        token(value.claimToken) ||
-        token(value.continuationRunId) ||
+        boundedToken(value.claimToken) !== undefined ||
+        boundedToken(value.continuationRunId) !== undefined ||
         ["claimedAt", "ownerPid", "launchedAt", "completedAt", "continuedAt"].some((field) => field === "ownerPid"
             ? typeof value[field] === "number" && Number.isSafeInteger(value[field]) && value[field] > 0
             : typeof value[field] === "number" && Number.isFinite(value[field])));
 }
-function continuationKey(value) {
+export function continuationKey(value) {
     if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
         return String(value);
     if (typeof value !== "string" || !/^\d+$/.test(value))
@@ -294,4 +291,8 @@ export function parsePersistedAsyncStatus(value, asyncDir, statusPath) {
         step.childLocation = parsePersistedChildLocationSnapshot(step.childLocation);
     }
     return status;
+}
+export function latestTimestamp(...values) {
+    const finite = values.filter((value) => value !== undefined && Number.isFinite(value));
+    return finite.length ? Math.max(...finite) : undefined;
 }
