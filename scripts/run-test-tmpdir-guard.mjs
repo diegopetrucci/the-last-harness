@@ -9,7 +9,7 @@
  * a bounded teardown cannot prove that it is safe to remove).
  *
  * Usage:
- *   node scripts/run-test-tmpdir-guard.mjs [--dot]
+ *   node scripts/run-test-tmpdir-guard.mjs [--dot] [--release-suite=root|unit|integration|e2e]
  *
  * Flags:
  *   --dot  Use the dot reporter for root Node tests (npm test default).
@@ -404,6 +404,7 @@ async function teardownOwnedTree(owner, initialSignal) {
  *   testGlob?: string;
  *   testFiles?: readonly string[];
  *   skipSubagentSuites?: boolean;
+ *   subagentSuites?: readonly string[];
  *   env?: Record<string, string | undefined>;
  *   spawn?: typeof nodeSpawn;
  * }} [opts]
@@ -414,6 +415,7 @@ export async function runWithTmpdirGuard({
   testGlob = "tests/**/*.test.mjs",
   testFiles,
   skipSubagentSuites = false,
+  subagentSuites = ["unit", "integration", "e2e"],
   env = process.env,
   spawn = nodeSpawn,
 } = {}) {
@@ -548,7 +550,7 @@ export async function runWithTmpdirGuard({
     // 2. Imported subagent suites.  Spawn each npm script separately instead
     // of nesting an npm compound shell, preserving ordering and fail-fast
     // semantics while keeping each suite in its own owned process group.
-    for (const suite of skipSubagentSuites ? [] : ["unit", "integration", "e2e"]) {
+    for (const suite of skipSubagentSuites ? [] : subagentSuites) {
       if (exitCode !== 0 || pendingSignal || !treeCleanupComplete) break;
       const result = await runChild(npmCommand, ["run", `test:subagents:${suite}`]);
       exitCode = result.signal != null ? signalExitCode(result.signal) : result.code;
@@ -610,7 +612,21 @@ export async function runWithTmpdirGuard({
  */
 export async function main(argv = process.argv.slice(2), opts = {}) {
   const dot = argv.includes("--dot");
-  return runWithTmpdirGuard({ dot, ...opts });
+  // Release jobs split at suite boundaries to keep the full TAP minimums.
+  const selectors = argv.filter((arg) => arg.startsWith("--release-suite"));
+  if (selectors.length === 0) return runWithTmpdirGuard({ dot, ...opts });
+  const suite = /^--release-suite=(root|unit|integration|e2e)$/.exec(selectors[0])?.[1];
+  if (selectors.length !== 1 || !suite) {
+    process.stderr.write("Expected one --release-suite=root|unit|integration|e2e\n");
+    return 2;
+  }
+  return runWithTmpdirGuard({
+    dot,
+    ...opts,
+    ...(suite === "root"
+      ? { skipSubagentSuites: true }
+      : { testFiles: [], subagentSuites: [suite] }),
+  });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {

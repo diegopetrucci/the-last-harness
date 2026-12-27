@@ -6,15 +6,15 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
-  github-release:
-    name: GitHub Release
+  preflight:
+    name: Verify release tag and ancestry
     runs-on: ubuntu-latest
 
     steps:
@@ -49,11 +49,70 @@ jobs:
             exit 1
           fi
 
+  validation:
+    needs: preflight
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.24.0'
+          cache: 'npm'
+
       - name: Install test dependencies
         run: npm ci
 
-      - name: Run release checks
-        run: npm run validate
+      - name: Run all non-test lanes
+        run: node scripts/run-ci-validation.mjs
+
+  tests:
+    needs: preflight
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [root, unit, integration, e2e]
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.24.0'
+          cache: 'npm'
+
+      - name: Install test dependencies
+        run: npm ci
+
+      - name: Run complete suite under the leak guard
+        run: node scripts/run-test-tmpdir-guard.mjs --dot --release-suite=${{ matrix.suite }}
+
+  github-release:
+    name: GitHub Release
+    needs: [validation, tests]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.24.0'
+          cache: 'npm'
+
+      - name: Install test dependencies
+        run: npm ci
 
       - name: Build package tarball
         run: |
