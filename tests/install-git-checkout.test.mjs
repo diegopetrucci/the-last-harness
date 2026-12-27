@@ -14,7 +14,7 @@ import fs, {
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { gitCheckoutIo, listBackupRefs, runCommand } from "./install-git-test-helpers.mjs";
 
@@ -688,7 +688,9 @@ for (const kind of [
 ]) {
   test(`managed checkout refuses an unsafe Git index, ${kind}`, (t) => {
     const { agentDir, originDir, targetDir } = createManagedGitCheckout(t);
-    const index = checkoutIndexPath(targetDir);
+    // Match the path passed to open even under a symlinked TMPDIR. Keep the index entry itself unresolved.
+    const indexPath = checkoutIndexPath(targetDir);
+    const index = join(realpathSync.native(dirname(indexPath)), basename(indexPath));
     const replacement = index + ".replacement";
     const fifo = kind.includes("FIFO");
     if (fifo) {
