@@ -430,9 +430,10 @@ function renderSubagentRunsTable(analysis: TlhSessionUsageAnalysis): string {
   ].join("");
 }
 
-function getNestedUsage(
-  analysis: TlhSessionUsageAnalysis,
-): Pick<TlhSessionUsageAnalysis["nested"], "usageEntries" | "toolResults" | "models"> & {
+function getNestedUsage(analysis: TlhSessionUsageAnalysis): Pick<
+  TlhSessionUsageAnalysis["nested"],
+  "usageEntries" | "toolResults" | "models"
+> & {
   totals: TlhUsageTotals;
 } {
   const legacy = analysis as Partial<TlhSessionUsageAnalysis>;
