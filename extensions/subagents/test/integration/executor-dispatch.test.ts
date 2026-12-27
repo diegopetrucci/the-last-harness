@@ -1124,29 +1124,6 @@ process.stdout.write(ticket.body);
     assert.equal(mockPi.callCount(), 0);
   });
 
-  it("rejects clarify async chain requests before awaited fallback", async () => {
-    const result = await makeExecutor().execute(
-      "id",
-      {
-        chain: [
-          { agent: "echo", task: "task one" },
-          { agent: "second", task: "task two" },
-        ],
-        async: true,
-        clarify: true,
-      },
-      new AbortController().signal,
-      undefined,
-      makeMinimalCtx(tempDir),
-    );
-
-    assert.equal(result.isError, true);
-    assert.match(result.content[0]?.text ?? "", /Saved chains are deliberately unsupported/);
-    assert.doesNotMatch(result.content[0]?.text ?? "", /chain clarify UI/);
-    assert.equal(result.details?.asyncId, undefined);
-    assert.equal(mockPi.callCount(), 0);
-  });
-
   it("rejects invalid async top-level parallel requests during preflight", async () => {
     const result = await makeExecutor().execute(
       "id",

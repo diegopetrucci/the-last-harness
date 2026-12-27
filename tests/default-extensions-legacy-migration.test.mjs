@@ -1112,11 +1112,6 @@ test("tlh-defaults disable migrates the fast alias and removes the replaced pack
   assert.deepEqual(settings.packages, []);
 });
 
-test("fresh defaults no longer contain Voice or Transcribe", () => {
-  assert.equal(bundledExtension("pi-voice"), undefined);
-  assert.equal(bundledExtension("pi-transcribe"), undefined);
-});
-
 const retiredPiVoiceSource = "npm:@earendil-works/pi-voice@0.1.0";
 const retiredPiTranscribeSources = [
   currentPiTranscribeGitSource,

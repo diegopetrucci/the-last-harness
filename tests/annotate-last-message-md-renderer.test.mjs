@@ -404,16 +404,9 @@ test("tokenizeLine: underscore italic _text_", () => {
   assert.equal(tokens[0].type, "italic");
 });
 
-test("tokenizeLine: fallback — any string produces a valid token array", () => {
-  // tokenizeLine wraps parseInlineSpans in try/catch.
-  // Verify that edge-case inputs never return undefined or throw.
-  const edgeCases = ["\\", "~", "~~", "[", "[[[]]]", "***", "____"];
-  for (const input of edgeCases) {
-    const tokens = tokenizeLine(input);
-    assert.ok(Array.isArray(tokens), `tokenizeLine("${input}") must return an array`);
-    for (const tok of tokens) {
-      assert.ok(typeof tok.type === "string", "each token must have a type string");
-    }
+test("tokenizeLine: unmatched delimiters remain literal text", () => {
+  for (const text of ["\\", "~", "~~", "[", "[[[]]]", "***", "____"]) {
+    assert.deepEqual(n(tokenizeLine(text)), [{ type: "text", text }]);
   }
 });
 

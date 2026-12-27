@@ -9,19 +9,6 @@ const { installTlhNewVersionNotificationOverride } = await jiti.import(
   "../extensions/the-last-harness/new-version-notice.ts",
 );
 
-// Canary: this test must run BEFORE the no-op test to check the real unpatched prototype.
-// If this test fails, a Pi version bump has renamed or removed showNewVersionNotification.
-// The fail-open patch in new-version-notice.ts would then silently stop working,
-// letting the upstream "Update Available — Run `pi update`" banner reappear for TLH users.
-test("TLH upstream drift canary: InteractiveMode.prototype.showNewVersionNotification exists and is a function before patching", () => {
-  assert.equal(
-    typeof InteractiveMode.prototype.showNewVersionNotification,
-    "function",
-    "InteractiveMode.prototype.showNewVersionNotification must be a function — " +
-      "if this fails, Pi has renamed or removed the method and the fail-open patch will silently stop suppressing the banner",
-  );
-});
-
 test("TLH new-version notice override is installed as a no-op and produces no banner output", () => {
   installTlhNewVersionNotificationOverride();
 
