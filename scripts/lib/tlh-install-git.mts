@@ -1,3 +1,5 @@
+import type { CommandEnvironment, SpawnCaptureOptions } from "./tlh-install-utils.mjs";
+import type { InstallerPathConfig } from "./tlh-install-paths.mjs";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -42,8 +44,7 @@ const ROOT_NODE_MODULES_PATHSPEC = ":(top,exclude)node_modules";
 const BACKUP_CHECKOUT_PATHSPEC = ":(top,glob)**/*";
 const ROOT_NODE_MODULES_CLEAN_EXCLUDE = "/node_modules/";
 
-export interface GitInstallConfig {
-  agentDir: string;
+export interface GitInstallConfig extends Pick<InstallerPathConfig, "agentDir"> {
   env?: NodeJS.ProcessEnv;
   /**
    * The configured package-manager command, when one is present in isolated
@@ -74,17 +75,11 @@ export type GitCheckoutInstrumentationEvent =
       tlhPackageManagerInstalls: number;
     };
 
-interface SpawnCaptureOptions {
-  cwd?: string;
-  env?: NodeJS.ProcessEnv;
-  allowFailure?: boolean;
-}
-
 interface GitIo {
   runCommand?: (
     config: GitInstallConfig,
     commandArgs: string[],
-    options?: { cwd?: string; env?: NodeJS.ProcessEnv },
+    options?: CommandEnvironment,
   ) => void;
   runInDir?: (config: GitInstallConfig, dir: string, commandArgs: string[]) => void;
   printCommand?: (commandArgs: string[]) => void;
@@ -207,7 +202,7 @@ function runGitCommand(
   config: GitInstallConfig,
   commandArgs: string[],
   io: GitIo,
-  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+  options: CommandEnvironment = {},
 ): void {
   requireRunCommand(io)(config, commandArgs, {
     ...options,
@@ -636,11 +631,16 @@ function gitSucceeds(
   return !result.error && result.status === 0;
 }
 
+interface VerifiedGitCommit {
+  commitSubject?: string;
+  commitSha?: string;
+}
+
 export function readVerifiedGitCommitMetadata(
   config: GitInstallConfig,
   targetDir: string,
   io: GitIo = {},
-): { commitSubject?: string; commitSha?: string } {
+): VerifiedGitCommit {
   if (config.dryRun) return {};
 
   const spawnCapture = io.spawnCapture || defaultSpawnCapture;
@@ -660,7 +660,7 @@ export function readVerifiedGitCommitMetadata(
     return {};
   }
 
-  const metadata: { commitSubject?: string; commitSha?: string } = {};
+  const metadata: VerifiedGitCommit = {};
   const subjectResult = readGit(["log", "-1", "--format=%s"]);
   if (!subjectResult.error && subjectResult.status === 0) {
     const subject = subjectResult.stdout.trim();
@@ -1336,10 +1336,10 @@ function persistNpmInstallMarker(
   writeNpmInstallMarker(markerPath, head, dependencyInputs);
 }
 
-interface ManagedCheckoutCommandCounts {
-  tlhGitFetches: number;
-  tlhPackageManagerInstalls: number;
-}
+type ManagedCheckoutCommandCounts = Pick<
+  Extract<GitCheckoutInstrumentationEvent, { type: "managed-checkout-summary" }>,
+  "tlhGitFetches" | "tlhPackageManagerInstalls"
+>;
 
 function instrumentManagedCheckoutIo(io: GitIo, counts: ManagedCheckoutCommandCounts): GitIo {
   const originalRunCommand = io.runCommand;
@@ -1654,14 +1654,7 @@ export function refreshGitCheckout(
     label,
     missingMessage,
     warnOnMissing = false,
-  }: {
-    targetDir: string;
-    repo?: string;
-    ref: string;
-    label: string;
-    missingMessage: string;
-    warnOnMissing?: boolean;
-  },
+  }: GitCheckoutOptions & { ref: string },
   io: GitIo = {},
 ): boolean {
   if (config.dryRun) {

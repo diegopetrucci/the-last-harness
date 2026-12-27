@@ -1,3 +1,5 @@
+import type { GitInstallConfig } from "./tlh-install-git.mjs";
+import type { InstallerPathConfig } from "./tlh-install-paths.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -28,8 +30,7 @@ interface PlainObject {
   [key: string]: unknown;
 }
 
-interface SubagentConfig {
-  agentDir: string;
+interface SubagentConfig extends Pick<InstallerPathConfig, "agentDir"> {
   packageSource: string;
   packageSourceIsDefault: boolean;
   tmpDir?: string;
@@ -71,13 +72,10 @@ interface PackageManagerRunOptions {
   env: NodeJS.ProcessEnv;
 }
 
-interface RetiredSubagentCleanupConfig {
-  agentDir: string;
-  settingsPath?: string;
-  npmCommand?: readonly string[];
-  env?: NodeJS.ProcessEnv;
-  dryRun?: boolean;
-  quiet?: boolean;
+interface RetiredSubagentCleanupConfig
+  extends
+    Pick<InstallerPathConfig, "settingsPath">,
+    Pick<GitInstallConfig, "agentDir" | "npmCommand" | "env" | "dryRun" | "quiet"> {
   runPackageManager?: (
     command: string,
     args: readonly string[],

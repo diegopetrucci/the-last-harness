@@ -24,7 +24,7 @@ import {
   mcpAdapterPackageIdentities,
   MCP_ADAPTER_CUTOVER_EXTENSION_ID,
 } from "./mcp-adapter-cutover.mjs";
-import type { InstallerPathConfig } from "./tlh-install-paths.mjs";
+import type { InstallerPathConfig, InstallerSettingsPaths } from "./tlh-install-paths.mjs";
 import { assertProfilePathWithinAgent, isSymlink } from "./tlh-install-paths.mjs";
 import { readJsonFile } from "./tlh-install-utils.mjs";
 
@@ -35,14 +35,12 @@ const NPM_PREINSTALL_STAGE_PREFIX = ".tlh-npm-defaults-";
 type CommandArgs = readonly string[];
 type JsonRecord = Record<string, unknown>;
 
-export interface NpmPreinstallConfig extends InstallerPathConfig {
-  agentDir: string;
-  dryRun: boolean;
-  noSettings: boolean;
-  env: NodeJS.ProcessEnv;
-  settingsPath: string;
-  supportFilePaths: Record<string, string>;
-}
+export type NpmPreinstallConfig = InstallerPathConfig &
+  Pick<InstallerSettingsPaths, "settingsPath" | "supportFilePaths"> & {
+    dryRun: boolean;
+    noSettings: boolean;
+    env: NodeJS.ProcessEnv;
+  };
 
 export interface NpmPreinstallIo {
   log(message: string): void;
@@ -52,12 +50,7 @@ export interface NpmPreinstallIo {
   inheritedCommandEnv(): NodeJS.ProcessEnv;
 }
 
-export interface McpAdapterInstallConfig {
-  agentDir: string;
-  homeDir: string;
-  settingsPath: string;
-  supportFilePaths: Record<string, string>;
-}
+export type McpAdapterInstallConfig = InstallerSettingsPaths;
 
 // Read a settings file for a gate-check layer.  Returns:
 //   { kind: "absent" }   — file does not exist (ENOENT); contributes no hold
