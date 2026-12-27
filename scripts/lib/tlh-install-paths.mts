@@ -27,6 +27,14 @@ export interface InstallerPathConfig {
   settingsPath?: string;
 }
 
+/** Settings paths after the installer has resolved the profile. */
+export type InstallerSettingsPaths = Required<
+  Pick<InstallerPathConfig, "agentDir" | "settingsPath">
+> & {
+  homeDir: string;
+  supportFilePaths: Record<string, string>;
+};
+
 export interface InstallerPathOptions {
   homeDir?: string;
   alreadyNormalized?: boolean;

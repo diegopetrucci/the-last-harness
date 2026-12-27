@@ -1,3 +1,4 @@
+import type { RunCommandOptions } from "./tlh-install-utils.mjs";
 import {
   closeSync,
   constants,
@@ -43,7 +44,6 @@ interface CleanupMetadata {
 type CleanupMetadataReader = (path: string) => CleanupMetadata | undefined;
 
 export interface ProfileCleanupConfig extends InstallerPathConfig {
-  agentDir: string;
   dryRun: boolean;
   quiet: boolean;
   verbose: boolean;
@@ -55,11 +55,7 @@ export interface RetiredExtensionCleanupConfig extends ProfileCleanupConfig {
   settingsPath: string;
 }
 
-export interface RuntimeCompileCacheCommandOptions {
-  cwd: string;
-  env: NodeJS.ProcessEnv;
-  displayArgs: readonly string[];
-}
+export type RuntimeCompileCacheCommandOptions = Required<RunCommandOptions>;
 
 export interface ProfileCleanupIo {
   log(message: string): void;

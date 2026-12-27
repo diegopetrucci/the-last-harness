@@ -66,7 +66,7 @@ const PACKAGE_UPDATE_UNSUPPORTED_OPTIONS = [
 type ValidTrack = (typeof DEFAULT_VALID_UPDATE_TRACKS)[number];
 type EnvMap = NodeJS.ProcessEnv;
 
-interface CliArgs extends Record<string, unknown> {
+export interface UpdateOptions {
   agentDir: string;
   binDir: string;
   wrapperName: string;
@@ -85,7 +85,9 @@ interface CliArgs extends Record<string, unknown> {
   help: boolean;
 }
 
-interface NormalizedInstallState {
+type CliArgs = UpdateOptions & Record<string, unknown>;
+
+export interface NormalizedInstallState {
   schemaVersion?: number;
   repo: string;
   track: ValidTrack;
@@ -96,7 +98,7 @@ interface NormalizedInstallState {
   piInstalledByTlh?: boolean;
 }
 
-interface UpdatePlan {
+export interface UpdatePlan {
   repo: string;
   track: Exclude<ValidTrack, "custom">;
   ref?: string;
@@ -105,7 +107,7 @@ interface UpdatePlan {
   url: string;
 }
 
-interface DownloadedInstaller {
+export interface DownloadedInstaller {
   dir: string;
   installerPath: string;
 }
