@@ -479,19 +479,12 @@ test("cleanupStaleRuntimeDirs: removes .tlh-runtime-failed-* dirs", (t) => {
   assert.ok(existsSync(keepDir), "lib dir must be kept");
 });
 
-test("rollbackSwap: failed dir is dot-prefixed and cleaned up after rollback", (t) => {
+test("provisionPiRuntime: rollback cleans up the failed runtime directory", (t) => {
   const root = makeTmp("tlh-rt-unit-rollback-failed-dir-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
   const prefix = join(root, "prefix");
   mkdirSync(join(prefix, "lib"), { recursive: true });
-  const tmpDir = join(root, "tmpdir");
-  mkdirSync(tmpDir, { recursive: true });
-  const shippedPackageJsonPath = join(tmpDir, "package.json");
-  const shippedLockPath = join(tmpDir, "package-lock.json");
-  writeFileSync(shippedPackageJsonPath, JSON.stringify({ name: "tlh-pi-runtime" }), "utf8");
-  writeFileSync(shippedLockPath, JSON.stringify({ lockfileVersion: 3 }), "utf8");
-
   const io = makeIo();
   io.runCommand = (_args, opts) => {
     writeStagedNodeModules(opts?.cwd ?? "");
@@ -506,8 +499,7 @@ test("rollbackSwap: failed dir is dot-prefixed and cleaned up after rollback", (
       provisionPiRuntime(
         {
           prefix,
-          shippedPackageJsonPath,
-          shippedLockPath,
+          ...makeShipped(root),
           pinnedVersion: "1.0.0",
           dryRun: false,
           origin: "created",
@@ -517,8 +509,6 @@ test("rollbackSwap: failed dir is dot-prefixed and cleaned up after rollback", (
     /Simulated post-swap version mismatch/,
   );
 
-  // After rollback, no dot-prefixed failed dirs should remain in the prefix.
-  // (rollbackSwap cleans up the failed dir after restoring previous)
   if (existsSync(prefix)) {
     const entries = readdirSync(prefix);
     const failedPrefixPattern = new RegExp(`^${RUNTIME_FAILED_DIR_PREFIX}`);
@@ -754,6 +744,71 @@ for (const failures of [1, 2]) {
     }
     assert.equal(injected, failures);
     assert.equal(existsSync(join(prefix, "lib")), false);
+  });
+}
+
+for (const mode of ["fresh install", "upgrade", "upgrade rollback rename"]) {
+  test(`provisionPiRuntime: rollback preserves a replacement lib during ${mode}`, (t) => {
+    const root = makeTmp("tlh-rt-unit-rollback-lib-");
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const prefix = join(root, "prefix");
+    const lib = join(prefix, "lib");
+    const pi = join(prefix, "bin", "pi");
+    if (mode !== "fresh install") {
+      mkdirSync(dirname(pi), { recursive: true });
+      linkPiToLibCli(prefix);
+      writeFileSync(join(lib, "sentinel"), "previous runtime");
+    }
+
+    const io = makeIo();
+    io.runCommand = (_args, opts) => writeStagedNodeModules(opts.cwd);
+    io.checkVersion = (path) => {
+      if (path !== pi || !existsSync(join(lib, "package-lock.json"))) return;
+      const rename = fs.renameSync;
+      const replaceLib = () => {
+        rename(lib, join(root, "displaced"));
+        mkdirSync(lib);
+        writeFileSync(join(lib, "sentinel"), "replacement");
+      };
+      if (mode === "upgrade rollback rename") {
+        const mock = t.mock.method(fs, "renameSync", (from, to) => {
+          if (from === lib) replaceLib();
+          rename(from, to);
+        });
+        syncBuiltinESMExports();
+        t.after(() => {
+          mock.mock.restore();
+          syncBuiltinESMExports();
+        });
+      } else replaceLib();
+      throw new Error("validation interrupted");
+    };
+    const config = {
+      prefix,
+      ...makeShipped(root),
+      pinnedVersion: "1.0.0",
+      dryRun: false,
+      origin: "created",
+    };
+    assert.throws(
+      () => provisionPiRuntime(config, io),
+      (error) => {
+        assert.match(error.message, /validation interrupted/);
+        assert.equal(readFileSync(join(lib, "sentinel"), "utf8"), "replacement");
+        assert.equal(lstatSync(pi, { throwIfNoEntry: false }), undefined);
+        assert.ok(error.message.includes(lib));
+        if (mode !== "fresh install") {
+          const name = `${RUNTIME_PREVIOUS_DIR_PREFIX}${process.pid}`;
+          const backup = join(prefix, name);
+          const launcher = join(dirname(pi), `${name}-bin-pi`);
+          assert.equal(readFileSync(join(backup, "sentinel"), "utf8"), "previous runtime");
+          assert.equal(readlinkSync(launcher), PI_BIN_SYMLINK_TARGET);
+          assert.ok(error.message.includes(backup));
+          assert.ok(error.message.includes(launcher));
+        }
+        return true;
+      },
+    );
   });
 }
 
