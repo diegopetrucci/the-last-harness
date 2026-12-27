@@ -3,18 +3,11 @@ import { basename, dirname, isAbsolute, relative } from "node:path";
 
 import type { TlhUsageCoverage, TlhUsageTotals } from "./tokens-analyzer.js";
 import { addUsage, createUsageTotals, normalizeUsage } from "./tokens-analyzer.js";
-import type { RawSessionEntry } from "./session-limit-report-scan.js";
+import type { ParsedSessionFile, SessionLimitWindow } from "./session-limit-report-scan.js";
 
-type AggregationWindow = {
-  startMs: number;
-  endMs: number;
-};
+type AggregationWindow = Pick<SessionLimitWindow, "startMs" | "endMs">;
 
-type ParsedSessionFileInput = {
-  filePath: string;
-  entries: RawSessionEntry[];
-  malformedLineCount: number;
-};
+export type ParsedSessionFileInput = ParsedSessionFile & { filePath: string };
 
 type SessionProviderTotals = {
   /** Per-message `provider`, else the latest `model_change`, else `"unknown"`. */
@@ -285,7 +278,7 @@ function isOutsideRoot(rel: string): boolean {
   return rel === ".." || rel.startsWith("../") || isAbsolute(rel);
 }
 
-function classifyFileKind(filePath: string, sessionsRoot: string): "primary" | "subagent-child" {
+function classifyFileKind(filePath: string, sessionsRoot: string): SessionAggregateRow["fileKind"] {
   const rel = relative(sessionsRoot, filePath);
   // Files outside the sessions root (e.g. `--session <path>`) are standalone primary sessions.
   if (isOutsideRoot(rel)) return "primary";

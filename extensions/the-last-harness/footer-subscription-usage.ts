@@ -1,3 +1,4 @@
+import { SUBSCRIPTION_USAGE_PROVIDERS } from "../shared/usage.js";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { formatCompactTokenCount } from "./common.js";
 import type {
@@ -6,7 +7,8 @@ import type {
   TlhSubscriptionUsageWindow,
 } from "./types.js";
 
-const TLH_SUBSCRIPTION_USAGE_PROVIDERS = new Set(["openai-codex", "anthropic"]);
+type UsageWindowKey = keyof TlhSubscriptionUsageSnapshot["windows"];
+const TLH_SUBSCRIPTION_USAGE_PROVIDERS = new Set<string>(SUBSCRIPTION_USAGE_PROVIDERS);
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
@@ -55,7 +57,7 @@ function formatUsageDuration(durationMs: number | undefined): string | undefined
 function formatResetCountdown(
   resetsAt: string | undefined,
   nowMs: number,
-  windowType: "session" | "weekly",
+  windowType: UsageWindowKey,
 ): string | undefined {
   if (!resetsAt) {
     return undefined;
@@ -92,15 +94,15 @@ function normalizedUsageLabel(value: string | undefined): string {
 
 function formatUsageWindowPresentation(
   window: TlhSubscriptionUsageWindow,
-  windowType: "session" | "weekly",
-): "session" | "weekly" {
+  windowType: UsageWindowKey,
+): UsageWindowKey {
   return window.durationMs === WEEK_MS ? "weekly" : windowType;
 }
 
 function formatUsageWindowLabel(
   provider: string,
   window: TlhSubscriptionUsageWindow,
-  windowType: "session" | "weekly",
+  windowType: UsageWindowKey,
 ): string {
   const presentation = formatUsageWindowPresentation(window, windowType);
   if (presentation === "weekly") {
@@ -127,7 +129,7 @@ function formatUsageWindowLabel(
 function formatUsageWindow(
   provider: string,
   window: TlhSubscriptionUsageWindow | undefined,
-  windowType: "session" | "weekly",
+  windowType: UsageWindowKey,
   nowMs: number,
 ): string | undefined {
   if (!window) {
