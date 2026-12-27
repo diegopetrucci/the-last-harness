@@ -410,12 +410,7 @@ function intervalsOverlap(
   return leftStart <= rightEnd && rightStart <= leftEnd;
 }
 
-/**
- * Read only persisted status documents and determine whether another tracked
- * step/run overlapped the current attempt in the same canonical cwd. No sibling
- * status is ever written or repaired here.
- */
-function hasOverlappingPersistedWorkspaceRun(input: {
+interface WorkspaceAttributionOptions {
   cwd: string;
   startedAt: number;
   endedAt: number;
@@ -426,7 +421,17 @@ function hasOverlappingPersistedWorkspaceRun(input: {
   checkPidLiveness?: (pid: number) => PidLiveness;
   /** Freshness override for deterministic tests and controlled callers. */
   liveStatusFreshnessMs?: number;
-}): { overlap: boolean; uncertain: boolean } {
+}
+
+/**
+ * Read only persisted status documents and determine whether another tracked
+ * step/run overlapped the current attempt in the same canonical cwd. No sibling
+ * status is ever written or repaired here.
+ */
+function hasOverlappingPersistedWorkspaceRun(input: WorkspaceAttributionOptions): {
+  overlap: boolean;
+  uncertain: boolean;
+} {
   const ownAsyncDir = input.asyncDir;
   if (!ownAsyncDir) return { overlap: false, uncertain: true };
   const root = path.dirname(path.resolve(ownAsyncDir));
@@ -473,20 +478,12 @@ function hasOverlappingPersistedWorkspaceRun(input: {
   return { overlap: false, uncertain };
 }
 
-export function classifyWorkspaceAttribution(input: {
-  cwd: string;
-  startedAt: number;
-  endedAt: number;
-  baseline: GitWorkspaceSnapshot;
-  post: GitWorkspaceSnapshot;
-  asyncDir?: string;
-  stepIndex?: number;
-  now?: number;
-  /** Test seam; production uses the shared process-liveness probe. */
-  checkPidLiveness?: (pid: number) => PidLiveness;
-  /** Freshness override for deterministic tests and controlled callers. */
-  liveStatusFreshnessMs?: number;
-}): SubagentWorkspaceAttribution {
+export function classifyWorkspaceAttribution(
+  input: WorkspaceAttributionOptions & {
+    baseline: GitWorkspaceSnapshot;
+    post: GitWorkspaceSnapshot;
+  },
+): SubagentWorkspaceAttribution {
   if (input.baseline.status !== "available" || input.post.status !== "available") return "unknown";
   const overlap = hasOverlappingPersistedWorkspaceRun(input);
   if (overlap.overlap) return "shared";
@@ -508,26 +505,18 @@ export function providerTokensFromUsage(
 }
 
 /** Construct one bounded attempt record after the child process has settled. */
-export function captureSubagentAttemptFacts(input: {
-  attempt: number;
-  cwd: string;
-  baseline: GitWorkspaceSnapshot;
-  startedAt: number;
-  endedAt: number;
-  /** Monotonic process duration; wall-clock times are used only for attribution. */
-  durationMs?: number;
-  exitCode: number | null;
-  exitSignal?: string | null;
-  providerTokens: ProviderTokenUsage;
-  requestedToolCalls?: RequestedToolCalls;
-  asyncDir?: string;
-  stepIndex?: number;
-  now?: number;
-  /** Test seam; production uses the shared process-liveness probe. */
-  checkPidLiveness?: (pid: number) => PidLiveness;
-  /** Freshness override for deterministic tests and controlled callers. */
-  liveStatusFreshnessMs?: number;
-}): SubagentAttemptFacts {
+export function captureSubagentAttemptFacts(
+  input: WorkspaceAttributionOptions & {
+    attempt: number;
+    baseline: GitWorkspaceSnapshot;
+    /** Monotonic process duration; wall-clock times are used only for attribution. */
+    durationMs?: number;
+    exitCode: number | null;
+    exitSignal?: string | null;
+    providerTokens: ProviderTokenUsage;
+    requestedToolCalls?: RequestedToolCalls;
+  },
+): SubagentAttemptFacts {
   const post = captureGitWorkspaceSnapshot(input.cwd);
   const requestedToolCalls = input.requestedToolCalls ?? EMPTY_TOOL_CALLS;
   const durationMs = Math.max(0, input.durationMs ?? input.endedAt - input.startedAt);
