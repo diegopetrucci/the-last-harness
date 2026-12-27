@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -264,6 +265,96 @@ for (const [label, content] of [
     assert.equal(backups(ctx.appHome).length, 0);
   });
 }
+
+for (const args of [[], ["--dry-run"]]) {
+  for (const swap of [false, true]) {
+    test(`Herdr ${args[0] ?? "uninstall"} refuses a ${swap ? "swapped" : "static"} FIFO without a writer`, (t) => {
+      const ctx = setup(t);
+      seedEntry(ctx.appHome);
+      const target = join(ctx.appHome, "programs.json");
+      if (!swap) rmSync(target);
+      const pipe = swap ? target + ".pipe" : target;
+      const made = spawnSync("mkfifo", [pipe]);
+      if (made.error?.code === "ENOENT") return t.skip("mkfifo unavailable");
+      assert.equal(made.status, 0, made.stderr?.toString());
+
+      // Bound the actual Node reader. Killing only the parent shell could leave it blocked.
+      writeFileSync(join(ctx.root, "node"), '#!/bin/sh\nexec "$TEST_NODE" "$TEST_GUARD" "$@"\n', {
+        mode: 0o755,
+      });
+      const guard = join(ctx.root, "guard.cjs");
+      writeFileSync(
+        guard,
+        `
+        const { spawnSync } = require("node:child_process");
+        const child = spawnSync(process.execPath, ["--require", process.env.TEST_PRELOAD, ...process.argv.slice(2)],
+          { stdio: "inherit", timeout: 5000, killSignal: "SIGKILL" });
+        if (child.error) throw child.error;
+        process.exitCode = child.status ?? 1;
+      `,
+      );
+      const preload = join(ctx.root, "swap.cjs");
+      writeFileSync(
+        preload,
+        `
+        const fs = require("node:fs");
+        for (const method of ["openSync", "readFileSync"]) {
+          const original = fs[method];
+          fs[method] = (path, ...args) => {
+            if (path === process.env.HERDR_PROGRAMS_PATH && fs.existsSync(path + ".pipe")) {
+              fs.renameSync(path + ".pipe", path);
+            }
+            return original(path, ...args);
+          };
+        }
+      `,
+      );
+      const result = run(ctx, {
+        args,
+        path: [ctx.root, ...SYSTEM_PATH],
+        env: { TEST_NODE: process.execPath, TEST_GUARD: guard, TEST_PRELOAD: preload },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stderr, /not editing Herdr\.app programs\.json.*non-regular/);
+      assert.doesNotMatch(result.stderr, /ETIMEDOUT/);
+      assert.equal(lstatSync(target).isFIFO(), true);
+      assert.equal(readFileSync(join(ctx.appHome, "tlh", "tlh.svg"), "utf8"), "<svg/>");
+      assert.deepEqual(backups(ctx.appHome), []);
+    });
+  }
+}
+
+test("Herdr uninstall backs up exact bytes and preserves a replacement before rename", (t) => {
+  const ctx = setup(t);
+  seedEntry(ctx.appHome);
+  const target = join(ctx.appHome, "programs.json");
+  const original = "\uFEFF" + readFileSync(target, "utf8");
+  writeFileSync(target, original);
+  const preload = join(ctx.root, "replace.cjs");
+  writeFileSync(
+    preload,
+    `
+    const fs = require("node:fs");
+    const open = fs.openSync;
+    fs.openSync = (path, ...args) => {
+      const result = open(path, ...args);
+      const target = process.env.HERDR_PROGRAMS_PATH;
+      if (target && String(path).endsWith(".tmp")) {
+        fs.writeFileSync(target + ".new", "editor replacement");
+        fs.renameSync(target + ".new", target);
+      }
+      return result;
+    };
+  `,
+  );
+  const result = run(ctx, { env: { NODE_OPTIONS: "--require " + JSON.stringify(preload) } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /programs.json changed/);
+  assert.equal(readFileSync(target, "utf8"), "editor replacement");
+  assert.equal(backups(ctx.appHome).length, 1);
+  assert.equal(readFileSync(join(ctx.appHome, backups(ctx.appHome)[0]), "utf8"), original);
+  assert.equal(existsSync(join(ctx.appHome, "tlh", "tlh.svg")), true);
+});
 
 test("refuses a symlinked programs.json and keeps the icon", (t) => {
   const ctx = setup(t);

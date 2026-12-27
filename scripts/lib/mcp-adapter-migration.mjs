@@ -374,8 +374,14 @@ function removeTrailingCommas(raw) {
             let lookahead = index + 1;
             while (lookahead < raw.length && /\s/u.test(raw[lookahead] || ""))
                 lookahead += 1;
-            if (raw[lookahead] === "}" || raw[lookahead] === "]")
-                continue;
+            if (raw[lookahead] === "}" || raw[lookahead] === "]") {
+                // Comments are already masked. Keep a lone comma so JSON.parse rejects the missing value.
+                let previous = index - 1;
+                while (previous >= 0 && /\s/u.test(raw[previous] || ""))
+                    previous -= 1;
+                if (raw[previous] !== "[" && raw[previous] !== "{")
+                    continue;
+            }
         }
         output += current;
     }
