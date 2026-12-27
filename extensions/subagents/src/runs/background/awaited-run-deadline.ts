@@ -11,6 +11,15 @@ function finite(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+export interface AwaitedDeadlineOptions {
+  deadlineAt?: number;
+  artifactGraceMs?: number;
+  /** Grace period after runner death or deadline before synthesizing failure. */
+  cleanupGraceMs?: number;
+  /** Maximum wait for the owned process-group cleanup primitive. */
+  cleanupMaxWaitMs?: number;
+}
+
 /**
  * Compute the point in time at which the awaited owner should give up waiting
  * for the child process and cleanup to settle.
@@ -18,14 +27,12 @@ function finite(value: unknown): number | undefined {
  * Returns `undefined` when no deadline or abort start is available (i.e. the
  * run has no enforced time cap).
  */
-export function computeAwaitedHardDeadlineAt(input: {
-  deadlineAt?: number;
-  abortStartedAt?: number;
-  cleanupGraceMs: number;
-  artifactGraceMs: number;
-  /** Maximum wait for the cleanup primitive; defaults to its production bound. */
-  cleanupMaxWaitMs?: number;
-}): number | undefined {
+export function computeAwaitedHardDeadlineAt(
+  input: AwaitedDeadlineOptions &
+    Required<Pick<AwaitedDeadlineOptions, "cleanupGraceMs" | "artifactGraceMs">> & {
+      abortStartedAt?: number;
+    },
+): number | undefined {
   const base = finite(input.abortStartedAt) ?? finite(input.deadlineAt);
   if (base === undefined) return undefined;
   const cleanupMaxWaitMs = Math.max(

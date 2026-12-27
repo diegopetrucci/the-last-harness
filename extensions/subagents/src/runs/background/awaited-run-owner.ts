@@ -6,7 +6,9 @@
  * terminal artifact into the same native tool result as synchronous paths.
  */
 
-import type { AsyncStatusStep } from "../../shared/types.ts";
+import type { AwaitedDeadlineOptions } from "./awaited-run-deadline.ts";
+import type { ClaimCleanupMode } from "./result-artifact-consumer.ts";
+import type { AsyncResultArtifact, AsyncStatusStep } from "../../shared/types.ts";
 import * as fs from "node:fs";
 import {
   SUBAGENT_ASYNC_COMPLETE_EVENT,
@@ -87,14 +89,9 @@ const TERMINAL_STATES = new Set<AsyncStatus["state"]>([
 
 type RecordValue = Record<string, unknown>;
 type ChildFields = RecordValue & { agent: string };
-type AwaitedArtifact = RecordValue & {
-  id: string;
-  state: AsyncStatus["state"];
-  asyncDir: string;
-  sessionId?: string | null;
-  generation?: number;
-};
-export interface AwaitedRunOwnerOptions {
+type AwaitedArtifact = RecordValue &
+  Pick<AsyncResultArtifact, "id" | "state" | "asyncDir" | "sessionId" | "generation">;
+export interface AwaitedRunOwnerOptions extends AwaitedDeadlineOptions {
   id: string;
   asyncDir: string;
   resultPath: string;
@@ -104,7 +101,6 @@ export interface AwaitedRunOwnerOptions {
   sessionId?: string | null;
   cwd?: string;
   timeoutMs?: number;
-  deadlineAt?: number;
   expectedGeneration?: number;
   signal?: AbortSignal;
   /** Injected in tests; production uses the awaited cleanup primitive. */
@@ -115,11 +111,6 @@ export interface AwaitedRunOwnerOptions {
   platform?: NodeJS.Platform;
   now?: () => number;
   pollIntervalMs?: number;
-  artifactGraceMs?: number;
-  /** Grace period after runner death/deadline before synthesizing failure. */
-  cleanupGraceMs?: number;
-  /** Maximum wait for the owned process-group cleanup primitive. */
-  cleanupMaxWaitMs?: number;
   /** Injected in tests; production uses the host filesystem for artifact claims. */
   fs?: ResultArtifactFs;
   /** Injected in tests; production checks the runner pid with process.kill(pid, 0). */
@@ -1272,7 +1263,7 @@ export function createAwaitedRunOwner(input: AwaitedRunOwnerOptions): AwaitedRun
 
   function reportArtifactClaimCleanupExhausted(
     claim: ResultArtifactClaim,
-    mode: "release" | "commit",
+    mode: ClaimCleanupMode,
     error?: unknown,
   ): void {
     if (artifactClaimCleanupDiagnosticReported) return;
@@ -1286,7 +1277,7 @@ export function createAwaitedRunOwner(input: AwaitedRunOwnerOptions): AwaitedRun
 
   function scheduleArtifactClaimCleanup(
     claim: ResultArtifactClaim,
-    mode: "release" | "commit" = "commit",
+    mode: ClaimCleanupMode = "commit",
     attempts = 0,
   ): void {
     if (!ownsRegistration()) return;

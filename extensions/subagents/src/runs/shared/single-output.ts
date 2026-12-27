@@ -257,20 +257,18 @@ export function resolveSingleOutput(
   return { fullOutput: fallbackOutput, saveError: save.error };
 }
 
-export function finalizeSingleOutput(params: {
-  fullOutput: string;
+type FinalizeSingleOutputInput = ReturnType<typeof resolveSingleOutput> & {
   truncatedOutput?: string;
   outputPath?: string;
   outputMode?: OutputMode;
   exitCode: number;
-  savedPath?: string;
   outputReference?: SavedOutputReference;
-  saveError?: string;
-}): {
+};
+
+export function finalizeSingleOutput(
+  params: FinalizeSingleOutputInput,
+): Pick<FinalizeSingleOutputInput, "savedPath" | "outputReference" | "saveError"> & {
   displayOutput: string;
-  savedPath?: string;
-  outputReference?: SavedOutputReference;
-  saveError?: string;
 } {
   let displayOutput = params.truncatedOutput || params.fullOutput;
   const savedPath = params.savedPath;
