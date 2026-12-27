@@ -1,4 +1,9 @@
 import { modelIdentityKey } from "../../../shared/model-context-window-policy-keys.ts";
+import type {
+  ModelContextWindowPolicy,
+  NativeContextWindowRecord,
+  SharedContextWindowPolicyState,
+} from "../../../shared/model-context-window-policy-keys.ts";
 import {
   SAFE_PROVIDER_ID as SAFE_RUNTIME_PROVIDER,
   SAFE_MODEL_ID as SAFE_RUNTIME_MODEL,
@@ -11,24 +16,7 @@ const MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY = Symbol.for(
   "the-last-harness.model-context-window-policy-state",
 );
 
-interface NativeContextWindowRecord {
-  contextWindow: number;
-  generation: number;
-}
-
-interface SharedContextWindowPolicyState {
-  active: boolean;
-  enabled: boolean;
-  primaryContextWindowCap: number;
-  developerContextWindowCap: number;
-  generation: number;
-  nativeContextWindows: Map<string, NativeContextWindowRecord>;
-}
-
-export interface ModelContextWindowPolicy {
-  nativeContextWindow: number;
-  developerChildContextWindow: number;
-}
+export type { ModelContextWindowPolicy };
 
 function positiveFiniteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;

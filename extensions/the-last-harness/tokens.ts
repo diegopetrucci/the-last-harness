@@ -430,11 +430,11 @@ function renderSubagentRunsTable(analysis: TlhSessionUsageAnalysis): string {
   ].join("");
 }
 
-function getNestedUsage(analysis: TlhSessionUsageAnalysis): {
+function getNestedUsage(analysis: TlhSessionUsageAnalysis): Pick<
+  TlhSessionUsageAnalysis["nested"],
+  "usageEntries" | "toolResults" | "models"
+> & {
   totals: TlhUsageTotals;
-  usageEntries: TlhNestedUsageGroup[];
-  toolResults: TlhNestedUsageGroup[];
-  models: TlhModelUsage[];
 } {
   const legacy = analysis as Partial<TlhSessionUsageAnalysis>;
   return {
@@ -739,12 +739,10 @@ export function formatCurrency(value: number): string {
   return USD_FORMATTER.format(value);
 }
 
-type PrimaryUsageBreakdown = {
-  assistantTurnUsage: TlhUsageTotals;
-  cacheWarmUsage: TlhUsageTotals;
-  summaryUsage: TlhUsageTotals;
-  cacheWarmRequestCount: number;
-};
+type PrimaryUsageBreakdown = Pick<
+  TlhSessionUsageAnalysis["primaryAssistant"],
+  "assistantTurnUsage" | "cacheWarmUsage" | "summaryUsage" | "cacheWarmRequestCount"
+>;
 
 function getPrimaryUsageBreakdown(analysis: TlhSessionUsageAnalysis): PrimaryUsageBreakdown {
   const cacheWarmUsage = analysis.primaryAssistant.cacheWarmUsage ?? createUsageTotals();

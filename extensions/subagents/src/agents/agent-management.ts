@@ -1,3 +1,4 @@
+import type { SubagentParamsLike } from "../runs/shared/executor-types.ts";
 import { isBundledDeveloperName } from "../../../shared/project-agent-provenance.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as path from "node:path";
@@ -5,6 +6,7 @@ import {
   type AgentConfig,
   type AgentDiscoveryDiagnostic,
   type AgentScope,
+  type AgentSource,
   discoverAgentsAll,
   frontmatterNameForConfig,
 } from "./agents.ts";
@@ -18,12 +20,7 @@ type ManagementContext = Pick<ExtensionContext, "cwd"> & {
   noDeveloperActive?: boolean;
 };
 
-interface ManagementParams {
-  action?: string;
-  agent?: string;
-  chainName?: string;
-  agentScope?: unknown;
-}
+type ManagementParams = Pick<SubagentParamsLike, "action" | "agent" | "chainName" | "agentScope">;
 
 function result(text: string, isError = false): SubagentToolResult<Details> {
   return {
@@ -50,12 +47,7 @@ function sanitizeName(name: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-function allAgents(d: {
-  builtin: AgentConfig[];
-  package: AgentConfig[];
-  user: AgentConfig[];
-  project: AgentConfig[];
-}): AgentConfig[] {
+function allAgents(d: Record<AgentSource, AgentConfig[]>): AgentConfig[] {
   return [...d.builtin, ...d.package, ...d.user, ...d.project];
 }
 

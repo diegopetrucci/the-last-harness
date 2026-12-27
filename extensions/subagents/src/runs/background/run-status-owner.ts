@@ -50,6 +50,11 @@ import { sanitizeModelFallbackNotice } from "../shared/model-fallback.ts";
 /** Interval at which a running async runner persists a lastUpdate heartbeat. */
 export const RUNNER_HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
+interface HeartbeatTimers {
+  setInterval: (fn: () => void, ms: number) => NodeJS.Timeout;
+  clearInterval: (id: NodeJS.Timeout | undefined) => void;
+}
+
 export type RunnerStatusStep = AsyncStatusStep;
 
 type SingleStepResultValue = Awaited<ReturnType<typeof runSingleStep>>;
@@ -155,13 +160,7 @@ export interface BackgroundRunStatusOwner {
    * @param timerFns - Optional timer function overrides; used by unit tests to
    *   supply synchronous fake-clock implementations.
    */
-  startHeartbeat(
-    intervalMs?: number,
-    timerFns?: {
-      setInterval: (fn: () => void, ms: number) => NodeJS.Timeout;
-      clearInterval: (id: NodeJS.Timeout | undefined) => void;
-    },
-  ): void;
+  startHeartbeat(intervalMs?: number, timerFns?: HeartbeatTimers): void;
   /** Stop the heartbeat timer (idempotent). */
   stopHeartbeat(): void;
   /**
@@ -684,10 +683,7 @@ export function createBackgroundRunStatusOwner(
   // that the `let` bindings they reference are initialised before the first
   // possible call to projectTerminal (which now calls clearHeartbeatTimer).
   let heartbeatTimer: NodeJS.Timeout | undefined;
-  let activeTimerFns: {
-    setInterval: (fn: () => void, ms: number) => NodeJS.Timeout;
-    clearInterval: (id: NodeJS.Timeout | undefined) => void;
-  } | null = null;
+  let activeTimerFns: HeartbeatTimers | null = null;
 
   function clearHeartbeatTimer(): void {
     if (heartbeatTimer !== undefined) {
@@ -715,10 +711,7 @@ export function createBackgroundRunStatusOwner(
 
   function startHeartbeat(
     intervalMs = RUNNER_HEARTBEAT_INTERVAL_MS,
-    timerFns?: {
-      setInterval: (fn: () => void, ms: number) => NodeJS.Timeout;
-      clearInterval: (id: NodeJS.Timeout | undefined) => void;
-    },
+    timerFns?: HeartbeatTimers,
   ): void {
     clearHeartbeatTimer();
     activeTimerFns = timerFns ?? null;
