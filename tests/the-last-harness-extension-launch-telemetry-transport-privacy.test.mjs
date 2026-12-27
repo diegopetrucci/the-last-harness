@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -432,5 +432,24 @@ test("joinModelEffort degenerate combinations: unknown:unknown, custom:high, and
     results["model-known-effort-unknown"],
     "claude-opus-4-5:unknown",
     "known model + no thinking → model:unknown",
+  );
+});
+
+test("concurrent first launch uses the winning installation ID", async (t) => {
+  const fixture = createIsolatedProfileFixture("tlh-telemetry-lock-", { test: t });
+  const file = telemetryStatePath(fixture);
+  mkdirSync(file + ".lock", { recursive: true });
+  const wait = t.mock.method(Atomics, "wait", () => {
+    writeTelemetryState(fixture);
+    rmdirSync(file + ".lock");
+  });
+  const requests = await captureLaunchPayload(fixture, () =>
+    sendTlhLaunchTelemetry({ version: "1.2.3" }),
+  );
+  assert.equal(wait.mock.callCount(), 1);
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).installId, EXISTING_INSTALL_ID);
+  assert.equal(
+    JSON.parse(requests.at(-1).options.body)[0].clientUser,
+    createHash("sha256").update(EXISTING_INSTALL_ID).digest("hex"),
   );
 });

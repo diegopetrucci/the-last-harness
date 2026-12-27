@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
 import {
   accessSync,
   chmodSync,
@@ -20,7 +21,7 @@ import { fileURLToPath } from "node:url";
 
 import type { JsonValue } from "@earendil-works/pi-ai";
 
-import { pathIsProtectedPiConfig } from "./lib/tlh-install-paths.mjs";
+import { DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig } from "./lib/tlh-install-paths.mjs";
 import {
   formatSubagentExtensionConfigMigration,
   migrateSubagentExtensionConfig,
@@ -32,17 +33,16 @@ import {
   expandHomePath,
   isPinnedTagRef,
 } from "./lib/tlh-install-utils.mjs";
-import { readDefaultExtensions } from "./lib/default-extensions.mjs";
+import { packageSourceOf, readDefaultExtensions } from "./lib/default-extensions.mjs";
 import {
   evaluateMcpAdapterCutover,
   MCP_ADAPTER_CUTOVER_EXTENSION_ID,
 } from "./lib/mcp-adapter-cutover.mjs";
 
-const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 const DEFAULT_WRAPPER_NAME = "tlh";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const VALID_TRACKS = new Set(["latest-release", "pinned-tag", "ref", "custom"] as const);
+const VALID_TRACKS = new Set(DEFAULT_VALID_UPDATE_TRACKS);
 const DOWNLOAD_TIMEOUT_MS = 30_000;
 const PACKAGE_UPDATE_ARGS = ["update", "--extensions"] as const;
 const PACKAGE_UPDATE_UNSUPPORTED_OPTIONS = [
@@ -55,7 +55,7 @@ const PACKAGE_UPDATE_UNSUPPORTED_OPTIONS = [
   ["noWrapper", "--no-wrapper"],
 ] as const;
 
-type ValidTrack = "latest-release" | "pinned-tag" | "ref" | "custom";
+type ValidTrack = (typeof DEFAULT_VALID_UPDATE_TRACKS)[number];
 type EnvMap = NodeJS.ProcessEnv;
 
 interface CliArgs extends Record<string, unknown> {
@@ -336,18 +336,6 @@ function readJson(path: string): JsonValue | undefined {
   const content = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
   const parsed: unknown = JSON.parse(content);
   return isJsonValue(parsed) ? parsed : undefined;
-}
-
-function packageSourceOf(entry: unknown): string | undefined {
-  if (typeof entry === "string") return entry;
-  if (
-    entry &&
-    typeof entry === "object" &&
-    typeof (entry as { source?: unknown }).source === "string"
-  ) {
-    return (entry as { source: string }).source;
-  }
-  return undefined;
 }
 
 function splitRefFromPath(path: string): { path: string; ref?: string } {

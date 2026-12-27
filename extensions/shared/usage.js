@@ -36,3 +36,6 @@ export function usageCostUsd(usage) {
     }
     return finiteNumber(cost) ?? finiteNumber(usage.costUsd) ?? 0;
 }
+export function hasStandaloneUsage(type) {
+    return type === "usage" || type === "branch_summary" || type === "compaction";
+}

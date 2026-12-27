@@ -5,6 +5,7 @@ import { readStatus, type AsyncStatusReadOptions } from "../../shared/utils.ts";
 import { writeAtomicJson } from "../../shared/atomic-json.ts";
 import {
   checkPidLiveness,
+  statusStepIsTerminal,
   isCompletedLifecycleStepState,
   isTerminalLifecycleState,
   lifecycleGeneration,
@@ -89,9 +90,7 @@ const staleAlivePidMessage = (pid: number, ageMs: number): string =>
 
 function failedStatus(status: AsyncStatus, now: number, message: string): AsyncStatus {
   const steps = status.steps?.map((step) =>
-    isCompletedLifecycleStepState(step.status) ||
-    step.status === "failed" ||
-    step.status === "cancelled"
+    statusStepIsTerminal(step.status)
       ? step
       : {
           ...step,

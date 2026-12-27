@@ -638,13 +638,20 @@ export const events = {
     };
   },
 
-  toolEnd(toolName: string, toolCallId?: string): object {
-    return { type: "tool_execution_end", toolName, ...(toolCallId ? { toolCallId } : {}) };
+  /** Pi sends the output here first and repeats it in the `toolResult` message. */
+  toolEnd(toolName: string, toolCallId?: string, output = ""): object {
+    return {
+      type: "tool_execution_end",
+      toolName,
+      result: { content: [{ type: "text", text: output }] },
+      isError: false,
+      ...(toolCallId ? { toolCallId } : {}),
+    };
   },
 
   toolResult(toolName: string, text: string, isError = false): object {
     return {
-      type: "tool_result_end",
+      type: "message_end",
       message: {
         role: "toolResult",
         toolName,

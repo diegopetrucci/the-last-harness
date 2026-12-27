@@ -1,3 +1,4 @@
+import { modelIdentityKey } from "../shared/model-context-window-policy-keys.js";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -167,14 +168,6 @@ function sharedContextWindowPolicyState(): SharedContextWindowPolicyState {
   return isSharedContextWindowPolicyState(globalState[MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY])
     ? (globalState[MODEL_CONTEXT_WINDOW_POLICY_STATE_KEY] as SharedContextWindowPolicyState)
     : created;
-}
-
-function modelIdentityKey(model: AnyModel): string | undefined {
-  const provider = (model as { provider?: unknown }).provider;
-  const id = (model as { id?: unknown }).id;
-  if (typeof provider !== "string" || typeof id !== "string") return undefined;
-  if (!provider || !id) return undefined;
-  return JSON.stringify([provider, id]);
 }
 
 function isCanonicalDeveloperChild(): boolean {

@@ -1,3 +1,5 @@
+import { latestTimestamp } from "./async-status-boundary.ts";
+import { SAFE_LIFECYCLE_TOKEN } from "./async-status-boundary.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
@@ -9,10 +11,11 @@ import {
   type ChildMessageRequest,
 } from "./control-channel.ts";
 import { contextWindowForModel, runtimeModelReference, type ChildEvent } from "./pi-streaming.ts";
-import type {
-  AsyncStatus,
-  ResolvedControlConfig,
-  SubagentModelIdentity,
+import {
+  isSupervisorPauseReason,
+  type AsyncStatus,
+  type ResolvedControlConfig,
+  type SubagentModelIdentity,
 } from "../../shared/types.ts";
 import {
   buildControlEvent,
@@ -22,7 +25,7 @@ import {
   shouldNotifyControlEvent,
 } from "../shared/subagent-control.ts";
 import { usageTokens } from "../../../../shared/usage.ts";
-import { appendRecentProgressItem } from "../../shared/recent-progress.ts";
+import { appendRecentStepOutput, appendRecentTool } from "../../shared/recent-progress.ts";
 import { createInFlightTools, type InFlightTool } from "../shared/in-flight-tools.ts";
 import { resolveCurrentPath } from "../shared/long-running-guard.ts";
 import { extractTextFromContent, extractToolArgsPreview, readStatus } from "../../shared/utils.ts";
@@ -39,16 +42,7 @@ import type { BackgroundRunStatusOwner } from "./run-status-owner.ts";
 
 const ACTIVITY_MONITOR_INTERVAL_MS = 1_000;
 
-function latestTimestamp(...values: Array<number | undefined>): number | undefined {
-  const finite = values.filter(
-    (value): value is number => value !== undefined && Number.isFinite(value),
-  );
-  return finite.length ? Math.max(...finite) : undefined;
-}
-
 const MAX_ATTENTION_CLAIMS_PER_SCOPE = 32;
-
-const SAFE_LIFECYCLE_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 
 function boundedEpisode(value: unknown): string | undefined {
   const episode = normalizeIdleEpisodeId(value);
@@ -142,7 +136,8 @@ function resolveSupervisorPauseMetadata(input: {
 }): AsyncStatus["pause"] | undefined {
   if (
     input.toolName !== "contact_supervisor" ||
-    (input.toolArgs?.reason !== "need_decision" && input.toolArgs?.reason !== "interview_request")
+    !input.toolArgs ||
+    !isSupervisorPauseReason(input.toolArgs.reason)
   )
     return undefined;
   const summary = boundSupervisorSummary(input.toolArgs.message);
@@ -439,19 +434,16 @@ export function createBackgroundRunControlOwner(
       if (endedTool) {
         // Record the call that actually ended; a parallel sibling may still be running.
         step.recentTools ??= [];
-        appendRecentProgressItem(step.recentTools, {
-          tool: endedTool.tool,
-          args: endedTool.args || "",
-          endMs: now,
-        });
+        const result = event.result as { content?: unknown } | null | undefined;
+        const showsOutput = endedTool.tool !== "read" || event.isError === true;
+        appendRecentTool(
+          step.recentTools,
+          { tool: endedTool.tool, args: endedTool.args || "", endMs: now },
+          showsOutput ? extractTextFromContent(result?.content) : "",
+        );
       }
       showInFlightStepTool(index);
-    } else if (event.type === "tool_result_end" && event.message)
-      appendRecentStepOutput(
-        step,
-        extractTextFromContent(event.message.content).split("\n").slice(-10),
-      );
-    else if (event.type === "message_end" && event.message?.role === "assistant") {
+    } else if (event.type === "message_end" && event.message?.role === "assistant") {
       // The next assistant turn starts only after the tool batch ended, so any call still
       // tracked missed its end event; drop it rather than pausing idle detection forever.
       clearStepInFlightTools(index);
@@ -556,17 +548,6 @@ export function createBackgroundRunControlOwner(
           toolCount: persistedStep.toolCount,
         }),
       );
-  }
-
-  function appendRecentStepOutput(
-    step: NonNullable<AsyncStatus["steps"]>[number],
-    lines: string[],
-  ): void {
-    const nonEmpty = lines.filter((line) => line.trim());
-    if (!nonEmpty.length) return;
-    step.recentOutput ??= [];
-    step.recentOutput.push(...nonEmpty);
-    if (step.recentOutput.length > 50) step.recentOutput.splice(0, step.recentOutput.length - 50);
   }
 
   function updateRunnerActivityState(now: number): boolean {

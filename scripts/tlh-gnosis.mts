@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -25,7 +24,10 @@ import process from "node:process";
 
 import {
   assignOptionValue,
+  downloadHelperAsset,
+  sha256File,
   backupPathWithTimestamp,
+  fetchHelperAsset,
   expandHomePath,
   readJsonFile,
   resolveTlhAgentDir,
@@ -38,7 +40,6 @@ import {
 } from "./lib/tlh-settings-cas.mjs";
 
 const VALIDATION_TIMEOUT_MS = 5_000;
-const DOWNLOAD_TIMEOUT_MS = 30_000;
 const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
 const DEFAULT_GNOSIS_VERSION = "0.5.5";
 
@@ -75,8 +76,8 @@ Options:
   --agent-dir <dir>    Isolated Pi agent dir (default: ~/.the-last-harness/agent, or PI_CODING_AGENT_DIR)
   --settings <path>    Isolated settings file used to record the managed gn version (default: <agent-dir>/settings.json)
   --target <path>      Managed gn install target (default: <agent-dir>/bin/gn)
-  --gnosis-repo <r>    Gnosis GitHub repo, owner/name (default: skorokithakis/gnosis)
-  --gnosis-version <v> Gnosis version to install (default: 0.5.5)
+  --gnosis-repo <r>    Gnosis GitHub repo, owner/name (default: ${DEFAULT_GNOSIS_REPO})
+  --gnosis-version <v> Gnosis version to install (default: ${DEFAULT_GNOSIS_VERSION})
   --detail             Print verbose/dry-run installer details
   --dry-run            Print intended changes without writing
   --quiet              Only print errors
@@ -238,30 +239,19 @@ function unsupportedGnosisPlatformMessage(): string {
   return `Unsupported platform for managed Gnosis install: ${process.platform}/${process.arch}. Prebuilt gn binaries are only available for darwin/linux on x64/arm64.`;
 }
 
-async function fetchWithTimeout(url: string, options: RequestInit = {}): Promise<Response> {
-  const response = await fetch(url, {
-    ...options,
-    headers: {
-      "User-Agent": "tlh-gnosis-installer",
-      ...options.headers,
-    },
-    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-  });
-  if (!response.ok) {
-    throw new Error(`${response.status} ${response.statusText}`);
-  }
-  return response;
-}
-
 async function resolveGnosisVersion(args: CliArgs): Promise<string> {
   if (args.gnosisVersion && args.gnosisVersion !== "latest") {
     return args.gnosisVersion.replace(/^v/, "");
   }
 
-  const response = await fetchWithTimeout(`https://github.com/${args.gnosisRepo}/releases/latest`, {
-    method: "HEAD",
-    redirect: "follow",
-  });
+  const response = await fetchHelperAsset(
+    "tlh-gnosis-installer",
+    `https://github.com/${args.gnosisRepo}/releases/latest`,
+    {
+      method: "HEAD",
+      redirect: "follow",
+    },
+  );
   const latestUrl = response.url || "";
   const version = latestUrl.split("/").pop()?.replace(/^v/, "");
   if (!version || version === "latest") {
@@ -270,21 +260,9 @@ async function resolveGnosisVersion(args: CliArgs): Promise<string> {
   return version;
 }
 
-async function downloadToFile(url: string, path: string): Promise<void> {
-  const response = await fetchWithTimeout(url);
-  const content = Buffer.from(await response.arrayBuffer());
-  writeFileSync(path, content);
-}
-
 async function fetchText(url: string): Promise<string> {
-  const response = await fetchWithTimeout(url);
+  const response = await fetchHelperAsset("tlh-gnosis-installer", url);
   return response.text();
-}
-
-function sha256File(path: string): string {
-  const hash = createHash("sha256");
-  hash.update(readFileSync(path));
-  return hash.digest("hex");
 }
 
 function checksumForAsset(checksumsText: string, assetName: string): string | undefined {
@@ -460,7 +438,7 @@ async function installManagedGnosis(
     // rejection if one request fails while the other is still in flight. Archive errors
     // surface first, matching the previous sequential behavior.
     const [archiveResult, checksumsResult] = await Promise.allSettled([
-      downloadToFile(url, archivePath),
+      downloadHelperAsset("tlh-gnosis-installer", url, archivePath),
       fetchText(checksumsUrl),
     ]);
     if (archiveResult.status === "rejected") throw archiveResult.reason;

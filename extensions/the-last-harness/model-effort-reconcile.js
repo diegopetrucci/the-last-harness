@@ -2,7 +2,7 @@
 import { isRecord, readText } from "./common.js";
 import { formatProviderModelReference, listAgentModelDefaultReferences, parseProviderModelReference, selectProviderAwareAgentDefaults, splitKnownThinkingSuffix, } from "./model-defaults.js";
 import { getTlhPrimaryEffortOverride } from "./primary-agent-runtime-settings.js";
-import { tlhStatePath, writeGuardedTlhStateFile } from "./profile-state.js";
+import { tlhStatePath, writeGuardedTlhStateFile, withTlhStateLock } from "./profile-state.js";
 export function isKnownProvider(provider) {
     return typeof provider === "string" && provider.length > 0;
 }
@@ -123,27 +123,29 @@ export function writeReconcileState(state) {
     }
 }
 export function updateReconcileAcknowledgedSnapshot(snapshot, lastDecisionAt) {
-    const current = readReconcileState();
-    const merged = {
-        ...current.acknowledgedSnapshot,
-    };
-    for (const [name, incoming] of Object.entries(snapshot)) {
-        const existing = merged[name];
-        if (existing != null && incoming.byProvider != null) {
-            merged[name] = {
-                ...existing,
-                byProvider: { ...existing.byProvider, ...incoming.byProvider },
-            };
+    return (withTlhStateLock(tlhReconcileStatePath, () => {
+        const current = readReconcileState();
+        const merged = {
+            ...current.acknowledgedSnapshot,
+        };
+        for (const [name, incoming] of Object.entries(snapshot)) {
+            const existing = merged[name];
+            if (existing != null && incoming.byProvider != null) {
+                merged[name] = {
+                    ...existing,
+                    byProvider: { ...existing.byProvider, ...incoming.byProvider },
+                };
+            }
+            else {
+                merged[name] = incoming;
+            }
         }
-        else {
-            merged[name] = incoming;
-        }
-    }
-    return writeReconcileState({
-        ...current,
-        acknowledgedSnapshot: merged,
-        ...(lastDecisionAt !== undefined ? { lastDecisionAt } : {}),
-    });
+        return writeReconcileState({
+            ...current,
+            acknowledgedSnapshot: merged,
+            ...(lastDecisionAt !== undefined ? { lastDecisionAt } : {}),
+        });
+    }) ?? false);
 }
 function packagedCandidateModels(agent) {
     const seen = new Map();

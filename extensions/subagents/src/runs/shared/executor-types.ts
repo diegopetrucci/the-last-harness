@@ -1,3 +1,4 @@
+import type { OutputMode } from "../../shared/types.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { getTlhProjectAgentAccess } from "../../../../the-last-harness/project-agent-access.mjs";
 import type { AgentConfig, AgentDiscoveryDiagnostic, AgentScope } from "../../agents/agents.ts";
@@ -17,7 +18,7 @@ export interface TaskParam {
   ticket?: string;
   cwd?: string;
   output?: string | boolean;
-  outputMode?: "inline" | "file-only";
+  outputMode?: OutputMode;
   model?: string;
   modelFallbackNotice?: string;
 }
@@ -47,7 +48,7 @@ export interface SubagentParamsLike {
   modelFallbackNotice?: string;
   skill?: string | string[] | boolean;
   output?: string | boolean;
-  outputMode?: "inline" | "file-only";
+  outputMode?: OutputMode;
   agentScope?: unknown;
   chainDir?: string;
   schedule?: string;

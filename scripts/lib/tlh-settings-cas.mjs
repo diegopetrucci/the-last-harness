@@ -593,3 +593,5 @@ function commitSettingsUnchecked(target, snapshot, content, options) {
         throw new Error("unreachable: commit finished without a result");
     return result;
 }
+/** Callers re-read and recompute from a fresh snapshot after each conflict. */
+export const MAX_CONFLICT_RETRIES = 2;

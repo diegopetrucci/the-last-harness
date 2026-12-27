@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/extension/subagent-executor.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { isBundledDeveloperName } from "../../../shared/project-agent-provenance.js";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -503,9 +504,9 @@ function promptVariantForCanonicalTestRunner(agent, ticketFreeEnabled) {
     return ticketFreeEnabled ? "ticket-free" : "normal";
 }
 function targetsBundledDeveloper(params) {
-    if (params.agent === "developer")
+    if (isBundledDeveloperName(params.agent))
         return true;
-    return (params.tasks ?? []).some((task) => task.agent === "developer");
+    return (params.tasks ?? []).some((task) => isBundledDeveloperName(task.agent));
 }
 function noDeveloperExecutionError() {
     return "TLH execution rejected: the bundled developer subagent is unavailable while the host no-developer policy is active.";
@@ -733,7 +734,7 @@ export function createSubagentExecutor(deps) {
         const discoveredAgents = discovered.agents;
         const modelScope = discovered.modelScope;
         const agents = noDeveloperActive
-            ? discoveredAgents.filter((agent) => agent.name !== "developer")
+            ? discoveredAgents.filter((agent) => !isBundledDeveloperName(agent.name))
             : discoveredAgents;
         const runId = randomUUID().slice(0, 8);
         const shareEnabled = effectiveParams.share === true;

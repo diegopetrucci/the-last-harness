@@ -1,5 +1,5 @@
 // Generated from scripts/lib/tlh-install-paths.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, renameSync, rmSync, } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 const DEFAULT_VALID_UPDATE_TRACKS = Object.freeze([
@@ -12,6 +12,20 @@ function isErrnoException(error) {
     return typeof error === "object" && error !== null && "code" in error;
 }
 export { DEFAULT_VALID_UPDATE_TRACKS };
+export const RUNTIME_COMPILE_CACHE = "node-compile-cache";
+export const DEFAULT_WRAPPER_MARKER = "Managed by The Last Harness installer";
+export function isManagedWrapperFile(path) {
+    try {
+        // Never open FIFOs/devices (or symlinks to them): reading could block forever.
+        if (!statSync(path).isFile())
+            return false;
+        const line = readFileSync(path, "utf8").split(/\r?\n/)[2] || "";
+        return line === `# ${DEFAULT_WRAPPER_MARKER}`;
+    }
+    catch {
+        return false;
+    }
+}
 export function stripTrailingSlashes(path) {
     let result = String(path);
     while (result !== sep && result.endsWith(sep)) {
@@ -47,7 +61,7 @@ export function validateInstallerTargets(config, { homeDir = homedir(), validUpd
         throw new Error("--wrapper-name must be a simple command name containing only letters, numbers, dot, underscore, or dash");
     }
     if (!config.updateTrack || !new Set(validUpdateTracks).has(config.updateTrack)) {
-        throw new Error("--track must be one of: latest-release, pinned-tag, ref, custom");
+        throw new Error(`--track must be one of: ${validUpdateTracks.join(", ")}`);
     }
     if (!config.binDir || !config.wrapperPath) {
         throw new Error("installer target validation requires binDir and wrapperPath");

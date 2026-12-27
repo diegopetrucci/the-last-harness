@@ -1,3 +1,4 @@
+import { PROJECT_AGENT_SLUG_PATTERN } from "../../../shared/project-agent-provenance.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -19,10 +20,6 @@ export interface ProjectAgentSecureOpenFlags {
   readonly noFollow: unknown;
   readonly nonBlocking: unknown;
 }
-
-const PROJECT_AGENT_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
-
-const PROJECT_AGENT_NAME_PATTERN = /^embedded\.([a-z0-9][a-z0-9-]*)$/;
 
 const PROJECT_AGENT_FILE_PATTERN = /^[A-Z0-9][A-Z0-9-]*\.md$/;
 
@@ -678,8 +675,4 @@ export function normalizeProjectAgentIdentity(value: unknown): ProjectAgentIdent
   return { slug: raw.slug, root: raw.root, cwd: raw.cwd };
 }
 
-export function embeddedSlugFromName(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const match = PROJECT_AGENT_NAME_PATTERN.exec(value);
-  return match?.[1];
-}
+export { embeddedSlugFromName } from "../../../shared/project-agent-provenance.ts";

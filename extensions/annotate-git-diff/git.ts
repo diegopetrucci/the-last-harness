@@ -1,3 +1,4 @@
+import { GIT_SYMBOLIC_REF_ARGS } from "../shared/git-refs.js";
 import { lstatSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, relative, resolve, sep } from "node:path";
@@ -107,11 +108,7 @@ async function getUpstreamRef(pi: ExtensionAPI, repoRoot: string): Promise<strin
 }
 
 async function getOriginHeadRef(pi: ExtensionAPI, repoRoot: string): Promise<string | null> {
-  const output = await runGitAllowFailure(pi, repoRoot, [
-    "symbolic-ref",
-    "refs/remotes/origin/HEAD",
-    "--short",
-  ]);
+  const output = await runGitAllowFailure(pi, repoRoot, [...GIT_SYMBOLIC_REF_ARGS]);
   const value = output.trim();
   return value.length > 0 ? value : null;
 }

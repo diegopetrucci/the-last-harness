@@ -1,12 +1,15 @@
 // Generated from extensions/subagents/src/runs/background/run-control-owner.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { latestTimestamp } from "./async-status-boundary.js";
+import { SAFE_LIFECYCLE_TOKEN } from "./async-status-boundary.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { acceptChildMessageRequest, enqueueStepChildMessage, watchAsyncControlInbox, writeChildMessageAcceptanceForRequest, } from "./control-channel.js";
 import { contextWindowForModel, runtimeModelReference } from "./pi-streaming.js";
+import { isSupervisorPauseReason, } from "../../shared/types.js";
 import { buildControlEvent, deriveActivityState, formatControlNoticeMessage, normalizeIdleEpisodeId, shouldNotifyControlEvent, } from "../shared/subagent-control.js";
 import { usageTokens } from "../../../../shared/usage.js";
-import { appendRecentProgressItem } from "../../shared/recent-progress.js";
+import { appendRecentStepOutput, appendRecentTool } from "../../shared/recent-progress.js";
 import { createInFlightTools } from "../shared/in-flight-tools.js";
 import { resolveCurrentPath } from "../shared/long-running-guard.js";
 import { extractTextFromContent, extractToolArgsPreview, readStatus } from "../../shared/utils.js";
@@ -15,12 +18,7 @@ import { resolveRuntimeModelContext } from "../../shared/model-info.js";
 import { detectContextPressureCrossing, formatContextPressureGuidance, updateContextUsageDiagnostics, } from "../../shared/context-diagnostics.js";
 import { boundSupervisorSummary, lifecycleGeneration } from "../shared/lifecycle-state.js";
 const ACTIVITY_MONITOR_INTERVAL_MS = 1_000;
-function latestTimestamp(...values) {
-    const finite = values.filter((value) => value !== undefined && Number.isFinite(value));
-    return finite.length ? Math.max(...finite) : undefined;
-}
 const MAX_ATTENTION_CLAIMS_PER_SCOPE = 32;
-const SAFE_LIFECYCLE_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 function boundedEpisode(value) {
     const episode = normalizeIdleEpisodeId(value);
     if (!episode)
@@ -78,7 +76,8 @@ export function claimAttentionNotification(asyncDir, input) {
 }
 function resolveSupervisorPauseMetadata(input) {
     if (input.toolName !== "contact_supervisor" ||
-        (input.toolArgs?.reason !== "need_decision" && input.toolArgs?.reason !== "interview_request"))
+        !input.toolArgs ||
+        !isSupervisorPauseReason(input.toolArgs.reason))
         return undefined;
     const summary = boundSupervisorSummary(input.toolArgs.message);
     return {
@@ -327,16 +326,12 @@ export function createBackgroundRunControlOwner(input) {
             });
             if (endedTool) {
                 step.recentTools ??= [];
-                appendRecentProgressItem(step.recentTools, {
-                    tool: endedTool.tool,
-                    args: endedTool.args || "",
-                    endMs: now,
-                });
+                const result = event.result;
+                const showsOutput = endedTool.tool !== "read" || event.isError === true;
+                appendRecentTool(step.recentTools, { tool: endedTool.tool, args: endedTool.args || "", endMs: now }, showsOutput ? extractTextFromContent(result?.content) : "");
             }
             showInFlightStepTool(index);
         }
-        else if (event.type === "tool_result_end" && event.message)
-            appendRecentStepOutput(step, extractTextFromContent(event.message.content).split("\n").slice(-10));
         else if (event.type === "message_end" && event.message?.role === "assistant") {
             clearStepInFlightTools(index);
             appendRecentStepOutput(step, extractTextFromContent(event.message.content).split("\n").slice(-10));
@@ -420,15 +415,6 @@ export function createBackgroundRunControlOwner(input) {
                 tokens: persistedStep.tokens?.total,
                 toolCount: persistedStep.toolCount,
             }));
-    }
-    function appendRecentStepOutput(step, lines) {
-        const nonEmpty = lines.filter((line) => line.trim());
-        if (!nonEmpty.length)
-            return;
-        step.recentOutput ??= [];
-        step.recentOutput.push(...nonEmpty);
-        if (step.recentOutput.length > 50)
-            step.recentOutput.splice(0, step.recentOutput.length - 50);
     }
     function updateRunnerActivityState(now) {
         if (!controlConfig.enabled || statusPayload.state !== "running")

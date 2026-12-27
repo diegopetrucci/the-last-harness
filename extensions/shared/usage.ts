@@ -60,3 +60,8 @@ export function usageCostUsd(usage: UsageFields): number {
   }
   return finiteNumber(cost) ?? finiteNumber(usage.costUsd) ?? 0;
 }
+
+/** Entries with spend outside an assistant or tool-result message. */
+export function hasStandaloneUsage(type: unknown): boolean {
+  return type === "usage" || type === "branch_summary" || type === "compaction";
+}

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME } from "./lib/mcp-adapter-cutover.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -25,6 +26,10 @@ import {
 import {
   PI_PACKAGE_NAME,
   RUNTIME_MARKER_FILENAME,
+  installedRuntimeLockPath,
+  runtimeLockMatches,
+  runtimeDirForAgent,
+  runtimePiPath,
   readRuntimeMarker,
 } from "./lib/tlh-install-runtime.mjs";
 import { pathWithinOrEqual, realpathForCompare } from "./lib/tlh-install-paths.mjs";
@@ -290,10 +295,6 @@ function ticketsScript(packageRoot: string): string {
   return join(packageRoot, "scripts", "tlh-tickets.mjs");
 }
 
-function runtimeDirForAgent(agentDir: string): string {
-  return join(dirname(agentDir), "runtime");
-}
-
 function addProfileChecks(
   results: CheckResult[],
   agentDir: string,
@@ -473,7 +474,7 @@ function addRuntimeLockfileCheck(
   }
 
   const runtimeDir = runtimeDirForAgent(agentDir);
-  const runtimeLockPath = join(runtimeDir, "lib", "package-lock.json");
+  const runtimeLockPath = installedRuntimeLockPath(runtimeDir);
   if (!existsSync(runtimeLockPath)) {
     recordCheck(
       results,
@@ -485,9 +486,7 @@ function addRuntimeLockfileCheck(
   }
 
   try {
-    const runtimeLock = readFileSync(runtimeLockPath);
-    const shippedLock = readFileSync(shippedLockPath);
-    if (runtimeLock.equals(shippedLock)) {
+    if (runtimeLockMatches(runtimeLockPath, shippedLockPath)) {
       recordCheck(results, "OK", "runtime lockfile", "runtime lock matches shipped lock");
     } else {
       recordCheck(
@@ -513,7 +512,7 @@ function addRuntimeCheck(
   expectedPiVersion: string,
 ): void {
   const runtimeDir = runtimeDirForAgent(agentDir);
-  const piPath = join(runtimeDir, "bin", "pi");
+  const piPath = runtimePiPath(runtimeDir);
   if (!existsSync(piPath)) {
     recordCheck(
       results,
@@ -702,12 +701,12 @@ function extensionPresent(
 
 function summarizeMcpConfigs(agentDir: string): McpConfigSummary {
   const candidates: Array<{ kind: "native" | "adapter"; path: string }> = [
-    { kind: "native", path: join(agentDir, "mcp.json") },
-    { kind: "adapter", path: join(agentDir, "mcp-adapter.json") },
+    { kind: "native", path: join(agentDir, MCP_CONFIG_NAME) },
+    { kind: "adapter", path: join(agentDir, MCP_ADAPTER_CONFIG_NAME) },
     { kind: "native", path: join(process.cwd(), ".mcp.json") },
-    { kind: "native", path: join(process.cwd(), ".pi", "mcp.json") },
-    { kind: "adapter", path: join(process.cwd(), ".pi", "mcp-adapter.json") },
-    { kind: "native", path: join(homedir(), ".config", "mcp", "mcp.json") },
+    { kind: "native", path: join(process.cwd(), ".pi", MCP_CONFIG_NAME) },
+    { kind: "adapter", path: join(process.cwd(), ".pi", MCP_ADAPTER_CONFIG_NAME) },
+    { kind: "native", path: join(homedir(), ".config", "mcp", MCP_CONFIG_NAME) },
   ];
   const unique = new Map<string, "native" | "adapter">();
   for (const candidate of candidates) {
@@ -767,7 +766,7 @@ function diagnoseLegacyProjectMcpConfig(
 ): { level: CheckLevel; detail: string } | undefined {
   try {
     const projectRoot = resolve(process.cwd());
-    const nativePath = join(projectRoot, ".pi", "mcp.json");
+    const nativePath = join(projectRoot, ".pi", MCP_CONFIG_NAME);
     if (!extension || !existsSync(nativePath)) return undefined;
     const decisions = effectiveStartupDecisions(
       settings,
@@ -812,7 +811,7 @@ function diagnoseLegacyProjectMcpConfig(
     // Fail closed: any entry (dangling symlink, access error) counts as existing; only ENOENT is absent.
     let targetExists = true;
     try {
-      lstatSync(join(projectRoot, ".pi", "mcp-adapter.json"));
+      lstatSync(join(projectRoot, ".pi", MCP_ADAPTER_CONFIG_NAME));
     } catch (error) {
       targetExists = (error as { code?: unknown }).code !== "ENOENT";
     }

@@ -1,3 +1,4 @@
+import { isRoleBudgetExhausted } from "./resume-evidence.ts";
 import { randomUUID } from "node:crypto";
 import {
   appendSubagentTelemetryContinuation,
@@ -838,9 +839,7 @@ function preflightResumeRuntimePolicy(
     normalizedTargetActiveRuntimeMs ?? 0,
     record?.activeRuntimeMs ?? 0,
   );
-  const roleTimeoutEvidence =
-    target.timeoutOwner === "role" &&
-    (target.timedOut === true || target.terminationReason === "timed_out");
+  const roleTimeoutEvidence = isRoleBudgetExhausted(target);
   const remainingAgentTimeMs = remainingExecutionTimeMs(
     agentConfig.maxExecutionTimeMs,
     activeRuntimeMs,

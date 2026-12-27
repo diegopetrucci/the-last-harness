@@ -3,7 +3,6 @@ import * as path from "node:path";
 import { embeddedSlugFromName, loadProjectAgent, normalizeProjectAgentIdentity, resolveCanonicalGitWorktreeRoot, validateProjectAgentCwdContainment, } from "../../agents/project-agent-loader.js";
 import { isCurrentInvocationEmbeddedOnly } from "../../../../the-last-harness/project-agent-access.mjs";
 import { resolveProjectAgentSessionId } from "../../shared/session-identity.js";
-const EMBEDDED_TARGET_PATTERN = /^embedded\.([a-z0-9][a-z0-9-]*)$/;
 export function isRecordValue(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -116,11 +115,15 @@ export async function resolveProjectAgentExecution(params, effectiveCwd, scope, 
         ...(typeof params.agent === "string" ? [params.agent] : []),
         ...(params.tasks ?? []).map((task) => task.agent),
     ];
-    const whitespaceTargets = names.filter((name) => typeof name === "string" && name.trim() !== name && EMBEDDED_TARGET_PATTERN.test(name.trim()));
+    const whitespaceTargets = names.filter((name) => typeof name === "string" &&
+        name.trim() !== name &&
+        embeddedSlugFromName(name.trim()) !== undefined);
     if (whitespaceTargets.length > 0) {
         return projectExecutionError(`TLH project-agent execution rejected: target identity has surrounding whitespace: ${whitespaceTargets.map((name) => `'${name}'`).join(", ")}.`);
     }
-    const embeddedTargets = [...new Set(names.filter((name) => EMBEDDED_TARGET_PATTERN.test(name)))];
+    const embeddedTargets = [
+        ...new Set(names.filter((name) => embeddedSlugFromName(name) !== undefined)),
+    ];
     const discovered = deps.discoverAgents(effectiveCwd, scope);
     if (embeddedTargets.length === 0) {
         return { params, effectiveCwd, discovered };
@@ -287,7 +290,7 @@ export async function embeddedControlRestrictionError(input) {
         for (const target of input.targets) {
             if (target.conflict === true ||
                 typeof target.agent !== "string" ||
-                !EMBEDDED_TARGET_PATTERN.test(target.agent) ||
+                embeddedSlugFromName(target.agent) === undefined ||
                 normalizeProjectAgentIdentity(target.projectAgent) === undefined) {
                 return rushReason;
             }

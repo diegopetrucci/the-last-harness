@@ -47,3 +47,6 @@ export function remainingExecutionTimeMs(maxExecutionTimeMs, activeRuntimeMs = 0
         return 0;
     return Math.max(0, maxExecutionTimeMs - consumedActiveRuntimeMs);
 }
+export function saturatingDeadlineAt(startedAt, durationMs) {
+    return Math.min(Number.MAX_SAFE_INTEGER, startedAt + durationMs);
+}
