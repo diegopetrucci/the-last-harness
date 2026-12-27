@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { describe, it, mock } from "node:test";
 import {
   advanceLifecycleContinuation,
+  recoverStaleLifecycleContinuationStatus,
   boundSupervisorSummary,
   isTerminalLifecycleState,
   LifecycleLockExhaustedError,
@@ -754,6 +755,51 @@ describe("lifecycle state helpers", () => {
     }
   });
 
+  it("publishes only populated locks and recovers a dead breaker", () => {
+    const root = tempRoot("pi-lock-publication-");
+    const rename = fs.renameSync;
+    try {
+      const lock = path.join(root, ".lifecycle-transition.lock");
+      const hash = createHash("sha256").update("old").digest("hex").slice(0, 32);
+      const breaker = lock + ".break-" + hash;
+      for (const [directory, token, pid] of [
+        [lock, "old", 7001],
+        [breaker, "interrupted", 7002],
+      ] as const) {
+        fs.mkdirSync(directory);
+        fs.writeFileSync(
+          path.join(directory, "owner.json"),
+          JSON.stringify({ token, pid, acquiredAt: 150 }),
+        );
+      }
+      let published = 0;
+      fsMutable.renameSync = (source, target) => {
+        if (String(source).includes(".pending-")) {
+          assert.equal(
+            JSON.parse(fs.readFileSync(path.join(String(source), "owner.json"), "utf8")).pid,
+            process.pid,
+          );
+          published++;
+        }
+        rename(source, target);
+      };
+      syncBuiltinESMExports();
+      withLifecycleStatusLock(root, () => assert.ok(fs.existsSync(path.join(lock, "owner.json"))), {
+        retryDelaysMs: [],
+        kill: (pid) => {
+          assert.ok([7001, 7002].includes(pid));
+          throw Object.assign(new Error(), { code: "ESRCH" });
+        },
+      });
+      assert.equal(published, 3);
+      assert.deepEqual(fs.readdirSync(root), []);
+    } finally {
+      fsMutable.renameSync = rename;
+      syncBuiltinESMExports();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("fails closed while another contender holds the breaker for the same stale owner", () => {
     const root = tempRoot("pi-lifecycle-lock-breaker-held-");
     try {
@@ -1144,6 +1190,81 @@ describe("lifecycle state helpers", () => {
       assert.equal(blocked.recovered, false);
       assert.equal(blocked.liveness, "blocked");
       assert.equal(readStatus(asyncDir)?.lifecycle?.continuation?.continuationRunId, "revived-2");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reclaims a dead launch only before the gate, with session admission and no conflicting evidence", () => {
+    const root = tempRoot("pi-lifecycle-launched-");
+    try {
+      const asyncDir = path.join(root, "source");
+      const dir = path.join(root, "new-run");
+      fs.mkdirSync(dir);
+      writeNormalizedLifecycleStatus(asyncDir, {
+        runId: "source",
+        mode: "single",
+        state: "paused",
+        startedAt: 100,
+        steps: [{ agent: "worker", status: "paused" }],
+        lifecycle: {
+          generation: 0,
+          continuation: {
+            phase: "reserved",
+            claimToken: "claim",
+            ownerPid: 123,
+            claimedAt: 110,
+            continuationRunId: "new-run",
+          },
+        },
+      });
+      const options = {
+        kill: () => {
+          throw Object.assign(new Error(), { code: "ESRCH" });
+        },
+        sessionAdmitted: true,
+        resultsDir: root,
+      };
+      const recover = (overrides: Partial<typeof options> = {}) =>
+        recoverStaleLifecycleContinuationStatus(readStatus(asyncDir)!, asyncDir, 0, {
+          ...options,
+          ...overrides,
+        });
+      assert.equal(recover().recovered, true);
+      advanceLifecycleContinuation(asyncDir, 0, "claim", "new-run", false, () => 120, 456);
+      assert.equal(readStatus(asyncDir)?.lifecycle?.continuation?.ownerPid, 456);
+      assert.equal(recover({ sessionAdmitted: false }).recovered, false);
+      assert.equal(
+        recover({
+          kill: () => {
+            throw new Error("unknown");
+          },
+        }).recovered,
+        false,
+      );
+      for (const file of [
+        path.join(root, "new-run.json"),
+        path.join(root, "new-run.json.claim"),
+        path.join(dir, "status.json"),
+      ]) {
+        fs.writeFileSync(file, "evidence");
+        assert.equal(recover().recovered, false);
+        fs.unlinkSync(file);
+      }
+      assert.equal(recover().recovered, true);
+      for (const pid of [999, 456]) {
+        writeNormalizedLifecycleStatus(dir, {
+          runId: "new-run",
+          mode: "single",
+          pid,
+          state: "running",
+          startedAt: 125,
+          steps: [{ agent: "worker", status: "pending" }],
+        });
+        assert.equal(recover().recovered, pid === 456);
+      }
+      advanceLifecycleContinuation(asyncDir, 0, "claim", "new-run", true, () => 130);
+      assert.equal(recover().recovered, false);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

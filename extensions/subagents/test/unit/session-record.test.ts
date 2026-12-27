@@ -351,16 +351,15 @@ describe("session record", () => {
   });
 
   it("re-checks session-file absence inside the sidecar lock", () => {
-    const realMkdir = fs.mkdirSync;
+    const rename = fs.renameSync;
     let injected = false;
-    fsMutable.mkdirSync = ((target: fs.PathLike, options?: fs.MakeDirectoryOptions) => {
-      const result = realMkdir(target, options as never);
+    fsMutable.renameSync = (source, target) => {
+      rename(source, target);
       if (!injected && String(target).endsWith(".owner.json.lock")) {
         injected = true;
         fs.writeFileSync(session, "{}\n"); // Pi/another writer creates the file mid-create
       }
-      return result;
-    }) as typeof fs.mkdirSync;
+    };
     syncBuiltinESMExports();
     try {
       const result = createSessionRecord(session, { requireSessionAbsent: true });
@@ -368,7 +367,7 @@ describe("session record", () => {
       assert.deepEqual(result, { status: "session-exists" });
       assert.equal(readSessionRecord(session).status, "missing");
     } finally {
-      fsMutable.mkdirSync = realMkdir;
+      fsMutable.renameSync = rename;
       syncBuiltinESMExports();
     }
   });
