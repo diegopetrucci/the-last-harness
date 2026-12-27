@@ -19,6 +19,7 @@
  * result cannot crowd the recovery pointers out of the message.
  */
 
+import type { ExecutionTimeoutOwner } from "../../agents/execution-ceiling.ts";
 import {
   asyncRunIdError,
   BUDGET_EXHAUSTION_GUIDANCE,
@@ -61,7 +62,7 @@ interface SubagentChildResult {
   index?: number;
   terminalResult?: SubagentTerminalResult;
   timedOut?: boolean;
-  timeoutOwner?: "role" | "run";
+  timeoutOwner?: ExecutionTimeoutOwner;
   terminationReason?: string;
 }
 
@@ -125,7 +126,7 @@ interface SubagentResult {
   terminalResult?: SubagentTerminalResult;
   telemetry?: SubagentRunTelemetry | Record<string, unknown>;
   timedOut?: boolean;
-  timeoutOwner?: "role" | "run";
+  timeoutOwner?: ExecutionTimeoutOwner;
   terminationReason?: string;
 }
 

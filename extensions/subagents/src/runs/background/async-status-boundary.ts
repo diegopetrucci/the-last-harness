@@ -1,4 +1,9 @@
-import type { ActivityState, AsyncStatus, CompactionReason } from "../../shared/types.ts";
+import type {
+  ActivityState,
+  AsyncStatus,
+  AsyncStatusStep,
+  CompactionReason,
+} from "../../shared/types.ts";
 import { parsePersistedChildLocationSnapshot } from "../../shared/child-location.ts";
 import {
   parseContextPressureCrossedThresholds,
@@ -93,7 +98,7 @@ function isCompletion(value: unknown): boolean {
 
 export type CanonicalLifecycleState = Exclude<AsyncStatus["state"], "completed" | "continued">;
 export type CanonicalLifecycleStepState = Exclude<
-  NonNullable<AsyncStatus["steps"]>[number]["status"],
+  AsyncStatusStep["status"],
   "completed" | "continued"
 >;
 

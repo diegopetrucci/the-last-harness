@@ -1,3 +1,4 @@
+import type { RunStatusParams } from "../background/run-status.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -54,12 +55,9 @@ function isAsyncInterruptNotRunning(
 ): result is Extract<AsyncInterruptFailure, { kind: "not_running" }> {
   return result.kind === "not_running";
 }
-export function buildRunStatusParams(params: SubagentParamsLike): {
-  action: "status";
-  id?: string;
-  dir?: string;
-  index?: number;
-} {
+export function buildRunStatusParams(
+  params: SubagentParamsLike,
+): RunStatusParams & { action: "status" } {
   return {
     action: "status",
     id: params.id,

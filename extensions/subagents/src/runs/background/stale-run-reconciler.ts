@@ -1,3 +1,4 @@
+import type { AsyncStatusStep, KillFn } from "../../shared/types.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { RESULTS_DIR, type AsyncResultArtifact, type AsyncStatus } from "../../shared/types.ts";
@@ -22,15 +23,17 @@ import {
   resolveParallelSubagentTelemetryOutcome,
   type SubagentRunTelemetry,
 } from "../../shared/telemetry.ts";
-export type KillFn = (pid: number, signal?: NodeJS.Signals | 0) => boolean;
-
-type ReconcileAsyncRunOptions = {
+export type { KillFn };
+export interface ReconciliationOptions {
   resultsDir?: string;
   kill?: KillFn;
   now?: () => number;
   statusRead?: AsyncStatusReadOptions;
+}
+
+interface ReconcileAsyncRunOptions extends ReconciliationOptions {
   staleAlivePidMs?: number;
-};
+}
 
 export interface ReconcileAsyncRunResult {
   status: AsyncStatus | null;
@@ -131,7 +134,7 @@ function failedStatus(status: AsyncStatus, now: number, message: string): AsyncS
 }
 
 function resultStep(
-  step: NonNullable<AsyncStatus["steps"]>[number],
+  step: AsyncStatusStep,
   message: string,
 ): AsyncResultArtifact["results"][number] {
   const complete = isCompletedLifecycleStepState(step.status);
