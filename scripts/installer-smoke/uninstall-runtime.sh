@@ -1713,115 +1713,45 @@ run_uninstall_special_char_paths_smoke() {
   assert_present "${real_profile}"
 }
 
+assert_uninstall_preserves_lock() {
+  local name="$1" origin case_dir agent runtime lock
+  for origin in created migrated; do
+    case_dir="${TMP_ROOT}/uninstall-lock-${origin}-${name}"
+    agent="${case_dir}/agent"
+    runtime="${case_dir}/runtime"
+    lock="${runtime}/${name}"
+    if [[ "${name}" == ".tlh-profile-operation.lock" ]]; then
+      lock="${case_dir}/${name}"
+    fi
+    write_tlh_pi_runtime "${runtime}"
+    write_tlh_runtime_marker "${runtime}" "${origin}"
+    write_tlh_install_state "${agent}" true
+    mkdir -p "${lock}"
+    printf '{"pid":%s}' "$$" >"${lock}/owner.json"
+    local mode
+    for mode in dry real; do
+      local -a args=(--agent-dir "${agent}" --bin-dir "${case_dir}/bin")
+      if [[ "${mode}" == dry ]]; then args+=(--dry-run); fi
+      if bash uninstall.sh "${args[@]}" >"${case_dir}/output.log" 2>&1; then
+        fail "uninstall proceeded with an outstanding ${name} (${origin})"
+      fi
+      assert_contains "${case_dir}/output.log" "before retrying"
+      assert_present "${lock}/owner.json"
+      assert_present "${agent}"
+      assert_present "${runtime}/bin/pi"
+    done
+  done
+}
+
 run_uninstall_install_lock_smoke() {
-  log "Running uninstall.sh install-lock smoke check..."
-  local case_dir="${TMP_ROOT}/uninstall-install-lock"
-  local stdout_file="${case_dir}/stdout.log"
-  local stderr_file="${case_dir}/stderr.log"
-  local combined_file="${case_dir}/combined.log"
-  mkdir -p "${case_dir}"
-
-  # ── Case 1: origin=created with leftover .tlh-runtime-install.lock ────────
-  # The tripwire must tolerate the lock dir and still plan rm -rf (not skip).
-  local created_dir="${case_dir}/created"
-  local created_agent="${created_dir}/agent"
-  local created_runtime="${created_dir}/runtime"
-  write_tlh_pi_runtime "${created_runtime}"
-  write_tlh_runtime_marker "${created_runtime}" created
-  # Seed a leftover install lock dir.
-  mkdir -p "${created_runtime}/.tlh-runtime-install.lock"
-  printf '{"pid":99999,"hostname":"test-host","startedAt":"2020-01-01T00:00:00.000Z"}' \
-    >"${created_runtime}/.tlh-runtime-install.lock/owner.json"
-  write_tlh_install_state "${created_agent}" true
-
-  bash uninstall.sh --dry-run --agent-dir "${created_agent}" --bin-dir "${case_dir}/bin-created" \
-    >"${stdout_file}" 2>"${stderr_file}"
-  combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
-  # Must still plan removal, not skip (lock is tolerated by tripwire).
-  assert_contains "${combined_file}" "would remove private runtime: rm -rf ${created_runtime}"
-  assert_not_contains "${combined_file}" "would skip pi/runtime removal"
-
-  # Real run: runtime (including lock) must be removed entirely.
-  bash uninstall.sh --agent-dir "${created_agent}" --bin-dir "${case_dir}/bin-created" \
-    >"${stdout_file}" 2>"${stderr_file}"
-  assert_absent "${created_runtime}"
-
-  # ── Case 2: origin=migrated with leftover .tlh-runtime-install.lock ───────
-  # The lock must be removed surgically alongside TLH manifest files.
-  local migrated_dir="${case_dir}/migrated"
-  local migrated_agent="${migrated_dir}/agent"
-  local migrated_runtime="${migrated_dir}/runtime"
-  write_tlh_pi_runtime "${migrated_runtime}"
-  write_tlh_runtime_marker "${migrated_runtime}" migrated
-  mkdir -p "${migrated_runtime}/.tlh-runtime-install.lock"
-  printf '{"pid":99999,"hostname":"test-host","startedAt":"2020-01-01T00:00:00.000Z"}' \
-    >"${migrated_runtime}/.tlh-runtime-install.lock/owner.json"
-  write_tlh_install_state "${migrated_agent}" true
-
-  bash uninstall.sh --dry-run --agent-dir "${migrated_agent}" --bin-dir "${case_dir}/bin-migrated" \
-    >"${stdout_file}" 2>"${stderr_file}"
-  combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
-  # Must plan surgical removal and mention the lock.
-  assert_contains "${combined_file}" "would remove migrated TLH pi from shared runtime"
-  assert_contains "${combined_file}" ".tlh-runtime-install.lock"
-  assert_not_contains "${combined_file}" "would remove private runtime: rm -rf ${migrated_runtime}"
+  log "Running uninstall.sh operation and install lock smoke checks..."
+  assert_uninstall_preserves_lock .tlh-profile-operation.lock
+  assert_uninstall_preserves_lock .tlh-runtime-install.lock
 }
 
 run_uninstall_install_lock_reclaim_smoke() {
-  log "Running uninstall.sh install-lock reclaim-dir smoke check..."
-  local case_dir="${TMP_ROOT}/uninstall-install-lock-reclaim"
-  local stdout_file="${case_dir}/stdout.log"
-  local stderr_file="${case_dir}/stderr.log"
-  local combined_file="${case_dir}/combined.log"
-  mkdir -p "${case_dir}"
-
-  # ── Case 1: origin=created with leftover reclaim mutex dir ────────────────
-  # The tripwire must tolerate the reclaim dir and still plan rm -rf (not skip).
-  local created_dir="${case_dir}/created"
-  local created_agent="${created_dir}/agent"
-  local created_runtime="${created_dir}/runtime"
-  write_tlh_pi_runtime "${created_runtime}"
-  write_tlh_runtime_marker "${created_runtime}" created
-  # Seed a leftover install lock dir AND its reclaim mutex.
-  mkdir -p "${created_runtime}/.tlh-runtime-install.lock"
-  printf '{"pid":99999,"hostname":"test-host","startedAt":"2020-01-01T00:00:00.000Z","token":"t1"}' \
-    >"${created_runtime}/.tlh-runtime-install.lock/owner.json"
-  mkdir -p "${created_runtime}/.tlh-runtime-install.lock.reclaim"
-  write_tlh_install_state "${created_agent}" true
-
-  bash uninstall.sh --dry-run --agent-dir "${created_agent}" --bin-dir "${case_dir}/bin-created" \
-    >"${stdout_file}" 2>"${stderr_file}"
-  combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
-  # Must still plan removal (lock and reclaim dir are tolerated by tripwire).
-  assert_contains "${combined_file}" "would remove private runtime: rm -rf ${created_runtime}"
-  assert_not_contains "${combined_file}" "would skip pi/runtime removal"
-
-  # Real run: runtime (including lock and reclaim dir) must be removed entirely.
-  bash uninstall.sh --agent-dir "${created_agent}" --bin-dir "${case_dir}/bin-created" \
-    >"${stdout_file}" 2>"${stderr_file}"
-  assert_absent "${created_runtime}"
-
-  # ── Case 2: origin=migrated with leftover reclaim mutex dir ───────────────
-  # The reclaim dir must be removed surgically alongside the lock and manifest files.
-  local migrated_dir="${case_dir}/migrated"
-  local migrated_agent="${migrated_dir}/agent"
-  local migrated_runtime="${migrated_dir}/runtime"
-  write_tlh_pi_runtime "${migrated_runtime}"
-  write_tlh_runtime_marker "${migrated_runtime}" migrated
-  mkdir -p "${migrated_runtime}/.tlh-runtime-install.lock"
-  printf '{"pid":99999,"hostname":"test-host","startedAt":"2020-01-01T00:00:00.000Z","token":"t1"}' \
-    >"${migrated_runtime}/.tlh-runtime-install.lock/owner.json"
-  mkdir -p "${migrated_runtime}/.tlh-runtime-install.lock.reclaim"
-  write_tlh_install_state "${migrated_agent}" true
-
-  bash uninstall.sh --dry-run --agent-dir "${migrated_agent}" --bin-dir "${case_dir}/bin-migrated" \
-    >"${stdout_file}" 2>"${stderr_file}"
-  combine_output "${stdout_file}" "${stderr_file}" "${combined_file}"
-  # Must plan surgical removal and mention both lock and reclaim dir.
-  assert_contains "${combined_file}" "would remove migrated TLH pi from shared runtime"
-  assert_contains "${combined_file}" ".tlh-runtime-install.lock (TLH install lock)"
-  assert_contains "${combined_file}" ".tlh-runtime-install.lock.reclaim (TLH reclaim mutex)"
-  assert_not_contains "${combined_file}" "would remove private runtime: rm -rf ${migrated_runtime}"
+  log "Running uninstall.sh reclaim mutex smoke check..."
+  assert_uninstall_preserves_lock .tlh-runtime-install.lock.reclaim
 }
 
 run_uninstall_symlinked_runtime_child_smoke() {
