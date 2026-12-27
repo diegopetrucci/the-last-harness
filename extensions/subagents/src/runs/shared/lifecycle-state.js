@@ -6,13 +6,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { waitSync, writeAtomicJson } from "../../shared/atomic-json.js";
 import { invalidateStatusCache, readRawAttributionStatus, readStatus } from "../../shared/utils.js";
 import { boundSubagentAttemptFacts, parseSubagentTerminalResult, terminalResultForStatusStep, } from "../../shared/terminal-result.js";
-import { canonicalLifecycleState, canonicalLifecycleStepState, } from "../background/async-status-boundary.js";
+import { boundedToken, continuationKey, CONTINUATION_PHASES, canonicalLifecycleState, canonicalLifecycleStepState, } from "../background/async-status-boundary.js";
 import { carryMalformedAccounting, normalizeActiveRuntimeCheckpointAt, normalizeActiveRuntimeMs, } from "./active-runtime.js";
 import { normalizeIdleEpisodeId } from "./subagent-control.js";
 import { appendSubagentTelemetryContinuation, mergeSubagentRunTelemetry, normalizeSubagentRunTelemetry, transitionSubagentRunTelemetryLifecycle, } from "../../shared/telemetry.js";
 const DEFAULT_MAX_SUMMARY_BYTES = 280;
-const DEFAULT_MAX_TOKEN_BYTES = 120;
-const SAFE_LIFECYCLE_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 const DEFAULT_LOCK_RETRY_DELAYS_MS = [10, 25, 50, 100, 200];
 const TERMINAL_RUN_STATES = new Set(["complete", "failed", "cancelled", "paused"]);
 const ACTIVE_RUN_STATES = new Set(["queued", "running", "pausing"]);
@@ -20,6 +18,7 @@ export const isActiveLifecycleState = (value) => ACTIVE_RUN_STATES.has(canonical
 export const isTerminalLifecycleState = (value) => TERMINAL_RUN_STATES.has(canonicalLifecycleState(value));
 export const isCompletedLifecycleState = (value) => canonicalLifecycleState(value) === "complete";
 export const isCompletedLifecycleStepState = (value) => canonicalLifecycleStepState(value) === "complete";
+export const statusStepIsTerminal = (status) => isCompletedLifecycleStepState(status) || status === "failed" || status === "cancelled";
 export class LifecycleLockExhaustedError extends Error {
     constructor(message, options) {
         super(message, options);
@@ -37,14 +36,6 @@ const isRecord = (value) => typeof value === "object" && value !== null && !Arra
 const codeOf = (error) => isRecord(error) && typeof error.code === "string" ? error.code : undefined;
 const finiteTimestamp = (value) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
 const positivePid = (value) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
-function boundedToken(value, maxBytes = DEFAULT_MAX_TOKEN_BYTES) {
-    if (typeof value !== "string")
-        return undefined;
-    const token = value.trim();
-    return token && Buffer.byteLength(token, "utf8") <= maxBytes && SAFE_LIFECYCLE_TOKEN.test(token)
-        ? token
-        : undefined;
-}
 function replaceControlCharacters(value) {
     return [...value]
         .map((character) => {
@@ -99,7 +90,6 @@ function normalizePause(value) {
         ["request", request],
     ]);
 }
-const CONTINUATION_PHASES = new Set(["claimed", "reserved", "launched", "completed", "continued"]);
 function normalizeContinuation(value) {
     if (!isRecord(value))
         return undefined;
@@ -117,14 +107,6 @@ function normalizeContinuation(value) {
         ["continuationRunId", boundedToken(value.continuationRunId)],
     ]);
     return Object.keys(result).length ? result : undefined;
-}
-function continuationKey(value) {
-    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
-        return String(value);
-    if (typeof value !== "string" || !/^\d+$/.test(value))
-        return undefined;
-    const number = Number(value);
-    return Number.isSafeInteger(number) ? String(number) : undefined;
 }
 function normalizeContinuationMap(value) {
     if (!isRecord(value))

@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { RESULTS_DIR } from "../../shared/types.js";
 import { readStatus } from "../../shared/utils.js";
 import { writeAtomicJson } from "../../shared/atomic-json.js";
-import { checkPidLiveness, isCompletedLifecycleStepState, isTerminalLifecycleState, lifecycleGeneration, transitionLifecycleStatus, } from "../shared/lifecycle-state.js";
+import { checkPidLiveness, statusStepIsTerminal, isCompletedLifecycleStepState, isTerminalLifecycleState, lifecycleGeneration, transitionLifecycleStatus, } from "../shared/lifecycle-state.js";
 import { terminalResultForStatusStep } from "../../shared/terminal-result.js";
 import { boundChildError } from "../shared/child-protocol.js";
 import { isAsyncStatusReadError } from "./async-status-boundary.js";
@@ -35,9 +35,7 @@ const validPid = (value) => typeof value === "number" && Number.isSafeInteger(va
 const staleMessage = (pid) => boundChildError(`${STALE_MESSAGE_PREFIX} ${pid} ${STALE_MESSAGE_SUFFIX}`);
 const staleAlivePidMessage = (pid, ageMs) => boundChildError(`Async runner process ${pid} still has a live PID, but status has not updated for ${ageMs}ms. Marked run failed by stale-run reconciliation because PID ownership cannot be verified.`);
 function failedStatus(status, now, message) {
-    const steps = status.steps?.map((step) => isCompletedLifecycleStepState(step.status) ||
-        step.status === "failed" ||
-        step.status === "cancelled"
+    const steps = status.steps?.map((step) => statusStepIsTerminal(step.status)
         ? step
         : {
             ...step,

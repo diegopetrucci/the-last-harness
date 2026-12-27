@@ -1,3 +1,5 @@
+import { latestTimestamp } from "./async-status-boundary.ts";
+import { SAFE_LIFECYCLE_TOKEN } from "./async-status-boundary.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
@@ -23,7 +25,7 @@ import {
   shouldNotifyControlEvent,
 } from "../shared/subagent-control.ts";
 import { usageTokens } from "../../../../shared/usage.ts";
-import { appendRecentProgressItem } from "../../shared/recent-progress.ts";
+import { appendRecentProgressItem, appendRecentStepOutput } from "../../shared/recent-progress.ts";
 import { createInFlightTools, type InFlightTool } from "../shared/in-flight-tools.ts";
 import { resolveCurrentPath } from "../shared/long-running-guard.ts";
 import { extractTextFromContent, extractToolArgsPreview, readStatus } from "../../shared/utils.ts";
@@ -40,16 +42,7 @@ import type { BackgroundRunStatusOwner } from "./run-status-owner.ts";
 
 const ACTIVITY_MONITOR_INTERVAL_MS = 1_000;
 
-function latestTimestamp(...values: Array<number | undefined>): number | undefined {
-  const finite = values.filter(
-    (value): value is number => value !== undefined && Number.isFinite(value),
-  );
-  return finite.length ? Math.max(...finite) : undefined;
-}
-
 const MAX_ATTENTION_CLAIMS_PER_SCOPE = 32;
-
-const SAFE_LIFECYCLE_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 
 function boundedEpisode(value: unknown): string | undefined {
   const episode = normalizeIdleEpisodeId(value);
@@ -558,17 +551,6 @@ export function createBackgroundRunControlOwner(
           toolCount: persistedStep.toolCount,
         }),
       );
-  }
-
-  function appendRecentStepOutput(
-    step: NonNullable<AsyncStatus["steps"]>[number],
-    lines: string[],
-  ): void {
-    const nonEmpty = lines.filter((line) => line.trim());
-    if (!nonEmpty.length) return;
-    step.recentOutput ??= [];
-    step.recentOutput.push(...nonEmpty);
-    if (step.recentOutput.length > 50) step.recentOutput.splice(0, step.recentOutput.length - 50);
   }
 
   function updateRunnerActivityState(now: number): boolean {

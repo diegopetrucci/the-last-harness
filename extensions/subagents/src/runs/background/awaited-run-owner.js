@@ -6,7 +6,7 @@ import { buildAwaitedNativeResult } from "../../shared/result-formatting.js";
 import { parseSubagentTerminationReason } from "../../shared/context-diagnostics.js";
 import { parseSubagentTerminalResult } from "../../shared/terminal-result.js";
 import { readStatus } from "../../shared/utils.js";
-import { checkPidLiveness, isCompletedLifecycleState, isCompletedLifecycleStepState, lifecycleGeneration, transitionLifecycleStatus, } from "../shared/lifecycle-state.js";
+import { checkPidLiveness, isCompletedLifecycleState, statusStepIsTerminal, isCompletedLifecycleStepState, lifecycleGeneration, transitionLifecycleStatus, } from "../shared/lifecycle-state.js";
 import { finalizeSubagentRunTelemetry, normalizeSubagentRunTelemetry, } from "../../shared/telemetry.js";
 import { cleanupOwnedProcessGroup, normalizeChildProcessCleanup, PROCESS_GROUP_CLEANUP_MAX_WAIT_MS, skipOwnedProcessGroupCleanup, supportsOwnedProcessGroupCleanup, } from "../shared/process-group-cleanup.js";
 import { deliverTimeoutRequest, requestAsyncInterrupt } from "./control-channel.js";
@@ -1519,9 +1519,7 @@ export function createAwaitedRunOwner(input) {
                         lastUpdate: endedAt,
                         processCleanup: cloneCleanup(cleanupResult),
                         ...(timedOutTelemetry ? { telemetry: timedOutTelemetry } : {}),
-                        steps: current.steps?.map((step) => isCompletedLifecycleStepState(step.status) ||
-                            step.status === "failed" ||
-                            step.status === "cancelled"
+                        steps: current.steps?.map((step) => statusStepIsTerminal(step.status)
                             ? step
                             : {
                                 ...step,

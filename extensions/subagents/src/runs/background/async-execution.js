@@ -9,7 +9,7 @@ import { buildExecutionInstructions, resolveStepBehavior, suppressProgressForRea
 import {} from "../shared/parallel-utils.js";
 import { resolvePiPackageRoot } from "../shared/pi-spawn.js";
 import { buildSkillInjection, resolveSkillsWithFallback } from "../../agents/skills.js";
-import { remainingExecutionTimeMs } from "../../agents/execution-ceiling.js";
+import { remainingExecutionTimeMs, saturatingDeadlineAt } from "../../agents/execution-ceiling.js";
 import { normalizeActiveRuntimeCheckpointAt, normalizeActiveRuntimeMs, } from "../shared/active-runtime.js";
 import { PI_CODING_AGENT_PACKAGE_ROOT_ENV, resolveChildCwd } from "../../shared/utils.js";
 import { buildFallbackModelList, buildModelCandidatePlan, canonicalSubagentModelIdentity, deduplicateModelCandidates, modelReferenceFromIdentity, resolveSubagentModelOverride, } from "../shared/model-fallback.js";
@@ -39,9 +39,6 @@ function renderCanonicalTestRunnerPrompt(agent, promptVariant) {
     catch (error) {
         throw new AsyncStartValidationError(error instanceof Error ? error.message : String(error));
     }
-}
-function saturatingAsyncDeadlineAt(startedAt, durationMs) {
-    return Math.min(Number.MAX_SAFE_INTEGER, startedAt + durationMs);
 }
 export function formatAsyncStartedMessage(headline) {
     return headline;
@@ -206,7 +203,7 @@ function resolveAsyncSingleRuntimePolicy(agent, params) {
         };
     }
     const effectiveDeadlineAt = remainingAgentTimeMs !== undefined
-        ? saturatingAsyncDeadlineAt(Date.now(), remainingAgentTimeMs)
+        ? saturatingDeadlineAt(Date.now(), remainingAgentTimeMs)
         : undefined;
     return {
         activeRuntimeMs,
