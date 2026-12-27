@@ -94,15 +94,19 @@ function prependProcessPath(dir: string): void {
   process.env.PATH = [dir, ...entries].join(delimiter);
 }
 
-function resolveGitWorktreeRoot(cwd: string): string | undefined {
+// null means Git confirmed there is no repository. An inconclusive probe returns undefined.
+function resolveGitWorktreeRoot(cwd: string): string | null | undefined {
   const result = spawnSync("git", ["rev-parse", "--show-toplevel"], {
     cwd,
+    env: { ...process.env, LC_ALL: "C" },
     encoding: "utf8",
     timeout: TK_VALIDATION_TIMEOUT_MS,
   });
-  if (result.error || result.status !== 0) {
-    return undefined;
+  if (result.error) return undefined;
+  if (result.status === 128 && result.stderr?.startsWith("fatal: not a git repository (or any ")) {
+    return null;
   }
+  if (result.status !== 0) return undefined;
   const root = (result.stdout || "").trim();
   return root ? resolve(root) : undefined;
 }
@@ -131,13 +135,11 @@ export function activateTlhTicketSessionScope(cwd: string): string {
     return current;
   }
   const resolvedCwd = resolve(cwd);
-  if (
-    lastAutoScope?.cwd === resolvedCwd &&
-    current === join(lastAutoScope.root, ".tickets") &&
-    stillInWorktree(resolvedCwd, lastAutoScope.root)
-  )
-    return current;
+  const previous = lastAutoScope;
+  const sameScope = previous?.cwd === resolvedCwd && current === join(previous.root, ".tickets");
+  if (sameScope && stillInWorktree(resolvedCwd, previous.root)) return current;
   const root = resolveGitWorktreeRoot(resolvedCwd);
+  if (root === undefined && sameScope) return current;
   lastAutoScope = root ? { cwd: resolvedCwd, root } : undefined;
   const scopedDir = join(root ?? resolvedCwd, ".tickets");
   process.env.TICKETS_DIR = scopedDir;
