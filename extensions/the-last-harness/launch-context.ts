@@ -40,18 +40,104 @@ function serializedLength(value: unknown): number {
   }
 }
 
+// Look up a rare four-code-unit substring of each claim. Many skills share long
+// prefixes and suffixes, so indexing just the start or end gives poor selectivity.
+// A hash collision only adds candidates: every match is checked against the text.
+function substringKey(text: string, offset: number): number {
+  const first = text.charCodeAt(offset) * 31 + text.charCodeAt(offset + 1);
+  const second = text.charCodeAt(offset + 2) * 31 + text.charCodeAt(offset + 3);
+  return (first * 31 * 31 + second) & 0xffff;
+}
+
+class PromptIndex {
+  private readonly heads = new Uint32Array(65536);
+  private readonly counts = new Uint32Array(65536);
+  private readonly next: Uint32Array;
+  private readonly claimed: Uint8Array;
+
+  constructor(private readonly prompt: string) {
+    this.next = new Uint32Array(prompt.length);
+    this.claimed = new Uint8Array(prompt.length);
+    // One-based links leave zero as the terminator. Prepending in reverse
+    // order preserves the first still-unclaimed match, including overlaps.
+    for (let i = prompt.length - 4; i >= 0; i--) {
+      const key = substringKey(prompt, i);
+      this.counts[key]++;
+      this.next[i] = this.heads[key];
+      this.heads[key] = i + 1;
+    }
+  }
+
+  private tryClaim(offset: number, length: number): boolean {
+    if (this.claimed.subarray(offset, offset + length).includes(1)) return false;
+    this.claimed.fill(1, offset, offset + length);
+    return true;
+  }
+
+  consume(value: string): number {
+    if (value.length < 4) {
+      for (let i = this.prompt.indexOf(value); i !== -1; i = this.prompt.indexOf(value, i + 1)) {
+        if (this.tryClaim(i, value.length)) return value.length;
+      }
+      return 0;
+    }
+    let anchor = 0;
+    let key = substringKey(value, anchor);
+    for (let i = 1; i <= value.length - 4 && this.counts[key] > 1; i++) {
+      const candidate = substringKey(value, i);
+      if (this.counts[candidate] < this.counts[key]) {
+        key = candidate;
+        anchor = i;
+      }
+    }
+    for (let link = this.heads[key]; link !== 0; link = this.next[link - 1]) {
+      const start = link - 1 - anchor;
+      if (
+        start >= 0 &&
+        this.prompt.startsWith(value, start) &&
+        this.tryClaim(start, value.length)
+      ) {
+        return value.length;
+      }
+    }
+    return 0;
+  }
+
+  maskedPrompt(): string {
+    const bytes = Buffer.from(this.prompt, "utf16le");
+    for (let i = 0; i < this.claimed.length; i++) {
+      if (this.claimed[i]) bytes.writeUInt16LE(0, i * 2);
+    }
+    return bytes.toString("utf16le");
+  }
+}
+
 // Claim only metadata that is already present in Pi's base prompt. This keeps resource
 // attribution from adding the same text a second time to the launch total.
 class PromptContributionTracker {
   private unclaimedPrompt: string;
+  private index?: PromptIndex;
 
-  constructor(prompt: string) {
+  constructor(prompt: string, skillCount: number) {
     this.unclaimedPrompt = prompt;
+    // A cold index can cost more than native indexOf below 500 skills,
+    // particularly on constrained runtimes. Limit indexing to large prompts
+    // and cap its 5 bytes per UTF-16 code unit plus 512 KiB at 5.5 MiB.
+    if (skillCount >= 500 && prompt.length >= 131_072 && prompt.length <= 1_048_576) {
+      this.index = new PromptIndex(prompt);
+    }
   }
 
   consume(value: string): number {
     if (!value) {
       return 0;
+    }
+    if (this.index) {
+      if (!value.includes("\0")) return this.index.consume(value);
+      // A literal NUL can match an earlier claim's mask, even across a
+      // boundary. Continue with the original string semantics in this case.
+      this.unclaimedPrompt = this.index.maskedPrompt();
+      this.index = undefined;
     }
     const index = this.unclaimedPrompt.indexOf(value);
     if (index === -1) {
@@ -175,15 +261,17 @@ export function estimateTlhLaunchContextAllocation(
     return undefined;
   }
 
-  const tracker = new PromptContributionTracker(options.baseSystemPrompt);
+  const includeSkills = options.activeToolNames.includes("read");
+  const tracker = new PromptContributionTracker(
+    options.baseSystemPrompt,
+    includeSkills ? options.promptMetadata.skills.length : 0,
+  );
   const activeTools = activeToolsForEstimate(options.activeToolNames, options.allTools);
   const mcpActiveTools = activeTools.filter(
     (tool) => getMcpToolKind(tool.name, tool) !== undefined,
   );
   const agentsClaudeChars = consumeContextMetadata(tracker, options.promptMetadata);
-  const skillsChars = options.activeToolNames.includes("read")
-    ? consumeSkillMetadata(tracker, options.promptMetadata)
-    : 0;
+  const skillsChars = includeSkills ? consumeSkillMetadata(tracker, options.promptMetadata) : 0;
   // Single pass across all active tools preserves the one-claim-per-guideline invariant.
   const guidelineChars = consumeToolGuidelinesPartitioned(tracker, activeTools);
   const embeddedToolChars = guidelineChars.mcp + guidelineChars.nonMcp;
