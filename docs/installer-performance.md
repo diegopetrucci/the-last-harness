@@ -143,8 +143,12 @@ remain recorded here for provenance and are not part of the benchmark's `pinChan
   interrupted-update marker, provided that `node_modules` still has that digest.
   The digest covers the OS release and Node ABI, so an upgrade of either rebuilds
   the dependencies. Installs from `main`, other refs, forks, or with a custom
-  `npmCommand`, and any missing record, difference, or failed step use the full
-  Pi pass. Only a failed fetch ends the update, because Pi would repeat it.
+  `npmCommand` or a `.pi/settings.json` in the profile, and any missing record,
+  difference, staged dependency, or failed step use the full Pi pass. Only a
+  failed fetch ends the update, because Pi would repeat it. Like Pi, TLH names
+  the new release in the settings as soon as the checkout has it. Other npm
+  configuration, such as `npm_config_include`, takes effect the next time npm
+  builds the dependencies.
   The settings-wide `pi update --extensions` is left out when every configured
   package is an exact npm pin and Pi's marker is absent, and stage 0 downloads
   only the support files whose SHA-256 differs from the installed ones.

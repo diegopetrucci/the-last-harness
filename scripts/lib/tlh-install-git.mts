@@ -175,6 +175,8 @@ export interface GitCheckoutOptions {
   releaseRef?: string;
   /** Whether an earlier install of a release may stand in for running Pi. */
   mayReuse?: boolean;
+  /** Names the package source in the settings when TLH does Pi's part of the install. */
+  saveSource?: () => void;
 }
 
 function commandDisplay(commandArgs: readonly string[]): string {
@@ -1375,11 +1377,12 @@ function persistNpmInstallMarker(
  * with it, so the record never vouches for the disk by itself.
  */
 function nextReleaseRecord(
+  config: GitInstallConfig,
   { targetDir, releaseRef }: GitCheckoutOptions,
   { releaseRecord, reused }: GitCheckoutPreparation,
   { sameHead, repaired }: { sameHead: boolean; repaired: boolean },
 ): ReleaseRecord {
-  if (!releaseRef) return {};
+  if (!releaseRef || config.npmCommand?.length) return {};
   let dependencyTree = releaseRecord?.dependencyTree;
   if (!sameHead && !reused) {
     const builtFromNothing =
@@ -1429,7 +1432,7 @@ function lockedDependencies(
  */
 function reuseInstalledRelease(
   config: GitInstallConfig,
-  { targetDir, label, releaseRef, mayReuse }: GitCheckoutOptions,
+  { targetDir, label, releaseRef, mayReuse, saveSource }: GitCheckoutOptions,
   { head, releaseRecord }: GitCheckoutPreparation,
   io: GitIo,
 ): boolean {
@@ -1445,6 +1448,7 @@ function reuseInstalledRelease(
     if (sameRelease) {
       const { version } = JSON.parse(readFileSync(join(targetDir, "package.json"), "utf8"));
       if (releaseRef !== `v${version}`) return false;
+      saveSource?.();
       logVerbose(config, `${label}: ${releaseRef} is already installed; skipping pi install`, io);
       return true;
     }
@@ -1456,6 +1460,10 @@ function reuseInstalledRelease(
     );
     const otherInputs = [".npmrc", "npm-shrinkwrap.json", "binding.gyp"];
     if (
+      // Pi leaves a checkout that already has the commit as it is, ignored files included.
+      commit === head ||
+      // The reset would delete a dependency that is in the index.
+      gitOutput(config, targetDir, ["ls-files", "--", "node_modules"], io) !== "" ||
       lockedDependencies(config, targetDir, head, io) !==
         lockedDependencies(config, targetDir, commit, io) ||
       !gitSucceeds(
@@ -1476,6 +1484,7 @@ function reuseInstalledRelease(
       io,
     );
     rmSync(piMarkerPath);
+    saveSource?.();
   } catch (error) {
     logVerbose(
       config,
@@ -1751,7 +1760,7 @@ export function reconcileGitCheckoutDependencies(
   }
   try {
     const releaseRecord = preparation
-      ? nextReleaseRecord(options, preparation, { sameHead, repaired: needsRepair })
+      ? nextReleaseRecord(config, options, preparation, { sameHead, repaired: needsRepair })
       : {};
     persistNpmInstallMarker(config, targetDir, label, head, io, releaseRecord);
   } catch (error) {

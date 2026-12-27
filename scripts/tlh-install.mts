@@ -52,9 +52,11 @@ import type { ProfileCleanupConfig, ProfileCleanupIo } from "./lib/tlh-install-p
 import {
   configuredPackageSource,
   extensionRefreshHasNoWork,
+  followedRelease,
   mcpAdapterCutoverHeldForInstall,
   pinnedNpmInstallPresent,
   preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl,
+  saveConfiguredPackageSource,
   type NpmPreinstallConfig,
   type NpmPreinstallIo,
 } from "./lib/tlh-install-npm.mjs";
@@ -1108,12 +1110,12 @@ function installHarnessPackage(config: InstallConfig): void {
     repo: managedPackageSpec.repo,
     label: "The Last Harness package checkout",
     missingMessage: `expected installed package checkout not found or invalid: ${managedPackageSpec.targetDir}`,
-    releaseRef: isPinnedTagRef(config.ref) ? config.ref : undefined,
-    // Pi would also move the package entry in the settings. The merge does that for this entry.
+    releaseRef: followedRelease(config),
     mayReuse:
       !config.noSettings &&
       config.repo === DEFAULT_REPO &&
       configuredPackageSource(config.settingsPath, piPackageSource) !== undefined,
+    saveSource: () => saveConfiguredPackageSource(config, piPackageSource),
   };
   gitInstall.installManagedGitCheckout(
     { ...config, npmCommand },

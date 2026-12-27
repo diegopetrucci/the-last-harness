@@ -949,8 +949,8 @@ function persistNpmInstallMarker(config, targetDir, label, head, io, releaseReco
  * there. Only a run in which Pi built the tree that way may set one. Later runs compare the tree
  * with it, so the record never vouches for the disk by itself.
  */
-function nextReleaseRecord({ targetDir, releaseRef }, { releaseRecord, reused }, { sameHead, repaired }) {
-    if (!releaseRef)
+function nextReleaseRecord(config, { targetDir, releaseRef }, { releaseRecord, reused }, { sameHead, repaired }) {
+    if (!releaseRef || config.npmCommand?.length)
         return {};
     let dependencyTree = releaseRecord?.dependencyTree;
     if (!sameHead && !reused) {
@@ -988,7 +988,7 @@ function lockedDependencies(config, targetDir, commit, io) {
  * Any doubt or failure returns false, and Pi does the whole job. Only a failed fetch is thrown:
  * Pi would start with the same fetch, and the user would wait for a dead connection twice.
  */
-function reuseInstalledRelease(config, { targetDir, label, releaseRef, mayReuse }, { head, releaseRecord }, io) {
+function reuseInstalledRelease(config, { targetDir, label, releaseRef, mayReuse, saveSource }, { head, releaseRecord }, io) {
     const piMarkerPath = piUpdateMarkerPath(targetDir);
     if (!mayReuse || !releaseRef || !head || !releaseRecord?.release)
         return false;
@@ -1005,13 +1005,19 @@ function reuseInstalledRelease(config, { targetDir, label, releaseRef, mayReuse 
             const { version } = JSON.parse(readFileSync(join(targetDir, "package.json"), "utf8"));
             if (releaseRef !== `v${version}`)
                 return false;
+            saveSource?.();
             logVerbose(config, `${label}: ${releaseRef} is already installed; skipping pi install`, io);
             return true;
         }
         const commit = gitOutput(config, targetDir, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], io);
         const otherInputs = [".npmrc", "npm-shrinkwrap.json", "binding.gyp"];
-        if (lockedDependencies(config, targetDir, head, io) !==
-            lockedDependencies(config, targetDir, commit, io) ||
+        if (
+        // Pi leaves a checkout that already has the commit as it is, ignored files included.
+        commit === head ||
+            // The reset would delete a dependency that is in the index.
+            gitOutput(config, targetDir, ["ls-files", "--", "node_modules"], io) !== "" ||
+            lockedDependencies(config, targetDir, head, io) !==
+                lockedDependencies(config, targetDir, commit, io) ||
             !gitSucceeds(config, targetDir, ["diff", "--quiet", head, commit, "--", ...otherInputs], io) ||
             directoryDigest(join(targetDir, "node_modules")) !== releaseRecord.dependencyTree) {
             return false;
@@ -1020,6 +1026,7 @@ function reuseInstalledRelease(config, { targetDir, label, releaseRef, mayReuse 
         runGitCommand(config, ["git", "-C", targetDir, "reset", "--hard", commit], io);
         runGitCommand(config, ["git", "-C", targetDir, "clean", "-fdx", "-e", ROOT_NODE_MODULES_CLEAN_EXCLUDE], io);
         rmSync(piMarkerPath);
+        saveSource?.();
     }
     catch (error) {
         logVerbose(config, `${label}: could not keep the installed dependencies: ${String(error)}; running pi install`, io);
@@ -1238,7 +1245,7 @@ export function reconcileGitCheckoutDependencies(config, options, preparation, i
     }
     try {
         const releaseRecord = preparation
-            ? nextReleaseRecord(options, preparation, { sameHead, repaired: needsRepair })
+            ? nextReleaseRecord(config, options, preparation, { sameHead, repaired: needsRepair })
             : {};
         persistNpmInstallMarker(config, targetDir, label, head, io, releaseRecord);
     }

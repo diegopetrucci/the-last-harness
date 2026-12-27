@@ -547,16 +547,23 @@ export function outputLines(output: string): string[] {
 
 /**
  * Digest of the names, modes and contents below a directory, for this OS release and the ABI of this
- * Node. After an upgrade of either, compiled files may have to be built again.
+ * Node. After an upgrade of either, compiled files may have to be built again. Links count as links:
+ * the recursive mode of readdirSync would follow them out of the directory.
  */
 export function directoryDigest(root: string): string | undefined {
   const { platform, arch, versions } = process;
   const hash = createHash("sha256").update(`${platform}-${arch}-${release()}-${versions.modules}`);
   try {
-    const paths = readdirSync(root, { recursive: true, withFileTypes: true })
-      .map((entry) => join(entry.parentPath, entry.name))
-      .sort();
-    for (const path of paths) {
+    const paths: string[] = [];
+    const collect = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        paths.push(path);
+        if (entry.isDirectory()) collect(path);
+      }
+    };
+    collect(root);
+    for (const path of paths.sort()) {
       const stats = lstatSync(path);
       let content: string | Buffer = "";
       if (stats.isSymbolicLink()) content = readlinkSync(path);

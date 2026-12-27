@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   cpSync,
@@ -6,13 +7,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { delimiter, dirname, join, sep } from "node:path";
 import test, { after } from "node:test";
 
 import { DefaultPackageManager, SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -20,6 +22,7 @@ import { getNativeHostInfo } from "glimpseui";
 
 import { installManagedGitCheckout } from "../scripts/lib/tlh-install-git.mjs";
 import { extensionRefreshHasNoWork } from "../scripts/lib/tlh-install-npm.mjs";
+import { directoryDigest } from "../scripts/lib/tlh-install-utils.mjs";
 import { buildInstallConfig, installHarnessPackage, parseArgs } from "../scripts/tlh-install.mjs";
 import { gitCheckoutIo, runCommand } from "./install-git-test-helpers.mjs";
 import { scrubInstallerEnv, writeFakePi } from "./install-stage1-core-test-helpers.mjs";
@@ -30,6 +33,13 @@ const MOVE_STEP_RE = /(fetch) origin|(reset) --hard [0-9a-f]{40}$|(clean) -fdx/;
 function writeFile(root, path, content) {
   mkdirSync(dirname(join(root, path)), { recursive: true });
   writeFileSync(join(root, path), content);
+}
+
+function lockedPackages(targetDir) {
+  const lock = JSON.parse(readFileSync(join(targetDir, "package-lock.json"), "utf8"));
+  return Object.entries(lock.packages)
+    .filter(([path, { dev }]) => path !== "" && !dev)
+    .map(([path, { version }]) => [`${path}/package.json`, `{"v":"${version}"}`]);
 }
 
 /** An origin with releases, a profile to install them in, and a stand-in for Pi. */
@@ -46,6 +56,7 @@ function openFixture(root) {
     targetDir,
     git,
     piRuns: [],
+    tlhRepairs: 0,
     buildTools: true,
     piMarkerPath: join(dirname(targetDir), ".repo.pi-update-incomplete"),
     recordPath: join(targetDir, ".git", "tlh-npm-install-complete.json"),
@@ -77,18 +88,18 @@ function openFixture(root) {
       git(targetDir, "fetch", "--quiet", "origin", ref);
       const sameHead =
         git(targetDir, "rev-parse", "HEAD") === git(targetDir, "rev-parse", "FETCH_HEAD^{commit}");
-      if (sameHead && !existsSync(fixture.piMarkerPath) && existsSync(join(targetDir, HELPER))) {
-        return;
+      const installed = existsSync(join(targetDir, "node_modules"));
+      const rebuild = !sameHead || !installed || existsSync(fixture.piMarkerPath);
+      if (rebuild) {
+        writeFileSync(fixture.piMarkerPath, "");
+        git(targetDir, "reset", "--quiet", "--hard", "FETCH_HEAD^{commit}");
+        git(targetDir, "clean", "--quiet", "-fdx");
+        if (fixture.buildTools) writeFile(targetDir, HELPER, "native helper");
       }
-      writeFileSync(fixture.piMarkerPath, "");
-      git(targetDir, "reset", "--quiet", "--hard", "FETCH_HEAD^{commit}");
-      git(targetDir, "clean", "--quiet", "-fdx");
-      const lock = JSON.parse(readFileSync(join(targetDir, "package-lock.json"), "utf8"));
-      for (const [path, { version, dev }] of Object.entries(lock.packages)) {
-        if (path !== "" && !dev) writeFile(targetDir, `${path}/package.json`, `{"v":"${version}"}`);
+      for (const [path, content] of lockedPackages(targetDir)) {
+        if (!existsSync(join(targetDir, path))) writeFile(targetDir, path, content);
       }
-      if (fixture.buildTools) writeFile(targetDir, HELPER, "native helper");
-      rmSync(fixture.piMarkerPath);
+      rmSync(fixture.piMarkerPath, { force: true });
     },
 
     /**
@@ -120,7 +131,10 @@ function openFixture(root) {
             }
             io.runCommand(ioConfig, args, commandOptions);
           },
-          runInDir: (_config, dir) => writeFile(dir, "node_modules/plain/package.json", "repaired"),
+          runInDir(_config, dir) {
+            fixture.tlhRepairs += 1;
+            for (const [path, content] of lockedPackages(dir)) writeFile(dir, path, content);
+          },
         },
       );
       return steps;
@@ -176,6 +190,9 @@ function assertInstalled({ targetDir, git, piMarkerPath }, ref) {
     `source of ${ref.slice(1)}\n`,
     "the checkout has the files of the release",
   );
+  for (const [path, content] of lockedPackages(targetDir)) {
+    assert.equal(readFileSync(join(targetDir, path), "utf8"), content, `${path} is what Pi built`);
+  }
   assert.equal(git(targetDir, "status", "--porcelain", "--ignored"), "!! node_modules/");
   assert.equal(existsSync(piMarkerPath), false);
 }
@@ -213,10 +230,12 @@ const DOUBTS = {
   },
   "an unreadable record": {
     ref: "v1.0.0",
+    tlhRepairs: 1,
     prepare: ({ recordPath }) => writeFileSync(recordPath, "{"),
   },
   "a record for another commit": {
     ref: "v1.0.0",
+    tlhRepairs: 1,
     prepare: ({ editRecord }) => editRecord((record) => ({ ...record, head: "0".repeat(40) })),
   },
   "a record that names a release the checkout does not have": {
@@ -233,13 +252,18 @@ const DOUBTS = {
   },
   "a move that was killed after git reset": {
     ref: "v1.1.0",
+    tlhRepairs: 1,
     prepare({ git, targetDir, piMarkerPath }) {
       writeFileSync(piMarkerPath, "");
       git(targetDir, "fetch", "--quiet", "origin", "v1.1.0");
       git(targetDir, "reset", "--quiet", "--hard", "FETCH_HEAD");
     },
   },
-  "a configured npm command": { ref: "v1.0.0", install: { config: { npmCommand: ["npm"] } } },
+  "a configured npm command": {
+    ref: "v1.0.0",
+    tlhRepairs: 1,
+    install: { config: { npmCommand: ["npm"] } },
+  },
   "an install that must run Pi": { ref: "v1.0.0", install: { options: { mayReuse: false } } },
   "an install of something other than a release": {
     ref: "v1.0.0",
@@ -270,6 +294,13 @@ const DOUBTS = {
     ref: "v1.1.0",
     prepare: ({ targetDir }) => chmodSync(join(targetDir, HELPER), 0o755),
   },
+  "a node_modules that is a link": {
+    ref: "v1.1.0",
+    prepare({ root, targetDir }) {
+      renameSync(join(targetDir, "node_modules"), join(root, "moved"));
+      symlinkSync(join(root, "moved"), join(targetDir, "node_modules"));
+    },
+  },
   "a link to an unchanged copy of a file": {
     ref: "v1.1.0",
     prepare({ root, targetDir }) {
@@ -289,12 +320,13 @@ const DOUBTS = {
   },
 };
 
-for (const [doubt, { ref, prepare, install }] of Object.entries(DOUBTS)) {
+for (const [doubt, { ref, prepare, install, tlhRepairs = 0 }] of Object.entries(DOUBTS)) {
   test(`Pi does the whole install after ${doubt}`, (t) => {
     const fixture = createReleases(t);
     prepare?.(fixture);
     fixture.install(ref, install);
     assert.deepEqual(fixture.piRuns, [ref]);
+    assert.equal(fixture.tlhRepairs, tlhRepairs, "Pi leaves this much for TLH to repair");
     assertInstalled(fixture, ref);
   });
 }
@@ -310,6 +342,47 @@ test("Pi does the whole install after an upgrade of Node", (t) => {
   fixture.install("v1.1.0");
   assert.deepEqual(fixture.piRuns, ["v1.1.0"]);
   assertInstalled(fixture, "v1.1.0");
+});
+
+test("a dependency that is staged in the checkout survives the update", (t) => {
+  const fixture = createReleases(t);
+  fixture.git(fixture.targetDir, "add", "--force", HELPER);
+  fixture.install("v1.1.0");
+  assert.deepEqual(fixture.piRuns, ["v1.1.0"]);
+  assert.equal(existsSync(join(fixture.targetDir, HELPER)), true);
+});
+
+test("ignored files stay when another release has the commit that is installed", (t) => {
+  const fixture = createReleases(t);
+  fixture.editRecord((record) => ({ ...record, release: "v0.9.0" }));
+  writeFile(fixture.targetDir, "notes.log", "mine");
+  assert.deepEqual(fixture.install("v1.0.0"), ["fetch"]);
+  assert.deepEqual(fixture.piRuns, ["v1.0.0"]);
+  assert.equal(readFileSync(join(fixture.targetDir, "notes.log"), "utf8"), "mine");
+
+  fixture.install("v1.1.0");
+  assert.deepEqual(fixture.piRuns, ["v1.0.0"], "the record of the dependencies is still good");
+});
+
+test("dependencies that a custom npm command built are not kept for the next release", (t) => {
+  const fixture = createReleases(t, { installed: false });
+  fixture.install("v1.0.0", { config: { npmCommand: ["npm", "--no-bin-links"] } });
+  fixture.install("v1.1.0");
+  assert.deepEqual(fixture.piRuns, ["v1.0.0", "v1.1.0"]);
+});
+
+test("the digest of a directory does not depend on what its links point to", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "tlh-release-reuse-digest-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFile(root, "inside/dir/file.txt", "inside");
+  writeFile(root, "outside/file.txt", "outside");
+  symlinkSync(join(root, "outside"), join(root, "inside", "link"));
+  const digest = directoryDigest(join(root, "inside"));
+
+  writeFile(root, "outside/file.txt", "changed");
+  assert.equal(directoryDigest(join(root, "inside")), digest);
+  writeFile(root, "inside/dir/file.txt", "changed");
+  assert.notEqual(directoryDigest(join(root, "inside")), digest);
 });
 
 const CHANGED_INPUTS = {
@@ -382,31 +455,95 @@ for (const [reason, piFor] of Object.entries(UNRECORDED_BUILDS)) {
   });
 }
 
-/** Runs the installer for the release that is already there and returns whether it started Pi. */
-function installAgainStartsPi(t, { repo = "diegopetrucci/the-last-harness", packages, args = [] }) {
-  const { root, agentDir, targetDir } = createReleases(t);
+/** Runs the installer, by default for the release that is already there. */
+function runInstaller(
+  t,
+  { repo = "diegopetrucci/the-last-harness", ref = "v1.0.0", packages, args = [], prepare },
+) {
+  const { root, originDir, agentDir, targetDir } = createReleases(t);
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const fetchLocally = `[ "$3 $4" = "fetch origin" ] && set -- -C "$2" fetch "${originDir}" "$5"`;
+  writeFile(root, "fakebin/git", `#!/bin/sh\n${fetchLocally}\nexec "${realGit}" "$@"\n`);
+  chmodSync(join(root, "fakebin", "git"), 0o755);
   const checkoutDir = join(agentDir, "git", "github.com", repo);
   mkdirSync(dirname(checkoutDir), { recursive: true });
   renameSync(targetDir, checkoutDir);
   packages ??= [`git:github.com/${repo}@v1.0.0`];
   writeFile(agentDir, "settings.json", JSON.stringify({ packages }));
 
-  const env = scrubInstallerEnv({ HOME: root, TLH_REPO: repo });
+  const PATH = [join(root, "fakebin"), process.env.PATH].join(delimiter);
+  const env = scrubInstallerEnv({ HOME: root, TLH_REPO: repo, PATH });
   const dirs = ["--agent-dir", agentDir, "--bin-dir", join(root, "bin")];
-  const options = parseArgs([...dirs, "--ref", "v1.0.0", "--quiet", ...args], env);
+  const options = parseArgs([...dirs, "--ref", ref, "--quiet", ...args], env);
   const config = buildInstallConfig(options, env);
   config.piCmd = join(root, "fakebin", "pi");
   writeFakePi(dirname(config.piCmd), `touch "${join(root, "pi-ran")}"`);
+  prepare?.({ agentDir });
   installHarnessPackage(config);
-  return existsSync(join(root, "pi-ran"));
+  return {
+    startedPi: existsSync(join(root, "pi-ran")),
+    version: JSON.parse(readFileSync(join(checkoutDir, "package.json"), "utf8")).version,
+    settings: readFileSync(config.settingsPath, "utf8"),
+    backups: readdirSync(agentDir)
+      .filter((name) => name.startsWith("settings.json."))
+      .map((name) => readFileSync(join(agentDir, name), "utf8")),
+  };
 }
+
+const installAgainStartsPi = (t, options) => runInstaller(t, options).startedPi;
 
 test("the installer skips Pi only for official releases that the settings list", (t) => {
   assert.equal(installAgainStartsPi(t, {}), false);
+  assert.equal(installAgainStartsPi(t, { args: ["--track", "latest-release"] }), false);
   assert.equal(installAgainStartsPi(t, { args: ["--ref", "main"] }), true);
+  assert.equal(installAgainStartsPi(t, { args: ["--track", "ref"] }), true, "a branch can move");
+  const prepare = ({ agentDir }) => writeFile(agentDir, ".pi/settings.json", "{}");
+  assert.equal(installAgainStartsPi(t, { prepare }), true, "Pi would read these settings too");
   assert.equal(installAgainStartsPi(t, { args: ["--no-settings"] }), true);
   assert.equal(installAgainStartsPi(t, { repo: "owner/fork" }), true);
   assert.equal(installAgainStartsPi(t, { packages: ["npm:plain@1.2.3"] }), true);
+});
+
+test("the settings name the new release as soon as the checkout has it", (t) => {
+  const source = (ref) => `git:github.com/diegopetrucci/the-last-harness@${ref}`;
+  for (const [ref, listed] of [
+    ["v1.1.0", "v1.0.0"],
+    ["v1.0.0", "v0.9.0"],
+  ]) {
+    for (const entry of [(value) => value, (value) => ({ source: value, extensions: ["mine"] })]) {
+      const packages = ["npm:plain@1.2.3", entry(source(listed))];
+      const { startedPi, version, settings, backups } = runInstaller(t, { ref, packages });
+      assert.equal(startedPi, false);
+      assert.equal(`v${version}`, ref);
+      assert.deepEqual(JSON.parse(settings), { packages: [packages[0], entry(source(ref))] });
+      assert.deepEqual(
+        backups.map((text) => JSON.parse(text)),
+        [{ packages }],
+        "the old settings are kept",
+      );
+    }
+  }
+});
+
+test("Pi finishes the install when TLH cannot save the settings", (t) => {
+  for (const ref of ["v1.0.0", "v1.1.0"]) {
+    const fixture = createReleases(t);
+    const saveSource = () => {
+      throw new Error("locked");
+    };
+    fixture.install(ref, { options: { saveSource } });
+    assert.deepEqual(fixture.piRuns, [ref]);
+    assertInstalled(fixture, ref);
+  }
+});
+
+test("a dry run changes neither the checkout nor the settings", (t) => {
+  for (const ref of ["v1.0.0", "v1.1.0"]) {
+    const packages = ["git:github.com/diegopetrucci/the-last-harness@v0.9.0"];
+    const result = runInstaller(t, { ref, packages, args: ["--dry-run"] });
+    assert.equal(result.version, "1.0.0");
+    assert.deepEqual(JSON.parse(result.settings), { packages });
+  }
 });
 
 function createPi(t, packages) {
@@ -434,6 +571,9 @@ const UNPINNED = [
   "npm:plain@latest",
   "npm:plain@^1.2.3",
   "npm:plain@1.2",
+  "npm:plain@1.2.3-test..1",
+  "npm:plain@1.2.3-01",
+  "npm:plain@1.2.3+",
   "npm:plain@npm:other@1.2.3",
   "git:github.com/owner/other@v1.0.0",
   "./local-package",
@@ -482,13 +622,15 @@ test("the installed Pi does nothing for pinned npm packages in a refresh", async
       throw new Error("not in this test");
     };
     Object.assign(pi, { runCommand: record, runCommandCapture: record });
-    await pi.update().catch(() => {});
-    return commands.length;
+    const failure = await pi.update().then(() => undefined, String);
+    return { commands: commands.length, failure };
   };
 
-  assert.equal(await refresh(PINNED), 0);
-  for (const source of ["npm:plain", "npm:plain@^1.2.3", "npm:plain@npm:other@1.2.3"]) {
-    assert.notEqual(await refresh([...PINNED, source]), 0, source);
+  assert.deepEqual(await refresh(PINNED), { commands: 0, failure: undefined });
+  for (const source of UNPINNED.filter((entry) => entry.startsWith("npm:"))) {
+    const { commands, failure } = await refresh([...PINNED, source]);
+    assert.notEqual(commands, 0, source);
+    assert.match(failure ?? "not in this test", /not in this test/, source);
   }
 });
 
@@ -535,5 +677,22 @@ test("the installed glimpseui builds its native helper where TLH looks for it", 
     if (backend === undefined) delete process.env.GLIMPSE_BACKEND;
     else process.env.GLIMPSE_BACKEND = backend;
   });
-  assert.ok(getNativeHostInfo().path.endsWith(`${sep}${HELPER.replaceAll("/", sep)}`));
+  const { path } = getNativeHostInfo();
+  assert.ok(path.endsWith(`${sep}${HELPER.replaceAll("/", sep)}`));
+
+  const root = mkdtempSync(join(tmpdir(), "tlh-release-reuse-helper-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const packageDir = join(root, "node_modules", "glimpseui");
+  const buildScript = join("scripts", "build.mjs");
+  const installedPackage = dirname(dirname(path));
+  mkdirSync(join(packageDir, "src"), { recursive: true });
+  cpSync(join(installedPackage, buildScript), join(packageDir, buildScript));
+  writeFile(root, "bin/swiftc", '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\n: > "$2"\n');
+  chmodSync(join(root, "bin", "swiftc"), 0o755);
+  const pathEnv = [join(root, "bin"), process.env.PATH].join(delimiter);
+  execFileSync(process.execPath, [buildScript, "darwin"], {
+    cwd: packageDir,
+    env: { ...process.env, PATH: pathEnv },
+  });
+  assert.equal(existsSync(join(root, HELPER)), true);
 });
