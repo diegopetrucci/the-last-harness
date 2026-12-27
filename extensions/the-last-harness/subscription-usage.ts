@@ -1,8 +1,10 @@
+import { SUBSCRIPTION_USAGE_PROVIDERS } from "../shared/usage.js";
 import { createHash } from "node:crypto";
 
 import type { Credential, JsonValue } from "@earendil-works/pi-ai";
 
 import type {
+  TlhUsageRefreshOptions,
   TlhSubscriptionUsageProvider,
   TlhSubscriptionUsageSnapshot,
   TlhSubscriptionUsageWindow,
@@ -15,7 +17,7 @@ const TLH_SUBSCRIPTION_USAGE_CACHE_TTL_MS = 60_000;
 const TLH_SUBSCRIPTION_USAGE_MIN_FETCH_INTERVAL_MS = 60_000;
 const TLH_SUBSCRIPTION_USAGE_TIMEOUT_MS = 3_000;
 
-const SUPPORTED_PROVIDERS = new Set<TlhSubscriptionUsageProvider>(["openai-codex", "anthropic"]);
+const SUPPORTED_PROVIDERS = new Set<TlhSubscriptionUsageProvider>(SUBSCRIPTION_USAGE_PROVIDERS);
 export const OPENAI_AUTH_CLAIM = "https://api.openai.com/auth";
 export const ACCOUNT_ID_KEYS = [
   "accountId",
@@ -86,12 +88,13 @@ type ResolvedTargetResult =
   | { status: "ineligible" }
   | { status: "mismatch" };
 
-type TlhSubscriptionUsageServiceOptions = {
-  fetch?: TlhSubscriptionUsageFetch;
+type TlhSubscriptionUsageServiceOptions = Pick<
+  TlhSubscriptionUsageFetchOptions,
+  "fetch" | "timeoutMs"
+> & {
   now?: () => number;
   cacheTtlMs?: number;
   minFetchIntervalMs?: number;
-  timeoutMs?: number;
 };
 
 function asObject(value: unknown): JsonRecord | undefined {
@@ -953,7 +956,7 @@ class TlhSubscriptionUsageService {
 
   async refresh(
     ctx: TlhSubscriptionUsageContext | undefined,
-    options: { force?: boolean } = {},
+    options: TlhUsageRefreshOptions = {},
   ): Promise<TlhSubscriptionUsageSnapshot | undefined> {
     const provider = ctx?.model?.provider;
     if (!isSupportedTlhSubscriptionUsageProvider(provider)) {

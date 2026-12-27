@@ -27,7 +27,7 @@ export type TlhExperimentalFeature = {
   nextSessionOnly?: boolean;
 };
 
-type TlhExperimentalSlashAction =
+export type TlhExperimentalSlashAction =
   | { type: "picker" }
   | { type: "list" }
   | { type: "status"; featureId?: string }

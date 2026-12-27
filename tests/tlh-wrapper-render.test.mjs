@@ -39,19 +39,17 @@ const PINNED_ARGS = {
   piCmd: "/home/user/.the-last-harness/runtime/bin/pi",
 };
 
-// The wrapper treats a helper as usable when the script and every relative
-// import it declares exist, so fixtures that need a passing usage guard copy
-// both the helper and its shared module.
+// The wrapper checks the helper's relative imports, including transitive ones.
 function copyTlhUsageHelper(packageRoot) {
-  const scriptsDir = join(packageRoot, "scripts");
-  const sharedDir = join(packageRoot, "extensions", "the-last-harness");
-  mkdirSync(scriptsDir, { recursive: true });
-  mkdirSync(sharedDir, { recursive: true });
-  copyFileSync(join(REPO_ROOT, "scripts", "tlh-usage.mjs"), join(scriptsDir, "tlh-usage.mjs"));
-  copyFileSync(
-    join(REPO_ROOT, "extensions", "the-last-harness", "subscription-usage.js"),
-    join(sharedDir, "subscription-usage.js"),
-  );
+  for (const relativePath of [
+    "scripts/tlh-usage.mjs",
+    "extensions/the-last-harness/subscription-usage.js",
+    "extensions/shared/usage.js",
+  ]) {
+    const target = join(packageRoot, relativePath);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(REPO_ROOT, relativePath), target);
+  }
 }
 
 test("renderWrapper: exports TLH_RUNTIME_WRAPPER_NAME from the default wrapper name", () => {
