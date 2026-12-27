@@ -845,7 +845,7 @@ export function createCmuxActivityReporter(
  */
 function resolveBlockedProgramStatusState(
   kind: string | undefined,
-): "blocked" | "blocked:permission" | "blocked:question" {
+): Extract<ProgramStatusState, "blocked" | `blocked:${string}`> {
   if (kind === "confirm") return "blocked:permission";
   if (kind === "select" || kind === "input" || kind === "editor" || kind === "custom")
     return "blocked:question";
@@ -996,7 +996,7 @@ export function createProgramStatusActivityReporter(
   let sessionName: string | undefined;
   // Last root report written and the child records currently live in the
   // terminal, so root and per-id child reports dedupe independently.
-  let lastWrittenRoot: { state: ProgramStatusState; msg?: string } | undefined;
+  let lastWrittenRoot: Pick<ProgramStatusResolved, "state" | "msg"> | undefined;
   const emittedChildren = new Map<string, string | undefined>();
   let lastSnapshot: TlhEffectiveActivitySnapshot | undefined;
 

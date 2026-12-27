@@ -1,4 +1,5 @@
 // Generated from extensions/shared/usage.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+export const SUBSCRIPTION_USAGE_PROVIDERS = ["openai-codex", "anthropic"];
 function finiteNumber(value) {
     return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }

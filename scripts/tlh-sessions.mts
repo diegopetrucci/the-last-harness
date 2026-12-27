@@ -26,6 +26,7 @@ import {
   type ExtraCoverageData,
   type ScanCoverage,
   type SessionScanResult,
+  type SubagentCorrelation,
   type SubagentAnalysisOutput,
 } from "./lib/session-analysis.mjs";
 import { resolveTlhAgentDir } from "./lib/tlh-install-utils.mjs";
@@ -62,31 +63,25 @@ interface CliArgs {
   help: boolean;
 }
 
-interface PerSessionOutput {
-  schemaVersion: string;
-  mode: "per-session";
+interface ReportMetadata {
   generatedAt: string;
   timingQualityNote: string;
   provenance: ProvenanceRecord;
+}
+
+interface ScanReport extends ReportMetadata {
+  schemaVersion: string;
   coverage: ScanCoverage;
+}
+interface PerSessionOutput extends ScanReport {
+  mode: "per-session";
   sessions: SessionRecord[];
 }
-
-interface PerToolOutput {
-  schemaVersion: string;
+interface PerToolOutput extends ScanReport {
   mode: "per-tool";
-  generatedAt: string;
-  timingQualityNote: string;
-  provenance: ProvenanceRecord;
-  coverage: ScanCoverage;
   tools: ToolRecord[];
 }
-
-type SubagentOutput = SubagentAnalysisOutput & {
-  generatedAt: string;
-  timingQualityNote: string;
-  provenance: ProvenanceRecord;
-};
+type SubagentOutput = SubagentAnalysisOutput & ReportMetadata;
 
 interface ProvenanceRecord {
   toolName: string;
@@ -121,17 +116,11 @@ interface SessionRecord {
   subagentCorrelations?: SubagentCorrelationRecord[];
 }
 
-interface SubagentCorrelationRecord {
-  parentSessionId: string;
-  toolCallId: string;
-  runId: string;
-  agent?: string;
-  parentSessionFile?: string;
-  childSessionFile?: string;
-  childResolved?: boolean;
-  childSessionId?: string;
-  childStartedAt?: string;
-}
+type SubagentCorrelationRecord = Pick<
+  SubagentCorrelation,
+  "parentSessionId" | "toolCallId" | "runId" | "agent" | "childSessionId" | "childStartedAt"
+> &
+  Partial<Pick<SubagentCorrelation, "parentSessionFile" | "childSessionFile" | "childResolved">>;
 
 interface ToolRecord {
   toolName: string;

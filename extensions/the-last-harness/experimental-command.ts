@@ -1,3 +1,4 @@
+import type { TlhExperimentalSlashAction } from "./experimental.js";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 
 import { formatHomePath, isRecord } from "./common.js";
@@ -21,14 +22,15 @@ import {
   assertTlhSettingsObject,
   parseTlhSettingsContent,
 } from "./primary-agent-runtime-settings.js";
-import type { TlhExperimentalConfig, TlhExperimentalFeatureId, TlhSettings } from "./types.js";
+import type {
+  TlhExperimentalConfig,
+  TlhExperimentalFeatureId,
+  TlhSettings,
+  TlhSettingsWriteResult,
+} from "./types.js";
 
-type TlhExperimentalWriteResult = {
-  changed: boolean;
-  settingsPath: string;
-  backupPath?: string;
-  enabled: boolean;
-};
+type TlhExperimentalWriteResult = TlhSettingsWriteResult & { enabled: boolean };
+type FeatureMutation = Extract<TlhExperimentalSlashAction, { featureId: string }>["type"];
 
 function validateTlhExperimentalSettings(settings: unknown): asserts settings is TlhSettings {
   assertTlhSettingsObject(settings);
@@ -229,10 +231,7 @@ async function showExperimentalFeaturePicker(
   }
 }
 
-function nextEnabledState(
-  currentEnabled: boolean,
-  action: "enable" | "disable" | "toggle",
-): boolean {
+function nextEnabledState(currentEnabled: boolean, action: FeatureMutation): boolean {
   if (action === "enable") return true;
   if (action === "disable") return false;
   return !currentEnabled;
@@ -241,7 +240,7 @@ function nextEnabledState(
 function writeExperimentalFeaturePreference(
   cwd: string,
   featureId: TlhExperimentalFeatureId,
-  action: "enable" | "disable" | "toggle",
+  action: FeatureMutation,
 ): TlhExperimentalWriteResult {
   const feature = getExperimentalFeature(featureId);
   if (!feature) {

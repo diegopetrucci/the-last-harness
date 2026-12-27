@@ -109,7 +109,7 @@ function isUnpinnedNpmSource(source) {
         source.trim().startsWith("npm:") &&
         packageIdentity(source) === source.trim());
 }
-function shouldMigrateManagedDefaultExtensionSource(currentSource, extension, { force, managedPackageIdentities = new Set(), }) {
+function shouldMigrateManagedDefaultExtensionSource(currentSource, extension, { force, managedPackageIdentities = new Set() }) {
     if (force || extension.critical === true)
         return true;
     const identity = packageIdentity(extension.source);
@@ -427,7 +427,7 @@ function applyDefaultExtensionPackageDedupes(settings, defaultExtensions, disabl
         }
     }
 }
-function applyDefaultExtensionSourceUpdates(settings, defaultExtensions, disabledIds, changes, { force, managedPackageIdentities = new Set(), mcpCutover, }) {
+function applyDefaultExtensionSourceUpdates(settings, defaultExtensions, disabledIds, changes, { force, managedPackageIdentities = new Set(), mcpCutover }) {
     const updatedIdentities = new Set();
     if (!Array.isArray(settings.packages))
         return updatedIdentities;
@@ -797,7 +797,7 @@ function assertNotNormalPiSettings(settingsPath) {
  * Advance a held, TLH-owned exact pre-v5 adapter pin to the legacy floor. The
  * decision is always the one computed from the original settings.
  */
-function applyMcpAdapterLegacyFloor(settings, extension, decision, { force, managedPackageIdentities }) {
+function applyMcpAdapterLegacyFloor(settings, extension, decision, { force, managedPackageIdentities, }) {
     const floor = mcpAdapterLegacyFloorSource(extension, decision, settings);
     if (!floor || !Array.isArray(settings.packages))
         return undefined;

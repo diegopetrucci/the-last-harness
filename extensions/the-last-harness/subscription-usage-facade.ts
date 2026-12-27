@@ -7,12 +7,11 @@ import type {
   TlhUsageRefreshOptions,
 } from "./types.js";
 
-type TlhSubscriptionUsageServiceLike = TlhSubscriptionUsageSnapshotProvider & {
-  refresh(
-    ctx: ExtensionContext | undefined,
-    options?: TlhUsageRefreshOptions,
-  ): Promise<TlhSubscriptionUsageSnapshot | undefined>;
-};
+type TlhSubscriptionUsageServiceLike = TlhSubscriptionUsageSnapshotProvider &
+  Pick<
+    ReturnType<typeof import("./subscription-usage.js").createTlhSubscriptionUsageService>,
+    "refresh"
+  >;
 
 class LazyTlhSubscriptionUsageService implements TlhSubscriptionUsageSnapshotProvider {
   private readonly loadModule = createRetryableLazyImport(() => import("./subscription-usage.js"));

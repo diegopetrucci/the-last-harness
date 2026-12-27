@@ -59,11 +59,10 @@ export interface ProjectAgentTrustDependencies {
   createProjectTrustStore: (agentDir: string) => ProjectAgentTrustStore;
 }
 
-export interface ProjectAgentTrustOptions {
+export interface ProjectAgentTrustOptions extends Partial<ProjectAgentTrustDependencies> {
   agentDir?: string;
   trustStore?: ProjectAgentTrustStore;
   trustOverride?: boolean;
-  createProjectTrustStore?: (agentDir: string) => ProjectAgentTrustStore;
 }
 
 export type ProjectAgentTrustSource =
@@ -92,13 +91,13 @@ export interface LoadedProjectAgent {
   readonly trust: ProjectAgentTrustResult;
 }
 
-export interface LoadProjectAgentOptions {
+export interface LoadProjectAgentOptions extends Pick<
+  ProjectAgentTrustOptions,
+  "agentDir" | "trustStore" | "trustOverride"
+> {
   cwd: string;
   slug: string;
-  agentDir?: string;
   trust?: ProjectAgentTrustOptions;
-  trustStore?: ProjectAgentTrustStore;
-  trustOverride?: boolean;
   trustDependencies?: ProjectAgentTrustDependencies;
   fileSystem?: ProjectAgentFileSystem;
 }

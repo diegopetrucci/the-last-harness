@@ -1,3 +1,5 @@
+import type { AwaitedRunResult } from "./awaited-run-owner.ts";
+import type { KillFn } from "../../shared/types.ts";
 import { isRoleBudgetExhausted } from "./resume-evidence.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -279,7 +281,7 @@ function claimPausedAwaitingSupervisorTarget(
   callerKey: string,
   effectiveContextWindow?: number,
   options: {
-    kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+    kill?: KillFn;
     /** Latest context usage from the session record; wins over the lifecycle step's. */
     recordContextUsage?: ContextUsageDiagnostics;
   } = {},
@@ -452,7 +454,7 @@ async function queueLiveAsyncResume(input: {
   target: AsyncResumeSourceTarget & { kind: "live" };
   followUp: string;
   state: SubagentState;
-  kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+  kill?: KillFn;
 }): Promise<SubagentToolResult<Details>> {
   if (!input.target.asyncDir) {
     return {
@@ -1142,11 +1144,7 @@ export async function resumeAsyncRun(input: {
     const continuationTelemetryLineage: SubagentTelemetryLineage | undefined =
       continuationTelemetry.lineage;
     let spawnedPid: number | undefined;
-    let result: {
-      content: Array<{ type: "text"; text: string }>;
-      details: Details;
-      isError?: boolean;
-    };
+    let result: AwaitedRunResult;
     try {
       result = (input.deps.executeAsyncSingle ?? executeAsyncSingle)(runId, {
         reservation,

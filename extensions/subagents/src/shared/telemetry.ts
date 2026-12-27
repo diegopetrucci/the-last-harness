@@ -7,6 +7,8 @@ import { isSubagentTerminationReason } from "./termination-reasons.ts";
 import { splitKnownThinkingSuffix } from "./model-info.ts";
 import type {
   AcceptanceLedgerStatus,
+  CostSummary,
+  ModelAttempt,
   ResolvedControlConfig,
   SubagentModelIdentity,
   SubagentRunMode,
@@ -19,12 +21,12 @@ export { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION };
 export type SubagentTelemetryExecution = "foreground" | "async";
 export type { SubagentTelemetryState } from "./telemetry-contract.ts";
 
-export interface SubagentTelemetryUsage {
-  inputTokens: number;
-  outputTokens: number;
+export interface SubagentTelemetryUsage extends Pick<
+  CostSummary,
+  "inputTokens" | "outputTokens" | "costUsd"
+> {
   cacheReadTokens: number;
   cacheWriteTokens: number;
-  costUsd: number;
 }
 
 export interface SubagentTelemetryActivity {
@@ -108,27 +110,17 @@ export interface SubagentRunTelemetry {
   controls: SubagentTelemetryControls;
 }
 
-export type SubagentTelemetryStepInput = {
-  index: number;
-  agent: string;
-  model?: SubagentModelIdentity;
+export type SubagentTelemetryStepInput = Omit<SubagentTelemetryStep, "usage"> & {
   usage?: Usage | SubagentTelemetryUsage;
-  activity?: SubagentTelemetryActivity;
-  timing?: SubagentTelemetryTiming;
-  outcome?: SubagentTelemetryOutcome;
 };
 
-export type BuildSubagentRunTelemetryInput = {
+export type BuildSubagentRunTelemetryInput = SubagentTelemetryTiming & {
   runId: string;
   execution: SubagentTelemetryExecution;
   mode: SubagentRunMode;
   steps: SubagentTelemetryStepInput[];
   provenance: SubagentTelemetryProvenance;
   controls: ResolvedControlConfig | SubagentTelemetryControls;
-  startedAt?: number;
-  endedAt?: number;
-  durationMs?: number;
-  activeRuntimeMs?: number;
   outcome?: SubagentTelemetryOutcome;
   lineage?: SubagentTelemetryLineage;
 };
@@ -169,10 +161,7 @@ function normalizeModelIdentity(value: unknown): SubagentModelIdentity | undefin
   };
 }
 
-type TelemetryModelAttempt = {
-  model?: string;
-  usage?: Usage;
-};
+type TelemetryModelAttempt = Partial<Pick<ModelAttempt, "model" | "usage">>;
 
 function modelReferenceKey(value: unknown): string | undefined {
   if (typeof value !== "string" || value.trim() === "") return undefined;
@@ -502,7 +491,7 @@ export function normalizeSubagentRunTelemetry(value: unknown): SubagentRunTeleme
  */
 export function appendSubagentTelemetryContinuation(
   telemetry: SubagentRunTelemetry | undefined,
-  input: { sourceStepIndex?: number; continuationRunId: string },
+  input: NonNullable<SubagentTelemetryLineage["continuations"]>[number],
 ): SubagentRunTelemetry | undefined {
   if (!telemetry || !nonEmptyString(input.continuationRunId)) return telemetry;
   if (input.sourceStepIndex !== undefined && !safeIndex(input.sourceStepIndex)) return telemetry;
@@ -725,12 +714,7 @@ function aggregateUsage(steps: SubagentTelemetryStep[]): SubagentTelemetryUsage 
   return total;
 }
 
-function timingFromInput(input: {
-  startedAt?: number;
-  endedAt?: number;
-  durationMs?: number;
-  activeRuntimeMs?: number;
-}): SubagentTelemetryTiming | undefined {
+function timingFromInput(input: SubagentTelemetryTiming): SubagentTelemetryTiming | undefined {
   const durationMs =
     input.durationMs ??
     (input.startedAt !== undefined && input.endedAt !== undefined
@@ -1032,24 +1016,20 @@ export function transitionSubagentRunTelemetryLifecycle(input: {
 }
 
 /** Build the envelope used by async status/result writers. */
-export type RunnerTelemetryResult = {
-  /** Real flat index for partial parallel result artifacts. */
-  index?: number;
-  agent: string;
-  modelIdentity?: SubagentModelIdentity;
-  attemptedModels?: string[];
-  modelAttempts?: TelemetryModelAttempt[];
-  success?: boolean;
-  interrupted?: boolean;
-  timedOut?: boolean;
-  terminationReason?: SubagentTerminationReason;
-  acceptance?: { status: AcceptanceLedgerStatus };
-  activeRuntimeMs?: number;
-  startedAt?: number;
-  endedAt?: number;
-  durationMs?: number;
-  toolCount?: number;
-};
+export type RunnerTelemetryResult = SubagentTelemetryTiming &
+  Pick<
+    ParallelTelemetryOutcomeInput,
+    "success" | "interrupted" | "timedOut" | "terminationReason"
+  > & {
+    /** Real flat index for partial parallel result artifacts. */
+    index?: number;
+    agent: string;
+    modelIdentity?: SubagentModelIdentity;
+    attemptedModels?: string[];
+    modelAttempts?: TelemetryModelAttempt[];
+    acceptance?: { status: AcceptanceLedgerStatus };
+    toolCount?: number;
+  };
 
 function usageFromAttempts(attempts: RunnerTelemetryResult["modelAttempts"]): Usage | undefined {
   if (!attempts || attempts.length === 0) return undefined;
@@ -1088,22 +1068,23 @@ export function telemetryFromRunnerResults(input: {
   startedAt: number;
   endedAt: number;
   activeRuntimeMs?: number;
-  statusSteps?: Array<{
-    startedAt?: number;
-    endedAt?: number;
-    durationMs?: number;
-    activeRuntimeMs?: number;
-    modelIdentity?: SubagentModelIdentity;
-    /** Checkpoint-only fields; never used as terminal attempt evidence. */
-    attemptedModels?: string[];
-    modelAttempts?: TelemetryModelAttempt[];
-    toolCount?: number;
-    turnCount?: number;
-    status?: string;
-    timedOut?: boolean;
-    terminationReason?: SubagentTerminationReason;
-    acceptance?: { status: AcceptanceLedgerStatus };
-  }>;
+  /** Attempts here describe checkpoints and cannot establish a terminal result. */
+  statusSteps?: Array<
+    Pick<
+      RunnerTelemetryResult,
+      | "startedAt"
+      | "endedAt"
+      | "durationMs"
+      | "activeRuntimeMs"
+      | "modelIdentity"
+      | "attemptedModels"
+      | "modelAttempts"
+      | "toolCount"
+      | "timedOut"
+      | "terminationReason"
+      | "acceptance"
+    > & { turnCount?: number; status?: string }
+  >;
   lineage?: SubagentTelemetryLineage;
   outcome?: SubagentTelemetryOutcome;
 }): SubagentRunTelemetry | undefined {

@@ -21,7 +21,7 @@ interface JsonObject {
   [key: string]: unknown;
 }
 
-interface Semver {
+export interface Semver {
   major: number;
   minor: number;
   patch: number;
@@ -344,13 +344,10 @@ function targetVersion(extension: DefaultExtensionEntry): Semver | undefined {
 function selectedVersion(
   source: string,
   options: Required<Pick<McpAdapterCutoverOptions, "agentDir" | "homeDir">>,
-): {
-  version?: Semver;
-  versionSource?: "declared" | "installed";
-  nativeIntent: boolean;
-  metadata: InstalledPackageMetadata;
-  metadataConflict: boolean;
-} {
+): Pick<
+  MatchedSelection,
+  "version" | "versionSource" | "nativeIntent" | "metadata" | "metadataConflict"
+> {
   const declared = exactSourceVersion(source);
   const metadata = readInstalledMetadata(source, options);
   if (declared) {

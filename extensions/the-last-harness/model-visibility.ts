@@ -6,16 +6,11 @@ import { isRecord, readText, uniqueSorted } from "./common.js";
 import { safeTlhProfileFilePath } from "./profile-state.js";
 import type { TlhSettings } from "./types.js";
 
-type ProviderModelReference = {
-  provider: string;
-  id: string;
-};
+import type { ProviderModelReference, TlhModelVisibilityConfig } from "./types.js";
 
-type ResolvedTlhModelVisibilityConfig = {
-  disabled: boolean;
-  hidden: string[];
-  visible: string[];
-};
+type ResolvedTlhModelVisibilityConfig = Required<
+  Pick<TlhModelVisibilityConfig, "disabled" | "hidden" | "visible">
+>;
 
 type ModelRegistryPrototype = typeof ModelRegistry.prototype & {
   [TLH_MODEL_VISIBILITY_PATCHED]?: boolean;

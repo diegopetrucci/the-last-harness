@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
   constants,
   copyFileSync,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -166,13 +169,23 @@ function herdrTlhProgramEntry(config: HerdrAppConfig): JsonRecord {
   return entry;
 }
 
-function herdrIconNeedsWrite(iconPath: string, iconSourcePath: string): boolean {
-  if (!iconSourcePath || !existsSync(iconSourcePath)) return true;
-  if (!existsSync(iconPath)) return true;
+function readHerdrIcon(path: string): Buffer | undefined {
+  const before = lstatSync(path, { throwIfNoEntry: false });
+  if (!before) return undefined;
+  if (!before.isFile()) throw new Error(`expected a regular icon file: ${path}`);
+  // A FIFO can replace the icon between lstat and open, before we can inspect the descriptor.
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+  );
   try {
-    return !readFileSync(iconPath).equals(readFileSync(iconSourcePath));
-  } catch {
-    return true;
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) {
+      throw new Error(`icon changed while opening: ${path}`);
+    }
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -306,9 +319,8 @@ function mergeHerdrProgramEntry(config: HerdrAppConfig, io: HerdrAppIo): void {
     return;
   }
 
-  const iconSourcePath = config.iconSourcePath;
-  const iconSourceAvailable = Boolean(iconSourcePath) && existsSync(iconSourcePath);
-  if (!config.dryRun && !iconSourceAvailable) {
+  const iconSource = config.iconSourcePath ? readHerdrIcon(config.iconSourcePath) : undefined;
+  if (!config.dryRun && !iconSource) {
     io.warn(
       `skipping Herdr.app program entry: the TLH icon support file is missing for ref ${config.ref}`,
     );
@@ -319,7 +331,8 @@ function mergeHerdrProgramEntry(config: HerdrAppConfig, io: HerdrAppIo): void {
   const programsCurrent =
     isJsonRecord(existingPrograms) &&
     isDeepStrictEqual(existingPrograms[HERDR_TLH_PROGRAM_KEY], entry);
-  const iconCurrent = !herdrIconNeedsWrite(iconPath, iconSourcePath);
+  const installedIcon = readHerdrIcon(iconPath);
+  const iconCurrent = iconSource && installedIcon?.equals(iconSource);
   if (programsCurrent && iconCurrent) {
     io.detail(`Herdr.app program entry is already up to date: ${programsPath}`);
     return;
@@ -336,13 +349,13 @@ function mergeHerdrProgramEntry(config: HerdrAppConfig, io: HerdrAppIo): void {
   }
 
   const guarded = [programsPath, iconDirectory, iconPath];
-  if (!iconCurrent) {
+  if (!iconCurrent && iconSource) {
     assertHerdrPathsSafe(appHome, guarded);
     // Non-recursive: the app home itself must never be (re)created.
     if (!existsSync(iconDirectory)) mkdirSync(iconDirectory);
     assertHerdrPathsSafe(appHome, guarded);
     if (!isDirectoryPath(iconDirectory)) throw new Error(`${iconDirectory} is not a directory`);
-    writeFileAtomically(iconPath, readFileSync(iconSourcePath));
+    writeFileAtomically(iconPath, iconSource);
     io.detail(`Copied the TLH icon into the Herdr.app home: ${iconPath}`);
   }
   if (programsCurrent) return;

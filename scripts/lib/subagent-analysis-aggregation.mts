@@ -1,5 +1,10 @@
 import type {
   SubagentAggregate,
+  SubagentRuntimeTotals,
+  TelemetryOutcome,
+  TelemetryModel,
+  ContinuationEdge,
+  NestedEdge,
   SubagentAggregateMap,
   SubagentRunCoverageBucket,
   SubagentRunStepSummary,
@@ -10,22 +15,15 @@ import type {
 import { tupleKey } from "./subagent-analysis-keys.mjs";
 import { resolveParallelTelemetryOutcome } from "./subagent-analysis-parser.mjs";
 
-export type SubagentExecution = "foreground" | "async" | "unknown";
-export type SubagentMode = "single" | "parallel" | "management" | "unknown";
+export type SubagentExecution = SubagentRunSummary["execution"];
+export type SubagentMode = SubagentRunSummary["mode"];
+export type { TelemetryOutcome, TelemetryModel, ContinuationEdge, NestedEdge };
 
 export type TelemetryUsage = SubagentUsageTotals;
-export type TelemetryOutcome = {
-  state: string;
-  terminationReason?: string;
-  acceptanceStatus?: string;
-};
-export type TelemetryTiming = {
+export type TelemetryTiming = Partial<SubagentRuntimeTotals> & {
   startedAt?: number;
   endedAt?: number;
-  durationMs?: number;
-  activeRuntimeMs?: number;
 };
-export type TelemetryModel = { provider: string; model: string; thinking?: string };
 export type TelemetryStep = {
   index: number;
   agent: string;
@@ -34,16 +32,11 @@ export type TelemetryStep = {
   timing?: TelemetryTiming;
   outcome?: TelemetryOutcome;
 };
+type RunContinuation = NonNullable<SubagentRunSummary["continuation"]>;
 export type TelemetryLineage = {
-  continuationFrom?: { sourceRunId: string; sourceStepIndex?: number };
-  continuations?: Array<{ sourceStepIndex?: number; continuationRunId: string }>;
-  nested?: {
-    rootRunId: string;
-    parentRunId: string;
-    childRunId: string;
-    parentStepIndex?: number;
-    depth?: number;
-  };
+  continuationFrom?: RunContinuation["from"];
+  continuations?: RunContinuation["to"];
+  nested?: NestedEdge;
 };
 export type NormalizedTelemetry = {
   schemaVersion: 1;
@@ -57,13 +50,9 @@ export type NormalizedTelemetry = {
   controls: Record<string, unknown>;
 };
 
-export type LegacyStep = {
-  index: number;
+export type LegacyStep = Pick<SubagentRunStepSummary, "index" | "model" | "usage" | "outcome"> & {
   role?: string;
-  model?: TelemetryModel;
-  usage?: TelemetryUsage;
-  outcome?: TelemetryOutcome;
-  timing?: { durationMs?: number; activeRuntimeMs?: number };
+  timing?: Partial<SubagentRuntimeTotals>;
 };
 
 export type TelemetrySnapshotEntry = {
@@ -83,25 +72,12 @@ export type MutableRun = {
   };
   telemetryRecordCount: number;
   legacyUsage?: TelemetryUsage;
-  legacyRuntime?: { durationMs?: number; activeRuntimeMs?: number };
+  legacyRuntime?: Partial<SubagentRuntimeTotals>;
   roles: Set<string>;
   models: Map<string, TelemetryModel>;
   legacySteps: Map<number, LegacyStep>;
   legacyOutcome?: TelemetryOutcome;
   sourceKinds: Set<string>;
-};
-
-export type ContinuationEdge = {
-  sourceRunId: string;
-  continuationRunId: string;
-  sourceStepIndex?: number;
-};
-export type NestedEdge = {
-  rootRunId: string;
-  parentRunId: string;
-  childRunId: string;
-  parentStepIndex?: number;
-  depth?: number;
 };
 
 export function emptySubagentUsage(): SubagentUsageTotals {

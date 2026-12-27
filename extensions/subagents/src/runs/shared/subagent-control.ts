@@ -1,8 +1,6 @@
 import {
   type ActivityState,
   type ControlConfig,
-  type ContextPressureSeverity,
-  type ContextPressureThreshold,
   type ControlEvent,
   type ControlEventType,
   type ControlNotificationChannel,
@@ -112,28 +110,10 @@ export function deriveActivityState(input: {
   return ageMs > input.config.needsAttentionAfterMs ? "needs_attention" : undefined;
 }
 
-export function buildControlEvent(input: {
-  type?: ControlEventType;
-  from?: ActivityState;
-  to: ActivityState;
-  runId: string;
-  agent: string;
-  index?: number;
-  ts?: number;
-  lastActivityAt?: number;
-  message?: string;
-  reason?: ControlEvent["reason"];
-  contextPressureSeverity?: ContextPressureSeverity;
-  contextPressureThreshold?: ContextPressureThreshold;
-  turns?: number;
-  tokens?: number;
-  toolCount?: number;
-  currentTool?: string;
-  currentToolDurationMs?: number;
-  currentPath?: string;
-  elapsedMs?: number;
-  idleEpisodeId?: string;
-}): ControlEvent {
+type ControlEventInput = Omit<ControlEvent, "generation" | "type" | "ts" | "message"> &
+  Partial<Pick<ControlEvent, "type" | "ts" | "message">> & { lastActivityAt?: number };
+
+export function buildControlEvent(input: ControlEventInput): ControlEvent {
   const ts = input.ts ?? Date.now();
   const type = input.type ?? "needs_attention";
   const reason = input.reason ?? "idle";
