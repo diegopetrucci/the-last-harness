@@ -215,6 +215,42 @@ test(
   },
 );
 
+test("processes missing from the process list still keep the lock", { skip }, async (t) => {
+  const fixture = createProfile(t);
+  const group = await interruptInstaller(fixture, { writes: true, orphan: true });
+  t.after(() => process.kill(-group, "SIGKILL"));
+  const owners = fixture.owners();
+  const emptyList = `
+    import fs from "node:fs";
+    import childProcess from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    const { readdirSync } = fs;
+    fs.readdirSync = (path, ...rest) => (path === "/proc" ? [] : readdirSync(path, ...rest));
+    childProcess.spawnSync = () => ({ status: 0, stdout: "" });
+    syncBuiltinESMExports();
+  `;
+  const update = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      `data:text/javascript,${encodeURIComponent(emptyList)}`,
+      join(repoRoot, "scripts/tlh-update.mjs"),
+      "--extensions",
+      "--agent-dir",
+      fixture.agentDir,
+    ],
+    { env: fixture.env, encoding: "utf8" },
+  );
+  assert.equal(update.status, 1, update.stdout);
+  assert.match(update.stderr, BUSY);
+
+  writeFakeCommand(join(fixture.root, "bin"), "awk", "exit 0");
+  const refused = uninstall(fixture);
+  assert.equal(refused.status, 1, refused.output);
+  assert.match(refused.output, BUSY);
+  assert.deepEqual(fixture.owners(), owners);
+});
+
 test("only a proven end of the whole operation frees its lock", { skip }, (t) => {
   const fixture = createProfile(t);
   const operation = acquireProfileOperation(fixture.agentDir);
@@ -244,6 +280,20 @@ test("only a proven end of the whole operation frees its lock", { skip }, (t) =>
   mkdirSync(join(fixture.lock, owner("writer", host, gone, gone)), { recursive: true });
   acquireProfileOperation(fixture.agentDir).release();
   assert.deepEqual(fixture.owners(), []);
+});
+
+test("an uninstall that cannot record itself leaves no lock behind", { skip }, (t) => {
+  const fixture = createProfile(t);
+  writeFakeCommand(
+    join(fixture.root, "bin"),
+    "mkdir",
+    `[[ "$*" != */uninstall-* ]] || exit 1\nexec /bin/mkdir "$@"`,
+  );
+  const failed = uninstall(fixture);
+  assert.equal(failed.status, 1, failed.output);
+  assert.match(failed.output, /Could not record ownership/);
+  assert.equal(existsSync(fixture.lock), false);
+  assert.ok(existsSync(fixture.agentDir));
 });
 
 test("exited processes that nobody collected don't keep the lock", { skip }, async (t) => {

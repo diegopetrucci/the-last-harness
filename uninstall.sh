@@ -876,26 +876,24 @@ runtime_manifest_is_tlh_owned() {
 
 # ── locks of interrupted operations ────────────────────────────────────────────
 
-# Prints ID, process group and state of every process. Slim containers have no ps.
-list_processes() {
+# Prints ID and state of process $1, or of every member of process group -$1.
+# Slim containers have no ps.
+list_members() {
   if [[ -r /proc/self/stat ]]; then
     cat /proc/[0-9]*/stat 2>/dev/null |
       sed -n 's/^\([0-9]*\) (.*) \([^ ]\) [0-9]* \([0-9]*\) .*/\1 \3 \2/p'
   else
     /bin/ps -A -o pid,pgid,stat
-  fi
+  fi | awk -v target="$1" '$1 == target || -$2 == target { print $1, substr($3, 1, 1) }'
 }
 
-# True when neither process $1 nor any process of group $2 runs; "-" matches none.
-# Exited processes that were never collected don't count. An unreadable process
-# list is never proof.
-none_running() {
-  local _pid _group _state _listed=false
-  while read -r _pid _group _state; do
-    if [[ "${_pid}" == "$$" ]]; then _listed=true; fi
-    if [[ "${_state}" != Z* && ( "${_pid}" == "$1" || "${_group}" == "$2" ) ]]; then return 1; fi
-  done < <(list_processes)
-  [[ "${_listed}" == "true" ]]
+# Source of truth: hasExited in scripts/lib/tlh-install-paths.mts.
+has_exited() {
+  local _members _again
+  _members="$(list_members "$1")"
+  _again="$(list_members "$1")"
+  [[ "${_members}" == "${_again}" && ! "${_members}" =~ [^Z0-9[:space:]] ]] || return 1
+  [[ -n "${_members}" ]] || ! kill -0 -- "$1" 2>/dev/null
 }
 
 # Source of truth: recoverProfileOperation in scripts/lib/tlh-install-paths.mts.
@@ -904,11 +902,11 @@ none_running() {
 # Sets ABANDONED_OWNER, the only name that may be removed from the lock.
 find_abandoned_operation() {
   local _owners=("${OPERATION_LOCK}"/*)
-  local _token='^(staging|writer)-([a-f0-9]+)-[1-9][0-9]*-([1-9][0-9]*)-[a-f0-9-]{36}$'
+  local _token='^(staging|writer)-([a-f0-9]+)-[1-9][0-9]*-([2-9]|[1-9][0-9]+)-[a-f0-9-]{36}$'
   [[ ! -L "${OPERATION_LOCK}" && ${#_owners[@]} -eq 1 ]] || return 1
   [[ "${_owners[0]##*/}" =~ ${_token} ]] || return 1
   [[ "${BASH_REMATCH[2]}" == "$(uname -n | tr -d '\n' | od -An -v -tx1 | tr -d ' \n')" ]] || return 1
-  none_running - "${BASH_REMATCH[3]}" || return 1
+  has_exited "-${BASH_REMATCH[3]}" || return 1
   ABANDONED_OWNER="${_owners[0]}"
 }
 
@@ -916,7 +914,7 @@ find_abandoned_operation() {
 runtime_lock_is_abandoned() {
   local _owner='^\{"pid":([1-9][0-9]*),"hostname":"([^"\\]+)",'
   [[ -f "$1/owner.json" && ! -L "$1" && "$(cat "$1/owner.json")" =~ ${_owner} ]] || return 1
-  [[ "${BASH_REMATCH[2]}" == "$(uname -n)" ]] && none_running "${BASH_REMATCH[1]}" -
+  [[ "${BASH_REMATCH[2]}" == "$(uname -n)" ]] && has_exited "${BASH_REMATCH[1]}"
 }
 
 # ── safety guard: refuse any path under normal Pi config (~/.pi) ───────────────
@@ -970,7 +968,10 @@ if [[ "${DRY_RUN}" != "true" && -d "${PROFILE_ROOT}" ]]; then
   fi
   mkdir -m 700 "${OPERATION_LOCK}" 2>/dev/null ||
     die "Another TLH install, update or uninstall may be running. Check ${OPERATION_LOCK} before retrying."
-  mkdir "${OPERATION_OWNER}" || die "Could not record ownership of ${OPERATION_LOCK}"
+  if ! mkdir "${OPERATION_OWNER}"; then
+    rmdir "${OPERATION_LOCK}"
+    die "Could not record ownership of ${OPERATION_LOCK}"
+  fi
   trap release_profile_operation EXIT
 elif [[ -e "${OPERATION_LOCK}" || -L "${OPERATION_LOCK}" ]] && ! find_abandoned_operation; then
   die "Another TLH install, update or uninstall may be running. Check ${OPERATION_LOCK} before retrying."

@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 const DEFAULT_VALID_UPDATE_TRACKS = Object.freeze([
     "latest-release",
     "pinned-tag",
@@ -194,9 +195,7 @@ export function assertSafeSettingsTarget(config, options = {}) {
         throw new Error(`unexpected Pi settings filename: ${config.settingsPath}`);
     }
 }
-// Leaves out processes that exited but were never collected. Linux still counts
-// those as members of their group, and a container without an init keeps them.
-function runningProcesses() {
+function listProcesses() {
     // Slim containers have no ps.
     const lines = existsSync("/proc/self/stat")
         ? readdirSync("/proc").map((entry) => {
@@ -211,8 +210,27 @@ function runningProcesses() {
         : spawnSync("/bin/ps", ["-A", "-o", "pid,pgid,stat"], { encoding: "utf8" }).stdout?.split("\n");
     return (lines ?? []).flatMap((line) => {
         const [, pid, group, state] = /^\s*(\d+)\s+(\d+)\s+(\S)/.exec(line) ?? [];
-        return state && state !== "Z" ? [{ pid: Number(pid), group: Number(group) }] : [];
+        return state ? [{ pid: Number(pid), group: Number(group), state }] : [];
     });
+}
+// Takes a process ID, or a negated process group ID as kill() does. Only the
+// kernel sees a whole group at once: a process can hand over to a new one while
+// the list is read. But the kernel also counts processes that exited and were
+// never collected, which a container without an init keeps forever. Every
+// handover there leaves one more of them, so two equal lists rule it out.
+function hasExited(target) {
+    try {
+        process.kill(target, 0);
+    }
+    catch (error) {
+        if (isErrnoException(error) && error.code === "ESRCH")
+            return true;
+    }
+    const list = () => listProcesses().filter(({ pid, group }) => (target > 0 ? pid === target : group === -target));
+    const [members, again] = [list(), list()];
+    return (members.length > 0 &&
+        members.every(({ state }) => state === "Z") &&
+        isDeepStrictEqual(members, again));
 }
 // Shared with uninstall.sh. Neither operation may erase the other one's
 // lock, even when removing the whole runtime or replacing an agent tree.
@@ -224,7 +242,7 @@ export function acquireProfileOperation(agentDir) {
     const lock = join(root, ".tlh-profile-operation.lock");
     const host = Buffer.from(hostname()).toString("hex");
     // Children stay in this group when their parent exits. 0 means unknown.
-    const group = runningProcesses().find(({ pid }) => pid === process.pid)?.group ?? 0;
+    const group = listProcesses().find(({ pid }) => pid === process.pid)?.group ?? 0;
     const token = [host, process.pid, group, randomUUID()].join("-");
     let owner = join(lock, "staging-" + token);
     try {
@@ -272,14 +290,11 @@ function recoverProfileOperation(lock, host) {
     if (entries.length !== 1)
         return false;
     const token = entries[0];
-    const match = /^(staging|writer)-([a-f0-9]+)-([1-9][0-9]*)-([1-9][0-9]*)-[a-f0-9-]{36}$/.exec(token);
+    // Group 1 is excluded because kill(-1) means every process.
+    const match = /^(staging|writer)-([a-f0-9]+)-([1-9][0-9]*)-([2-9]|[1-9][0-9]+)-[a-f0-9-]{36}$/.exec(token);
     if (!match || match[2] !== host)
         return false;
-    const [phase, owner, group] = [match[1], Number(match[3]), Number(match[4])];
-    const running = runningProcesses();
-    if (!running.some(({ pid }) => pid === process.pid))
-        return false;
-    if (running.some((entry) => (phase === "staging" ? entry.pid === owner : entry.group === group)))
+    if (!hasExited(match[1] === "staging" ? Number(match[3]) : -Number(match[4])))
         return false;
     rmdirSync(join(lock, token));
     rmdirSync(lock);
