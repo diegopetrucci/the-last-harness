@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import {
   buildAsyncRunnerPlan,
   buildAsyncSingleRunnerPlan,
+  reserveFreshRun,
   executeAsyncParallel,
   executeAsyncSingle,
   resolveAsyncRunnerLogPaths,
@@ -47,6 +48,53 @@ const agent = (name: string, maxExecutionTimeMs?: number): AgentConfig => ({
 const ctx = makeAsyncCtx(process.cwd(), { currentSessionId: "session-1" });
 
 describe("async runner execution", () => {
+  it("reserves a fresh leaf before launch and never reuses pending evidence", () => {
+    const ids = ["run", "result", "claim", "cfg", "free"].map(
+      (label) => "reserve-" + label + "-" + Date.now(),
+    );
+    const [old, result, claim, cfg, fresh] = ids;
+    fs.mkdirSync(RESULTS_DIR, { recursive: true });
+    const oldDir = path.join(ASYNC_DIR, old);
+    fs.mkdirSync(oldDir, { recursive: true });
+    const evidence = [
+      path.join(oldDir, "status.json"),
+      path.join(RESULTS_DIR, result + ".json"),
+      path.join(RESULTS_DIR, claim + ".json.claim"),
+      getAsyncConfigPath(cfg),
+    ];
+    try {
+      for (const file of evidence) fs.writeFileSync(file, "original");
+      const reservation = reserveFreshRun(() => ids.shift()!);
+      assert.equal(reservation.id, fresh);
+      assert.ok(fs.existsSync(path.join(ASYNC_DIR, fresh)));
+      reservation.release();
+      assert.equal(fs.existsSync(path.join(ASYNC_DIR, fresh)), false);
+      const selected = agent("test");
+      for (const rejected of [
+        executeAsyncSingle(old, {
+          agent: selected.name,
+          agentConfig: selected,
+          ctx,
+          task: "test",
+          artifactConfig: DEFAULT_ARTIFACT_CONFIG,
+        }),
+        executeAsyncParallel(old, {
+          tasks: [],
+          agents: [selected],
+          ctx,
+          artifactConfig: DEFAULT_ARTIFACT_CONFIG,
+        }),
+      ]) {
+        assert.ok(!(rejected instanceof Promise) && rejected.isError);
+        assert.match(rejected.content[0]?.text ?? "", /EEXIST/);
+      }
+      for (const file of evidence) assert.equal(fs.readFileSync(file, "utf8"), "original");
+    } finally {
+      for (const file of evidence) fs.rmSync(file, { force: true });
+      fs.rmdirSync(oldDir);
+    }
+  });
+
   it("rejects parallel tasks sharing a resolved output before launch", () => {
     const id = "shared-output";
     const artifactsDir = path.join(os.tmpdir(), "parallel-artifacts");

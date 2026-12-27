@@ -100,9 +100,14 @@ export function safeInstallerPath(fakebin) {
 // ---------------------------------------------------------------------------
 
 export function runInstaller(args, env = scrubInstallerEnv()) {
+  // The installer tries the managed download before looking for the fixture's tk on PATH.
+  const offline = new URL("./support/offline-ticket-install.mjs", import.meta.url);
   return spawnSync(process.execPath, [join(repoRoot, "scripts/tlh-install.mjs"), ...args], {
     cwd: repoRoot,
-    env,
+    env: {
+      ...env,
+      NODE_OPTIONS: [env.NODE_OPTIONS, `--import=${offline.href}`].filter(Boolean).join(" "),
+    },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });

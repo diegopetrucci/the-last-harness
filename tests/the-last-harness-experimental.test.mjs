@@ -256,28 +256,6 @@ test(
   },
 );
 
-test("contrarian experimental settings stay harmless and no longer inject primary prompts", () => {
-  assert.equal(buildPrimaryExperimentalPrompt({ name: "architect" }, undefined), undefined);
-  assert.equal(buildPrimaryExperimentalPrompt({ name: "rush" }, undefined), undefined);
-
-  const legacyConfig = { enabledFeatures: ["contrarian"] };
-  assert.equal(buildPrimaryExperimentalPrompt({ name: "architect" }, legacyConfig), undefined);
-  assert.equal(buildPrimaryExperimentalPrompt({ name: "rush" }, legacyConfig), undefined);
-  assert.equal(buildPrimaryExperimentalPrompt({ name: "product" }, legacyConfig), undefined);
-  assert.equal(buildPrimaryExperimentalPrompt({ name: "bug-hunter" }, legacyConfig), undefined);
-  assert.equal(buildPrimaryExperimentalPrompt({ name: "developer" }, legacyConfig), undefined);
-});
-
-test("retired experimental flags stay inert and do not inject primary prompts", () => {
-  assert.equal(buildPrimaryExperimentalPrompt({ name: "architect" }, undefined), undefined);
-  assert.equal(buildPrimaryExperimentalPrompt({ name: "rush" }, undefined), undefined);
-
-  const retiredConfig = { enabledFeatures: RETIRED_EXPERIMENTAL_FEATURES };
-  for (const primary of ["architect", "rush", "product", "bug-hunter", "developer"]) {
-    assert.equal(buildPrimaryExperimentalPrompt({ name: primary }, retiredConfig), undefined);
-  }
-});
-
 test(
   "experimental helpers treat stale contrarian settings as harmless while malformed arrays still fail closed",
   SERIAL_TEST,

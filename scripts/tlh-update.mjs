@@ -7,9 +7,9 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig } from "./lib/tlh-install-paths.mjs";
+import { acquireProfileOperation, DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig, } from "./lib/tlh-install-paths.mjs";
 import { formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, } from "./lib/tlh-install-subagents.mjs";
-import { assignOptionValue, defaultTlhAgentDir, defaultTlhBinDir, expandHomePath, isPinnedTagRef, } from "./lib/tlh-install-utils.mjs";
+import { assignOptionValue, defaultTlhAgentDir, defaultTlhBinDir, expandHomePath, isPinnedTagRef, pinnedInstallerUrl, validateUpdateTarget, } from "./lib/tlh-install-utils.mjs";
 import { packageSourceOf, readDefaultExtensions } from "./lib/default-extensions.mjs";
 import { evaluateMcpAdapterCutover, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
 const DEFAULT_WRAPPER_NAME = "tlh";
@@ -431,9 +431,7 @@ function resolvePlan(state, args) {
         throw new Error(`Update track '${track}' requires a ref. Pass --ref <ref>.`);
     }
     const requiredRef = ref;
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
-        throw new Error(`Unsupported GitHub repo value: ${repo}`);
-    }
+    validateUpdateTarget(repo, track, ref);
     if (track === "latest-release") {
         return {
             repo,
@@ -451,7 +449,7 @@ function resolvePlan(state, args) {
             ref: requiredRef,
             packageSource,
             packageSourceIsDefault,
-            url: `https://github.com/${repo}/releases/download/${encodeURIComponent(requiredRef)}/install.sh`,
+            url: pinnedInstallerUrl(repo, requiredRef),
         };
     }
     return {
@@ -610,6 +608,15 @@ function reportSubagentExtensionConfigMigration(args, result) {
 function runPackageUpdate(args) {
     assertPackageUpdateTargetSafe(args.agentDir);
     assertPackageUpdateArgs(args);
+    const operation = args.dryRun ? undefined : acquireProfileOperation(args.agentDir);
+    try {
+        applyPackageUpdate(args, operation);
+    }
+    finally {
+        operation?.release();
+    }
+}
+function applyPackageUpdate(args, operation) {
     assertMcpAdapterExtensionUpdateSafe(args.agentDir);
     const sanitizedEnv = envWithSanitizedPath(process.env, args.agentDir);
     // Always use the absolute private TLH runtime pi binary rather than resolving
@@ -631,6 +638,7 @@ function runPackageUpdate(args) {
         if (args.verbose)
             console.log(`Pi: ${piCommand}`);
     }
+    operation?.beginProfileWrites();
     const result = spawnSync(piCommand, [...PACKAGE_UPDATE_ARGS], {
         stdio: "inherit",
         env: {

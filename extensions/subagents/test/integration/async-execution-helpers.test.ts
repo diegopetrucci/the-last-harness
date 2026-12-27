@@ -148,8 +148,8 @@ describe("async temp-dir teardown", () => {
   // helper sends on POSIX reaches it the same way it reaches the real runner.
   function spawnFakeRunner(options: { ignoreSigterm?: boolean } = {}): number {
     const script = options.ignoreSigterm
-      ? 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1_000);'
-      : "setInterval(() => {}, 1_000);";
+      ? 'process.on("SIGTERM", () => {}); setTimeout(() => {}, 120_000);'
+      : "setTimeout(() => {}, 120_000);";
     return spawnDetached(script);
   }
 
@@ -281,6 +281,7 @@ describe("async temp-dir teardown", () => {
       setInterval(() => {
         if (!fs.existsSync(${JSON.stringify(scratchDir)})) process.exit(0);
       }, 100);
+      setTimeout(() => process.exit(0), 120_000);
     `;
     const leaderPid = spawnDetached(
       [

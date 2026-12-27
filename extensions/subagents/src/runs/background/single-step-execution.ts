@@ -40,8 +40,7 @@ import {
   TEMP_ROOT_DIR,
   type ArtifactPaths,
   type ChildProcessCleanupResult,
-  type ContextPressureProjection,
-  type ContextPressureThreshold,
+  type ChildStepResult,
   type ContextUsageDiagnostics,
   type CostSummary,
   type ModelAttempt,
@@ -270,53 +269,8 @@ export interface ModelAttemptStart {
   modelAttempts?: ModelAttempt[];
 }
 
-type SingleStepResultValue = {
-  agent: string;
-  /** Internal prompt policy captured for this child; absent legacy evidence is normal. */
-  promptVariant?: import("../../shared/types.ts").SubagentPromptVariant;
-  projectAgent?: import("../../agents/project-agent-loader.ts").ProjectAgentIdentity;
-  output: string;
-  finalOutput?: string;
-  exitCode: number | null;
-  exitSignal?: NodeJS.Signals;
-  error?: string;
-  cancel?: import("../../shared/types.ts").AsyncCancellationMetadata;
-  stderr?: string;
-  stderrTruncated?: boolean;
-  protocolOutputLimit?: ProtocolOutputLimit;
-  model?: string;
-  modelIdentity?: SubagentModelIdentity;
-  modelResolution?: SubagentModelResolution;
-  attemptedModels?: string[];
-  modelAttempts?: ModelAttempt[];
-  totalCost?: CostSummary;
-  artifactPaths?: ArtifactPaths;
-  processCleanup?: ChildProcessCleanupResult;
-  transcriptPath?: string;
-  transcriptError?: string;
-  interrupted?: boolean;
-  timedOut?: boolean;
-  /** Cumulative active runtime of this child's lineage, including this segment. */
-  activeRuntimeMs?: number;
-  sessionFile?: string;
-  skills?: string[];
-  skillsWarning?: string;
-  outputMode?: import("../../shared/types.ts").OutputMode;
-  savedOutputPath?: string;
-  outputReference?: import("../../shared/types.ts").SavedOutputReference;
-  outputSaveError?: string;
-  truncated?: boolean;
-  childLocation?: import("../../shared/child-location.ts").ChildLocationSnapshot;
-  /** Normalized ticket ID, when assigned. */
-  ticketId?: string;
-  modelFallbackNotice?: string;
-  contextUsage?: ContextUsageDiagnostics;
-  contextPressure?: ContextPressureProjection;
-  contextPressureCrossedThresholds?: ContextPressureThreshold[];
-  terminationReason?: SubagentTerminationReason;
-  /** Per-child terminal state and evidence-only facts. */
-  terminalResult?: SubagentTerminalResult;
-};
+/** A finished attempt always reports its exit code, including null for a signal. */
+type SingleStepResultValue = ChildStepResult & Required<Pick<ChildStepResult, "exitCode">>;
 
 type SingleStepResolvedOutput = ReturnType<typeof resolveSingleOutput>;
 type SingleStepRuntimeResult = RunPiStreamingResult;

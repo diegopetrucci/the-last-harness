@@ -52,6 +52,7 @@ import type { ModelScopeConfig, ModelSource } from "../runs/shared/model-scope.t
 import { retiredNestedLaunchError } from "../runs/shared/pi-args.ts";
 import { normalizeSkillInput } from "../agents/skills.ts";
 import {
+  reserveFreshRun,
   executeAsyncParallel,
   executeAsyncSingle,
   isAsyncAvailable,
@@ -411,7 +412,7 @@ async function runAsyncPath(
       details: { mode: "single" as const, results: [] },
     };
   }
-  const id = randomUUID();
+
   const asyncCtx = {
     pi: deps.pi,
     cwd: ctx.cwd,
@@ -461,29 +462,36 @@ async function runAsyncPath(
         ...(task.outputMode !== undefined ? { outputMode: task.outputMode } : {}),
       };
     });
-    return (deps.executeAsyncParallel ?? executeAsyncParallel)(id, {
-      awaited,
-      signal: data.signal,
-      onUpdate: data.onUpdate,
-      tasks: parallelTasks,
-      concurrency: resolveTopLevelParallelConcurrency(deps.config.parallel?.concurrency),
-      agents,
-      ctx: asyncCtx,
-      availableModels,
-      cwd: effectiveCwd,
-      maxOutput: params.maxOutput,
-      artifactsDir: artifactConfig.enabled ? artifactsDir : undefined,
-      artifactConfig,
-      shareEnabled,
-      sessionRoot,
-      sessionFilesByFlatIndex: params.tasks.map((task, index) =>
-        sessionFileForTask(task.agent, index),
-      ),
-      controlConfig,
-      projectAgentIdentities: data.projectAgentIdentities,
-      ticketBodies,
-      ...(deps.telemetryProvenance ? { telemetryProvenance: deps.telemetryProvenance } : {}),
-    });
+    const reservation = reserveFreshRun();
+    const { id } = reservation;
+    try {
+      return (deps.executeAsyncParallel ?? executeAsyncParallel)(id, {
+        reservation,
+        awaited,
+        signal: data.signal,
+        onUpdate: data.onUpdate,
+        tasks: parallelTasks,
+        concurrency: resolveTopLevelParallelConcurrency(deps.config.parallel?.concurrency),
+        agents,
+        ctx: asyncCtx,
+        availableModels,
+        cwd: effectiveCwd,
+        maxOutput: params.maxOutput,
+        artifactsDir: artifactConfig.enabled ? artifactsDir : undefined,
+        artifactConfig,
+        shareEnabled,
+        sessionRoot,
+        sessionFilesByFlatIndex: params.tasks.map((task, index) =>
+          sessionFileForTask(task.agent, index),
+        ),
+        controlConfig,
+        projectAgentIdentities: data.projectAgentIdentities,
+        ticketBodies,
+        ...(deps.telemetryProvenance ? { telemetryProvenance: deps.telemetryProvenance } : {}),
+      });
+    } finally {
+      reservation.release();
+    }
   }
 
   if (hasSingle) {
@@ -510,40 +518,47 @@ async function runAsyncPath(
     );
     const executeSingle = deps.executeAsyncSingle ?? executeAsyncSingle;
     const promptVariant = promptVariantForCanonicalTestRunner(a, ticketFreePromptVariantEnabled);
-    return executeSingle(id, {
-      awaited,
-      signal: data.signal,
-      onUpdate: data.onUpdate,
-      agent: params.agent!,
-      task: params.task ?? "",
-      ...(promptVariant ? { promptVariant } : {}),
-      ...(params.ticket ? { ticket: params.ticket } : {}),
-      ...(params.ticket && ticketBodies
-        ? { ticketBody: ticketBodies.get(ticketLookupKey(effectiveCwd, params.ticket)) }
-        : {}),
-      agentConfig: a,
-      ctx: asyncCtx,
-      availableModels,
-      cwd: effectiveCwd,
-      maxOutput: params.maxOutput,
-      artifactsDir: artifactConfig.enabled ? artifactsDir : undefined,
-      artifactConfig,
-      shareEnabled,
-      sessionRoot,
-      sessionFile: sessionFileForTask(params.agent!, 0),
-      skills,
-      output: effectiveOutput,
-      outputMode: effectiveOutputMode,
-      outputBaseDir: resolveSingleRunOutputBaseDir(artifactsDir, id),
-      modelOverride,
-      providerFallbackModels: providerFallbackModelsForTarget(params),
-      modelFallbackNotice: params.modelFallbackNotice,
-      controlConfig,
-      projectAgent: data.projectAgentIdentities?.find(
-        (identity) => `embedded.${identity.slug}` === params.agent,
-      ),
-      ...(deps.telemetryProvenance ? { telemetryProvenance: deps.telemetryProvenance } : {}),
-    });
+    const reservation = reserveFreshRun();
+    const { id } = reservation;
+    try {
+      return executeSingle(id, {
+        reservation,
+        awaited,
+        signal: data.signal,
+        onUpdate: data.onUpdate,
+        agent: params.agent!,
+        task: params.task ?? "",
+        ...(promptVariant ? { promptVariant } : {}),
+        ...(params.ticket ? { ticket: params.ticket } : {}),
+        ...(params.ticket && ticketBodies
+          ? { ticketBody: ticketBodies.get(ticketLookupKey(effectiveCwd, params.ticket)) }
+          : {}),
+        agentConfig: a,
+        ctx: asyncCtx,
+        availableModels,
+        cwd: effectiveCwd,
+        maxOutput: params.maxOutput,
+        artifactsDir: artifactConfig.enabled ? artifactsDir : undefined,
+        artifactConfig,
+        shareEnabled,
+        sessionRoot,
+        sessionFile: sessionFileForTask(params.agent!, 0),
+        skills,
+        output: effectiveOutput,
+        outputMode: effectiveOutputMode,
+        outputBaseDir: resolveSingleRunOutputBaseDir(artifactsDir, id),
+        modelOverride,
+        providerFallbackModels: providerFallbackModelsForTarget(params),
+        modelFallbackNotice: params.modelFallbackNotice,
+        controlConfig,
+        projectAgent: data.projectAgentIdentities?.find(
+          (identity) => `embedded.${identity.slug}` === params.agent,
+        ),
+        ...(deps.telemetryProvenance ? { telemetryProvenance: deps.telemetryProvenance } : {}),
+      });
+    } finally {
+      reservation.release();
+    }
   }
 
   return null;
@@ -1012,7 +1027,7 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
     const agents = noDeveloperActive
       ? discoveredAgents.filter((agent) => !isBundledDeveloperName(agent.name))
       : discoveredAgents;
-    const runId = randomUUID().slice(0, 8);
+    const runId = randomUUID();
     const shareEnabled = effectiveParams.share === true;
     const hasTasks = (effectiveParams.tasks?.length ?? 0) > 0;
     const hasSingle = !hasTasks && Boolean(effectiveParams.agent);
@@ -1052,7 +1067,11 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
       sessionRoot = path.join(baseSessionRoot, runId);
     }
     try {
-      fs.mkdirSync(sessionRoot, { recursive: true });
+      if (effectiveParams.sessionDir) fs.mkdirSync(sessionRoot, { recursive: true });
+      else {
+        fs.mkdirSync(path.dirname(sessionRoot), { recursive: true });
+        fs.mkdirSync(sessionRoot);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return toExecutionErrorResult(

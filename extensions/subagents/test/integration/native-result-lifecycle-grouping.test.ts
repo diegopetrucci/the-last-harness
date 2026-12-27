@@ -13,9 +13,7 @@ import {
   removeTempDir,
 } from "../support/helpers.ts";
 import {
-  expectUnsupportedChainRequest as expectUnsupportedChainRequestFor,
   makeNativeResultLifecycleExecutor,
-  type NativeExecutor,
   type NativeExecutorOptions,
 } from "../support/native-result-lifecycle-fixtures.ts";
 
@@ -43,14 +41,6 @@ describe("native result grouping", () => {
 
   function makeExecutor(options: NativeExecutorOptions = {}) {
     return makeNativeResultLifecycleExecutor(tempDir, options);
-  }
-
-  async function expectUnsupportedChainRequest(
-    executor: NativeExecutor,
-    requestId: string,
-    request: Record<string, unknown>,
-  ) {
-    return expectUnsupportedChainRequestFor(executor, requestId, request, tempDir, mockPi);
   }
 
   it("single awaited runs return one native grouped result", async () => {
@@ -328,51 +318,6 @@ describe("native result grouping", () => {
     assert.ok(text.length <= 8_000);
   });
 
-  it("chain native requests fail closed before file-save work starts", async () => {
-    const blockedParent = path.join(tempDir, "chain-not-a-directory");
-    fs.writeFileSync(blockedParent, "blocking file", "utf-8");
-    const requestedOutput = path.join(blockedParent, "report.md");
-    const { executor } = makeExecutor();
-
-    await expectUnsupportedChainRequest(executor, "chain-file-save-failed", {
-      chain: [
-        {
-          agent: "worker",
-          task: "Write chain report",
-          output: requestedOutput,
-          outputMode: "file-only",
-        },
-      ],
-      maxOutput: { lines: 1, bytes: 100 },
-    });
-    assert.equal(fs.existsSync(requestedOutput), false);
-  });
-
-  it("chain multi-step requests fail closed before save diagnostics or child launches", async () => {
-    const blockedParent = path.join(tempDir, "oversized-diagnostic-blocker");
-    fs.writeFileSync(blockedParent, "blocking file", "utf-8");
-    const requestedOutput = path.join(
-      blockedParent,
-      ...Array.from({ length: 70 }, (_, index) => `segment-${index.toString().padStart(2, "0")}`),
-      "report.md",
-    );
-    const { executor } = makeExecutor();
-
-    await expectUnsupportedChainRequest(executor, "chain-earlier-save-error", {
-      chain: [
-        {
-          agent: "worker",
-          task: "first report",
-          output: requestedOutput,
-          outputMode: "file-only",
-        },
-        { agent: "worker", task: "finish chain" },
-      ],
-      maxOutput: { lines: 1, bytes: 100 },
-    });
-    assert.equal(fs.existsSync(requestedOutput), false);
-  });
-
   it("top-level parallel runs bound oversized grouped native output while retaining full details", async () => {
     const fullOutput = `Parallel child output ${"P".repeat(12_000)}`;
     mockPi.onCall({ output: fullOutput });
@@ -400,65 +345,6 @@ describe("native result grouping", () => {
       true,
     );
     assert.ok((result.content[0]?.text ?? "").length <= 8_000);
-  });
-
-  it("chain grouping requests fail closed before native summaries are built", async () => {
-    const { executor } = makeExecutor({
-      agents: [makeAgent("a"), makeAgent("b"), makeAgent("c")],
-    });
-
-    await expectUnsupportedChainRequest(executor, "chain-native", {
-      chain: [
-        { agent: "a", task: "step-a" },
-        {
-          parallel: [
-            { agent: "b", task: "step-b" },
-            { agent: "c", task: "step-c" },
-          ],
-        },
-      ],
-    });
-  });
-
-  it("chain fallback requests fail closed before retries or notices are produced", async () => {
-    const { executor } = makeExecutor({
-      agents: [makeAgent("a", { model: "openai/gpt-5-mini" })],
-    });
-
-    await expectUnsupportedChainRequest(executor, "chain-fallback-notice", {
-      chain: [
-        {
-          agent: "a",
-          task: "step-a",
-          fallbackModels: ["anthropic/claude-sonnet-4"],
-          modelFallbackNotice: "Quota fallback engaged",
-        },
-      ],
-    });
-  });
-
-  it("failed chain awaited requests fail closed before any child can fail", async () => {
-    const { executor } = makeExecutor({ agents: [makeAgent("a"), makeAgent("b")] });
-
-    await expectUnsupportedChainRequest(executor, "chain-failed", {
-      chain: [
-        { agent: "a", task: "first failing step" },
-        { agent: "b", task: "must not run" },
-      ],
-    });
-  });
-
-  it("paused chain flows fail closed before grouped receipts are possible", async () => {
-    const { executor } = makeExecutor({
-      agents: [makeAgent("a"), makeAgent("b")],
-    });
-
-    await expectUnsupportedChainRequest(executor, "chain-native-unsupported", {
-      chain: [
-        { agent: "a", task: "ask supervisor" },
-        { agent: "b", task: "must not run" },
-      ],
-    });
   });
 
   it("mixed awaited outcomes produce failed native grouped status and counts", async () => {

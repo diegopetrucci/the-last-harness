@@ -1,81 +1,12 @@
-import type {
-  ArtifactPaths,
-  AsyncStatus,
-  ChildProcessCleanupResult,
-  CostSummary,
-  ContextPressureProjection,
-  ContextPressureThreshold,
-  ContextUsageDiagnostics,
-  ModelAttempt,
-  SubagentModelIdentity,
-  SubagentPromptVariant,
-  SubagentModelResolution,
-  SubagentTerminationReason,
-} from "../../shared/types.ts";
-import type { ProtocolOutputLimit } from "../shared/child-protocol.ts";
+import type { AsyncChildResult, AsyncStatus } from "../../shared/types.ts";
 import type { RunnerStatusStep } from "./run-status-owner.ts";
 
 export const ASYNC_SUPERVISOR_LIFECYCLE_ERROR_MESSAGE =
   "Async supervisor lifecycle update failed. The run was stopped safely and marked failed.";
 
-export interface StepResult {
+export interface StepResult extends AsyncChildResult {
   /** Flat plan index retained for telemetry step correlation. */
   index?: number;
-  agent: string;
-  /** Internal prompt policy captured for this child; absent legacy evidence is normal. */
-  promptVariant?: SubagentPromptVariant;
-  projectAgent?: import("../../agents/project-agent-loader.ts").ProjectAgentIdentity;
-  /** Normalized ticket ID, when assigned. */
-  ticketId?: string;
-  output: string;
-  finalOutput?: string;
-  error?: string;
-  cancel?: AsyncStatus["cancel"];
-  stderr?: string;
-  stderrTruncated?: boolean;
-  protocolOutputLimit?: ProtocolOutputLimit;
-  success: boolean;
-  exitCode?: number | null;
-  exitSignal?: NodeJS.Signals;
-  skipped?: boolean;
-  interrupted?: boolean;
-  timedOut?: boolean;
-  timeoutOwner?: "role" | "run";
-  /** Cumulative active runtime of this child's lineage, including this segment. */
-  activeRuntimeMs?: number;
-  contextUsage?: ContextUsageDiagnostics;
-  contextPressure?: ContextPressureProjection;
-  contextPressureCrossedThresholds?: ContextPressureThreshold[];
-  terminationReason?: SubagentTerminationReason;
-  sessionFile?: string;
-  model?: string;
-  modelIdentity?: SubagentModelIdentity;
-  modelResolution?: SubagentModelResolution;
-  attemptedModels?: string[];
-  modelAttempts?: ModelAttempt[];
-  modelFallbackNotice?: string;
-  totalCost?: CostSummary;
-  artifactPaths?: ArtifactPaths;
-  processCleanup?: ChildProcessCleanupResult;
-  truncated?: boolean;
-  transcriptPath?: string;
-  transcriptError?: string;
-  skills?: string[];
-  skillsWarning?: string;
-  outputMode?: import("../../shared/types.ts").OutputMode;
-  savedOutputPath?: string;
-  outputReference?: import("../../shared/types.ts").SavedOutputReference;
-  outputSaveError?: string;
-  childLocation?: import("../../shared/child-location.ts").ChildLocationSnapshot;
-  pause?: AsyncStatus["pause"];
-  activityState?: RunnerStatusStep["activityState"];
-  /** Per-child terminal state and evidence-only facts. */
-  terminalResult?: import("../../shared/types.ts").SubagentTerminalResult;
-  /**
-   * Resolved per-child dispatch cwd carried through to the result artifact
-   * for result-only revival (#766).
-   */
-  cwd?: string;
 }
 
 export function isPausedStepStatus(status: RunnerStatusStep["status"]): boolean {

@@ -31,6 +31,7 @@ import {
   waitForMockPiCall,
 } from "../support/async-execution-helpers.ts";
 import { scaleTestTimeout } from "../support/scale-timeout.ts";
+import { reserveFreshRun } from "../../src/runs/background/async-execution.ts";
 import { getAsyncConfigPath } from "../../src/shared/types.ts";
 import type {
   RunnerSubagentStep,
@@ -725,8 +726,9 @@ describe("async execution runner deadlines and process failures", () => {
     assert.equal(mockPi.callCount(), 1);
   });
 
-  function launchSingle(id: string) {
+  function launchSingle(id: string, reservation?: ReturnType<typeof reserveFreshRun>) {
     return executeAsyncSingle(id, {
+      reservation,
       agent: "worker",
       task: "Private task",
       agentConfig: makeAgent("worker"),
@@ -738,12 +740,16 @@ describe("async execution runner deadlines and process failures", () => {
   for (const mode of ["single", "parallel"] as const) {
     it(`removes the ${mode} config when opening runner stderr fails`, async () => {
       const id = `log-failure-${mode}-${Date.now()}`;
+      // Inject the failure after allocation. A pre-existing run is rejected
+      // before the runner even attempts to open its config or log files.
+      const reservation = reserveFreshRun(() => id);
       const log = path.join(ASYNC_DIR, id, "runner.stderr.log");
       fs.mkdirSync(log, { recursive: true });
 
       const result = await (mode === "single"
-        ? launchSingle(id)
+        ? launchSingle(id, reservation)
         : executeAsyncParallel(id, {
+            reservation,
             awaited: true,
             tasks: [{ agent: "worker", task: "Private task" }],
             agents: [makeAgent("worker")],
@@ -762,10 +768,10 @@ describe("async execution runner deadlines and process failures", () => {
     const id = `config-collision-${Date.now()}`;
     const config = getAsyncConfigPath(id);
     fs.mkdirSync(TEMP_ROOT_DIR, { recursive: true });
-    fs.mkdirSync(path.join(ASYNC_DIR, id, "runner.stderr.log"), { recursive: true });
+    const reservation = reserveFreshRun(() => id);
     fs.writeFileSync(config, "original", { flag: "wx" });
     try {
-      const result = launchSingle(id);
+      const result = launchSingle(id, reservation);
       assert.equal(result.isError, true);
       assert.match(result.content[0]?.text ?? "", /EEXIST/);
       assert.equal(fs.readFileSync(config, "utf8"), "original");
@@ -826,10 +832,11 @@ describe("async execution runner deadlines and process failures", () => {
   it("returns a tool error when the detached runner config cannot be written", () => {
     const id = `async-write-fail-${Date.now().toString(36)}`;
     assert.ok(TEMP_ROOT_DIR, "TEMP_ROOT_DIR should be available for async tests");
-    fs.mkdirSync(TEMP_ROOT_DIR, { recursive: true });
+    const reservation = reserveFreshRun(() => id);
     fs.mkdirSync(path.join(TEMP_ROOT_DIR, `async-cfg-${id}.json`), { recursive: true });
 
     const result = executeAsyncSingle(id, {
+      reservation,
       agent: "worker",
       task: "Do work",
       agentConfig: makeAgent("worker"),

@@ -9,6 +9,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import type { FSWatcher } from "node:fs";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { SubagentLiveDetailController } from "./subagent-shortcuts.ts";
+import type { ExecutionTimeoutOwner } from "../agents/execution-ceiling.ts";
 import type { ProjectAgentIdentity } from "../agents/project-agent-loader.ts";
 import type { ChildLocationSnapshot } from "./child-location.ts";
 import { MAX_PARALLEL_CONCURRENCY, MAX_TOP_LEVEL_PARALLEL_TASKS } from "./parallel-limits.ts";
@@ -263,10 +264,6 @@ export interface AwaitedSupervisorRequestMetadata {
   summary?: string;
 }
 
-interface AwaitedPauseMetadata extends AsyncPauseMetadata {
-  request?: AwaitedSupervisorRequestMetadata;
-}
-
 export type AsyncLifecycleContinuationPhase =
   | "claimed"
   | "reserved"
@@ -395,33 +392,26 @@ export interface ChildProcessCleanupResult {
   warnings?: string[];
 }
 
-export interface SingleResult {
+/** Execution evidence carried by both tool results and background steps. */
+interface ChildExecutionResult {
   agent: string;
-  task: string;
   /** Internal prompt policy captured for this child; absent legacy evidence is normal. */
   promptVariant?: SubagentPromptVariant;
   /** Exact approved project-agent config/provenance; never includes a capability. */
   projectAgent?: ProjectAgentIdentity;
-  exitCode: number;
   exitSignal?: NodeJS.Signals;
   interrupted?: boolean;
   timedOut?: boolean;
-  /** Internal timeout boundary that owns a timed-out child, when known. */
-  timeoutOwner?: "role" | "run";
   contextUsage?: ContextUsageDiagnostics;
   contextPressure?: ContextPressureProjection;
   contextPressureCrossedThresholds?: ContextPressureThreshold[];
   terminationReason?: SubagentTerminationReason;
-  messages?: Message[];
-  usage: Usage;
   model?: string;
-  thinking?: string;
   modelIdentity?: SubagentModelIdentity;
   modelResolution?: SubagentModelResolution;
   attemptedModels?: string[];
   modelAttempts?: ModelAttempt[];
   modelFallbackNotice?: string;
-  controlEvents?: ControlEvent[];
   error?: string;
   /**
    * Bounded stderr tail retained for diagnostics. Raw stderr is durable in
@@ -434,12 +424,9 @@ export interface SingleResult {
   sessionFile?: string;
   skills?: string[];
   skillsWarning?: string;
-  progress?: AgentProgress;
-  progressSummary?: ProgressSummary;
-  toolCalls?: ToolCallSummary[];
   artifactPaths?: ArtifactPaths;
   processCleanup?: ChildProcessCleanupResult;
-  truncation?: TruncationResult;
+  /** Raw child output before notices or output-mode formatting. */
   finalOutput?: string;
   outputMode?: OutputMode;
   savedOutputPath?: string;
@@ -447,7 +434,6 @@ export interface SingleResult {
   outputSaveError?: string;
   /** Per-child terminal state and evidence-only facts, when persisted. */
   terminalResult?: SubagentTerminalResult;
-  pause?: AwaitedPauseMetadata;
   cancel?: AsyncCancellationMetadata;
   transcriptPath?: string;
   transcriptError?: string;
@@ -459,6 +445,22 @@ export interface SingleResult {
    * absent (undefined) for same-cwd runs. Never mutated after initial set.
    */
   childLocation?: ChildLocationSnapshot;
+}
+
+export interface SingleResult extends ChildExecutionResult {
+  task: string;
+  exitCode: number;
+  /** Internal timeout boundary that owns a timed-out child, when known. */
+  timeoutOwner?: ExecutionTimeoutOwner;
+  messages?: Message[];
+  usage: Usage;
+  thinking?: string;
+  controlEvents?: ControlEvent[];
+  progress?: AgentProgress;
+  progressSummary?: ProgressSummary;
+  toolCalls?: ToolCallSummary[];
+  truncation?: TruncationResult;
+  pause?: AsyncPauseMetadata;
   /** Active runtime tracking for telemetry; optional, not accumulated cumulatively. */
   activeRuntimeMs?: number;
   /** Acceptance ledger snapshot, when available from acceptance-aware callers. */
@@ -725,72 +727,39 @@ export type AsyncJobStep = NonNullable<AsyncStatus["steps"]>[number] & {
 // Async Result Artifact
 // ============================================================================
 
-/**
- * Shape of one child step entry in the async result artifact.
- * All four result writers must be structurally compatible with this type.
- */
-export interface AsyncResultArtifactResultItem {
-  agent: string;
-  /** Internal prompt policy captured for this child; absent legacy evidence is normal. */
-  promptVariant?: SubagentPromptVariant;
-  /** Exact approved project-agent config/provenance; never includes a capability. */
-  projectAgent?: ProjectAgentIdentity;
-  success: boolean;
+/** A background step can be skipped or rejected before a process exits. */
+export interface ChildStepResult extends ChildExecutionResult {
   output: string;
-  /** Raw child output before notices or output-mode formatting. */
-  finalOutput?: string;
-  error?: string;
-  stderr?: string;
-  stderrTruncated?: boolean;
-  protocolOutputLimit?: ProtocolOutputLimit;
   exitCode?: number | null;
-  exitSignal?: NodeJS.Signals;
+  totalCost?: CostSummary;
+  truncated?: boolean;
+  /** Cumulative active runtime of this child's lineage, including this segment. */
+  activeRuntimeMs?: number;
+}
+
+/** The runner adds lifecycle and dispatch information before publishing a step. */
+export interface AsyncChildResult extends ChildStepResult {
+  success: boolean;
   skipped?: boolean;
-  interrupted?: boolean;
-  timedOut?: boolean;
-  /** Internal timeout boundary that owns a timed-out child, when known. */
-  timeoutOwner?: "role" | "run";
-  contextUsage?: ContextUsageDiagnostics;
-  contextPressure?: ContextPressureProjection;
-  contextPressureCrossedThresholds?: ContextPressureThreshold[];
-  terminationReason?: SubagentTerminationReason;
-  sessionFile?: string;
-  model?: string;
+  timeoutOwner?: ExecutionTimeoutOwner;
   /** Per-child activity projection retained for result-only async resume recovery. */
   activityState?: ActivityState;
-  modelIdentity?: SubagentModelIdentity;
-  modelResolution?: SubagentModelResolution;
-  attemptedModels?: string[];
-  modelAttempts?: ModelAttempt[];
-  modelFallbackNotice?: string;
-  totalCost?: CostSummary;
-  artifactPaths?: ArtifactPaths;
-  processCleanup?: ChildProcessCleanupResult;
-  truncated?: boolean;
-  transcriptPath?: string;
-  transcriptError?: string;
-  skills?: string[];
-  skillsWarning?: string;
-  outputMode?: OutputMode;
-  savedOutputPath?: string;
-  outputReference?: SavedOutputReference;
-  outputSaveError?: string;
-  childLocation?: ChildLocationSnapshot;
   pause?: AsyncPauseMetadata;
-  cancel?: AsyncCancellationMetadata;
-  /** Normalized ticket ID, when assigned. */
-  ticketId?: string;
-  /** Per-child terminal state and evidence-only facts, when persisted. */
-  terminalResult?: SubagentTerminalResult;
-  activeRuntimeMs?: number;
-  /** Timestamp of the last authoritative active-runtime checkpoint. */
-  activeRuntimeCheckpointAt?: number;
   /**
    * Fully resolved per-child dispatch cwd. Written by the runner from the plan
    * task cwd so result-only revival (status.json absent) uses the correct child
    * working directory instead of falling back to the run-level cwd.
    */
   cwd?: string;
+}
+
+/**
+ * Shape of one child step entry in the async result artifact.
+ * All four result writers must be structurally compatible with this type.
+ */
+export interface AsyncResultArtifactResultItem extends AsyncChildResult {
+  /** Timestamp of the last authoritative active-runtime checkpoint. */
+  activeRuntimeCheckpointAt?: number;
 }
 
 /**
