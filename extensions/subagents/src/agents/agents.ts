@@ -10,7 +10,10 @@ import { getAgentDir, getConfigDirName } from "../shared/utils.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { buildRuntimeName, parsePackageName } from "./identity.ts";
 import { parseModelScopeConfig, type ModelScopeConfig } from "../runs/shared/model-scope.ts";
-import { isCanonicalPackagedMinorAgent } from "../../../shared/project-agent-provenance.ts";
+import {
+  isCanonicalPackagedMinorAgent,
+  packagedMinorAgentDir,
+} from "../../../shared/project-agent-provenance.ts";
 export { buildRuntimeName, frontmatterNameForConfig, parsePackageName } from "./identity.ts";
 import { canonicalAgentMaxExecutionTimeMs, isPositiveSafeInteger } from "./execution-ceiling.ts";
 
@@ -824,7 +827,7 @@ function loadAgentsFromDir(
  * intentionally not part of TLH's active discovery surface.
  */
 function loadCanonicalPackagedAgents(agentDiagnostics: AgentDiscoveryDiagnostic[]): AgentConfig[] {
-  const canonicalDir = path.resolve(getAgentDir(), "tlh", "agents", "subagents");
+  const canonicalDir = path.resolve(packagedMinorAgentDir(getAgentDir()));
   const byName = new Map<string, AgentConfig>();
   for (const agent of loadAgentsFromDir(canonicalDir, "user", agentDiagnostics)) {
     if (!isCanonicalPackagedMinorAgent(agent)) continue;

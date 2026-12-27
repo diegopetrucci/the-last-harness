@@ -1,3 +1,4 @@
+import type { OutputMode } from "../../shared/types.ts";
 import type {
   MaxOutputConfig,
   ResolvedArtifactConfig,
@@ -51,7 +52,7 @@ export interface RunnerSubagentStep {
   skills?: string[];
   skillsWarning?: string;
   outputPath?: string;
-  outputMode?: "inline" | "file-only";
+  outputMode?: OutputMode;
   sessionFile?: string;
   /** Trusted per-instance active-time role budget for this child. */
   timeoutMs?: number;
