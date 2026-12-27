@@ -166,6 +166,8 @@ test("tlh update --extensions keeps an orphaned Pi writer exclusive", (t) => {
     {
       cwd: repoRoot,
       env: scrubInstallerEnv({ HOME: root, PATH: process.env.PATH || "" }),
+      // Only the surviving Pi may keep the lock, not this test's own process group.
+      detached: true,
       // The surviving Pi must not keep the updater's output pipes open.
       stdio: "ignore",
     },

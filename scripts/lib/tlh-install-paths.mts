@@ -12,6 +12,7 @@ import {
   rmSync,
   rmdirSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -292,6 +293,26 @@ export interface ProfileOperation {
   release(): void;
 }
 
+// Leaves out processes that exited but were never collected. Linux still counts
+// those as members of their group, and a container without an init keeps them.
+function runningProcesses(): { pid: number; group: number }[] {
+  // Slim containers have no ps.
+  const lines = existsSync("/proc/self/stat")
+    ? readdirSync("/proc").map((entry) => {
+        try {
+          const stat = readFileSync(join("/proc", entry, "stat"), "utf8");
+          return stat.replace(/^(\d+) \(.*\) (\S) \d+ (\d+) .*$/s, "$1 $3 $2");
+        } catch {
+          return ""; // Not a process, or it exited in the meantime.
+        }
+      })
+    : spawnSync("/bin/ps", ["-A", "-o", "pid,pgid,stat"], { encoding: "utf8" }).stdout?.split("\n");
+  return (lines ?? []).flatMap((line) => {
+    const [, pid, group, state] = /^\s*(\d+)\s+(\d+)\s+(\S)/.exec(line) ?? [];
+    return state && state !== "Z" ? [{ pid: Number(pid), group: Number(group) }] : [];
+  });
+}
+
 // Shared with uninstall.sh. Neither operation may erase the other one's
 // lock, even when removing the whole runtime or replacing an agent tree.
 export function acquireProfileOperation(agentDir: string): ProfileOperation {
@@ -301,7 +322,9 @@ export function acquireProfileOperation(agentDir: string): ProfileOperation {
   mkdirSync(root, { recursive: true });
   const lock = join(root, ".tlh-profile-operation.lock");
   const host = Buffer.from(hostname()).toString("hex");
-  const token = host + "-" + process.pid + "-" + randomUUID();
+  // Children stay in this group when their parent exits. 0 means unknown.
+  const group = runningProcesses().find(({ pid }) => pid === process.pid)?.group ?? 0;
+  const token = [host, process.pid, group, randomUUID()].join("-");
   let owner = join(lock, "staging-" + token);
   try {
     mkdirSync(lock, { mode: 0o700 });
@@ -324,7 +347,7 @@ export function acquireProfileOperation(agentDir: string): ProfileOperation {
   return {
     beginProfileWrites() {
       // A child writing the shared profile can outlive its parent. Switch
-      // before spawning so a crash cannot leave a reclaimable staging token.
+      // before spawning so that a crash leaves a token that waits for it.
       const writer = join(lock, "writer-" + token);
       renameSync(owner, writer);
       owner = writer;
@@ -336,22 +359,25 @@ export function acquireProfileOperation(agentDir: string): ProfileOperation {
   };
 }
 
-// Only a dead same-host owner still in staging can be reclaimed. A writer,
-// uninstaller or unknown marker always blocks. Only the contender
+// An interrupted operation on this host can be reclaimed: in staging once its
+// process is gone, as a writer once its whole process group is. An uninstaller,
+// unknown marker or unreadable process list always blocks. Only the contender
 // that removes this exact unique owner name may remove the empty parent.
+// uninstall.sh follows these rules too, but always waits for the group.
 function recoverProfileOperation(lock: string, host: string): boolean {
   if (!lstatSync(lock).isDirectory()) return false;
   const entries = readdirSync(lock);
   if (entries.length !== 1) return false;
   const token = entries[0]!;
-  const match = /^staging-([a-f0-9]+)-([1-9][0-9]*)-([a-f0-9-]{36})$/.exec(token);
-  if (!match || match[1] !== host) return false;
-  try {
-    process.kill(Number(match[2]), 0);
+  const match = /^(staging|writer)-([a-f0-9]+)-([1-9][0-9]*)-([1-9][0-9]*)-[a-f0-9-]{36}$/.exec(
+    token,
+  );
+  if (!match || match[2] !== host) return false;
+  const [phase, owner, group] = [match[1], Number(match[3]), Number(match[4])];
+  const running = runningProcesses();
+  if (!running.some(({ pid }) => pid === process.pid)) return false;
+  if (running.some((entry) => (phase === "staging" ? entry.pid === owner : entry.group === group)))
     return false;
-  } catch (error) {
-    if (!isErrnoException(error) || error.code !== "ESRCH") return false;
-  }
   rmdirSync(join(lock, token));
   rmdirSync(lock);
   return true;
