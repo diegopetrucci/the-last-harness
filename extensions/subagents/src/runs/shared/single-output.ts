@@ -265,11 +265,12 @@ type FinalizeSingleOutputInput = ReturnType<typeof resolveSingleOutput> & {
   outputReference?: SavedOutputReference;
 };
 
-export function finalizeSingleOutput(
-  params: FinalizeSingleOutputInput,
-): Pick<FinalizeSingleOutputInput, "savedPath" | "outputReference" | "saveError"> & {
-  displayOutput: string;
-} {
+type FinalizedSingleOutput = Pick<
+  FinalizeSingleOutputInput,
+  "savedPath" | "outputReference" | "saveError"
+> & { displayOutput: string };
+
+export function finalizeSingleOutput(params: FinalizeSingleOutputInput): FinalizedSingleOutput {
   let displayOutput = params.truncatedOutput || params.fullOutput;
   const savedPath = params.savedPath;
   if (savedPath && params.exitCode === 0) {
