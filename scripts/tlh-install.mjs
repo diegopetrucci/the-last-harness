@@ -13,7 +13,7 @@ import { packageIdentity, readDefaultExtensions } from "./lib/default-extensions
 import { mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
 import { acquireProfileOperation, assertSafeSettingsTarget, copySafeProfileFile, ensureSafeProfileDir, isSymlink, RUNTIME_COMPILE_CACHE, isManagedWrapperFile, validateInstallerTargets, } from "./lib/tlh-install-paths.mjs";
 import { LEGACY_MANAGED_PROFILE_ARTIFACTS, cleanupLegacyManagedProfileArtifacts as cleanupLegacyManagedProfileArtifactsImpl, cleanupOldSettingsBackups as cleanupOldSettingsBackupsImpl, backupExistingSettingsBeforePiInstall as backupExistingSettingsBeforePiInstallImpl, reclaimRetiredExtensionResidues as reclaimRetiredExtensionResiduesImpl, pruneAndPrewarmRuntimeCompileCache as pruneRuntimeCache, } from "./lib/tlh-install-profile-cleanup.mjs";
-import { mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, } from "./lib/tlh-install-npm.mjs";
+import { configuredPackageSource, extensionRefreshHasNoWork, followedRelease, mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, saveConfiguredPackageSource, } from "./lib/tlh-install-npm.mjs";
 import { MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, nodeVersionMeetsMinimum, isPinnedTagRef, validateUpdateTarget, verifyPinnedInstaller, outputLines, readConfiguredNpmCommand, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
 import { TLH_SUBAGENT_PROMPTS, captureManagedRetiredSubagentPackages, captureRetiredSubagentNpmCommand, cleanupManagedRetiredSubagentPackages, copyTlhSubagentPrompts, defaultExtensionsRequireCriticalInstall as defaultExtensionsFileRequiresCriticalInstall, findTlhSubagentsDir as findTlhSubagentsDirFromSources, formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, missingTlhSubagentPrompts, } from "./lib/tlh-install-subagents.mjs";
 import { applyMcpAdapterAutoCutover, captureMcpAdapterAutoCutover, repairMcpAdapterExactPin, } from "./lib/mcp-adapter-repair.mjs";
@@ -764,6 +764,11 @@ function installHarnessPackage(config) {
         repo: managedPackageSpec.repo,
         label: "The Last Harness package checkout",
         missingMessage: `expected installed package checkout not found or invalid: ${managedPackageSpec.targetDir}`,
+        releaseRef: followedRelease(config),
+        mayReuse: !config.noSettings &&
+            config.repo === DEFAULT_REPO &&
+            configuredPackageSource(config.settingsPath, piPackageSource) !== undefined,
+        saveSource: () => saveConfiguredPackageSource(config, piPackageSource),
     };
     gitInstall.installManagedGitCheckout({ ...config, npmCommand }, checkoutOptions, () => runIsolatedPi(config, [absolutePiCmd(config), "install", piPackageSource]), checkoutIo);
 }
@@ -1053,6 +1058,10 @@ function updateNonCriticalDefaultExtensions(config, sources, { mcpAdapterHeld = 
     if (mcpAdapterHeld) {
         verboseLog(config, "MCP adapter cutover is held; skipping the settings-wide extension refresh and updating only non-MCP defaults.");
         return updateDefaultExtensionSourcesBestEffort(config, sources);
+    }
+    if (!config.dryRun && extensionRefreshHasNoWork(config)) {
+        verboseLog(config, "Every package is pinned; skipping the settings-wide extension refresh.");
+        return 0;
     }
     if (config.dryRun) {
         log(config, "Dry run: settings-wide extension refresh will run from merged settings.");
@@ -1471,4 +1480,4 @@ if (isMainModule()) {
         process.exitCode = 1;
     });
 }
-export { LEGACY_MANAGED_PROFILE_ARTIFACTS, MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, RUNTIME_MARKER_FILENAME, RUNTIME_OWNED_TOPLEVEL, assertSupportedNodeRuntime, buildInstallConfig, expandPath, installDefaultExtensions, nodeVersionMeetsMinimum, preInstallNpmDefaultExtensions, repairStaleMcpAdapter, parseArgs, run, usage, validateInputs, };
+export { LEGACY_MANAGED_PROFILE_ARTIFACTS, MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, RUNTIME_MARKER_FILENAME, RUNTIME_OWNED_TOPLEVEL, assertSupportedNodeRuntime, buildInstallConfig, expandPath, installDefaultExtensions, installHarnessPackage, nodeVersionMeetsMinimum, preInstallNpmDefaultExtensions, repairStaleMcpAdapter, parseArgs, run, usage, validateInputs, };

@@ -141,7 +141,9 @@ run_release_integrity_smoke() {
   local unsafe_root="${case_dir}/unsafe-manifest"
   local symlink_root="${case_dir}/symlink-source"
   local target_manifest_root="${case_dir}/target-manifest-boundary"
-  local output_file
+  local changed_only_root="${case_dir}/changed-only"
+  local installed_checkout="git/github.com/diegopetrucci/the-last-harness"
+  local output_file agent_name
   mkdir -p "${case_dir}" "${release_source_root}"
   RELEASE_INTEGRITY_FAKEBIN="${case_dir}/fakebin"
   make_support_copy_curl "${RELEASE_INTEGRITY_FAKEBIN}"
@@ -202,6 +204,26 @@ NODE_RELEASE_TARGET_BOUNDARY
   assert_contains "${output_file}" "fake_stage1=ok"
   assert_contains "${output_file}" "developer_prompt_present=true"
   assert_not_contains "${output_file}" "integrity not enforced"
+
+  for agent_name in agent-installed agent-installed-tamper agent-custom-ref; do
+    mkdir -p "${case_dir}/${agent_name}/${installed_checkout%/*}"
+    cp -R "${release_source_root}" "${case_dir}/${agent_name}/${installed_checkout}"
+    printf '\nolder release\n' >>"${case_dir}/${agent_name}/${installed_checkout}/scripts/tlh-install.mjs"
+    rm -f "${case_dir}/${agent_name}/${installed_checkout}/scripts/merge-settings.mjs"
+  done
+  mkdir -p "${changed_only_root}/scripts"
+  cp "${release_source_root}/scripts/tlh-install.mjs" "${release_source_root}/scripts/merge-settings.mjs" "${changed_only_root}/scripts/"
+  output_file="$(run_release_integrity_asset_case installed "${changed_only_root}" "${asset_path}" "${official_base}" 0 "" "")"
+  assert_contains "${output_file}" "fake_stage1=ok"
+  assert_contains "${output_file}" "optional_install_state_present=true"
+  assert_contains "${output_file}" "developer_prompt_present=true"
+  assert_not_contains "${output_file}" "not found"
+  assert_not_contains "${output_file}" "integrity"
+
+  printf '\ntampered download\n' >>"${changed_only_root}/scripts/tlh-install.mjs"
+  output_file="$(run_release_integrity_asset_case installed-tamper "${changed_only_root}" "${asset_path}" "${official_base}" 1 "" "")"
+  assert_contains "${output_file}" "required installer support file failed SHA-256 integrity check and was removed: scripts/tlh-install.mjs"
+  assert_not_contains "${output_file}" "fake_stage1=ok"
 
   cp -R "${release_source_root}" "${explicit_cli_tamper_root}"
   printf '\ntampered explicit-cli support\n' >>"${explicit_cli_tamper_root}/scripts/tlh-install.mjs"
