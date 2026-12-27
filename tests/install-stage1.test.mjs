@@ -43,7 +43,10 @@ function makeRepoNestedFixture(prefix) {
 
 test("stage-1 hides PATH-adjustment and refresh fallback detail lines unless --verbose", (t) => {
   for (const verbose of [false, true]) {
-    const { result, agentDir } = runStage1LocalPackageInstall(t, { verbose });
+    const { result, agentDir } = runStage1LocalPackageInstall(t, {
+      verbose,
+      existingAgentFiles: { "settings.json": JSON.stringify({ packages: ["npm:unpinned"] }) },
+    });
     const output = `${result.stdout}\n${result.stderr}`;
     const runtimeBinDir = join(dirname(agentDir), "runtime", "bin");
     const runtimePiPath = join(runtimeBinDir, "pi");

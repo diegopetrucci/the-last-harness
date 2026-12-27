@@ -1,8 +1,8 @@
 // Generated from scripts/lib/tlh-install-utils.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, writeFileSync, } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, writeFileSync, } from "node:fs";
+import { homedir, release } from "node:os";
+import { join, relative } from "node:path";
 import process from "node:process";
 import { DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig as pathIsInNormalPiConfig, } from "./tlh-install-paths.mjs";
 export const DEFAULT_REPO = "diegopetrucci/the-last-harness";
@@ -379,6 +379,40 @@ export function outputLines(output) {
         .split(/\r?\n/)
         .map((line) => line.trim())
         .filter(Boolean);
+}
+/**
+ * Digest of a directory: its mode and the names, modes and contents below it, for this OS release and
+ * the ABI of this Node. After an upgrade of either, compiled files may have to be built again. Links
+ * count as links: the recursive mode of readdirSync would follow them out of the directory.
+ */
+export function directoryDigest(root) {
+    const { platform, arch, versions } = process;
+    const hash = createHash("sha256").update(`${platform}-${arch}-${release()}-${versions.modules}`);
+    try {
+        const paths = [root];
+        const collect = (dir) => {
+            for (const entry of readdirSync(dir, { withFileTypes: true })) {
+                const path = join(dir, entry.name);
+                paths.push(path);
+                if (entry.isDirectory())
+                    collect(path);
+            }
+        };
+        collect(root);
+        for (const path of paths.sort()) {
+            const stats = lstatSync(path);
+            let content = "";
+            if (stats.isSymbolicLink())
+                content = readlinkSync(path);
+            else if (stats.isFile())
+                content = readFileSync(path);
+            hash.update(`\0${relative(root, path)}\0${stats.mode}\0${content.length}\0`).update(content);
+        }
+        return hash.digest("hex");
+    }
+    catch {
+        return undefined;
+    }
 }
 // Keep in sync with TLH_MIN_NODE_VERSIONS in install.sh.
 // Ordered per-line minimums: every entry except the last is bounded to its own

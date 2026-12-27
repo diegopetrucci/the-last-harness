@@ -56,9 +56,13 @@ import {
 } from "./lib/tlh-install-profile-cleanup.mjs";
 import type { ProfileCleanupConfig, ProfileCleanupIo } from "./lib/tlh-install-profile-cleanup.mjs";
 import {
+  configuredPackageSource,
+  extensionRefreshHasNoWork,
+  followedRelease,
   mcpAdapterCutoverHeldForInstall,
   pinnedNpmInstallPresent,
   preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl,
+  saveConfiguredPackageSource,
   type NpmPreinstallConfig,
   type NpmPreinstallIo,
 } from "./lib/tlh-install-npm.mjs";
@@ -1096,6 +1100,12 @@ function installHarnessPackage(config: InstallConfig): void {
     repo: managedPackageSpec.repo,
     label: "The Last Harness package checkout",
     missingMessage: `expected installed package checkout not found or invalid: ${managedPackageSpec.targetDir}`,
+    releaseRef: followedRelease(config),
+    mayReuse:
+      !config.noSettings &&
+      config.repo === DEFAULT_REPO &&
+      configuredPackageSource(config.settingsPath, piPackageSource) !== undefined,
+    saveSource: () => saveConfiguredPackageSource(config, piPackageSource),
   };
   gitInstall.installManagedGitCheckout(
     { ...config, npmCommand },
@@ -1466,6 +1476,10 @@ function updateNonCriticalDefaultExtensions(
       "MCP adapter cutover is held; skipping the settings-wide extension refresh and updating only non-MCP defaults.",
     );
     return updateDefaultExtensionSourcesBestEffort(config, sources);
+  }
+  if (!config.dryRun && extensionRefreshHasNoWork(config)) {
+    verboseLog(config, "Every package is pinned; skipping the settings-wide extension refresh.");
+    return 0;
   }
   if (config.dryRun) {
     log(config, "Dry run: settings-wide extension refresh will run from merged settings.");
@@ -1961,6 +1975,7 @@ export {
   buildInstallConfig,
   expandPath,
   installDefaultExtensions,
+  installHarnessPackage,
   nodeVersionMeetsMinimum,
   preInstallNpmDefaultExtensions,
   repairStaleMcpAdapter,
