@@ -19,7 +19,6 @@ import { createReadStream, realpathSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { createInterface } from "node:readline";
 import { pairToolCalls } from "../../extensions/the-last-harness/tool-pairing.js";
-import type { ToolPair } from "../../extensions/the-last-harness/tool-pairing.js";
 import {
   BACKGROUND_COMPLETION_NUDGE,
   CONTROL_NOTICE_NUDGE,
@@ -43,7 +42,10 @@ import {
   OUTCOME_STATES,
   TERMINATION_REASONS,
 } from "./subagent-analysis-validation.mjs";
-import type { CorrelationEvidenceRescanFailureReason } from "./session-analysis-coverage.mjs";
+import type {
+  CorrelationEvidenceRescanFailureReason,
+  ScanCoverageInput,
+} from "./session-analysis-coverage.mjs";
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -79,43 +81,16 @@ export interface SessionMessageProjection {
 }
 
 /** Result of scanning a single session JSONL file. */
-export interface SessionScanResult {
+export interface SessionScanResult
+  extends Required<ScanCoverageInput>, ReturnType<typeof pairToolCalls> {
   filePath: string;
   sessionHeader: SessionHeader | null;
-  toolPairs: ToolPair[];
   /** Allowlisted, bounded message projections; never full raw messages. */
   entries: readonly SessionMessageProjection[];
-  /** Lines that could not be parsed as JSON or were not valid entries. */
-  malformedLines: number;
-  /** Tool calls with no matching tool result (session may still be active). */
-  unmatchedToolCallCount: number;
-  /** Tool results with no matching tool call (e.g. call was in a prior file). */
-  unmatchedToolResultCount: number;
-  /** True if the file's byte size changed between the stat before and after reading. */
-  fileSizeChangedDuringScan: boolean;
-  /**
-   * Total number of tool-call occurrences observed in the file, including
-   * unmatched and duplicate IDs.  Always >= toolPairs.length.
-   */
-  observedToolCallCount: number;
-  /**
-   * Number of tool-call IDs that appeared more than once on the call side.
-   * These create pairing ambiguity; the last occurrence wins in the map.
-   */
-  duplicateToolCallIdCount: number;
-  /**
-   * Number of matched call+result pairs skipped because one or both timestamps
-   * could not be parsed as a finite value or produced a negative interval.
-   */
-  invalidTimestampPairCount: number;
-  /** Number of bounded evidence-bearing values that could not be projected. */
-  projectionGapCount: number;
   /** Fixed-size digest of the original allowlisted paired correlation evidence. */
   correlationEvidenceDigest: string | null;
   /** Bounded evidence generation count paired with correlationEvidenceDigest. */
   correlationEvidenceGeneration: number;
-  /** True when the scan-time bounded correlation evidence capture overflowed. */
-  correlationEvidenceCaptureOverflow: boolean;
 }
 
 /**
@@ -123,7 +98,7 @@ export interface SessionScanResult {
  * tool result.  All fields come from data already present in the corpus —
  * nothing is synthesised.
  */
-interface SubagentCorrelation {
+export interface SubagentCorrelation {
   parentSessionFile: string;
   parentSessionId: string;
   toolCallId: string;
@@ -259,6 +234,11 @@ function safeIndex(value: unknown): value is number {
 }
 
 const projectionString = safeOpaqueString;
+interface ProjectionResult {
+  value?: Record<string, unknown>;
+  invalid: boolean;
+}
+
 /** Legacy IDs use the stricter path-safe grammar. */
 function projectionLegacyId(value: unknown): string | undefined {
   const normalized = projectionString(value);
@@ -281,7 +261,7 @@ function projectFiniteFields(
   source: Record<string, unknown>,
   fields: readonly string[],
   options: { nonNegative?: boolean } = {},
-): { value: Record<string, unknown>; invalid: boolean } {
+): Required<ProjectionResult> {
   const value: Record<string, unknown> = {};
   let invalid = false;
   for (const field of fields) {
@@ -298,7 +278,7 @@ function projectFiniteFields(
 function projectBooleanFields(
   source: Record<string, unknown>,
   fields: readonly string[],
-): { value: Record<string, unknown>; invalid: boolean } {
+): Required<ProjectionResult> {
   const value: Record<string, unknown> = {};
   let invalid = false;
   for (const field of fields) {
@@ -313,7 +293,7 @@ function projectStringFields(
   source: Record<string, unknown>,
   fields: readonly string[],
   options: { metadata?: boolean } = {},
-): { value: Record<string, unknown>; invalid: boolean } {
+): Required<ProjectionResult> {
   const value: Record<string, unknown> = {};
   let invalid = false;
   for (const field of fields) {
@@ -331,7 +311,7 @@ function projectAllowedStringFields(
   source: Record<string, unknown>,
   fields: readonly string[],
   allowed: ReadonlySet<string>,
-): { value: Record<string, unknown>; invalid: boolean } {
+): Required<ProjectionResult> {
   const value: Record<string, unknown> = {};
   let invalid = false;
   for (const field of fields) {
@@ -373,10 +353,7 @@ function projectUsageObject(value: unknown): { value?: Record<string, unknown>; 
   return { value: projected.value, invalid };
 }
 
-function projectTelemetryModel(value: unknown): {
-  value?: Record<string, unknown>;
-  invalid: boolean;
-} {
+function projectTelemetryModel(value: unknown): ProjectionResult {
   if (!isObject(value)) return { invalid: true };
   const provider = projectionOpaqueId(value.provider);
   const model = projectionOpaqueId(value.model);
@@ -394,10 +371,7 @@ function projectTelemetryModel(value: unknown): {
   };
 }
 
-function projectTelemetryOutcome(value: unknown): {
-  value?: Record<string, unknown>;
-  invalid: boolean;
-} {
+function projectTelemetryOutcome(value: unknown): ProjectionResult {
   if (!isObject(value)) return { invalid: true };
   const state = projectAllowedStringFields(value, ["state"], OUTCOME_STATES);
   const termination = projectAllowedStringFields(value, ["terminationReason"], TERMINATION_REASONS);
@@ -430,28 +404,19 @@ function projectTelemetryOutcome(value: unknown): {
   };
 }
 
-function projectTelemetryTiming(value: unknown): {
-  value?: Record<string, unknown>;
-  invalid: boolean;
-} {
+function projectTelemetryTiming(value: unknown): ProjectionResult {
   if (!isObject(value)) return { invalid: true };
   const fields = projectFiniteFields(value, TELEMETRY_TIMING_FIELDS);
   return { value: fields.value, invalid: fields.invalid };
 }
 
-function projectTelemetryActivity(value: unknown): {
-  value?: Record<string, unknown>;
-  invalid: boolean;
-} {
+function projectTelemetryActivity(value: unknown): ProjectionResult {
   if (!isObject(value)) return { invalid: true };
   const fields = projectFiniteFields(value, ["turns", "toolCalls"]);
   return { value: fields.value, invalid: fields.invalid };
 }
 
-function projectTelemetryLineage(value: unknown): {
-  value?: Record<string, unknown>;
-  invalid: boolean;
-} {
+function projectTelemetryLineage(value: unknown): ProjectionResult {
   if (!isObject(value)) return { invalid: true };
   let invalid = false;
   const result: Record<string, unknown> = {};
@@ -551,10 +516,7 @@ function projectTelemetryLineage(value: unknown): {
 }
 
 /** Project only the allowlisted fields of a structured telemetry envelope. */
-function projectTelemetryEnvelope(value: unknown): {
-  value?: Record<string, unknown>;
-  invalid: boolean;
-} {
+function projectTelemetryEnvelope(value: unknown): ProjectionResult {
   if (!isObject(value)) return { invalid: true };
   let invalid = false;
   const result: Record<string, unknown> = {};
@@ -674,10 +636,7 @@ function projectTelemetryEnvelope(value: unknown): {
   return { value: result, invalid };
 }
 
-function projectControlEvent(value: unknown): {
-  value?: Record<string, unknown>;
-  invalid: boolean;
-} {
+function projectControlEvent(value: unknown): ProjectionResult {
   if (!isObject(value)) return { invalid: true };
   let invalid = false;
   const result: Record<string, unknown> = {};
@@ -1547,6 +1506,11 @@ interface CorrelationChild {
   sessionFile: string;
 }
 
+interface CorrelationEvidenceRow {
+  toolCallId: string;
+  details: CorrelationDetails;
+}
+
 interface CorrelationDetails {
   runId?: string;
   results?: CorrelationChild[];
@@ -1756,7 +1720,7 @@ function correlationDetails(value: unknown): CorrelationDetails | undefined {
   return details;
 }
 interface CorrelationRescan {
-  evidence: Array<{ toolCallId: string; details: CorrelationDetails }>;
+  evidence: CorrelationEvidenceRow[];
   digest: string | null;
   generation: number;
   overflow: boolean;
@@ -1802,7 +1766,7 @@ async function readCorrelationEvidence(
       });
     }
   }
-  const evidence: Array<{ toolCallId: string; details: CorrelationDetails }> = [];
+  const evidence: CorrelationEvidenceRow[] = [];
   for (const [toolCallId, call] of calls) {
     if (call.toolName !== "subagent") continue;
     const result = results.get(toolCallId);
