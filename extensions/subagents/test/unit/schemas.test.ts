@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+type SchemaEntry = { path: string; value: unknown };
+
 type JsonSchemaNode = Record<string, unknown>;
 
 function anyOfBranches(schema: JsonSchemaNode | undefined): JsonSchemaNode[] {
@@ -114,7 +116,7 @@ describe("SubagentParams schema", () => {
     const descriptionOnlyPaths: string[] = [];
 
     for (const [name, schema] of Object.entries(schemas)) {
-      const stack: Array<{ path: string; value: unknown }> = [{ path: name, value: schema }];
+      const stack: SchemaEntry[] = [{ path: name, value: schema }];
       while (stack.length > 0) {
         const current = stack.pop()!;
         if (!current.value || typeof current.value !== "object") continue;
@@ -148,7 +150,7 @@ describe("SubagentParams schema", () => {
     const missingItemsPaths: string[] = [];
 
     for (const [name, schema] of Object.entries(schemas)) {
-      const stack: Array<{ path: string; value: unknown }> = [{ path: name, value: schema }];
+      const stack: SchemaEntry[] = [{ path: name, value: schema }];
       while (stack.length > 0) {
         const current = stack.pop()!;
         if (!current.value || typeof current.value !== "object") continue;
@@ -190,9 +192,7 @@ describe("SubagentParams schema", () => {
     assert.doesNotMatch(agentDescription, /update|delete/);
 
     const nestedDescriptionPaths: string[] = [];
-    const stack: Array<{ path: string; value: unknown }> = [
-      { path: "SubagentParams", value: schema },
-    ];
+    const stack: SchemaEntry[] = [{ path: "SubagentParams", value: schema }];
     while (stack.length > 0) {
       const current = stack.pop()!;
       if (!current.value || typeof current.value !== "object") continue;
@@ -241,7 +241,7 @@ describe("SubagentParams schema", () => {
     const rejectedKeywords = ["allOf", "const", "if", "then", "not"];
 
     for (const [name, schema] of Object.entries(schemas)) {
-      const stack: Array<{ path: string; value: unknown }> = [{ path: name, value: schema }];
+      const stack: SchemaEntry[] = [{ path: name, value: schema }];
       while (stack.length > 0) {
         const current = stack.pop()!;
         if (!current.value || typeof current.value !== "object") continue;

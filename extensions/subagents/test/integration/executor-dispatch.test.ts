@@ -6,7 +6,7 @@ import { describe, it, before, after, beforeEach, afterEach } from "node:test";
 import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import type { discoverAgents } from "../../src/agents/agents.ts";
 
-import type { ExtensionConfig } from "../../src/shared/types.ts";
+import type { ExtensionConfig, Details, SingleResult } from "../../src/shared/types.ts";
 import {
   createEventBus,
   createMockPi,
@@ -25,43 +25,25 @@ import {
   getProviderAwareFallbackModels,
   PROVIDER_AWARE_FALLBACK_MODELS,
 } from "../../../the-last-harness-subagent-safety.mjs";
-import type { MockPi } from "../support/helpers.ts";
+import type { MockPi, TestExecutorModule, TestExecutorResult } from "../support/helpers.ts";
 import { readAsyncPayload, waitForPidsToExit } from "../support/async-execution-helpers.ts";
 
 type DiscoverAgents = typeof discoverAgents;
 
-interface ExecutorResult {
-  content: Array<{ text?: string }>;
-  isError?: boolean;
-  details?: {
-    mode?: "single" | "parallel" | "management";
-    runId?: string;
-    asyncId?: string;
-    asyncDir?: string;
+type DispatchResult = Partial<
+  Pick<SingleResult, "agent" | "skills" | "attemptedModels" | "interrupted">
+> & {
+  terminationReason?: string;
+  pause?: { kind?: string };
+  projectAgent?: { provenance?: { agent?: string } };
+};
+type ExecutorResult = TestExecutorResult<
+  Partial<Pick<Details, "mode" | "runId" | "asyncId" | "asyncDir">> & {
     progress?: Array<{ status?: string; currentTool?: string }>;
-    results?: Array<{
-      agent?: string;
-      skills?: string[];
-      attemptedModels?: string[];
-      interrupted?: boolean;
-      terminationReason?: string;
-      pause?: { kind?: string };
-      projectAgent?: { provenance?: { agent?: string } };
-    }>;
-  };
-}
-
-interface ExecutorModule {
-  createSubagentExecutor: (...args: unknown[]) => {
-    execute: (
-      id: string,
-      params: Record<string, unknown>,
-      signal: AbortSignal,
-      onUpdate: ((result: ExecutorResult) => void) | undefined,
-      ctx: unknown,
-    ) => Promise<ExecutorResult>;
-  };
-}
+    results?: DispatchResult[];
+  }
+>;
+type ExecutorModule = TestExecutorModule<ExecutorResult, ExecutorResult>;
 
 const { createSubagentExecutor } = await tryImport<ExecutorModule>(
   "./src/extension/subagent-executor.ts",

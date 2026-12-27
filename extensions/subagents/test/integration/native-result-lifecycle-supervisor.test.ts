@@ -135,12 +135,7 @@ describe("durable supervisor pause, continuation, and cancellation", () => {
     );
     const runId = original.details?.runId;
     assert.ok(runId, "expected awaited run id");
-    const pausedPressureStatus = readAsyncStatusJson<{
-      steps?: Array<{
-        contextPressure?: { severity?: string; crossedThreshold?: string };
-        contextPressureCrossedThresholds?: string[];
-      }>;
-    }>(runId);
+    const pausedPressureStatus = readAsyncStatusJson<"steps">(runId);
     assert.equal(pausedPressureStatus.steps?.[0]?.contextPressure?.severity, "warning");
     assert.equal(pausedPressureStatus.steps?.[0]?.contextPressure?.crossedThreshold, "warning");
     assert.deepEqual(pausedPressureStatus.steps?.[0]?.contextPressureCrossedThresholds, [
@@ -199,18 +194,11 @@ describe("durable supervisor pause, continuation, and cancellation", () => {
       (status) => status.state === "running",
       "revived pressure reset",
     );
-    const initialRevivedStatus = readAsyncStatusJson<{
-      steps?: Array<{ contextPressure?: unknown; contextPressureCrossedThresholds?: unknown }>;
-    }>(revivedId);
+    const initialRevivedStatus = readAsyncStatusJson<"steps">(revivedId);
     assert.equal(initialRevivedStatus.steps?.[0]?.contextPressure, undefined);
     assert.equal(initialRevivedStatus.steps?.[0]?.contextPressureCrossedThresholds, undefined);
     await waitForRevivedAsyncResult(revived);
-    const completedRevivedStatus = readAsyncStatusJson<{
-      steps?: Array<{
-        contextPressure?: { severity?: string };
-        contextPressureCrossedThresholds?: string[];
-      }>;
-    }>(revivedId);
+    const completedRevivedStatus = readAsyncStatusJson<"steps">(revivedId);
     assert.equal(completedRevivedStatus.steps?.[0]?.contextPressure?.severity, "warning");
     assert.deepEqual(completedRevivedStatus.steps?.[0]?.contextPressureCrossedThresholds, [
       "warning",
@@ -320,13 +308,9 @@ describe("durable supervisor pause, continuation, and cancellation", () => {
     );
     const runId = original.details?.runId;
     assert.ok(runId, "expected awaited run id");
-    const pausedStatus = readAsyncStatusJson<{
-      state?: string;
-      pid?: number;
-      pause?: { ownerPid?: number };
-      lifecycle?: { generation?: number };
-      steps?: Array<{ status?: string }>;
-    }>(runId);
+    const pausedStatus = readAsyncStatusJson<"state" | "pid" | "pause" | "lifecycle" | "steps">(
+      runId,
+    );
     assert.equal(pausedStatus.state, "paused");
     assert.equal(pausedStatus.pid, undefined);
     assert.equal(pausedStatus.pause?.ownerPid, undefined);
@@ -343,16 +327,9 @@ describe("durable supervisor pause, continuation, and cancellation", () => {
     assert.equal(revived.isError, undefined);
     await waitForRevivedAsyncResult(revived);
     await waitForAsyncState(runId, "complete");
-    const continuedStatus = readAsyncStatusJson<{
-      state?: string;
-      pid?: number;
-      pause?: { ownerPid?: number };
-      lifecycle?: {
-        generation?: number;
-        continuation?: { claimToken?: string; completedAt?: number };
-      };
-      steps?: Array<{ status?: string }>;
-    }>(runId);
+    const continuedStatus = readAsyncStatusJson<"state" | "pid" | "pause" | "lifecycle" | "steps">(
+      runId,
+    );
     assert.equal(continuedStatus.state, "complete");
     assert.equal(continuedStatus.pid, undefined);
     assert.equal(continuedStatus.pause?.ownerPid, undefined);
@@ -601,17 +578,7 @@ describe("durable supervisor pause, continuation, and cancellation", () => {
     assert.equal(spawnedPids.length, 4);
     assert.equal(fs.existsSync(path.join(RESULTS_DIR, `${runId}.json`)), false);
     await waitForAsyncState(runId, "paused");
-    const pausedStatus = readAsyncStatusJson<{
-      state?: string;
-      steps?: Array<{
-        status?: string;
-        pause?: { kind?: string };
-        terminationReason?: string;
-        modelIdentity?: { provider: string; model: string; thinking?: string };
-        contextPressure?: { severity?: string; crossedThreshold?: string };
-        contextPressureCrossedThresholds?: string[];
-      }>;
-    }>(runId);
+    const pausedStatus = readAsyncStatusJson<"state" | "steps">(runId);
     assert.equal(pausedStatus.state, "paused");
     assert.equal(pausedStatus.steps?.[0]?.status, "complete");
     assert.equal(pausedStatus.steps?.[1]?.status, "paused");
@@ -694,9 +661,7 @@ describe("durable supervisor pause, continuation, and cancellation", () => {
     );
     assert.equal(cancelled.isError, undefined);
     assert.match(cancelled.content[0]?.text ?? "", new RegExp(`child ${cohortIndexes[0]}`));
-    const afterCancel = readAsyncStatusJson<{
-      steps?: Array<{ status?: string }>;
-    }>(runId);
+    const afterCancel = readAsyncStatusJson<"steps">(runId);
     assert.equal(afterCancel.steps?.[0]?.status, "complete");
     assert.equal(afterCancel.steps?.[requesterIndex]?.status, "paused");
     assert.equal(afterCancel.steps?.[cohortIndexes[0]]?.status, "cancelled");
@@ -738,11 +703,7 @@ describe("durable supervisor pause, continuation, and cancellation", () => {
       (status) => status.steps?.[requesterIndex]?.status === "complete",
       "completed paused awaited parallel child",
     );
-    const continuedStatus = readAsyncStatusJson<{
-      state?: string;
-      pause?: { kind?: string };
-      steps?: Array<{ status?: string }>;
-    }>(runId);
+    const continuedStatus = readAsyncStatusJson<"state" | "pause" | "steps">(runId);
     assert.equal(continuedStatus.pause?.kind, "cohort_pause");
     const remaining = await third.executor.execute(
       "awaited-parallel-cohort-status",
@@ -789,12 +750,7 @@ describe("durable supervisor pause, continuation, and cancellation", () => {
     assert.ok(runId, "expected awaited run id");
     const outputPath = original.details?.results?.[0]?.artifactPaths?.outputPath;
     assert.ok(outputPath, "expected preserved output artifact path");
-    const pausedStatus = readAsyncStatusJson<{
-      state?: string;
-      pid?: number;
-      pause?: { ownerPid?: number };
-      lifecycle?: { generation?: number };
-    }>(runId);
+    const pausedStatus = readAsyncStatusJson<"state" | "pid" | "pause" | "lifecycle">(runId);
     assert.equal(pausedStatus.state, "paused");
     assert.equal(pausedStatus.pid, undefined);
     assert.equal(pausedStatus.pause?.ownerPid, undefined);
@@ -809,13 +765,9 @@ describe("durable supervisor pause, continuation, and cancellation", () => {
     assert.equal(cancelled.isError, undefined);
     assert.match(cancelled.content[0]?.text ?? "", /Cancelled paused awaited run/);
     assert.equal(fs.existsSync(outputPath!), true);
-    const cancelledStatus = readAsyncStatusJson<{
-      state?: string;
-      pid?: number;
-      pause?: { ownerPid?: number };
-      cancel?: { cancelledAt?: number };
-      lifecycle?: { generation?: number };
-    }>(runId);
+    const cancelledStatus = readAsyncStatusJson<"state" | "pid" | "pause" | "cancel" | "lifecycle">(
+      runId,
+    );
     assert.equal(cancelledStatus.state, "cancelled");
     assert.equal(cancelledStatus.pid, undefined);
     assert.equal(cancelledStatus.pause?.ownerPid, undefined);
