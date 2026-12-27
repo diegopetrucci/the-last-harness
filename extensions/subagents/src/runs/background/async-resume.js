@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/runs/background/async-resume.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { canonicalLifecycleState, ROOT_STATES } from "./async-status-boundary.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { asyncRunIdError, isPathFreeRunId } from "./resume-evidence.js";
@@ -361,15 +362,8 @@ function persistedModelIdentity(input) {
         canonicalSubagentModelIdentity(input.model, parseThinkingLevel(input.thinking)));
 }
 function resultState(result) {
-    if (result.state === "complete" || result.state === "continued" || result.state === "completed")
-        return "complete";
-    if (result.state === "failed" ||
-        result.state === "paused" ||
-        result.state === "cancelled" ||
-        result.state === "running" ||
-        result.state === "queued" ||
-        result.state === "pausing")
-        return result.state;
+    if (typeof result.state === "string" && ROOT_STATES.has(result.state))
+        return canonicalLifecycleState(result.state);
     return result.success ? "complete" : "failed";
 }
 function validateStatusForResume(status, source) {

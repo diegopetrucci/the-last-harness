@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   appendRecentProgressItem,
+  appendRecentStepOutput,
   RECENT_PROGRESS_ITEM_LIMIT,
 } from "../../src/shared/recent-progress.ts";
 
@@ -20,4 +21,13 @@ test("recent progress storage keeps the newest 50 exact tool records", () => {
   assert.strictEqual(retained.at(-1), records.at(-1));
   assert.equal(retained[0]?.args, records[25]?.args);
   assert.equal(retained.at(-1)?.args, records.at(-1)?.args);
+});
+
+test("recent output skips blank lines without trimming retained lines", () => {
+  const step: { recentOutput?: string[] } = {};
+  appendRecentStepOutput(step, ["  "]);
+  assert.deepEqual(step, {});
+  const lines = Array.from({ length: RECENT_PROGRESS_ITEM_LIMIT }, (_, i) => " " + i + " ");
+  appendRecentStepOutput(step, ["older", ...lines, ""]);
+  assert.deepEqual(step.recentOutput, lines);
 });

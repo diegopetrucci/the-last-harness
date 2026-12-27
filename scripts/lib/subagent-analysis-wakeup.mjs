@@ -1,4 +1,5 @@
 // Generated from scripts/lib/subagent-analysis-wakeup.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { analysisToolName } from "./subagent-analysis-parser.mjs";
 import { createHash } from "node:crypto";
 import { BACKGROUND_COMPLETION_NUDGE, CONTROL_NOTICE_NUDGE, SUBAGENT_ACTIONS, SUBAGENT_CONTROL_TYPE, SUBAGENT_NOTIFY_TYPE, TARGETING_ACTIONS, controlSourceKey, hasOwn, isCompletionBatchCandidate, isLegacyCompletionText, isLegacyControlText, isObject, MAX_COMPLETION_BATCH_STATES, parseCompletionBatchDetails, parseDirectSubagentControlEvent, parseLegacyUsage, parseNormalizedTelemetry, parseSubagentControlEvent, parsedCallOperation, safeMetadataString, safeOpaqueRunId, safeRunId, syntheticNudgeKind, } from "./subagent-analysis-parser.mjs";
 import { tupleKey } from "./subagent-analysis-keys.mjs";
@@ -17,11 +18,7 @@ function managementCallsForWakeup(message, runIds) {
     for (const rawItem of message.content) {
         if (!isObject(rawItem) || rawItem.type !== "toolCall")
             continue;
-        const toolName = typeof rawItem.toolName === "string"
-            ? rawItem.toolName
-            : typeof rawItem.name === "string"
-                ? rawItem.name
-                : undefined;
+        const toolName = analysisToolName(rawItem);
         if (toolName !== "subagent")
             continue;
         const operation = parsedCallOperation(rawItem);

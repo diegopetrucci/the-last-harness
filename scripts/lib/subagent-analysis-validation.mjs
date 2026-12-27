@@ -1,5 +1,6 @@
 // Generated from scripts/lib/subagent-analysis-validation.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
 /** Strict validation for persisted subagent telemetry before normalization. */
+import { TELEMETRY_STATES as OUTCOME_STATES, ACCEPTANCE_STATUSES, SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION, } from "../../extensions/subagents/src/shared/telemetry-contract.js";
 import { TERMINATION_REASONS } from "../../extensions/subagents/src/shared/termination-reasons.js";
 export { TERMINATION_REASONS };
 function isObject(value) {
@@ -14,57 +15,59 @@ function finiteNonNegativeNumber(value) {
 function safeStepIndex(value) {
     return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
-const MAX_OPAQUE_ID_LENGTH = 512;
-/** Structured telemetry IDs are opaque, bounded map keys (not file paths). */
-function boundedOpaqueId(value) {
+export function safeOpaqueString(value, maxLength = 512) {
     if (typeof value !== "string")
-        return false;
+        return undefined;
     const normalized = value.trim();
-    if (!normalized || [...normalized].length > MAX_OPAQUE_ID_LENGTH)
-        return false;
-    return ![...normalized].some((character) => {
-        const codePoint = character.codePointAt(0) ?? 0;
+    if (!normalized || [...normalized].length > maxLength)
+        return undefined;
+    if ([...normalized].some((char) => {
+        const codePoint = char.codePointAt(0) ?? 0;
         return codePoint < 0x20 || codePoint === 0x7f;
-    });
+    }))
+        return undefined;
+    return normalized;
 }
-export const OUTCOME_STATES = new Set([
-    "queued",
-    "running",
-    "completed",
-    "failed",
-    "paused",
-    "cancelled",
-    "continued",
-]);
-export const ACCEPTANCE_STATUSES = new Set([
-    "not-required",
-    "claimed",
-    "attested",
-    "checked",
-    "verified",
-    "reviewed",
-    "accepted",
-    "rejected",
-    "skipped",
-]);
+function boundedOpaqueId(value) {
+    return safeOpaqueString(value) !== undefined;
+}
+export { TELEMETRY_STATES as OUTCOME_STATES, ACCEPTANCE_STATUSES, } from "../../extensions/subagents/src/shared/telemetry-contract.js";
 function strictOptionalFiniteFields(value, fields) {
     return fields.every((field) => !hasOwn(value, field) || finiteNonNegativeNumber(value[field]));
 }
 function strictOptionalNonEmptyStrings(value, fields) {
     return fields.every((field) => !hasOwn(value, field) || (typeof value[field] === "string" && value[field].trim() !== ""));
 }
-function isStrictTelemetryUsage(value) {
-    return (isObject(value) &&
-        finiteNonNegativeNumber(value.inputTokens) &&
-        finiteNonNegativeNumber(value.outputTokens) &&
-        finiteNonNegativeNumber(value.cacheReadTokens) &&
-        finiteNonNegativeNumber(value.cacheWriteTokens) &&
-        finiteNonNegativeNumber(value.costUsd));
+export function parseTelemetryUsage(value) {
+    if (!isObject(value))
+        return undefined;
+    if (!finiteNonNegativeNumber(value.inputTokens) ||
+        !finiteNonNegativeNumber(value.outputTokens) ||
+        !finiteNonNegativeNumber(value.cacheReadTokens) ||
+        !finiteNonNegativeNumber(value.cacheWriteTokens) ||
+        !finiteNonNegativeNumber(value.costUsd))
+        return undefined;
+    return {
+        inputTokens: value.inputTokens,
+        outputTokens: value.outputTokens,
+        cacheReadTokens: value.cacheReadTokens,
+        cacheWriteTokens: value.cacheWriteTokens,
+        costUsd: value.costUsd,
+    };
 }
+function isStrictTelemetryUsage(value) {
+    return parseTelemetryUsage(value) !== undefined;
+}
+export const TELEMETRY_TIMING_FIELDS = [
+    "startedAt",
+    "endedAt",
+    "durationMs",
+    "activeRuntimeMs",
+];
 function isStrictTelemetryTiming(value) {
     return (isObject(value) &&
-        strictOptionalFiniteFields(value, ["startedAt", "endedAt", "durationMs", "activeRuntimeMs"]) &&
-        ["startedAt", "endedAt", "durationMs", "activeRuntimeMs"].some((field) => hasOwn(value, field)));
+        strictOptionalFiniteFields(value, TELEMETRY_TIMING_FIELDS) &&
+        TELEMETRY_TIMING_FIELDS.some((field) => hasOwn(value, field)));
 }
 function isStrictTelemetryModel(value) {
     return (isObject(value) &&
@@ -167,7 +170,9 @@ function isStrictTelemetryControls(value) {
         value.notifyChannels.every((entry) => entry === "event" || entry === "async"));
 }
 export function isStrictTelemetryEnvelope(value) {
-    if (!isObject(value) || value.schemaVersion !== 1 || !isObject(value.run))
+    if (!isObject(value) ||
+        value.schemaVersion !== SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION ||
+        !isObject(value.run))
         return false;
     if (!boundedOpaqueId(value.run.id) ||
         (value.run.execution !== "foreground" && value.run.execution !== "async") ||

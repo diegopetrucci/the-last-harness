@@ -1,4 +1,5 @@
 // Generated from extensions/the-last-harness/session-limit-report-aggregator.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { hasStandaloneUsage } from "../shared/usage.js";
 import { basename, dirname, isAbsolute, relative } from "node:path";
 import { addUsage, createUsageTotals, normalizeUsage } from "./tokens-analyzer.js";
 export function aggregateSessionUsage(window, sessionsRoot, parsedFiles, scanCaveats = []) {
@@ -70,7 +71,7 @@ function aggregateFile(window, sessionsRoot, file, caveats) {
             continue;
         }
         let nonTurnSource;
-        if (entry.type === "usage" || entry.type === "branch_summary" || entry.type === "compaction") {
+        if (hasStandaloneUsage(entry.type)) {
             nonTurnSource = entry;
         }
         else if (entry.type === "message" &&

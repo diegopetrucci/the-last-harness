@@ -35,6 +35,12 @@ import process from "node:process";
 export const RUNTIME_MARKER_FILENAME = ".tlh-runtime-owned";
 export const RUNTIME_MARKER_SCHEMA_VERSION = 1;
 export const PI_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
+export function runtimeDirForAgent(agentDir) {
+    return join(dirname(agentDir), "runtime");
+}
+export function runtimePiPath(prefix) {
+    return join(prefix, "bin", "pi");
+}
 /** Installer and doctor require a valid marker bound to this exact private runtime.
  * Uninstall additionally requires the installer's exact serialization before deleting files. */
 export function readRuntimeMarker(prefix) {
@@ -90,7 +96,7 @@ const JITI_LOCK_ENTRY = "node_modules/@earendil-works/pi-coding-agent/node_modul
 export function piBinResolvesToCurrentRuntimeCli(prefix) {
     try {
         const expected = realpathSync(join(prefix, "lib", PI_BIN_SYMLINK_TARGET.slice("../lib/".length)));
-        return realpathSync(join(prefix, "bin", "pi")) === expected;
+        return realpathSync(runtimePiPath(prefix)) === expected;
     }
     catch {
         return false;
@@ -104,18 +110,22 @@ export function piBinResolvesToCurrentRuntimeCli(prefix) {
 export function jitiCacheDir(libDir) {
     return join(libDir, PI_CHUNKS_PATH, "node_modules", ".cache", "jiti");
 }
+export function runtimeLockMatches(runtimeLockPath, shippedLockPath) {
+    return readFileSync(runtimeLockPath).equals(readFileSync(shippedLockPath));
+}
+export function installedRuntimeLockPath(prefix) {
+    return join(prefix, "lib", "package-lock.json");
+}
 /**
  * Compare the runtime's lib/package-lock.json byte-for-byte with the shipped lock.
  * Returns false when either file is missing, unreadable, or differs.
  */
 export function runtimeLockIsIdentical(prefix, shippedLockPath) {
-    const runtimeLockPath = join(prefix, "lib", "package-lock.json");
+    const runtimeLockPath = installedRuntimeLockPath(prefix);
     if (!existsSync(runtimeLockPath) || !existsSync(shippedLockPath))
         return false;
     try {
-        const runtimeLock = readFileSync(runtimeLockPath);
-        const shippedLock = readFileSync(shippedLockPath);
-        return runtimeLock.equals(shippedLock);
+        return runtimeLockMatches(runtimeLockPath, shippedLockPath);
     }
     catch {
         return false;
@@ -693,7 +703,7 @@ function tryJitiCacheStep(io, step) {
  */
 export function provisionPiRuntime(config, io) {
     const { prefix, shippedPackageJsonPath, shippedLockPath, pinnedVersion, dryRun, origin } = config;
-    const piBin = join(prefix, "bin", "pi");
+    const piBin = runtimePiPath(prefix);
     const piBinDir = join(prefix, "bin");
     const libDir = join(prefix, "lib");
     // ── Symlink safety (before any read or mutation) ────────────────────────
@@ -863,7 +873,7 @@ export function provisionPiRuntime(config, io) {
             io.printCommand(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]);
             io.verboseLog(`[dry-run] Would create ${jitiCacheDir(libDir)}`);
             io.verboseLog(`[dry-run] Would swap ${stagingDir} → ${libDir}`);
-            io.printCommand(["ln", "-sf", PI_BIN_SYMLINK_TARGET, join(prefix, "bin", "pi")]);
+            io.printCommand(["ln", "-sf", PI_BIN_SYMLINK_TARGET, runtimePiPath(prefix)]);
             return { installed: true };
         }
         // ── Validate shipped support files are present (real run only) ───────────

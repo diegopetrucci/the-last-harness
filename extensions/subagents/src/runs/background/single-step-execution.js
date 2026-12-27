@@ -1,4 +1,6 @@
 // Generated from extensions/subagents/src/runs/background/single-step-execution.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { saturatingDeadlineAt as saturatingStepDeadlineAt, remainingExecutionTimeMs, } from "../../agents/execution-ceiling.js";
+export { saturatingStepDeadlineAt };
 import { hash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -97,12 +99,9 @@ function costSummaryFromAttempts(attempts) {
         ? { inputTokens, outputTokens, costUsd }
         : undefined;
 }
-export function saturatingStepDeadlineAt(stepStartedAt, stepTimeoutMs) {
-    return Math.min(Number.MAX_SAFE_INTEGER, stepStartedAt + stepTimeoutMs);
-}
 function computeAttemptDeadlines(step, ctx, activeRuntimeMs, startedAt) {
     const roleRemainingMs = step.timeoutOwner !== "run" && step.timeoutMs !== undefined
-        ? Math.max(0, step.timeoutMs - activeRuntimeMs)
+        ? remainingExecutionTimeMs(step.timeoutMs, activeRuntimeMs)
         : undefined;
     const attemptDeadlineAt = roleRemainingMs !== undefined
         ? saturatingStepDeadlineAt(startedAt, roleRemainingMs)

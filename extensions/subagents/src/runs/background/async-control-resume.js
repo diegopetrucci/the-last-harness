@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/runs/background/async-control-resume.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { isRoleBudgetExhausted } from "./resume-evidence.js";
 import { randomUUID } from "node:crypto";
 import { appendSubagentTelemetryContinuation, continuationTelemetryMetadata, normalizeSubagentRunTelemetry, } from "../../shared/telemetry.js";
 import * as fs from "node:fs";
@@ -569,8 +570,7 @@ function preflightResumeRuntimePolicy(target, agentConfig, record) {
         };
     }
     const activeRuntimeMs = Math.max(normalizedTargetActiveRuntimeMs ?? 0, record?.activeRuntimeMs ?? 0);
-    const roleTimeoutEvidence = target.timeoutOwner === "role" &&
-        (target.timedOut === true || target.terminationReason === "timed_out");
+    const roleTimeoutEvidence = isRoleBudgetExhausted(target);
     const remainingAgentTimeMs = remainingExecutionTimeMs(agentConfig.maxExecutionTimeMs, activeRuntimeMs);
     if (roleTimeoutEvidence || remainingAgentTimeMs === 0) {
         return {

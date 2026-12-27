@@ -8,7 +8,7 @@ import { criticalGitSourceSpec } from "./tlh-install-package-source.mjs";
 import { assertProfilePathWithinAgent, isSymlink, pathWithinOrEqual, realpathForCompare, } from "./tlh-install-paths.mjs";
 import { readRegularFileForBackup } from "./tlh-install-utils.mjs";
 export { readConfiguredNpmCommand } from "./tlh-install-utils.mjs";
-const COMMAND_MAX_BUFFER = 20 * 1024 * 1024;
+export const COMMAND_MAX_BUFFER = 20 * 1024 * 1024;
 // Keep the completion marker in the checkout's resolved Git metadata so it
 // neither dirties the worktree nor depends on node_modules being ignored.
 // Format: JSON {
