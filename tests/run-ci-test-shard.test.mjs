@@ -21,6 +21,7 @@ import {
 } from "../scripts/run-ci-test-shard.mjs";
 import { runLane, runLanes, spawnBuffered } from "../scripts/run-lane.mjs";
 import { isProcessAlive as processIsAlive } from "./process-liveness.mjs";
+import { selfEnding } from "./support/sandbox.mjs";
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const runLanePath = resolve(testDir, "../scripts/run-lane.mjs");
@@ -423,7 +424,7 @@ test(
       `process.stdout.write("partial output from child", () => {`,
       `  writeFileSync(${JSON.stringify(readyFile)}, "1");`,
       `});`,
-      `setInterval(() => {}, 100000);`, // keep event loop alive
+      selfEnding(60_000),
     ].join("\n");
 
     // helperScript polls for readyFile (data is in the OS pipe), then uses setImmediate
@@ -524,7 +525,7 @@ test(
       `const { writeFileSync } = require("node:fs");`,
       `process.on("SIGTERM", () => {});`,
       `writeFileSync(${JSON.stringify(grandchildReadyFile)}, "ready");`,
-      `setInterval(() => {}, 100000);`,
+      selfEnding(60_000),
     ].join("\n");
     const childCode = [
       `const { existsSync, writeFileSync } = require("node:fs");`,
@@ -543,7 +544,7 @@ test(
       `  setTimeout(waitForGrandchild, 10);`,
       `};`,
       `waitForGrandchild();`,
-      `setInterval(() => {}, 100000);`,
+      selfEnding(60_000),
     ].join("\n");
     const helperScript = `
 import { spawnBuffered } from ${JSON.stringify(runLanePath)};
@@ -930,7 +931,7 @@ test(
       `process.stdout.write("shutdown partial output", () => {`,
       `  writeFileSync(${JSON.stringify(firstReadyFile)}, "ready");`,
       `});`,
-      `setInterval(() => {}, 100000);`,
+      selfEnding(60_000),
     ].join("\n");
     const queuedCode = [
       `import { writeFileSync } from "node:fs";`,
@@ -1050,7 +1051,7 @@ test(
     const longCommand = [
       `import { writeFileSync } from "node:fs";`,
       `writeFileSync(${JSON.stringify(commandReady)}, "ready");`,
-      `setInterval(() => {}, 100000);`,
+      selfEnding(60_000),
     ].join("\n");
     const helperCode = `
 import { existsSync, writeFileSync } from "node:fs";
@@ -1201,6 +1202,7 @@ test(
       `  "const heartbeat = () => { try { writeFileSync(process.env.TLH_CI_SHARD_ROOT_HEARTBEAT_MARKER, 'alive'); } catch { try { writeFileSync(process.env.TLH_CI_SHARD_ROOT_MISSING_MARKER, 'missing'); } catch {} } };",`,
       `  "heartbeat();",`,
       `  "setInterval(heartbeat, 10);",`,
+      `  ${JSON.stringify(selfEnding(60_000))},`,
       `  "writeFileSync(process.env.TLH_CI_SHARD_GRANDCHILD_READY_MARKER, 'ready');",`,
       `].join("\\n");`,
       `const grandchild = spawn(process.execPath, ["-e", grandchildCode], { stdio: "ignore" });`,
@@ -1214,7 +1216,7 @@ test(
       `process.stdout.write("term-exiting leader partial output", () => {`,
       `  writeFileSync(process.env.TLH_CI_SHARD_COMMAND_READY_MARKER, "ready");`,
       `});`,
-      `setInterval(() => {}, 100000);`,
+      selfEnding(60_000),
     ].join("\n");
     const childCode = [
       `import { existsSync, mkdtempSync, writeFileSync } from "node:fs";`,

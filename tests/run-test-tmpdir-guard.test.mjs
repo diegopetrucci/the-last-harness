@@ -33,6 +33,7 @@ import {
   testConcurrencyArgs,
 } from "../scripts/test-concurrency.mjs";
 import { isProcessAlive as processIsAlive } from "./process-liveness.mjs";
+import { selfEnding } from "./support/sandbox.mjs";
 
 // Absolute path to the guard script — used by subprocess signal tests to
 // construct harness code that imports it by absolute path.
@@ -792,7 +793,7 @@ function buildStubbornTreeScript({ leaderClosesEarly = false } = {}) {
     "process.on('SIGINT', () => {});",
     "process.on('SIGTERM', () => {});",
     "process.stdout.write('grandchild-ready\\n');",
-    "setInterval(() => {}, 1000);",
+    selfEnding(60_000),
   ].join(" ");
   return [
     "const { spawn } = require('node:child_process');",
@@ -806,9 +807,7 @@ function buildStubbornTreeScript({ leaderClosesEarly = false } = {}) {
     "  output += chunk.toString();",
     "  if (!output.includes('grandchild-ready')) return;",
     "  process.stdout.write('ready:' + process.pid + ':' + grandchild.pid + '\\n', () => {",
-    leaderClosesEarly
-      ? "    setImmediate(() => process.exit(0));"
-      : "    setInterval(() => {}, 1000);",
+    leaderClosesEarly ? "    setImmediate(() => process.exit(0));" : selfEnding(60_000),
     "  });",
     "});",
   ].join("\n");
