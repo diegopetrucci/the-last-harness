@@ -1,3 +1,4 @@
+import type { KillFn, PidLiveness } from "../shared/types.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -15,8 +16,6 @@ import { ASYNC_DIR, type AsyncStatus } from "../shared/types.ts";
 
 const EMPTY_ASYNC_DIR_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const TERMINAL_ASYNC_DIR_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-
-type KillFn = (pid: number, signal?: NodeJS.Signals | 0) => boolean;
 
 interface RuntimeCleanupPaths {
   asyncDir: string;
@@ -54,7 +53,7 @@ interface AsyncDirInspection {
   activeOrLive: boolean;
 }
 
-type PidRetentionState = "ownerless" | "alive" | "dead" | "unknown";
+type PidRetentionState = "ownerless" | PidLiveness;
 
 const DEFAULT_PATHS: RuntimeCleanupPaths = {
   asyncDir: ASYNC_DIR,

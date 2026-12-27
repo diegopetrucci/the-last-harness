@@ -1,4 +1,5 @@
 // Generated from extensions/the-last-harness/subscription-usage.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { SUBSCRIPTION_USAGE_PROVIDERS } from "../shared/usage.js";
 import { createHash } from "node:crypto";
 export const TLH_SUBSCRIPTION_USAGE_OPENAI_CODEX_URL = "https://chatgpt.com/backend-api/wham/usage";
 export const TLH_SUBSCRIPTION_USAGE_ANTHROPIC_URL = "https://api.anthropic.com/api/oauth/usage";
@@ -6,7 +7,7 @@ export const TLH_SUBSCRIPTION_USAGE_ANTHROPIC_BETA = "oauth-2025-04-20";
 const TLH_SUBSCRIPTION_USAGE_CACHE_TTL_MS = 60_000;
 const TLH_SUBSCRIPTION_USAGE_MIN_FETCH_INTERVAL_MS = 60_000;
 const TLH_SUBSCRIPTION_USAGE_TIMEOUT_MS = 3_000;
-const SUPPORTED_PROVIDERS = new Set(["openai-codex", "anthropic"]);
+const SUPPORTED_PROVIDERS = new Set(SUBSCRIPTION_USAGE_PROVIDERS);
 export const OPENAI_AUTH_CLAIM = "https://api.openai.com/auth";
 export const ACCOUNT_ID_KEYS = [
     "accountId",

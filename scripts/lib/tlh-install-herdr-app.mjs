@@ -1,6 +1,6 @@
 // Generated from scripts/lib/tlh-install-herdr-app.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { randomUUID } from "node:crypto";
-import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, } from "node:fs";
+import { chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isSymlink, pathIsProtectedPiConfig, pathWithinOrEqual, realpathForCompare, } from "./tlh-install-paths.mjs";
@@ -102,16 +102,23 @@ function herdrTlhProgramEntry(config) {
         entry.run = [config.wrapperPath];
     return entry;
 }
-function herdrIconNeedsWrite(iconPath, iconSourcePath) {
-    if (!iconSourcePath || !existsSync(iconSourcePath))
-        return true;
-    if (!existsSync(iconPath))
-        return true;
+function readHerdrIcon(path) {
+    const before = lstatSync(path, { throwIfNoEntry: false });
+    if (!before)
+        return undefined;
+    if (!before.isFile())
+        throw new Error(`expected a regular icon file: ${path}`);
+    // A FIFO can replace the icon between lstat and open, before we can inspect the descriptor.
+    const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
-        return !readFileSync(iconPath).equals(readFileSync(iconSourcePath));
+        const opened = fstatSync(fd);
+        if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) {
+            throw new Error(`icon changed while opening: ${path}`);
+        }
+        return readFileSync(fd);
     }
-    catch {
-        return true;
+    finally {
+        closeSync(fd);
     }
 }
 // Exclusive backup: COPYFILE_EXCL never overwrites (or follows a symlink at) an
@@ -242,16 +249,16 @@ function mergeHerdrProgramEntry(config, io) {
         io.warn(`skipping Herdr.app program entry: "programs" is not an object in ${programsPath}`);
         return;
     }
-    const iconSourcePath = config.iconSourcePath;
-    const iconSourceAvailable = Boolean(iconSourcePath) && existsSync(iconSourcePath);
-    if (!config.dryRun && !iconSourceAvailable) {
+    const iconSource = config.iconSourcePath ? readHerdrIcon(config.iconSourcePath) : undefined;
+    if (!config.dryRun && !iconSource) {
         io.warn(`skipping Herdr.app program entry: the TLH icon support file is missing for ref ${config.ref}`);
         return;
     }
     const entry = herdrTlhProgramEntry(config);
     const programsCurrent = isJsonRecord(existingPrograms) &&
         isDeepStrictEqual(existingPrograms[HERDR_TLH_PROGRAM_KEY], entry);
-    const iconCurrent = !herdrIconNeedsWrite(iconPath, iconSourcePath);
+    const installedIcon = readHerdrIcon(iconPath);
+    const iconCurrent = iconSource && installedIcon?.equals(iconSource);
     if (programsCurrent && iconCurrent) {
         io.detail(`Herdr.app program entry is already up to date: ${programsPath}`);
         return;
@@ -266,7 +273,7 @@ function mergeHerdrProgramEntry(config, io) {
         return;
     }
     const guarded = [programsPath, iconDirectory, iconPath];
-    if (!iconCurrent) {
+    if (!iconCurrent && iconSource) {
         assertHerdrPathsSafe(appHome, guarded);
         // Non-recursive: the app home itself must never be (re)created.
         if (!existsSync(iconDirectory))
@@ -274,7 +281,7 @@ function mergeHerdrProgramEntry(config, io) {
         assertHerdrPathsSafe(appHome, guarded);
         if (!isDirectoryPath(iconDirectory))
             throw new Error(`${iconDirectory} is not a directory`);
-        writeFileAtomically(iconPath, readFileSync(iconSourcePath));
+        writeFileAtomically(iconPath, iconSource);
         io.detail(`Copied the TLH icon into the Herdr.app home: ${iconPath}`);
     }
     if (programsCurrent)

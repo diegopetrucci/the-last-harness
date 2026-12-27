@@ -6,6 +6,7 @@ import { canonicalLifecycleStepState } from "./async-status-boundary.ts";
 import type {
   AgentProgress,
   AsyncStatus,
+  AsyncStatusStep,
   Details,
   SingleResult,
   Usage,
@@ -16,7 +17,6 @@ type AwaitedProgressInput = Pick<
   "id" | "asyncDir" | "mode" | "plan" | "timeoutMs" | "deadlineAt"
 >;
 
-type AsyncStatusStep = NonNullable<AsyncStatus["steps"]>[number];
 type AsyncStatusStepStatus = AsyncStatusStep["status"];
 
 type ProgressFlags = {

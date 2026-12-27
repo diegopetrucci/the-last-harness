@@ -1,6 +1,7 @@
 // Generated from extensions/the-last-harness/footer-subscription-usage.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { SUBSCRIPTION_USAGE_PROVIDERS } from "../shared/usage.js";
 import { formatCompactTokenCount } from "./common.js";
-const TLH_SUBSCRIPTION_USAGE_PROVIDERS = new Set(["openai-codex", "anthropic"]);
+const TLH_SUBSCRIPTION_USAGE_PROVIDERS = new Set(SUBSCRIPTION_USAGE_PROVIDERS);
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;

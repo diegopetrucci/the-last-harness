@@ -1,9 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ProjectAgentIdentity } from "../../agents/project-agent-loader.ts";
 import { getArtifactPaths } from "../../shared/artifacts.ts";
 import type {
   AsyncStatus,
+  AsyncStatusStep,
   ResolvedArtifactConfig,
   SubagentAttemptFacts,
   SubagentTerminalResult,
@@ -34,7 +34,7 @@ import {
   type ActiveRuntimeCheckpointUpdate,
   type ActiveRuntimeTracker,
 } from "../shared/active-runtime.ts";
-import type { RunnerSubagentStep, SubagentRunPlan } from "../shared/parallel-utils.ts";
+import type { RunnerSubagentStep, SubagentRunConfig } from "../shared/parallel-utils.ts";
 import type { runSingleStep } from "./single-step-execution.ts";
 import type { AttemptLeaseProgress } from "./attempt-session-lease.ts";
 import { parseContextUsageDiagnostics } from "../../shared/context-diagnostics.ts";
@@ -50,9 +50,7 @@ import { sanitizeModelFallbackNotice } from "../shared/model-fallback.ts";
 /** Interval at which a running async runner persists a lastUpdate heartbeat. */
 export const RUNNER_HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
-export type RunnerStatusStep = NonNullable<AsyncStatus["steps"]>[number] & {
-  exitCode?: number | null;
-};
+export type RunnerStatusStep = AsyncStatusStep;
 
 type SingleStepResultValue = Awaited<ReturnType<typeof runSingleStep>>;
 
@@ -67,20 +65,22 @@ type StatusTask = Pick<
   | "ticketId"
 >;
 
-interface BackgroundStatusOwnerInput {
-  id: string;
-  awaited?: boolean;
-  asyncDir: string;
-  cwd: string;
-  plan: SubagentRunPlan;
+interface BackgroundStatusOwnerInput extends Pick<
+  SubagentRunConfig,
+  | "id"
+  | "awaited"
+  | "asyncDir"
+  | "cwd"
+  | "plan"
+  | "artifactConfig"
+  | "artifactsDir"
+  | "sessionDir"
+  | "sessionId"
+  | "deadlineAt"
+  | "projectAgents"
+  | "telemetry"
+> {
   overallStartTime: number;
-  artifactConfig: ResolvedArtifactConfig;
-  artifactsDir?: string;
-  sessionDir?: string;
-  sessionId?: string | null;
-  deadlineAt?: number;
-  projectAgents?: ProjectAgentIdentity[];
-  telemetry?: import("../../shared/telemetry.ts").SubagentRunTelemetry;
   timeoutMessage?: string;
   appendEvent: (line: string) => void;
   appendDiagnosticEvent?: (line: string, droppedEventType?: string) => void;
