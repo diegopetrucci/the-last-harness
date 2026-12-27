@@ -120,7 +120,9 @@ npm run test:verbose
 
 Subagent successes remain concise in that aggregate command. Subagent failures automatically include their full TAP output.
 
-Both `npm test` and `npm run test:verbose` run through `scripts/run-test-tmpdir-guard.mjs`, which isolates `TMPDIR`, reports leftover temp entries (a leak fails the run even when tests pass), and tears down the owned process group on cancellation; the CI shard runner (`scripts/run-ci-test-shard.mjs`) applies the same guard. The guards detect leftover entries only; they do not certify process or handle cleanliness. An uncatchable SIGKILL (including an agent timeout group-kill) bypasses cleanup and can leave suite groups and the temp root behind.
+Both `npm test` and `npm run test:verbose` run through `scripts/run-test-tmpdir-guard.mjs`, which isolates `TMPDIR`, reports leftover temp entries (a leak fails the run even when tests pass), and tears down the owned process group on cancellation; the CI shard runner (`scripts/run-ci-test-shard.mjs`) applies the same guard. Both give every root test file its own home (`tests/support/decoy-home.mjs`), and list a file that uses the default Pi profile there as a leftover named `<file>-used-the-default-pi-profile`. The guards detect leftover entries only; they do not certify process or handle cleanliness. An uncatchable SIGKILL (including an agent timeout group-kill) bypasses cleanup and can leave suite groups and the temp root behind.
+
+A root test that leaves a process running on purpose starts it with `createSandbox()` from `tests/support/sandbox.mjs`, which stops the process and proves that it is gone before it removes any folder. That process must also end by itself, because no cleanup runs after a SIGKILL, and it must not write without a limit.
 
 ## TypeScript scope
 

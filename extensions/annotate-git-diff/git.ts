@@ -4,20 +4,15 @@ import { readFile } from "node:fs/promises";
 import { extname, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type {
-  ChangeStatus,
   ReviewCommitInfo,
   ReviewFile,
   ReviewFileComparison,
   ReviewFileContents,
-  ReviewFileKind,
+  ReviewWindowData,
   ReviewScope,
 } from "./types.js";
 
-interface ChangedPath {
-  status: ChangeStatus;
-  oldPath: string | null;
-  newPath: string | null;
-}
+type ChangedPath = Pick<ReviewFileComparison, "status" | "oldPath" | "newPath">;
 
 interface ReviewBaseInfo {
   mergeBase: string;
@@ -409,12 +404,17 @@ const binaryExtensions = new Set([
   ".zip",
 ]);
 
-function classifyFilePath(path: string): { kind: ReviewFileKind; mimeType: string | null } {
+function classifyFilePath(path: string): Pick<ReviewFile, "kind" | "mimeType"> {
   const extension = extname(path.toLowerCase());
   const mimeType = imageMimeTypes.get(extension) ?? null;
   if (mimeType != null) return { kind: "image", mimeType };
   if (binaryExtensions.has(extension)) return { kind: "binary", mimeType: null };
   return { kind: "text", mimeType: null };
+}
+
+interface BinarySide {
+  exists: boolean;
+  previewUrl: string | null;
 }
 
 function bufferToDataUrl(buffer: Buffer, mimeType: string): string {
@@ -423,7 +423,7 @@ function bufferToDataUrl(buffer: Buffer, mimeType: string): string {
 
 function toReviewFile(
   change: ChangedPath,
-  options: { id: string; worktreeStatus: ChangeStatus | null; hasWorkingTreeFile: boolean },
+  options: Pick<ReviewFile, "id" | "worktreeStatus" | "hasWorkingTreeFile">,
 ): ReviewFile {
   const comparison = toComparison(change);
   const path = change.newPath ?? change.oldPath ?? comparison.displayPath;
@@ -444,7 +444,7 @@ async function loadBinarySideFromWorkingTree(
   repoRoot: string,
   path: string | null,
   mimeType: string | null,
-): Promise<{ exists: boolean; previewUrl: string | null }> {
+): Promise<BinarySide> {
   if (path == null) return { exists: false, previewUrl: null };
   const entry = inspectWorkingTreePath(repoRoot, path);
   if (entry.kind === "symlink") return { exists: true, previewUrl: null };
@@ -460,7 +460,7 @@ async function loadBinarySideFromRevision(
   revision: string,
   path: string | null,
   mimeType: string | null,
-): Promise<{ exists: boolean; previewUrl: string | null }> {
+): Promise<BinarySide> {
   if (path == null) return { exists: false, previewUrl: null };
   const bytes = await getRevisionBytes(pi, repoRoot, revision, path);
   if (bytes == null) return { exists: false, previewUrl: null };
@@ -735,14 +735,7 @@ function toBranchReviewFile(change: ChangedPath): ReviewFile {
 export async function getReviewWindowData(
   pi: ExtensionAPI,
   cwd: string,
-): Promise<{
-  repoRoot: string;
-  files: ReviewFile[];
-  commits: ReviewCommitInfo[];
-  branchBaseRef: string | null;
-  branchMergeBaseSha: string | null;
-  repositoryHasHead: boolean;
-}> {
+): Promise<ReviewWindowData> {
   const repoRoot = await getRepoRoot(pi, cwd);
   // Start independent git calls together. Every started promise is joined by
   // the Promise.all calls below so no rejection goes unhandled.

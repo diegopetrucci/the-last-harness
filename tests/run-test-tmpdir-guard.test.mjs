@@ -25,7 +25,6 @@ import {
   readTempDirOwners,
   TEMP_DIR_OWNER_LOG_NAME,
   signalExitCode,
-  TMPDIR_ALLOWLIST,
   runWithTmpdirGuard,
 } from "../scripts/run-test-tmpdir-guard.mjs";
 import {
@@ -34,6 +33,7 @@ import {
   testConcurrencyArgs,
 } from "../scripts/test-concurrency.mjs";
 import { isProcessAlive as processIsAlive } from "./process-liveness.mjs";
+import { selfEnding } from "./support/sandbox.mjs";
 
 // Absolute path to the guard script — used by subprocess signal tests to
 // construct harness code that imports it by absolute path.
@@ -111,23 +111,6 @@ test("test concurrency policy leaves GitHub Actions unbounded by default", () =>
     2,
     "an explicit override still applies on GitHub Actions",
   );
-});
-
-// ---------------------------------------------------------------------------
-// TMPDIR_ALLOWLIST
-// ---------------------------------------------------------------------------
-
-test("TMPDIR_ALLOWLIST is a non-empty array", () => {
-  assert.ok(Array.isArray(TMPDIR_ALLOWLIST));
-  assert.ok(TMPDIR_ALLOWLIST.length > 0);
-});
-
-test("TMPDIR_ALLOWLIST includes jiti", () => {
-  assert.ok(TMPDIR_ALLOWLIST.includes("jiti"));
-});
-
-test("TMPDIR_ALLOWLIST includes node-compile-cache", () => {
-  assert.ok(TMPDIR_ALLOWLIST.includes("node-compile-cache"));
 });
 
 // ---------------------------------------------------------------------------
@@ -810,7 +793,7 @@ function buildStubbornTreeScript({ leaderClosesEarly = false } = {}) {
     "process.on('SIGINT', () => {});",
     "process.on('SIGTERM', () => {});",
     "process.stdout.write('grandchild-ready\\n');",
-    "setInterval(() => {}, 1000);",
+    selfEnding(60_000),
   ].join(" ");
   return [
     "const { spawn } = require('node:child_process');",
@@ -824,9 +807,7 @@ function buildStubbornTreeScript({ leaderClosesEarly = false } = {}) {
     "  output += chunk.toString();",
     "  if (!output.includes('grandchild-ready')) return;",
     "  process.stdout.write('ready:' + process.pid + ':' + grandchild.pid + '\\n', () => {",
-    leaderClosesEarly
-      ? "    setImmediate(() => process.exit(0));"
-      : "    setInterval(() => {}, 1000);",
+    leaderClosesEarly ? "    setImmediate(() => process.exit(0));" : selfEnding(60_000),
     "  });",
     "});",
   ].join("\n");

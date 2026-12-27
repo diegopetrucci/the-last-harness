@@ -160,11 +160,11 @@ export function pairToolCalls(entries: unknown[]): PairingResult {
   let invalidTimestampPairCount = 0;
 
   // pending tool calls: toolCallId -> { toolName, callTimestamp }
-  const pendingCalls = new Map<string, { toolName: string; callTimestamp: string }>();
+  const pendingCalls = new Map<string, Pick<ToolPair, "toolName" | "callTimestamp">>();
   // pending tool results: toolCallId -> { resultTimestamp, isError, details }
   const pendingResults = new Map<
     string,
-    { resultTimestamp: string; isError: boolean; details?: SubagentDetails }
+    Pick<ToolPair, "resultTimestamp" | "isError" | "details">
   >();
 
   for (const parsed of entries) {

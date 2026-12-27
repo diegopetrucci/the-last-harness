@@ -34,7 +34,7 @@ import type {
  */
 export type RunnerStepResult = CancellationStepResult;
 
-type RunnerLogInput = {
+export type RunnerLogInput = {
   id: string;
   mode: SubagentRunMode;
   cwd: string;
@@ -83,14 +83,16 @@ interface TerminalPersistenceInput {
   writeRunLog: (input: RunnerLogInput) => void;
 }
 
-interface ContinuationGateRejectionInput {
-  config: SubagentRunConfig;
-  plan: SubagentRunPlan;
-  statusPayload: RunnerStatusPayload;
-  asyncDir: string;
-  resultPath: string;
-  controlConfig: NonNullable<SubagentRunConfig["controlConfig"]>;
-  overallStartTime: number;
+interface ContinuationGateRejectionInput extends Pick<
+  TerminalPersistenceInput,
+  | "config"
+  | "plan"
+  | "statusPayload"
+  | "asyncDir"
+  | "resultPath"
+  | "controlConfig"
+  | "overallStartTime"
+> {
   sourceRunId: string;
   sourceIndex: number;
 }
@@ -482,9 +484,7 @@ export function persistContinuationGateRejection(input: ContinuationGateRejectio
   const { statusPayload } = input;
   const endedAt = Date.now();
   const gateError = `Continuation launch gate rejected for source run '${input.sourceRunId}' child ${input.sourceIndex}.`;
-  const failSteps = <T extends RunnerStatusStep | NonNullable<AsyncStatus["steps"]>[number]>(
-    steps: readonly T[],
-  ): T[] =>
+  const failSteps = <T extends RunnerStatusStep>(steps: readonly T[]): T[] =>
     steps.map((step, index) =>
       index === 0
         ? {

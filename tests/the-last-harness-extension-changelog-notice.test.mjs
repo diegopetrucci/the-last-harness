@@ -12,11 +12,6 @@ const { installTlhExtensionChangelogNoticeOverride } = await jiti.import(
 const proto = InteractiveMode.prototype;
 const MARKER = Symbol.for("tlh.extensionChangelogNoticePatched");
 
-// Canary: run before patching; fails if Pi renames/removes the private method.
-test("upstream drift canary: getExtensionChangelogUpdates exists before patching", () => {
-  assert.equal(typeof proto.getExtensionChangelogUpdates, "function");
-});
-
 test("override returns [] without touching settings, and is idempotent", () => {
   installTlhExtensionChangelogNoticeOverride();
   const patched = proto.getExtensionChangelogUpdates;

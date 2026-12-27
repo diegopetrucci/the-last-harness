@@ -39,11 +39,9 @@ export interface ReviewCommitInfo {
   kind: ReviewCommitKind;
 }
 
-export interface ReviewFileContents {
+export interface ReviewFileContents extends Pick<ReviewFile, "kind" | "mimeType"> {
   originalContent: string;
   modifiedContent: string;
-  kind: ReviewFileKind;
-  mimeType: string | null;
   originalExists: boolean;
   modifiedExists: boolean;
   originalPreviewUrl: string | null;
@@ -122,53 +120,38 @@ export type ReviewWindowMessage =
   | ReviewClipboardReadPayload
   | ReviewClipboardWritePayload;
 
-interface ReviewFileDataMessage {
+type ReviewFileRequest = Pick<
+  ReviewRequestFilePayload,
+  "requestId" | "fileId" | "scope" | "commitSha"
+>;
+
+interface ReviewFileDataMessage extends ReviewFileRequest, ReviewFileContents {
   type: "file-data";
-  requestId: string;
-  fileId: string;
-  scope: ReviewScope;
-  commitSha?: string | null;
-  originalContent: string;
-  modifiedContent: string;
-  kind: ReviewFileKind;
-  mimeType: string | null;
-  originalExists: boolean;
-  modifiedExists: boolean;
-  originalPreviewUrl: string | null;
-  modifiedPreviewUrl: string | null;
 }
 
-interface ReviewFileErrorMessage {
+interface ReviewFileErrorMessage extends ReviewFileRequest {
   type: "file-error";
-  requestId: string;
-  fileId: string;
-  scope: ReviewScope;
-  commitSha?: string | null;
   message: string;
 }
 
-interface ReviewCommitDataMessage {
+type ReviewCommitRequest = Pick<ReviewRequestCommitPayload, "requestId" | "sha">;
+
+interface ReviewCommitDataMessage extends ReviewCommitRequest {
   type: "commit-data";
-  requestId: string;
-  sha: string;
   files: ReviewFile[];
 }
 
-interface ReviewCommitErrorMessage {
+interface ReviewCommitErrorMessage extends ReviewCommitRequest {
   type: "commit-error";
-  requestId: string;
-  sha: string;
   message: string;
 }
 
-interface ReviewReviewDataMessage {
+interface ReviewReviewDataMessage extends Pick<
+  ReviewWindowData,
+  "files" | "commits" | "branchBaseRef" | "branchMergeBaseSha" | "repositoryHasHead"
+> {
   type: "review-data";
   requestId: string;
-  files: ReviewFile[];
-  commits: ReviewCommitInfo[];
-  branchBaseRef: string | null;
-  branchMergeBaseSha: string | null;
-  repositoryHasHead: boolean;
 }
 
 interface ReviewReviewDataErrorMessage {

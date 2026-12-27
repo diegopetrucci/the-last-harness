@@ -874,6 +874,49 @@ runtime_manifest_is_tlh_owned() {
   [[ "${_l1}" == '{' && "${_l2}" == '  "name": "tlh-pi-runtime",' ]]
 }
 
+# ── locks of interrupted operations ────────────────────────────────────────────
+
+# Prints ID and state of process $1, or of every member of process group -$1.
+# Slim containers have no ps.
+list_members() {
+  if [[ -r /proc/self/stat ]]; then
+    cat /proc/[0-9]*/stat 2>/dev/null |
+      sed -n 's/^\([0-9]*\) (.*) \([^ ]\) [0-9]* \([0-9]*\) .*/\1 \3 \2/p'
+  else
+    /bin/ps -A -o pid,pgid,stat
+  fi | awk -v target="$1" '$1 == target || -$2 == target { print $1, substr($3, 1, 1) }'
+}
+
+# Source of truth: hasExited in scripts/lib/tlh-install-paths.mts.
+has_exited() {
+  local _members _again
+  _members="$(list_members "$1")"
+  _again="$(list_members "$1")"
+  [[ "${_members}" == "${_again}" && ! "${_members}" =~ [^Z0-9[:space:]] ]] || return 1
+  [[ -n "${_members}" ]] || ! kill -0 -- "$1" 2>/dev/null
+}
+
+# Source of truth: recoverProfileOperation in scripts/lib/tlh-install-paths.mts.
+# Unlike the installer, always wait for the whole process group: an orphan of the
+# staging phase still writes the runtime that is about to be removed.
+# Sets ABANDONED_OWNER, the only name that may be removed from the lock.
+find_abandoned_operation() {
+  local _owners=("${OPERATION_LOCK}"/*)
+  local _token='^(staging|writer)-([a-f0-9]+)-[1-9][0-9]*-([2-9]|[1-9][0-9]+)-[a-f0-9-]{36}$'
+  [[ ! -L "${OPERATION_LOCK}" && ${#_owners[@]} -eq 1 ]] || return 1
+  [[ "${_owners[0]##*/}" =~ ${_token} ]] || return 1
+  [[ "${BASH_REMATCH[2]}" == "$(uname -n | tr -d '\n' | od -An -v -tx1 | tr -d ' \n')" ]] || return 1
+  has_exited "-${BASH_REMATCH[3]}" || return 1
+  ABANDONED_OWNER="${_owners[0]}"
+}
+
+# Source of truth: acquireInstallLock in scripts/lib/tlh-install-runtime.mts.
+runtime_lock_is_abandoned() {
+  local _owner='^\{"pid":([1-9][0-9]*),"hostname":"([^"\\]+)",'
+  [[ -f "$1/owner.json" && ! -L "$1" && "$(cat "$1/owner.json")" =~ ${_owner} ]] || return 1
+  [[ "${BASH_REMATCH[2]}" == "$(uname -n)" ]] && has_exited "${BASH_REMATCH[1]}"
+}
+
 # ── safety guard: refuse any path under normal Pi config (~/.pi) ───────────────
 # Runs before wrapper-name character validation so that traversal via ".." in
 # WRAPPER_NAME (e.g. "../.pi/agent/foo") is caught here rather than by the
@@ -906,6 +949,32 @@ fi
 
 if path_is_dangerous_recursive_target "${AGENT_DIR}" "${AGENT_DIR_COMPARE}"; then
   die "refusing dangerous recursive --agent-dir target: ${AGENT_DIR}"
+fi
+
+# Acquire before reading ownership or building a removal plan. The common
+# parent survives both recursive removals. Never break a foreign lock by age.
+OPERATION_LOCK="${PROFILE_ROOT}/.tlh-profile-operation.lock"
+OPERATION_OWNER="${OPERATION_LOCK}/uninstall-$$-${RANDOM}"
+release_profile_operation() {
+  rmdir "${OPERATION_OWNER}" 2>/dev/null || return 0
+  rmdir "${OPERATION_LOCK}" 2>/dev/null || return 0
+  if [[ "${AGENT_DIR_EXISTS:-false}" == "true" || "${PI_REMOVE_MODE:-none}" == "runtime" ]]; then
+    rmdir "${PROFILE_ROOT}" 2>/dev/null || true
+  fi
+}
+if [[ "${DRY_RUN}" != "true" && -d "${PROFILE_ROOT}" ]]; then
+  if find_abandoned_operation && rmdir "${ABANDONED_OWNER}" 2>/dev/null; then
+    rmdir "${OPERATION_LOCK}" 2>/dev/null || true
+  fi
+  mkdir -m 700 "${OPERATION_LOCK}" 2>/dev/null ||
+    die "Another TLH install, update or uninstall may be running. Check ${OPERATION_LOCK} before retrying."
+  if ! mkdir "${OPERATION_OWNER}"; then
+    rmdir "${OPERATION_LOCK}"
+    die "Could not record ownership of ${OPERATION_LOCK}"
+  fi
+  trap release_profile_operation EXIT
+elif [[ -e "${OPERATION_LOCK}" || -L "${OPERATION_LOCK}" ]] && ! find_abandoned_operation; then
+  die "Another TLH install, update or uninstall may be running. Check ${OPERATION_LOCK} before retrying."
 fi
 
 # ── detect what exists ────────────────────────────────────────────────────────
@@ -992,12 +1061,6 @@ PI_UNINSTALL_DISPLAY=""
 # Source of truth: TLH_RUNTIME_MANIFEST_NAME in scripts/lib/tlh-install-runtime.mts.
 _RUNTIME_PKG_JSON_REMOVE=false
 _RUNTIME_LOCK_JSON_REMOVE=false
-# Set to true when .tlh-runtime-install.lock exists as a non-symlink dir (migrated removal).
-# Source of truth: RUNTIME_INSTALL_LOCK_NAME in scripts/lib/tlh-install-runtime.mts.
-_RUNTIME_INSTALL_LOCK_REMOVE=false
-# Set to true when .tlh-runtime-install.lock.reclaim exists as a non-symlink dir (migrated removal).
-# Source of truth: RUNTIME_INSTALL_LOCK_RECLAIM_NAME in scripts/lib/tlh-install-runtime.mts.
-_RUNTIME_INSTALL_LOCK_RECLAIM_REMOVE=false
 
 if [[ -d "${RUNTIME_DIR}" && "${KEEP_PI}" != "true" ]]; then
   # ── ownership gate ──────────────────────────────────────────────────────────
@@ -1044,6 +1107,11 @@ if [[ -d "${RUNTIME_DIR}" && "${KEEP_PI}" != "true" ]]; then
   # special characters in RUNTIME_DIR (spaces, quotes, $, backticks, etc.).
   _runtime_rm_hint="$(printf 'rm -rf -- %q' "${RUNTIME_DIR}")"
 
+  _abandoned_runtime_lock=""
+  if runtime_lock_is_abandoned "${RUNTIME_DIR}/.tlh-runtime-install.lock"; then
+    _abandoned_runtime_lock="${RUNTIME_DIR}/.tlh-runtime-install.lock"
+  fi
+
   if [[ "${_runtime_marker_valid}" != "true" ]]; then
     # Ownership gate failed — SKIP with conditional manual-removal hint.
     REMOVE_PI=false
@@ -1072,6 +1140,10 @@ if [[ -d "${RUNTIME_DIR}" && "${KEEP_PI}" != "true" ]]; then
     done
     REMOVE_PI=false
     PI_SKIP_REASON="${RUNTIME_DIR} has a valid TLH ownership marker but the expected pi layout is missing (expected ${RUNTIME_BIN} and ${RUNTIME_DIR}/lib/node_modules/${PI_PACKAGE_NAME}). TLH-owned leftover paths that currently exist (not removed): ${_leftover_list}. If this is TLH's private runtime and you no longer need its contents, run: ${_runtime_rm_hint}; otherwise leave it"
+  elif [[ ( -z "${_abandoned_runtime_lock}" &&
+            ( -e "${RUNTIME_DIR}/.tlh-runtime-install.lock" || -L "${RUNTIME_DIR}/.tlh-runtime-install.lock" ) ) ||
+          -e "${RUNTIME_DIR}/.tlh-runtime-install.lock.reclaim" || -L "${RUNTIME_DIR}/.tlh-runtime-install.lock.reclaim" ]]; then
+    die "Cannot verify an existing runtime install lock in ${RUNTIME_DIR}. Check for an active update before retrying."
   elif [[ "${_runtime_marker_origin}" == "migrated" ]]; then
     # Marker is authoritative: origin=migrated always removes surgically,
     # regardless of install-state or co-located packages.
@@ -1092,16 +1164,6 @@ if [[ -d "${RUNTIME_DIR}" && "${KEEP_PI}" != "true" ]]; then
     if runtime_manifest_is_tlh_owned "${_lib_lock}"; then
       _RUNTIME_LOCK_JSON_REMOVE=true
     fi
-    # Remove the per-runtime install lock dir when it is a non-symlink directory.
-    _install_lock_dir="${RUNTIME_DIR}/.tlh-runtime-install.lock"
-    if [[ -d "${_install_lock_dir}" && ! -L "${_install_lock_dir}" ]]; then
-      _RUNTIME_INSTALL_LOCK_REMOVE=true
-    fi
-    # Remove the reclaim mutex dir when it is a non-symlink directory.
-    _install_lock_reclaim_dir="${RUNTIME_DIR}/.tlh-runtime-install.lock.reclaim"
-    if [[ -d "${_install_lock_reclaim_dir}" && ! -L "${_install_lock_reclaim_dir}" ]]; then
-      _RUNTIME_INSTALL_LOCK_RECLAIM_REMOVE=true
-    fi
   else
     # origin=created: exclusivity check remains an advisory tripwire before rm -rf.
     # unexpected top-level entries can DOWNGRADE to SKIP, never upgrade to delete.
@@ -1111,15 +1173,13 @@ if [[ -d "${RUNTIME_DIR}" && "${KEEP_PI}" != "true" ]]; then
     _runtime_unexpected_entry=""
     for _runtime_entry in "${RUNTIME_DIR}"/*; do
       [[ -e "${_runtime_entry}" || -L "${_runtime_entry}" ]] || continue
+      [[ "${_runtime_entry}" != "${_abandoned_runtime_lock}" ]] || continue
       _runtime_basename="${_runtime_entry##*/}"
       case "${_runtime_basename}" in
         bin|lib|node-compile-cache|"${RUNTIME_MARKER_FILENAME}") ;;
         # Transient crash-recovery dirs produced by the staged npm-ci installer;
         # source of truth: RUNTIME_*_DIR_PREFIX in scripts/lib/tlh-install-runtime.mts.
         .tlh-runtime-staging-*|.tlh-runtime-previous-*|.tlh-runtime-failed-*) ;;
-        # Per-runtime install lock dir (RUNTIME_INSTALL_LOCK_NAME) and its reclaim mutex
-        # (RUNTIME_INSTALL_LOCK_RECLAIM_NAME); both are transient crash-recovery entries.
-        .tlh-runtime-install.lock|.tlh-runtime-install.lock.reclaim) ;;
         *)
           _runtime_exclusive=false
           _runtime_unexpected_entry="${_runtime_entry}"
@@ -1228,12 +1288,6 @@ if [[ "${REMOVE_PI}" == "true" ]]; then
         if [[ "${_RUNTIME_LOCK_JSON_REMOVE}" == "true" ]]; then
           say "             and rm -f ${RUNTIME_DIR}/lib/package-lock.json (TLH runtime lock)"
         fi
-        if [[ "${_RUNTIME_INSTALL_LOCK_REMOVE}" == "true" ]]; then
-          say "             and rm -rf ${RUNTIME_DIR}/.tlh-runtime-install.lock (TLH install lock)"
-        fi
-        if [[ "${_RUNTIME_INSTALL_LOCK_RECLAIM_REMOVE}" == "true" ]]; then
-          say "             and rm -rf ${RUNTIME_DIR}/.tlh-runtime-install.lock.reclaim (TLH reclaim mutex)"
-        fi
       else
         say "  ${STEP}. would remove legacy pi (npm): ${PI_UNINSTALL_DISPLAY}"
       fi
@@ -1242,12 +1296,6 @@ if [[ "${REMOVE_PI}" == "true" ]]; then
         say "  ${STEP}. Remove migrated TLH pi from shared runtime (npm): ${PI_UNINSTALL_DISPLAY}"
         if [[ "${_RUNTIME_PKG_JSON_REMOVE}" == "true" || "${_RUNTIME_LOCK_JSON_REMOVE}" == "true" ]]; then
           say "             and TLH runtime manifest files from ${RUNTIME_DIR}/lib/"
-        fi
-        if [[ "${_RUNTIME_INSTALL_LOCK_REMOVE}" == "true" ]]; then
-          say "             and ${RUNTIME_DIR}/.tlh-runtime-install.lock"
-        fi
-        if [[ "${_RUNTIME_INSTALL_LOCK_RECLAIM_REMOVE}" == "true" ]]; then
-          say "             and ${RUNTIME_DIR}/.tlh-runtime-install.lock.reclaim"
         fi
       else
         say "  ${STEP}. Remove legacy pi (npm): ${PI_UNINSTALL_DISPLAY}"
@@ -1330,13 +1378,9 @@ if [[ "${REMOVE_PI}" == "true" ]]; then
         log "Clearing TLH runtime lock: ${RUNTIME_DIR}/lib/package-lock.json"
         removal_run rm -f "${RUNTIME_DIR}/lib/package-lock.json"
       fi
-      if [[ "${_RUNTIME_INSTALL_LOCK_REMOVE}" == "true" ]]; then
-        log "Clearing TLH install lock: ${RUNTIME_DIR}/.tlh-runtime-install.lock"
-        removal_run rm -rf "${RUNTIME_DIR}/.tlh-runtime-install.lock"
-      fi
-      if [[ "${_RUNTIME_INSTALL_LOCK_RECLAIM_REMOVE}" == "true" ]]; then
-        log "Clearing TLH reclaim mutex: ${RUNTIME_DIR}/.tlh-runtime-install.lock.reclaim"
-        removal_run rm -rf "${RUNTIME_DIR}/.tlh-runtime-install.lock.reclaim"
+      if [[ -n "${_abandoned_runtime_lock}" ]]; then
+        log "Clearing abandoned TLH install lock: ${_abandoned_runtime_lock}"
+        removal_run rm -rf "${_abandoned_runtime_lock}"
       fi
     fi
   elif [[ "${PI_REMOVE_MODE}" == "legacy" ]]; then

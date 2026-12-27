@@ -1,3 +1,5 @@
+export const SUBSCRIPTION_USAGE_PROVIDERS = ["openai-codex", "anthropic"] as const;
+
 function finiteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }

@@ -2,6 +2,9 @@
  * Async execution logic for subagent tool
  */
 
+import type { TaskParam } from "../shared/executor-types.ts";
+import { randomUUID } from "node:crypto";
+import { asyncRunIdError } from "./resume-evidence.ts";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -60,7 +63,6 @@ import {
   type ResolvedArtifactConfig,
   type ContextPressureProjection,
   type ContextUsageDiagnostics,
-  type Details,
   type MaxOutputConfig,
   type ResolvedControlConfig,
   type SubagentModelIdentity,
@@ -135,25 +137,73 @@ interface AsyncExecutionContext {
   modelScope?: ModelScopeConfig;
 }
 
-interface AsyncSingleParams {
+// The leaf is the reservation. Only its creator may hand it off to a launch.
+// A consumed reservation belongs to the runner and its normal cleanup policy.
+function reserveRun(id: string) {
+  if (asyncRunIdError(id)) throw new Error("Invalid async run id");
+  fs.mkdirSync(ASYNC_DIR, { recursive: true });
+  const dir = path.join(ASYNC_DIR, id);
+  fs.mkdirSync(dir);
+  let taken = false;
+  function release() {
+    if (taken) return;
+    taken = true;
+    fs.rmdirSync(dir);
+  }
+  try {
+    const result = path.join(RESULTS_DIR, id + ".json");
+    for (const artifact of [result, result + ".claim", getAsyncConfigPath(id)]) {
+      if (fs.lstatSync(artifact, { throwIfNoEntry: false }))
+        throw Object.assign(new Error("Async run id is already in use"), { code: "EEXIST" });
+    }
+  } catch (error) {
+    release();
+    throw error;
+  }
+  return {
+    id,
+    release,
+    take(expected: string) {
+      if (taken || id !== expected) throw new Error("Invalid async run reservation");
+      taken = true;
+    },
+  };
+}
+
+export function reserveFreshRun(nextId: () => string = randomUUID) {
+  for (let tries = 0; ; tries++) {
+    try {
+      return reserveRun(nextId());
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || tries >= 7) throw error;
+    }
+  }
+}
+
+interface AsyncLaunchOptions {
+  reservation?: ReturnType<typeof reserveRun>;
   /** Internal-only opt-in; public schemas intentionally do not expose this. */
   awaited?: boolean;
   signal?: AbortSignal;
   onUpdate?: (result: AwaitedRunResult) => void;
-  agent: string;
-  task?: string;
   telemetryProvenance?: SubagentTelemetryProvenance;
   telemetryLineage?: SubagentTelemetryLineage;
-  agentConfig: AgentConfig;
   ctx: AsyncExecutionContext;
+  availableModels?: ModelInfo[];
   cwd?: string;
-  continuationSource?: {
-    asyncDir: string;
-    runId: string;
-    index: number;
-    claimToken: string;
-    projectAgent?: ProjectAgentIdentity;
-  };
+  maxOutput?: MaxOutputConfig;
+  artifactsDir?: string;
+  artifactConfig: ResolvedArtifactConfig;
+  sessionRoot?: string;
+  controlConfig?: ResolvedControlConfig;
+}
+
+interface AsyncSingleParams extends AsyncLaunchOptions {
+  onSpawned?: (pid: number) => void;
+  agent: string;
+  task?: string;
+  agentConfig: AgentConfig;
+  continuationSource?: SubagentRunConfig["continuationSource"];
   /** Explicit ticket assignment; normalized by the model-facing boundary. */
   ticket?: string;
   /** Ticket body prepared by the parent dispatch, when available. */
@@ -164,14 +214,10 @@ interface AsyncSingleParams {
   promptVariant?: SubagentPromptVariant;
   /** Exact approved project-agent config/provenance for this child. */
   projectAgent?: ProjectAgentIdentity;
-  maxOutput?: MaxOutputConfig;
-  artifactsDir?: string;
-  artifactConfig: ResolvedArtifactConfig;
-  sessionRoot?: string;
   sessionFile?: string;
   skills?: string[];
   output?: string | boolean;
-  outputMode?: "inline" | "file-only";
+  outputMode?: OutputMode;
   outputBaseDir?: string;
   modelOverride?: string;
   /** Persisted child identity used when durable resume has no explicit override. */
@@ -184,58 +230,32 @@ interface AsyncSingleParams {
   contextPressureCrossedThresholds?: import("../../shared/types.ts").ContextPressureThreshold[];
   providerFallbackModels?: string[];
   modelFallbackNotice?: string;
-  availableModels?: ModelInfo[];
-  controlConfig?: ResolvedControlConfig;
   /** Prior persisted facts retained when this invocation revives a child. */
   priorTerminalResult?: SubagentTerminalResult;
   activeRuntimeMs?: number;
   activeRuntimeCheckpointAt?: number;
 }
 
-interface AsyncExecutionResult {
-  content: Array<{ type: "text"; text: string }>;
-  details: Details;
-  isError?: boolean;
-}
-
 /** Normalized task input for direct asynchronous parallel dispatch. */
-interface AsyncParallelTaskParams {
-  agent: string;
+interface AsyncParallelTaskParams extends Pick<
+  TaskParam,
+  "agent" | "cwd" | "outputMode" | "model" | "modelFallbackNotice" | "ticket"
+> {
   task?: string;
-  cwd?: string;
   output?: string | false;
-  outputMode?: OutputMode;
-  model?: string;
   /** Provenance preserved when the parent executor already resolved this model. */
   modelSource?: ModelSource;
   providerFallbackModels?: string[];
-  modelFallbackNotice?: string;
-  /** Explicit ticket assignment; normalized by the model-facing boundary. */
-  ticket?: string;
   /** Internal prompt policy captured for this child; absent legacy evidence is normal. */
   promptVariant?: SubagentPromptVariant;
 }
 
-interface AsyncParallelParams {
-  /** Internal-only opt-in; public schemas intentionally do not expose this. */
-  awaited?: boolean;
-  signal?: AbortSignal;
-  onUpdate?: (result: AwaitedRunResult) => void;
+interface AsyncParallelParams extends AsyncLaunchOptions {
   tasks: AsyncParallelTaskParams[];
-  telemetryProvenance?: SubagentTelemetryProvenance;
-  telemetryLineage?: SubagentTelemetryLineage;
   concurrency?: number;
   agents: AgentConfig[];
-  ctx: AsyncExecutionContext;
-  availableModels?: ModelInfo[];
-  cwd?: string;
-  maxOutput?: MaxOutputConfig;
-  artifactsDir?: string;
-  artifactConfig: ResolvedArtifactConfig;
-  sessionRoot?: string;
   sessionFilesByFlatIndex?: (string | undefined)[];
   progressDir?: string;
-  controlConfig?: ResolvedControlConfig;
   /** Exact approved project-agent captures for detached runner tasks. */
   projectAgentIdentities?: readonly ProjectAgentIdentity[];
   /** Ticket bodies prepared once by the parent dispatch, keyed by cwd and ID. */
@@ -422,7 +442,7 @@ function spawnRunner(
   }
 }
 
-function formatAsyncStartError(mode: SubagentRunMode, message: string): AsyncExecutionResult {
+function formatAsyncStartError(mode: SubagentRunMode, message: string): AwaitedRunResult {
   return {
     content: [{ type: "text", text: message }],
     isError: true,
@@ -494,18 +514,12 @@ interface AsyncRunnerPlanBuildResult {
   runnerCwd: string;
 }
 
-type AsyncParallelPlanParams = Omit<AsyncParallelParams, "artifactConfig"> & {
-  /** New plans always carry the trusted parent's fully resolved artifact policy. */
-  artifactConfig: ResolvedArtifactConfig;
-};
+type AsyncParallelPlan = AsyncRunnerPlanBuildResult | { error: string };
 
 /**
  * Build the direct parallel plan consumed by the detached runner.
  */
-export function buildAsyncRunnerPlan(
-  id: string,
-  params: AsyncParallelPlanParams,
-): AsyncRunnerPlanBuildResult | { error: string } {
+export function buildAsyncRunnerPlan(id: string, params: AsyncParallelParams): AsyncParallelPlan {
   const { tasks, agents, ctx, cwd, sessionFilesByFlatIndex } = params;
   const outputBaseDir = params.artifactsDir
     ? path.join(params.artifactsDir, "outputs", id)
@@ -809,7 +823,7 @@ function initialAsyncTelemetry(input: {
 export function executeAsyncParallel<T extends AsyncParallelParams>(
   id: string,
   params: T,
-): AsyncExecutionResult | Promise<AwaitedRunResult> {
+): AwaitedRunResult | Promise<AwaitedRunResult> {
   const {
     tasks,
     agents,
@@ -827,7 +841,7 @@ export function executeAsyncParallel<T extends AsyncParallelParams>(
   const runStartedAt = Date.now();
   const asyncDir = path.join(ASYNC_DIR, id);
   try {
-    fs.mkdirSync(asyncDir, { recursive: true });
+    (params.reservation ?? reserveRun(id)).take(id);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
@@ -839,7 +853,7 @@ export function executeAsyncParallel<T extends AsyncParallelParams>(
     };
   }
 
-  let built: AsyncRunnerPlanBuildResult | { error: string };
+  let built: AsyncParallelPlan;
   try {
     built = buildAsyncRunnerPlan(id, {
       tasks,
@@ -920,7 +934,7 @@ export function executeAsyncParallel<T extends AsyncParallelParams>(
     return awaitedOwner.promise;
   }
 
-  let spawnResult: { pid?: number; error?: string; ownership?: OwnedProcessGroupOwner };
+  let spawnResult: ReturnType<typeof spawnRunner>;
   try {
     spawnResult = spawnRunner(
       {
@@ -1206,7 +1220,7 @@ export function buildAsyncSingleRunnerPlan(
 export function executeAsyncSingle<T extends AsyncSingleParams>(
   id: string,
   params: T,
-): AsyncExecutionResult | Promise<AwaitedRunResult> {
+): AwaitedRunResult | Promise<AwaitedRunResult> {
   const {
     agent,
     agentConfig,
@@ -1250,7 +1264,7 @@ export function executeAsyncSingle<T extends AsyncSingleParams>(
 
   const asyncDir = path.join(ASYNC_DIR, id);
   try {
-    fs.mkdirSync(asyncDir, { recursive: true });
+    (params.reservation ?? reserveRun(id)).take(id);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
@@ -1334,7 +1348,7 @@ export function executeAsyncSingle<T extends AsyncSingleParams>(
     return awaitedOwner.promise;
   }
 
-  let spawnResult: { pid?: number; error?: string; ownership?: OwnedProcessGroupOwner };
+  let spawnResult: ReturnType<typeof spawnRunner>;
   try {
     spawnResult = spawnRunner(
       {
@@ -1375,6 +1389,7 @@ export function executeAsyncSingle<T extends AsyncSingleParams>(
   }
 
   if (spawnResult.pid) {
+    params.onSpawned?.(spawnResult.pid);
     awaitedOwner?.markSpawned(spawnResult.pid, spawnResult.ownership);
     ctx.pi.events.emit(SUBAGENT_ASYNC_STARTED_EVENT, {
       lifecycleArtifactVersion: SUBAGENT_LIFECYCLE_ARTIFACT_VERSION,

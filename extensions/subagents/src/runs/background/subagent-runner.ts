@@ -1,3 +1,5 @@
+import type { ActiveRuntimeCheckpointUpdate } from "../shared/active-runtime.ts";
+import type { RunnerLogInput } from "./terminal-persistence.ts";
 import { formatDuration } from "../../shared/formatters.ts";
 import { appendRecentStepOutput } from "../../shared/recent-progress.ts";
 import * as fs from "node:fs";
@@ -8,7 +10,6 @@ import { resolveArtifactConfig } from "../../shared/artifacts.ts";
 import {
   type AsyncResultArtifact,
   type AsyncStatus,
-  type ChildProcessCleanupResult,
   type CostSummary,
   type ModelAttempt,
   type SubagentRunMode,
@@ -110,26 +111,7 @@ function resetStepLiveDetail(step: RunnerStatusStep): void {
   step.recentOutput = [];
 }
 
-function writeRunLog(
-  logPath: string,
-  input: {
-    id: string;
-    mode: SubagentRunMode;
-    cwd: string;
-    startedAt: number;
-    endedAt: number;
-    steps: Array<{
-      agent: string;
-      status: string;
-      durationMs?: number;
-      processCleanup?: ChildProcessCleanupResult;
-    }>;
-    summary: string;
-    truncated: boolean;
-    artifactsDir?: string;
-    sessionFile?: string;
-  },
-): void {
+function writeRunLog(logPath: string, input: RunnerLogInput): void {
   const lines: string[] = [];
   lines.push(`# Subagent run ${input.id}`);
   lines.push("");
@@ -512,7 +494,7 @@ async function runSubagentWithInput(
    */
   const settleActiveRuntime = (
     index: number,
-    result: { activeRuntimeMs?: number; activeRuntimeCheckpointAt?: number },
+    result: Partial<ActiveRuntimeCheckpointUpdate>,
     at: number,
   ): void => {
     const tracker = statusOwner.activeRuntimeTrackers.get(index);

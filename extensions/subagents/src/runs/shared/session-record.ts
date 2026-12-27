@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createAtomicJsonWriter } from "../../shared/atomic-json.ts";
 import { parseContextUsageDiagnostics } from "../../shared/context-diagnostics.ts";
-import type { ContextUsageDiagnostics } from "../../shared/types.ts";
+import type { ContextUsageDiagnostics, KillFn } from "../../shared/types.ts";
 import {
   acquireDirectoryLock,
   checkPidLiveness,
@@ -70,11 +70,7 @@ export interface SessionLeaseHandle {
   generation: number;
 }
 
-export type FencedResult =
-  | { status: "ok"; record: SessionRecord }
-  | { status: "not-holder" }
-  | { status: "busy" }
-  | SessionRecordReadFailure;
+export type FencedResult = SessionRecordReadResult | { status: "not-holder" } | { status: "busy" };
 
 export type AcquireResult =
   | { status: "acquired"; handle: SessionLeaseHandle; record: SessionRecord }
@@ -96,11 +92,11 @@ export type CreateResult =
   | { status: "session-exists" }
   | { status: "exists" }
   | { status: "busy" }
-  | { status: "unreadable"; error: Error };
+  | Extract<SessionRecordReadFailure, { status: "unreadable" }>;
 
 export interface SessionRecordDeps {
   lockOptions?: LifecycleLockOptions;
-  kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+  kill?: KillFn;
   now?: () => number;
   /** Platform used for the process-group capability check. */
   platform?: NodeJS.Platform;

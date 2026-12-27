@@ -1,3 +1,5 @@
+import type { AwaitedRunResult } from "./awaited-run-owner.ts";
+import type { KillFn } from "../../shared/types.ts";
 import { isRoleBudgetExhausted } from "./resume-evidence.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -29,7 +31,11 @@ import {
   canonicalSubagentModelIdentity,
   modelReferenceFromIdentity,
 } from "../shared/model-fallback.ts";
-import { executeAsyncSingle, formatAsyncStartedMessage } from "../background/async-execution.ts";
+import {
+  executeAsyncSingle,
+  formatAsyncStartedMessage,
+  reserveFreshRun,
+} from "../background/async-execution.ts";
 import {
   buildRevivedAsyncTask,
   continuationResumeBlock,
@@ -101,7 +107,7 @@ import type { ExecutorDeps, SubagentParamsLike } from "../shared/executor-types.
 type AsyncResumeSourceTarget = ReturnType<typeof resolveAsyncResumeTarget> & { source: "async" };
 type ResumeSourceTarget = AsyncResumeSourceTarget;
 
-/** Persist telemetry continuation metadata into the source run's status before launching.
+/** Persist telemetry continuation metadata into the source run's status after launch.
  * Holds the lifecycle lock while reading + writing so a concurrent settle cannot race between them.
  * @internal Exported for regression testing only. */
 export function persistContinuationTelemetry(
@@ -229,7 +235,7 @@ type PausedContinuationClaim = {
   asyncDir: string;
   claimToken: string;
   rollbackReserved: () => void;
-  markSpawned: () => void;
+  markSpawned: (pid?: number) => void;
 };
 
 function revivedPressureOptions(
@@ -275,7 +281,7 @@ function claimPausedAwaitingSupervisorTarget(
   callerKey: string,
   effectiveContextWindow?: number,
   options: {
-    kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+    kill?: KillFn;
     /** Latest context usage from the session record; wins over the lifecycle step's. */
     recordContextUsage?: ContextUsageDiagnostics;
   } = {},
@@ -309,7 +315,11 @@ function claimPausedAwaitingSupervisorTarget(
     // result) before any reconciliation or claim write.
     revalidateOwnerEvidence(target, callerKey, persisted.sessionId);
     let current = persisted;
-    const recovered = recoverStaleLifecycleContinuationStatus(current, asyncDir, target.index);
+    const recovered = recoverStaleLifecycleContinuationStatus(current, asyncDir, target.index, {
+      kill: options.kill,
+      resultsDir: RESULTS_DIR,
+      sessionAdmitted: true,
+    });
     if (recovered.recovered) current = recovered.status;
     const currentStep = current.steps?.[target.index];
     if (current.state === "cancelled" || currentStep?.status === "cancelled")
@@ -417,13 +427,15 @@ function claimPausedAwaitingSupervisorTarget(
         }),
       });
     },
-    markSpawned: () => {
+    markSpawned: (pid) => {
       advanceLifecycleContinuation(
         asyncDir,
         target.index,
         decision.claimToken,
         continuationRunId,
         false,
+        undefined,
+        pid,
       );
     },
   };
@@ -442,7 +454,7 @@ async function queueLiveAsyncResume(input: {
   target: AsyncResumeSourceTarget & { kind: "live" };
   followUp: string;
   state: SubagentState;
-  kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+  kill?: KillFn;
 }): Promise<SubagentToolResult<Details>> {
   if (!input.target.asyncDir) {
     return {
@@ -1082,140 +1094,148 @@ export async function resumeAsyncRun(input: {
   }
   const { modelContextWindow } = contextPolicy;
 
-  const continuationRunId = randomUUID().slice(0, 8);
-  let claimedPause: PausedContinuationClaim | undefined;
+  const reservation = reserveFreshRun();
   try {
-    const claimDecision = claimPausedAwaitingSupervisorTarget(
-      target,
-      continuationRunId,
-      callerKey,
-      modelContextWindow,
-      { kill: input.deps.kill, recordContextUsage },
-    );
-    if (claimDecision && "blockedMessage" in claimDecision) {
+    const continuationRunId = reservation.id;
+    let claimedPause: PausedContinuationClaim | undefined;
+    try {
+      const claimDecision = claimPausedAwaitingSupervisorTarget(
+        target,
+        continuationRunId,
+        callerKey,
+        modelContextWindow,
+        { kill: input.deps.kill, recordContextUsage },
+      );
+      if (claimDecision && "blockedMessage" in claimDecision) {
+        return {
+          content: [{ type: "text", text: claimDecision.blockedMessage }],
+          isError: true,
+          details: { mode: "management", results: [] },
+        };
+      }
+      claimedPause = claimDecision;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       return {
-        content: [{ type: "text", text: claimDecision.blockedMessage }],
+        content: [{ type: "text", text: message }],
         isError: true,
         details: { mode: "management", results: [] },
       };
     }
-    claimedPause = claimDecision;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+
+    const runId = continuationRunId;
+    const artifactsDir = getArtifactsDir(parentSessionFile);
+    const resumeModelResolution = buildResumeModelResolution(target, input.params.model);
+    const restoredModelIdentity =
+      explicitResumeModel(input.params.model) || target.kind !== "revive"
+        ? undefined
+        : target.modelIdentity;
+    const sourceTelemetry: SubagentRunTelemetry | undefined =
+      target.source === "async" && "telemetry" in target
+        ? normalizeSubagentRunTelemetry(target.telemetry as SubagentRunTelemetry | undefined)
+        : undefined;
+    const continuationTelemetry = continuationTelemetryMetadata(
+      sourceTelemetry,
+      target.runId,
+      "index" in target ? target.index : undefined,
+    );
+    const continuationTelemetryProvenance: SubagentTelemetryProvenance | undefined =
+      continuationTelemetry.provenance ?? input.deps.telemetryProvenance;
+    const continuationTelemetryLineage: SubagentTelemetryLineage | undefined =
+      continuationTelemetry.lineage;
+    let spawnedPid: number | undefined;
+    let result: AwaitedRunResult;
+    try {
+      result = (input.deps.executeAsyncSingle ?? executeAsyncSingle)(runId, {
+        reservation,
+        onSpawned: (pid: number) => {
+          spawnedPid = pid;
+        },
+        agent: target.agent,
+        ...(claimedPause
+          ? {
+              continuationSource: {
+                asyncDir: claimedPause.asyncDir,
+                runId: target.runId,
+                index: target.index,
+                claimToken: claimedPause.claimToken,
+                ...(persistedProjectAuthorization
+                  ? { projectAgent: persistedProjectAuthorization.identity }
+                  : {}),
+              },
+            }
+          : {}),
+        ...(resolveTargetTicketId(target) ? { ticketId: resolveTargetTicketId(target) } : {}),
+        ...(target.source === "async" && "promptVariant" in target
+          ? { promptVariant: target.promptVariant }
+          : {}),
+        task: buildRevivedAsyncTask(target, followUp),
+        modelOverride: input.params.model,
+        ...(restoredModelIdentity ? { restoredModelIdentity } : {}),
+        ...(resumeModelResolution ? { modelResolution: resumeModelResolution } : {}),
+        ...(() => {
+          const contextUsage =
+            recordContextUsage ??
+            (target.kind === "revive" && "contextUsage" in target
+              ? target.contextUsage
+              : undefined);
+          return contextUsage ? { contextUsage } : {};
+        })(),
+        // A same-segment revival restores the latest display projection and the
+        // machine deduplication history independently. A claimed pause creates a
+        // new continuation segment and intentionally starts with neither.
+        ...revivedPressureOptions(target, claimedPause),
+        agentConfig,
+        projectAgent: persistedProjectAuthorization?.identity,
+        ctx: {
+          pi: input.deps.pi,
+          cwd: persistedProjectAuthorization?.canonicalCwd ?? input.requestCwd,
+          currentSessionId: claimedPause?.ownerSessionId ?? callerKey,
+          parentSessionId: input.ctx.sessionManager.getSessionId() ?? undefined,
+          currentModel: input.ctx.model,
+          modelScope,
+        },
+        cwd: effectiveCwd,
+        artifactsDir,
+        artifactConfig: input.artifactConfig,
+        sessionRoot: input.deps.getSubagentSessionRoot(parentSessionFile),
+        sessionFile: target.sessionFile,
+        ...priorTerminalResultForResume(target),
+        activeRuntimeMs,
+        ...(activeRuntimeCheckpointAt !== undefined ? { activeRuntimeCheckpointAt } : {}),
+        outputBaseDir: resolveSingleRunOutputBaseDir(artifactsDir, runId),
+        controlConfig: resolveControlConfig(input.deps.config.control),
+        availableModels,
+        providerFallbackModels: providerFallbackModelsForTarget(input.params),
+        modelFallbackNotice: input.params.modelFallbackNotice,
+        ...(continuationTelemetryProvenance
+          ? { telemetryProvenance: continuationTelemetryProvenance }
+          : {}),
+        ...(continuationTelemetryLineage ? { telemetryLineage: continuationTelemetryLineage } : {}),
+      }) as typeof result;
+    } catch (error) {
+      claimedPause?.rollbackReserved();
+      throw error;
+    }
+    if (result.isError) {
+      claimedPause?.rollbackReserved();
+      return result;
+    }
+
+    const revivedId = result.details.asyncId ?? runId;
+    if (claimedPause) claimedPause.markSpawned(spawnedPid);
+    else if (result.details.asyncId) persistContinuationTelemetry(target, result.details.asyncId);
+
     return {
-      content: [{ type: "text", text: message }],
-      isError: true,
-      details: { mode: "management", results: [] },
+      content: [
+        {
+          type: "text",
+          text: formatRevivedAsyncResponse(target, revivedId, result.details),
+        },
+      ],
+      details: result.details,
     };
+  } finally {
+    reservation.release();
   }
-
-  const runId = continuationRunId;
-  const artifactsDir = getArtifactsDir(parentSessionFile);
-  const resumeModelResolution = buildResumeModelResolution(target, input.params.model);
-  const restoredModelIdentity =
-    explicitResumeModel(input.params.model) || target.kind !== "revive"
-      ? undefined
-      : target.modelIdentity;
-  const sourceTelemetry: SubagentRunTelemetry | undefined =
-    target.source === "async" && "telemetry" in target
-      ? normalizeSubagentRunTelemetry(target.telemetry as SubagentRunTelemetry | undefined)
-      : undefined;
-  const continuationTelemetry = continuationTelemetryMetadata(
-    sourceTelemetry,
-    target.runId,
-    "index" in target ? target.index : undefined,
-  );
-  const continuationTelemetryProvenance: SubagentTelemetryProvenance | undefined =
-    continuationTelemetry.provenance ?? input.deps.telemetryProvenance;
-  const continuationTelemetryLineage: SubagentTelemetryLineage | undefined =
-    continuationTelemetry.lineage;
-  persistContinuationTelemetry(target, runId);
-  let result: {
-    content: Array<{ type: "text"; text: string }>;
-    details: Details;
-    isError?: boolean;
-  };
-  try {
-    result = (input.deps.executeAsyncSingle ?? executeAsyncSingle)(runId, {
-      agent: target.agent,
-      ...(claimedPause
-        ? {
-            continuationSource: {
-              asyncDir: claimedPause.asyncDir,
-              runId: target.runId,
-              index: target.index,
-              claimToken: claimedPause.claimToken,
-              ...(persistedProjectAuthorization
-                ? { projectAgent: persistedProjectAuthorization.identity }
-                : {}),
-            },
-          }
-        : {}),
-      ...(resolveTargetTicketId(target) ? { ticketId: resolveTargetTicketId(target) } : {}),
-      ...(target.source === "async" && "promptVariant" in target
-        ? { promptVariant: target.promptVariant }
-        : {}),
-      task: buildRevivedAsyncTask(target, followUp),
-      modelOverride: input.params.model,
-      ...(restoredModelIdentity ? { restoredModelIdentity } : {}),
-      ...(resumeModelResolution ? { modelResolution: resumeModelResolution } : {}),
-      ...(() => {
-        const contextUsage =
-          recordContextUsage ??
-          (target.kind === "revive" && "contextUsage" in target ? target.contextUsage : undefined);
-        return contextUsage ? { contextUsage } : {};
-      })(),
-      // A same-segment revival restores the latest display projection and the
-      // machine deduplication history independently. A claimed pause creates a
-      // new continuation segment and intentionally starts with neither.
-      ...revivedPressureOptions(target, claimedPause),
-      agentConfig,
-      projectAgent: persistedProjectAuthorization?.identity,
-      ctx: {
-        pi: input.deps.pi,
-        cwd: persistedProjectAuthorization?.canonicalCwd ?? input.requestCwd,
-        currentSessionId: claimedPause?.ownerSessionId ?? callerKey,
-        parentSessionId: input.ctx.sessionManager.getSessionId() ?? undefined,
-        currentModel: input.ctx.model,
-        modelScope,
-      },
-      cwd: effectiveCwd,
-      artifactsDir,
-      artifactConfig: input.artifactConfig,
-      sessionRoot: input.deps.getSubagentSessionRoot(parentSessionFile),
-      sessionFile: target.sessionFile,
-      ...priorTerminalResultForResume(target),
-      activeRuntimeMs,
-      ...(activeRuntimeCheckpointAt !== undefined ? { activeRuntimeCheckpointAt } : {}),
-      outputBaseDir: resolveSingleRunOutputBaseDir(artifactsDir, runId),
-      controlConfig: resolveControlConfig(input.deps.config.control),
-      availableModels,
-      providerFallbackModels: providerFallbackModelsForTarget(input.params),
-      modelFallbackNotice: input.params.modelFallbackNotice,
-      ...(continuationTelemetryProvenance
-        ? { telemetryProvenance: continuationTelemetryProvenance }
-        : {}),
-      ...(continuationTelemetryLineage ? { telemetryLineage: continuationTelemetryLineage } : {}),
-    }) as typeof result;
-  } catch (error) {
-    claimedPause?.rollbackReserved();
-    throw error;
-  }
-  if (result.isError) {
-    claimedPause?.rollbackReserved();
-    return result;
-  }
-
-  const revivedId = result.details.asyncId ?? runId;
-  claimedPause?.markSpawned();
-
-  return {
-    content: [
-      {
-        type: "text",
-        text: formatRevivedAsyncResponse(target, revivedId, result.details),
-      },
-    ],
-    details: result.details,
-  };
 }

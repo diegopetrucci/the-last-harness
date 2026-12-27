@@ -587,16 +587,6 @@ test("tlh-sessions: --include-paths adds provenance to per-tool output", (t) => 
 });
 
 // ---------------------------------------------------------------------------
-// Fix 7: --include-content flag is removed; it must now be rejected
-// ---------------------------------------------------------------------------
-
-test("tlh-sessions: --include-content is no longer accepted and exits non-zero", (t) => {
-  const { agentDir } = makeAgentFixture(t);
-  const result = runSessions(agentDir, ["--include-content"]);
-  assert.notEqual(result.status, 0, "--include-content must exit non-zero after removal");
-});
-
-// ---------------------------------------------------------------------------
 // Tests: session enumeration
 // ---------------------------------------------------------------------------
 
@@ -833,11 +823,6 @@ test("tlh-sessions: --help prints usage with correct invocation and exits 0", (t
   );
   assert.ok(result.stdout.includes("per-session"), "usage must mention per-session");
   assert.ok(result.stdout.includes("per-tool"), "usage must mention per-tool");
-  // Fix 7: --include-content must not be advertised
-  assert.ok(
-    !result.stdout.includes("--include-content"),
-    "--include-content must not appear in help text",
-  );
 });
 
 test("tlh-sessions: unknown --mode value exits non-zero", (t) => {

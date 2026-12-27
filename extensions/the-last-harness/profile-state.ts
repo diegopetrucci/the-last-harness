@@ -15,7 +15,12 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { isRecord, pathWithinOrEqual, readText, realpathForCompare } from "./common.js";
-import type { SettingsStorageLike, TlhInstallState, TlhStartupState } from "./types.js";
+import type {
+  TlhSettingsWriteResult,
+  SettingsStorageLike,
+  TlhInstallState,
+  TlhStartupState,
+} from "./types.js";
 
 function isNormalPiConfigPath(resolvedPath: string): boolean {
   const home = process.env.HOME || process.env.USERPROFILE;
@@ -366,22 +371,23 @@ function getSettingsStorageForWrite(cwd: string): SettingsStorageLike {
   return storage;
 }
 
+type SettingsWriteReceipt<TResult> = Omit<TResult, "nextContent"> &
+  Pick<TlhSettingsWriteResult, "settingsPath" | "backupPath">;
+
 export function withLockedTlhSettingsWrite<
   TResult extends { changed: boolean; nextContent?: string | undefined },
 >(
   cwd: string,
   outsideProfileError: string,
   update: (current: string | undefined) => TResult,
-): Omit<TResult, "nextContent"> & { settingsPath: string; backupPath?: string } {
+): SettingsWriteReceipt<TResult> {
   const settingsPath = tlhSettingsPathForWrite();
   if (!settingsPath) {
     throw new Error(outsideProfileError);
   }
   assertSafeTlhSettingsPath(settingsPath);
 
-  let result:
-    | (Omit<TResult, "nextContent"> & { settingsPath: string; backupPath?: string })
-    | undefined;
+  let result: SettingsWriteReceipt<TResult> | undefined;
   getSettingsStorageForWrite(cwd).withLock("global", (current) => {
     const outcome = update(current);
     const { nextContent, ...baseResult } = outcome;

@@ -10,6 +10,9 @@ import type {
   AsyncLifecycleContinuationPhase,
   AsyncPauseMetadata,
   AsyncStatus,
+  AsyncStatusStep,
+  KillFn,
+  PidLiveness,
 } from "../../shared/types.ts";
 import {
   boundSubagentAttemptFacts,
@@ -44,7 +47,7 @@ const TERMINAL_RUN_STATES = new Set(["complete", "failed", "cancelled", "paused"
 
 const ACTIVE_RUN_STATES = new Set(["queued", "running", "pausing"]);
 
-type StatusStep = NonNullable<AsyncStatus["steps"]>[number];
+type StatusStep = AsyncStatusStep;
 
 type AnyRecord = Record<string, unknown>;
 
@@ -63,7 +66,7 @@ export const isCompletedLifecycleStepState = (value: unknown): boolean =>
 export const statusStepIsTerminal = (status: string): boolean =>
   isCompletedLifecycleStepState(status) || status === "failed" || status === "cancelled";
 
-export type PidLiveness = "alive" | "dead" | "unknown";
+export type { PidLiveness };
 
 type ContinuationClaimLiveness =
   | PidLiveness
@@ -90,7 +93,7 @@ export const isLifecycleTransitionContentionError = (error: unknown): boolean =>
   error instanceof LifecycleGenerationConflictError || error instanceof LifecycleLockExhaustedError;
 
 export type LifecycleLockOptions = {
-  kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+  kill?: KillFn;
   now?: () => number;
   retryDelaysMs?: readonly number[];
 };
@@ -385,10 +388,7 @@ function completeOwner(owner: TransitionLockOwner): owner is Required<Transition
   return owner.token !== undefined && owner.pid !== undefined && owner.acquiredAt !== undefined;
 }
 
-export function checkPidLiveness(
-  pid: number,
-  kill: (pid: number, signal?: NodeJS.Signals | 0) => boolean = process.kill,
-): PidLiveness {
+export function checkPidLiveness(pid: number, kill: KillFn = process.kill): PidLiveness {
   try {
     kill(pid, 0);
     return "alive";
@@ -406,15 +406,18 @@ function recoverLock(lockPath: string, options: LifecycleLockOptions): boolean {
   // Missing, malformed, or partially written owner metadata stays protected.
   if (!completeOwner(owner) || checkPidLiveness(owner.pid, options.kill) !== "dead") return false;
 
-  // Token-scoped single-breaker: only the contender that creates this marker may
-  // break this stale owner token. Replacement owners carry a fresh token, so a
-  // breaker that re-verifies the token after winning the marker can only ever
-  // remove the lock it verified; later contenders see the changed token and back off.
+  // A breaker can itself die. Give each token its own recoverable lock, so
+  // a replacement owner can never be removed by a delayed contender.
   const breaker = breakerDir(lockPath, owner.token);
+  let release: () => void;
   try {
-    fs.mkdirSync(breaker);
+    release = acquireDirectoryLock(
+      breaker,
+      { ...options, retryDelaysMs: [] },
+      () => "Lock recovery in progress",
+    );
   } catch (error) {
-    if (codeOf(error) === "EEXIST") return false;
+    if (error instanceof LifecycleLockExhaustedError) return false;
     throw error;
   }
   try {
@@ -428,15 +431,22 @@ function recoverLock(lockPath: string, options: LifecycleLockOptions): boolean {
     )
       return false;
     try {
-      fs.rmSync(lockPath, { recursive: true, force: false });
+      retireLock(lockPath);
       return true;
     } catch (error) {
       if (codeOf(error) === "ENOENT") return false;
       throw error;
     }
   } finally {
-    fs.rmSync(breaker, { recursive: true, force: true });
+    release();
   }
+}
+
+// Removing owner.json in place would expose an empty lock if interrupted.
+function retireLock(directory: string) {
+  const retired = directory + ".retired-" + randomUUID();
+  fs.renameSync(directory, retired);
+  fs.rmSync(retired, { recursive: true, force: true });
 }
 
 /**
@@ -456,31 +466,34 @@ export function acquireDirectoryLock(
     acquiredAt: options.now?.() ?? Date.now(),
   };
   const delays = options.retryDelaysMs ?? DEFAULT_LOCK_RETRY_DELAYS_MS;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      fs.mkdirSync(directory);
-      break;
-    } catch (error) {
-      if (codeOf(error) !== "EEXIST") throw error;
+  const pending = directory + ".pending-" + owner.token;
+  fs.mkdirSync(pending);
+  try {
+    fs.writeFileSync(ownerPath(pending), JSON.stringify(owner), { encoding: "utf8", mode: 0o600 });
+    for (let attempt = 0; ; attempt++) {
+      // Never replace a legacy empty directory. Cooperating writers publish
+      // complete, nonempty directories so a concurrent rename loses atomically.
+      if (!fs.lstatSync(directory, { throwIfNoEntry: false })) {
+        try {
+          fs.renameSync(pending, directory);
+          break;
+        } catch (error) {
+          if (
+            !fs.lstatSync(directory, { throwIfNoEntry: false }) &&
+            codeOf(error) !== "EEXIST" &&
+            codeOf(error) !== "ENOTEMPTY"
+          )
+            throw error;
+        }
+      }
       if (recoverLock(directory, options)) continue;
       const delay = delays[attempt];
-      if (delay !== undefined) {
-        waitSync(delay);
-        continue;
-      }
-      throw new LifecycleLockExhaustedError(describeHeld(readLockOwner(directory)), {
-        cause: error,
-      });
+      if (delay === undefined)
+        throw new LifecycleLockExhaustedError(describeHeld(readLockOwner(directory)));
+      waitSync(delay);
     }
-  }
-
-  try {
-    fs.writeFileSync(ownerPath(directory), JSON.stringify(owner), {
-      encoding: "utf8",
-      mode: 0o600,
-    });
   } catch (error) {
-    fs.rmSync(directory, { recursive: true, force: true });
+    fs.rmSync(pending, { recursive: true, force: true });
     throw error;
   }
   let released = false;
@@ -488,8 +501,7 @@ export function acquireDirectoryLock(
     if (released) return;
     released = true;
     try {
-      if (readLockOwner(directory).token === owner.token)
-        fs.rmSync(directory, { recursive: true, force: true });
+      if (readLockOwner(directory).token === owner.token) retireLock(directory);
     } catch {
       /* Never remove an unverified replacement lock. */
     }
@@ -907,16 +919,56 @@ function readFallback(asyncDir: string, error: LifecycleLockExhaustedError): Asy
   return persisted;
 }
 
-function continuationTargetExists(
+function continuationTargetBlocks(
   sourceAsyncDir: string,
-  id: string,
-  options: { asyncDirRoot?: string; resultsDir?: string },
+  continuation: AsyncLifecycleContinuationMetadata,
+  options: ContinuationRecoveryOptions,
 ): boolean {
-  const root = path.resolve(options.asyncDirRoot ?? path.dirname(path.resolve(sourceAsyncDir)));
-  return (
-    fs.existsSync(path.join(root, id)) ||
-    Boolean(options.resultsDir && fs.existsSync(path.join(options.resultsDir, `${id}.json`)))
-  );
+  const id = continuation.continuationRunId;
+  if (!id) return continuation.phase === "launched";
+  if (path.basename(id) !== id || id === "." || id === "..") return true;
+  const dir = path.join(options.asyncDirRoot ?? path.dirname(path.resolve(sourceAsyncDir)), id);
+  try {
+    if (options.resultsDir) {
+      const result = path.join(options.resultsDir, id + ".json");
+      if (
+        fs.lstatSync(result, { throwIfNoEntry: false }) ||
+        fs.lstatSync(result + ".claim", { throwIfNoEntry: false })
+      )
+        return true;
+    }
+    const target = fs.lstatSync(dir, { throwIfNoEntry: false });
+    // Before the gate commits, the runner cannot start child work. Only a
+    // locked replacement claim can fence out a late gate on this same source.
+    if (continuation.phase === "launched") {
+      if (!options.sessionAdmitted || !options.resultsDir || continuation.launchedAt === undefined)
+        return true;
+      if (!target) return false;
+      if (!target.isDirectory()) return true;
+      const file = fs.lstatSync(path.join(dir, "status.json"), { throwIfNoEntry: false });
+      if (!file) return false;
+      if (!file.isFile()) return true;
+      // The runner publishes its initial pending step just before taking the gate.
+      const status = readStatus(dir, { cache: false });
+      return (
+        status?.runId !== id ||
+        status.pid !== continuation.ownerPid ||
+        status.state !== "running" ||
+        status.steps?.length !== 1 ||
+        status.steps[0]?.status !== "pending"
+      );
+    }
+    if (!target) return false;
+    return !(
+      options.sessionAdmitted &&
+      options.resultsDir &&
+      continuation.phase === "reserved" &&
+      target.isDirectory() &&
+      fs.readdirSync(dir).length === 0
+    );
+  } catch {
+    return true;
+  }
 }
 
 const continuationDone = (continuation?: AsyncLifecycleContinuationMetadata): boolean =>
@@ -1018,6 +1070,7 @@ export function advanceLifecycleContinuation(
   runId: string,
   finalize: boolean,
   now?: () => number,
+  runnerPid?: number,
 ): ContinuationAdvance {
   // A generation conflict means another writer committed, so retrying makes system
   // progress; loop (not recurse) so sustained contention cannot grow the stack.
@@ -1057,7 +1110,7 @@ export function advanceLifecycleContinuation(
                   lifecycle: withLifecycleContinuation(status, index, {
                     ...gate.continuation,
                     phase: "launched",
-                    ownerPid: undefined,
+                    ownerPid: runnerPid,
                     launchedAt: at,
                     continuationRunId: runId,
                   }),
@@ -1075,7 +1128,9 @@ export function advanceLifecycleContinuation(
 }
 
 interface ContinuationRecoveryOptions {
-  kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+  /** Only the locked resume path, after checking the session writer lease. */
+  sessionAdmitted?: boolean;
+  kill?: KillFn;
   now?: () => number;
   asyncDirRoot?: string;
   resultsDir?: string;
@@ -1102,10 +1157,7 @@ export function recoverStaleLifecycleContinuationStatus(
 
   const liveness = checkPidLiveness(continuation.ownerPid, options.kill);
   if (liveness !== "dead") return { status: current, recovered: false, liveness };
-  if (
-    continuation.continuationRunId &&
-    continuationTargetExists(asyncDir, continuation.continuationRunId, options)
-  )
+  if (continuationTargetBlocks(asyncDir, continuation, options))
     return { status: current, recovered: false, liveness: "blocked" };
   return {
     status: {
@@ -1169,7 +1221,7 @@ export function recoverStaleLifecycleContinuationClaim(
 export function recoverStoppedLifecycleOwnership(
   status: AsyncStatus,
   options: {
-    kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
+    kill?: KillFn;
     now?: () => number;
     /**
      * Whether a session file is a resume checkpoint (see `isResumableSessionCheckpoint`).
