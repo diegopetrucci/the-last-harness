@@ -9,8 +9,8 @@ import { assertProfilePathWithinAgent, isSymlink } from "./tlh-install-paths.mjs
 import { invalidJsonMessage, isPinnedTagRef, readJsonFile } from "./tlh-install-utils.mjs";
 import { commitSettings, settingsSnapshotText, snapshotSettings } from "./tlh-settings-cas.mjs";
 // The grammar of semver.org, which Pi applies too. npm allows a tag such as 1.2.3-a..b that only
-// looks like a version, and a tag can move.
-const EXACT_NPM_VERSION_RE = /^v?(?:0|[1-9]\d{0,14})(?:\.(?:0|[1-9]\d{0,14})){2}(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+// looks like a version, and a tag can move. The same goes for more than 256 characters.
+const EXACT_NPM_VERSION_RE = /^(?=.{1,256}$)v?(?:0|[1-9]\d{0,14})(?:\.(?:0|[1-9]\d{0,14})){2}(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const NPM_PREINSTALL_STAGE_PREFIX = ".tlh-npm-defaults-";
 // Read a settings file for a gate-check layer.  Returns:
 //   { kind: "absent" }   — file does not exist (ENOENT); contributes no hold

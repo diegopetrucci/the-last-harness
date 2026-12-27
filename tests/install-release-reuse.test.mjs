@@ -590,7 +590,13 @@ function createPi(t, packages) {
 }
 
 const HARNESS_SOURCE = "git:github.com/owner/repo@v1.0.0";
-const PINNED = ["npm:plain@1.2.3", "npm:@scope/name@1.2.3-beta.1", "npm:plain@1.2.3+build"];
+const LONGEST_VERSION = `1.2.3-${"a".repeat(250)}`;
+const PINNED = [
+  `npm:plain@${LONGEST_VERSION}`,
+  "npm:plain@1.2.3",
+  "npm:@scope/name@1.2.3-beta.1",
+  "npm:plain@1.2.3+build",
+];
 const UNPINNED = [
   "npm:plain",
   "npm:@scope/name",
@@ -600,6 +606,7 @@ const UNPINNED = [
   "npm:plain@1.2.3-test..1",
   "npm:plain@1.2.3-01",
   "npm:plain@1.2.3+",
+  `npm:plain@${LONGEST_VERSION}a`,
   "npm:plain@npm:other@1.2.3",
   "git:github.com/owner/other@v1.0.0",
   "./local-package",

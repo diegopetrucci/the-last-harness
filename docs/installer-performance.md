@@ -141,8 +141,8 @@ remain recorded here for provenance and are not part of the benchmark's `pinChan
   release needs nothing. A release that locks the same runtime dependencies
   needs only Pi's Git steps, which TLH then runs under Pi's own
   interrupted-update marker, provided that `node_modules` still has that digest.
-  The digest covers the OS release and Node ABI, so an upgrade of either rebuilds
-  the dependencies. Installs from `main`, other refs, forks, or with a custom
+  The digest covers the OS release and Node ABI, so after an upgrade of either,
+  the move to another release rebuilds the dependencies. Installs from `main`, other refs, forks, or with a custom
   `npmCommand` or a `.pi/settings.json` in the profile, and any missing record,
   difference, staged dependency, or failed step use the full Pi pass. Only a
   failed fetch ends the update, because Pi would repeat it. Like Pi, TLH names
