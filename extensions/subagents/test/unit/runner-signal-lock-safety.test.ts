@@ -20,7 +20,7 @@ async function killWriterOnce(index: number, installHandler: boolean): Promise<K
   const { TLH_TEST_NO_KILL_CLEANUP: _inherited, ...baseEnv } = process.env;
   const child = spawn(
     process.execPath,
-    ["--experimental-strip-types", "--no-warnings", HELPER, asyncDir],
+    ["--experimental-strip-types", "--no-warnings", HELPER, asyncDir, String(process.pid)],
     {
       env: installHandler ? baseEnv : { ...baseEnv, TLH_TEST_NO_KILL_CLEANUP: "1" },
       stdio: ["ignore", "pipe", "inherit"],

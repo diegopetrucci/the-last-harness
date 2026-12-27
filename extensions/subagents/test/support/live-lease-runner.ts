@@ -29,4 +29,4 @@ void runPiStreaming(
   undefined,
   { restored: false, onChildSpawned: (groupId) => lease.recordProcessGroup(groupId) },
 );
-setInterval(() => undefined, 1000);
+setTimeout(() => process.exit(), 120_000);

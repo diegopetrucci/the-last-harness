@@ -276,7 +276,7 @@ describe("session record", () => {
         { lockOptions: { retryDelaysMs: [5,10,20,40,80,160,320,640] } });
       process.stdout.write(r.status);
       // Stay alive until the parent kills us, so the lease stays held while siblings race.
-      setInterval(() => {}, 1000);
+      setTimeout(() => {}, 120_000);
     `;
     const children: ChildProcess[] = [];
     try {
