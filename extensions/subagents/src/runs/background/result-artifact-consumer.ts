@@ -41,6 +41,8 @@ export type ResultArtifactFs = Pick<
   "existsSync" | "openSync" | "closeSync" | "unlinkSync" | "readFileSync"
 >;
 
+export type ClaimCleanupMode = "release" | "commit";
+
 export interface ResultArtifactClaim {
   readonly path: string;
   /** Release an unconsumed claim so another attempt may read the artifact. */

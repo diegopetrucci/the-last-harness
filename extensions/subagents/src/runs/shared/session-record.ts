@@ -70,11 +70,7 @@ export interface SessionLeaseHandle {
   generation: number;
 }
 
-export type FencedResult =
-  | { status: "ok"; record: SessionRecord }
-  | { status: "not-holder" }
-  | { status: "busy" }
-  | SessionRecordReadFailure;
+export type FencedResult = SessionRecordReadResult | { status: "not-holder" } | { status: "busy" };
 
 export type AcquireResult =
   | { status: "acquired"; handle: SessionLeaseHandle; record: SessionRecord }
@@ -96,7 +92,7 @@ export type CreateResult =
   | { status: "session-exists" }
   | { status: "exists" }
   | { status: "busy" }
-  | { status: "unreadable"; error: Error };
+  | Extract<SessionRecordReadFailure, { status: "unreadable" }>;
 
 export interface SessionRecordDeps {
   lockOptions?: LifecycleLockOptions;

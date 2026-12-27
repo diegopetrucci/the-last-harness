@@ -35,14 +35,34 @@ import {
   type NormalizedTelemetry,
   type SubagentExecution,
 } from "./subagent-analysis-aggregation.mjs";
-import type { SubagentUsageTotals, SyntheticWakeupRecord } from "./subagent-analysis-types.mjs";
+import type {
+  SubagentCoverage,
+  SubagentUsageTotals,
+  SyntheticWakeupRecord,
+} from "./subagent-analysis-types.mjs";
 
-export interface WakeupCounters {
-  completionNotifications: number;
-  controlNotifications: number;
-  legacyProseNotifications: number;
-  malformedCompletionDetails: number;
-  malformedControlDetails: number;
+export interface WakeupCounters extends Pick<
+  SubagentCoverage["evidence"],
+  | "completionNotifications"
+  | "controlNotifications"
+  | "legacyProseNotifications"
+  | "malformedCompletionDetails"
+  | "malformedControlDetails"
+  | "completionBatchesObserved"
+  | "completionBatchesComplete"
+  | "completionBatchesIncomplete"
+  | "completionBatchesMixedLegacy"
+  | "completionBatchChunksObserved"
+  | "completionBatchChunksValid"
+  | "completionBatchChunksInvalid"
+  | "completionBatchStateEvictions"
+  | "completionFlushStateEvictions"
+  | "completionBatchChunksDeduplicated"
+  | "completionBatchChunksDuplicate"
+  | "completionBatchChunksMissing"
+  | "completionBatchEntriesObserved"
+  | "completionBatchEntriesWithoutTelemetry"
+> {
   completionDetailsMissing: number;
   controlDetailsMissing: number;
   wakeupsObserved: number;
@@ -59,21 +79,6 @@ export interface WakeupCounters {
   nativeWakeupsObserved: number;
   /** Native-eligible sources replaced by a later source before any assistant turn. */
   supersededSources: number;
-  completionBatchesObserved: number;
-  completionBatchesComplete: number;
-  completionBatchesIncomplete: number;
-  completionBatchesMixedLegacy: number;
-  completionBatchChunksObserved: number;
-  completionBatchChunksValid: number;
-  completionBatchChunksInvalid: number;
-  completionBatchStateEvictions: number;
-  /** Number of flush-level tombstones evicted under the bounded state limit. */
-  completionFlushStateEvictions: number;
-  completionBatchChunksDeduplicated: number;
-  completionBatchChunksDuplicate: number;
-  completionBatchChunksMissing: number;
-  completionBatchEntriesObserved: number;
-  completionBatchEntriesWithoutTelemetry: number;
 }
 
 export interface WakeupAnalysisContext {
@@ -90,10 +95,10 @@ export interface WakeupAnalysisContext {
 }
 
 type WakeSource = {
-  kind: "completion" | "control";
+  kind: SyntheticWakeupRecord["kind"];
   key: string;
   runIds: string[];
-  nudgeKind: "completion" | "control";
+  nudgeKind: SyntheticWakeupRecord["kind"];
   /**
    * True only when the source's structured details carry a literal
    * `triggersTurn: true`, i.e. the message itself started a nudge-less wake run.
@@ -112,12 +117,10 @@ type ActiveWake = {
   registration: WakeupRegistration;
 };
 
-type CompletionBatchState = {
-  batchId: string;
-  batchCount: number;
-  flushId: string;
-  flushIndex: number;
-  flushCount: number;
+type CompletionBatchState = Pick<
+  ParsedCompletionBatch,
+  "batchId" | "batchCount" | "flushId" | "flushIndex" | "flushCount"
+> & {
   chunks: Set<number>;
   chunkDigests: Map<number, string>;
   runIds: Set<string>;
@@ -135,15 +138,10 @@ type CompletionBatchState = {
 };
 
 /** Flush-level membership survives batch-state eviction as a tombstone. */
-type CompletionFlushState = {
-  flushId: string;
-  flushCount: number;
-  members: Map<number, CompletionBatchState>;
-  invalid: boolean;
-  sourceRegistered: boolean;
-  wakeSourceKey?: string;
-  wakeupRegistration?: WakeupRegistration;
-};
+type CompletionFlushState = Pick<
+  CompletionBatchState,
+  "flushId" | "flushCount" | "invalid" | "sourceRegistered" | "wakeSourceKey" | "wakeupRegistration"
+> & { members: Map<number, CompletionBatchState> };
 
 type WakeState = {
   pendingSource?: WakeSource;
@@ -934,7 +932,7 @@ function startWake(
 function handleNudge(
   context: WakeupAnalysisContext,
   state: WakeState,
-  nudgeKind: "completion" | "control",
+  nudgeKind: SyntheticWakeupRecord["kind"],
 ): void {
   if (state.activeWake) {
     finishWakeup(context, state.activeWake, "ambiguous-next-turn");

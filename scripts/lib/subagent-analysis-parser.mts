@@ -560,7 +560,7 @@ export function parseTelemetryLineage(
         };
       })()
     : undefined;
-  const continuations: Array<{ sourceStepIndex?: number; continuationRunId: string }> = [];
+  const continuations: NonNullable<TelemetryLineage["continuations"]> = [];
   if (Array.isArray(value.continuations)) {
     for (const entry of value.continuations) {
       if (!isObject(entry)) continue;
