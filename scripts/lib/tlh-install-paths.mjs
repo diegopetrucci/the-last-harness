@@ -1,7 +1,10 @@
 // Generated from scripts/lib/tlh-install-paths.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, renameSync, rmSync, } from "node:fs";
-import { homedir } from "node:os";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, renameSync, rmSync, rmdirSync, } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 const DEFAULT_VALID_UPDATE_TRACKS = Object.freeze([
     "latest-release",
     "pinned-tag",
@@ -191,4 +194,109 @@ export function assertSafeSettingsTarget(config, options = {}) {
     if (settingsBase !== "settings.json") {
         throw new Error(`unexpected Pi settings filename: ${config.settingsPath}`);
     }
+}
+function listProcesses() {
+    // Slim containers have no ps.
+    const lines = existsSync("/proc/self/stat")
+        ? readdirSync("/proc").map((entry) => {
+            try {
+                const stat = readFileSync(join("/proc", entry, "stat"), "utf8");
+                return stat.replace(/^(\d+) \(.*\) (\S) \d+ (\d+) .*$/s, "$1 $3 $2");
+            }
+            catch {
+                return ""; // Not a process, or it exited in the meantime.
+            }
+        })
+        : spawnSync("/bin/ps", ["-A", "-o", "pid,pgid,stat"], { encoding: "utf8" }).stdout?.split("\n");
+    return (lines ?? []).flatMap((line) => {
+        const [, pid, group, state] = /^\s*(\d+)\s+(\d+)\s+(\S)/.exec(line) ?? [];
+        return state ? [{ pid: Number(pid), group: Number(group), state }] : [];
+    });
+}
+// Takes a process ID, or a negated process group ID as kill() does. Only the
+// kernel sees a whole group at once: a process can hand over to a new one while
+// the list is read. But the kernel also counts processes that exited and were
+// never collected, which a container without an init keeps forever. Every
+// handover there leaves one more of them, so two equal lists rule it out.
+function hasExited(target) {
+    try {
+        process.kill(target, 0);
+    }
+    catch (error) {
+        if (isErrnoException(error) && error.code === "ESRCH")
+            return true;
+    }
+    const list = () => listProcesses().filter(({ pid, group }) => (target > 0 ? pid === target : group === -target));
+    const [members, again] = [list(), list()];
+    return (members.length > 0 &&
+        members.every(({ state }) => state === "Z") &&
+        isDeepStrictEqual(members, again));
+}
+// Shared with uninstall.sh. Neither operation may erase the other one's
+// lock, even when removing the whole runtime or replacing an agent tree.
+export function acquireProfileOperation(agentDir) {
+    const root = dirname(resolve(agentDir));
+    if (pathIsProtectedPiConfig(root) || pathIsProtectedPiConfig(agentDir))
+        throw new Error("Cannot lock normal Pi config");
+    mkdirSync(root, { recursive: true });
+    const lock = join(root, ".tlh-profile-operation.lock");
+    const host = Buffer.from(hostname()).toString("hex");
+    // Children stay in this group when their parent exits. 0 means unknown.
+    const group = listProcesses().find(({ pid }) => pid === process.pid)?.group ?? 0;
+    const token = [host, process.pid, group, randomUUID()].join("-");
+    let owner = join(lock, "staging-" + token);
+    try {
+        mkdirSync(lock, { mode: 0o700 });
+    }
+    catch (error) {
+        if (!isErrnoException(error) || error.code !== "EEXIST")
+            throw error;
+        if (!recoverProfileOperation(lock, host))
+            throw new Error("Another TLH install, update or uninstall may be running. Check " +
+                lock +
+                " before retrying.");
+        mkdirSync(lock, { mode: 0o700 });
+    }
+    try {
+        mkdirSync(owner);
+    }
+    catch (error) {
+        rmdirSync(lock);
+        throw error;
+    }
+    return {
+        beginProfileWrites() {
+            // A child writing the shared profile can outlive its parent. Switch
+            // before spawning so that a crash leaves a token that waits for it.
+            const writer = join(lock, "writer-" + token);
+            renameSync(owner, writer);
+            owner = writer;
+        },
+        release() {
+            rmdirSync(owner);
+            rmdirSync(lock);
+        },
+    };
+}
+// An interrupted operation on this host can be reclaimed: in staging once its
+// process is gone, as a writer once its whole process group is. An uninstaller,
+// unknown marker or unreadable process list always blocks. Only the contender
+// that removes this exact unique owner name may remove the empty parent.
+// uninstall.sh follows these rules too, but always waits for the group.
+function recoverProfileOperation(lock, host) {
+    if (!lstatSync(lock).isDirectory())
+        return false;
+    const entries = readdirSync(lock);
+    if (entries.length !== 1)
+        return false;
+    const token = entries[0];
+    // Group 1 is excluded because kill(-1) means every process.
+    const match = /^(staging|writer)-([a-f0-9]+)-([1-9][0-9]*)-([2-9]|[1-9][0-9]+)-[a-f0-9-]{36}$/.exec(token);
+    if (!match || match[2] !== host)
+        return false;
+    if (!hasExited(match[1] === "staging" ? Number(match[3]) : -Number(match[4])))
+        return false;
+    rmdirSync(join(lock, token));
+    rmdirSync(lock);
+    return true;
 }

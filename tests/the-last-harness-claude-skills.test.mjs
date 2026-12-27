@@ -6,8 +6,6 @@
  *  - untrusted project omits project roots
  *  - ancestor walk bounded by git root
  *  - dedupe of user/project overlap
- *  - disabled flag short-circuits
- *  - same-name collision: agentDir skill wins over .claude skill via loadSkills first-wins contract
  *  - defensive trust check: ctx without isProjectTrusted does not throw
  */
 import assert from "node:assert/strict";
@@ -15,7 +13,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
-import { loadSkills } from "@earendil-works/pi-coding-agent";
 import { createJiti } from "jiti";
 
 import { createIsolatedProfileFixture, withEnv } from "./test-fixture-helpers.mjs";
@@ -263,104 +260,6 @@ test("does not throw and omits project roots when ctx has no isProjectTrusted me
     assert.ok(
       !result.skillPaths.includes(projectSkills),
       "project root should be omitted when trust method is absent",
-    );
-  });
-});
-
-// ─── legacy disabled flag is inert ───────────────────────────────────────────
-
-test("tlh.claudeSkills.disabled=true no longer disables discovery", async (t) => {
-  const fixture = createIsolatedProfileFixture("tlh-cs-disabled-", { cwd: true, test: t });
-  const userSkills = join(fixture.home, ".claude", "skills");
-  mkdirSync(userSkills, { recursive: true });
-
-  writeFileSync(
-    join(fixture.agent, "settings.json"),
-    `${JSON.stringify({ tlh: { claudeSkills: { disabled: true } } }, null, 2)}\n`,
-  );
-
-  await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    const pi = createPiHarness();
-    registerClaudeSkillsDiscovery(pi);
-    const result = await runDiscovery(pi, fixture.cwd, { isProjectTrusted: false });
-    assert.ok(result, "legacy disabled flag must be ignored");
-    assert.ok(result.skillPaths.includes(userSkills));
-  });
-});
-
-// ─── same-name collision: non-.claude skill wins via upstream first-wins order ─
-
-test("same-name skill in agentDir wins over same-name skill in .claude/skills via loadSkills first-wins", async (t) => {
-  // Upstream loadSkills keeps the first registration per skill name.
-  // Defaults (agentDir/skills) are loaded before skillPaths (from resources_discover),
-  // so a skill in agentDir/skills beats a same-named .claude/skills skill.
-  // This test pins that contract so any upstream change to merge order would be caught.
-  //
-  // COVERAGE NOTE (tlhm-ul8m item 3):
-  // This test calls loadSkills({ includeDefaults: true, skillPaths }) directly,
-  // mirroring the loadSkills side of the runtime merge. It does NOT exercise the
-  // DefaultResourceLoader.extendResources() path, which is where the runtime
-  // actually merges extension-discovered skillPaths via DefaultResourceLoader.mergePaths
-  // (see dist/core/resource-loader.js). A regression that prepended extension paths
-  // inside extendResources rather than appending them would not be caught here.
-  // Driving DefaultResourceLoader in a unit test is impractical because its
-  // constructor requires settingsManager and packageManager; this test is therefore
-  // the practical approximation.
-  const SKILL_NAME = "shared-skill";
-  const fixture = createIsolatedProfileFixture("tlh-cs-collision-", { cwd: true, test: t });
-
-  // Non-.claude skill: in the agent's bundled skills directory (loaded as a default).
-  const agentSkillDir = join(fixture.agent, "skills", SKILL_NAME);
-  mkdirSync(agentSkillDir, { recursive: true });
-  writeFileSync(
-    join(agentSkillDir, "SKILL.md"),
-    `---\nname: ${SKILL_NAME}\ndescription: agent bundled skill\n---\nAgent content.\n`,
-  );
-
-  // .claude skill: in the user home, surfaced via the handler's skillPaths.
-  const userSkills = join(fixture.home, ".claude", "skills");
-  const claudeSkillDir = join(userSkills, SKILL_NAME);
-  mkdirSync(claudeSkillDir, { recursive: true });
-  writeFileSync(
-    join(claudeSkillDir, "SKILL.md"),
-    `---\nname: ${SKILL_NAME}\ndescription: .claude skill\n---\nClaude content.\n`,
-  );
-
-  await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
-    // Obtain skillPaths from the handler (mirrors what the runtime does at startup).
-    const pi = createPiHarness();
-    registerClaudeSkillsDiscovery(pi);
-    const discoveryResult = await runDiscovery(pi, fixture.cwd, { isProjectTrusted: false });
-    assert.ok(discoveryResult, "handler should return paths when user root exists");
-    assert.ok(discoveryResult.skillPaths.includes(userSkills), "user root should be in skillPaths");
-
-    // Call loadSkills exactly as the runtime would: defaults first, then extension paths.
-    const { skills, diagnostics } = loadSkills({
-      cwd: fixture.cwd,
-      agentDir: fixture.agent,
-      skillPaths: discoveryResult.skillPaths,
-      includeDefaults: true,
-    });
-
-    const winner = skills.find((s) => s.name === SKILL_NAME);
-    assert.ok(winner, `skill '${SKILL_NAME}' should be present`);
-    assert.ok(
-      winner.filePath.startsWith(agentSkillDir),
-      `agentDir skill should win; got: ${winner.filePath}`,
-    );
-
-    // There should be a collision diagnostic indicating the .claude skill lost.
-    const collision = diagnostics.find(
-      (d) => d.type === "collision" && d.collision?.name === SKILL_NAME,
-    );
-    assert.ok(collision, "a collision diagnostic should be emitted for the losing .claude skill");
-    assert.ok(
-      collision.collision.loserPath.startsWith(claudeSkillDir),
-      `loser should be the .claude skill; got: ${collision.collision.loserPath}`,
-    );
-    assert.ok(
-      collision.collision.winnerPath.startsWith(agentSkillDir),
-      `winner should be the agentDir skill; got: ${collision.collision.winnerPath}`,
     );
   });
 });

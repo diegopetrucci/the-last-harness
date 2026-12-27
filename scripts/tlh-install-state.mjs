@@ -7,6 +7,7 @@ import {
   assertNotInNormalPiConfig,
   assignOptionValue,
   readOptionValue,
+  validateUpdateTarget,
 } from "./lib/tlh-install-utils.mjs";
 import { writeSafeProfileFile } from "./lib/tlh-safe-profile-write.mjs";
 
@@ -46,6 +47,7 @@ Options:
   --commit-subject SUBJECT          Installed TLH checkout HEAD subject (optional)
   --commit-sha SHA                  Installed TLH checkout HEAD SHA (optional)
   --pi-installed-by-tlh BOOL        Whether TLH installed Pi globally (true|false; omit to leave field absent)
+  --applying                        Record ownership while setup is still in progress
   --dry-run                         Print intended changes without writing
   --quiet                           Suppress non-essential output
   -h, --help                        Show this help
@@ -76,6 +78,10 @@ function parseArgs(argv) {
     const arg = argv[index];
     if (arg === "-h" || arg === "--help") {
       args.help = true;
+      continue;
+    }
+    if (arg === "--applying") {
+      args.applying = true;
       continue;
     }
     if (arg === "--dry-run") {
@@ -196,6 +202,7 @@ function validateArgs(args) {
   ]) {
     if (!args[key]) throw new Error(`${flag} is required`);
   }
+  validateUpdateTarget(args.repo, args.track, args.ref);
 }
 
 function parseBoolean(value, flag) {
@@ -230,7 +237,9 @@ function buildState(args) {
     agentDir: args.agentDir,
     binDir: args.binDir,
     wrapperName: args.wrapperName,
-    installedAt: new Date().toISOString(),
+    ...(args.applying
+      ? { installPhase: "applying" }
+      : { installPhase: "ready", installedAt: new Date().toISOString() }),
   };
   const commitSubject = args.commitSubject?.trim();
   if (commitSubject) {

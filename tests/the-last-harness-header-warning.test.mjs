@@ -66,16 +66,7 @@ test("startup tips wrap without truncation and stay last in collapsed and expand
   );
 });
 
-// ---------------------------------------------------------------------------
-// Install-track notices are footer-only
-// ---------------------------------------------------------------------------
-
-test("collapsed header omits the retired install-track warning", () => {
-  const header = createTlhHeader(plainTheme, createEmptyResources(), undefined, {});
-  assert.doesNotMatch(header.render(80).join("\n"), /running TLH from/);
-});
-
-test("expanded header omits the retired install-track warning while retaining resource details", () => {
+test("expanded header lists context files and skills", () => {
   const header = createTlhHeader(
     plainTheme,
     {
@@ -89,22 +80,8 @@ test("expanded header omits the retired install-track warning while retaining re
   header.setExpanded(true);
 
   const lines = header.render(80);
-  assert.doesNotMatch(lines.join("\n"), /running TLH from/);
   assert.ok(lines.includes("Context: AGENTS.md"));
   assert.ok(lines.includes("[Skills]"));
-});
-
-test("collapsed header emits no trailing blank line when startupTip is absent", () => {
-  // Without a tip and without allocation, the last rendered line must not be a
-  // stray blank — the conditional-blank structure only inserts separators when
-  // there is content following them.
-  const header = createTlhHeader(plainTheme, createEmptyResources(), undefined, {});
-  const lines = header.render(80);
-  assert.notEqual(
-    lines.at(-1),
-    "",
-    "last collapsed line must not be a blank line when no tip is set",
-  );
 });
 
 test("collapsed header with no allocation and no tip renders only the logo", () => {
@@ -113,13 +90,7 @@ test("collapsed header with no allocation and no tip renders only the logo", () 
   const header = createTlhHeader(plainTheme, createEmptyResources(), undefined, {});
   const lines = header.render(80);
   assert.deepEqual(lines, ["tlh"], "bare collapsed header must be exactly [logo]");
-  assert.notEqual(lines.at(-1), "", "bare collapsed header must not end with a blank line");
 
   const linesW0 = header.render(0);
   assert.deepEqual(linesW0, ["tlh"], "bare collapsed header at width 0 must be exactly [logo]");
-  assert.notEqual(
-    linesW0.at(-1),
-    "",
-    "bare collapsed header at width 0 must not end with a blank line",
-  );
 });

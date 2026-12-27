@@ -246,10 +246,20 @@ export function listStaleRuntimeEntries(prefix: string): string[] {
  * Remove stale staging/previous dirs left by previously crashed runs.
  * Safe to call only when the prefix is TLH-owned (caller verified).
  */
-export function cleanupStaleRuntimeDirs(prefix: string): void {
+export function cleanupStaleRuntimeDirs(
+  prefix: string,
+  keep: (entry: string) => boolean = () => false,
+): void {
   for (const entry of listStaleRuntimeEntries(prefix)) {
-    // Dirs use recursive; files use force-only. recursive+force covers both.
-    rmSync(entry, { recursive: true, force: true });
+    if (keep(entry)) continue;
+    try {
+      // Dirs use recursive; files use force-only. recursive+force covers both.
+      rmSync(entry, { recursive: true, force: true });
+    } catch (error) {
+      // After Ctrl+C, npm still tidies up its staging dir for some seconds.
+      // Nothing else uses that dir, so leave the rest to the next cleanup.
+      if ((error as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw error;
+    }
   }
 }
 
@@ -1033,9 +1043,7 @@ export function provisionPiRuntime(
       const name = basename(entry);
       return name.startsWith(RUNTIME_PREVIOUS_DIR_PREFIX);
     };
-    for (const entry of listStaleRuntimeEntries(prefix)) {
-      if (!isRecoverableBackup(entry)) rmSync(entry, { recursive: true, force: true });
-    }
+    cleanupStaleRuntimeDirs(prefix, isRecoverableBackup);
 
     // ── Create staging dir and copy shipped manifest ──────────────────────────
     mkdirSync(prefix, { recursive: true });

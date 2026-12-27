@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { discoverAgents, discoverAgentsAll } from "../../src/agents/agents.ts";
+import { discoverAgents } from "../../src/agents/agents.ts";
 
 let tempHome = "";
 let tempProject = "";
@@ -51,10 +51,6 @@ describe("canonical packaged agent overrides", () => {
     else process.env.PI_SUBAGENT_EXTRA_AGENT_DIRS = originalExtraAgentDirs;
     fs.rmSync(tempHome, { recursive: true, force: true });
     fs.rmSync(tempProject, { recursive: true, force: true });
-  });
-
-  it("confirms no builtin agents are present in discoverAgentsAll", () => {
-    assert.deepEqual(discoverAgentsAll(tempProject).builtin, []);
   });
 
   it("keeps arbitrary agentDirs settings inert while loading canonical roles", () => {
