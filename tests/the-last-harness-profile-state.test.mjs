@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  rmdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
@@ -209,5 +216,27 @@ test("writeTlhStateFileAtomicallyCore returns false when O_NOFOLLOW is undefined
     const result = __testing.writeTlhStateFileAtomicallyCore(statePath, '{"x":1}\n', undefined);
     assert.equal(result, false, "must return false when O_NOFOLLOW flag is undefined");
     assert.equal(existsSync(statePath), false, "must not write when O_NOFOLLOW is undefined");
+  });
+});
+
+test("startup merges read fresh fields after a competing writer releases the lock", async (t) => {
+  const fixture = createIsolatedProfileFixture("tlh-startup-lock-", { test: t });
+  await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
+    const file = tlhStartupStatePath();
+    mkdirSync(file + ".lock", { recursive: true });
+    const wait = t.mock.method(Atomics, "wait", () => {
+      writeFileSync(
+        file,
+        JSON.stringify({ lastSeenVersion: "1.2.3", updateCheck: { lastNotifiedVersion: "2.0.0" } }),
+      );
+      rmdirSync(file + ".lock");
+    });
+    updateTlhStartupState({ updateCheck: { checkedAt: "now" } });
+    assert.equal(wait.mock.callCount(), 1);
+    assert.deepEqual(readTlhStartupState(), {
+      lastSeenVersion: "1.2.3",
+      updateCheck: { lastNotifiedVersion: "2.0.0", checkedAt: "now" },
+    });
+    assert.equal(existsSync(file + ".lock"), false);
   });
 });

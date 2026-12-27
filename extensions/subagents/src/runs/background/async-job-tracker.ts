@@ -15,7 +15,7 @@ import {
   type SubagentAsyncRestoredEvent,
 } from "../../shared/types.ts";
 import { readStatus } from "../../shared/utils.ts";
-import { reconcileAsyncRun } from "./stale-run-reconciler.ts";
+import { checkPidLiveness, reconcileAsyncRun } from "./stale-run-reconciler.ts";
 import { scanAsyncRunsForRestore, type AsyncRunSummary } from "./async-status.ts";
 import type { AsyncStatusReadOptions } from "../../shared/utils.ts";
 import { parsePersistedChildLocationSnapshot } from "../../shared/child-location.ts";
@@ -39,6 +39,7 @@ interface AsyncJobTrackerOptions {
 const CONTROL_EVENT_READ_CHUNK_BYTES = 64 * 1024;
 const MAX_CONTROL_EVENT_LINE_BYTES = 1024 * 1024;
 const CONTROL_EVENT_SCAN_WINDOW_BYTES = 2 * 1024 * 1024;
+const LAUNCH_GRACE_MS = 30_000;
 const COMPLETION_RETENTION_STATES = new Set<string>(["complete", "failed", "paused", "cancelled"]);
 
 function isRecordValue(value: unknown): value is Record<string, unknown> {
@@ -403,7 +404,22 @@ export function createAsyncJobTracker(
           ) {
             scheduleCleanup(job.asyncId);
           }
-          if (job.status === "queued") {
+          if (
+            (job.status === "queued" || job.status === "running") &&
+            job.startedAt !== undefined &&
+            phraseSlotNow - job.startedAt >= LAUNCH_GRACE_MS &&
+            job.pid !== undefined &&
+            Number.isSafeInteger(job.pid) &&
+            job.pid > 0 &&
+            checkPidLiveness(job.pid, options.kill) === "dead" &&
+            !fs.existsSync(path.join(job.asyncDir, "status.json")) &&
+            !fs.existsSync(path.join(resultsDir, job.asyncId + ".json"))
+          ) {
+            job.status = "failed";
+            job.updatedAt = phraseSlotNow;
+            job.pid = undefined;
+            scheduleCleanup(job.asyncId);
+          } else if (job.status === "queued") {
             job.status = "running";
             job.updatedAt = Date.now();
           }
@@ -432,7 +448,7 @@ export function createAsyncJobTracker(
     const telemetry = normalizeSubagentRunTelemetry(info.telemetry);
     if (typeof state.currentSessionId === "string" && info.sessionId !== state.currentSessionId)
       return;
-    const now = Date.now();
+    const now = nowMs();
     const asyncDir = info.asyncDir ?? path.join(asyncDirRoot, info.id);
     const agents = info.agents?.length ? info.agents : info.agent ? [info.agent] : undefined;
     const newJob: AsyncJobState = {
@@ -488,6 +504,24 @@ export function createAsyncJobTracker(
           : canonicalLifecycleState(result.state);
       job.updatedAt = Date.now();
       if (result.asyncDir) job.asyncDir = result.asyncDir;
+      // The event has no authoritative per-child snapshot. Drop the active
+      // projection until the next status read provides terminal rows.
+      job.runningSteps = 0;
+      if (
+        job.steps?.some(
+          (step) =>
+            step.status === "running" || step.status === "pausing" || step.status === "pending",
+        )
+      ) {
+        job.steps = undefined;
+        job.completedSteps = undefined;
+        job.currentStep = undefined;
+      }
+      job.activityState = undefined;
+      job.currentTool = undefined;
+      job.currentToolStartedAt = undefined;
+      job.currentPath = undefined;
+      job.interruptRequestedAt = undefined;
     }
     if (state.lastUiContext) {
       rerenderWidget(state.lastUiContext);

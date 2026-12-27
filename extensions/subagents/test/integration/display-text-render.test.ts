@@ -37,7 +37,7 @@ describe("TUI display boundaries", () => {
               task: unsafe,
               currentTool: unsafe,
               currentToolArgs: unsafe,
-              recentTools: [{ tool: unsafe, args: unsafe, endMs: 1 }],
+              recentTools: [{ tool: unsafe, args: unsafe, endMs: 1, output: [unsafe] }],
               recentOutput: [unsafe],
               toolCount: 1,
               tokens: 0,
@@ -141,7 +141,7 @@ describe("TUI display boundaries", () => {
           status: "running",
           recentTools: [
             { tool: "inspect", args: `arg-one\r\n${fakeStatusRow}`, endMs: 1 },
-            { tool: "binary-tool", args: binary, endMs: 2 },
+            { tool: "binary-tool", args: binary, endMs: 2, output: [binary] },
           ],
           recentOutput: [`recent-one\r\nrecent-two`, binary],
         },
@@ -159,7 +159,7 @@ describe("TUI display boundaries", () => {
       rows.filter((row) => row.includes("recent-one") && row.includes("recent-two")).length,
       1,
     );
-    assert.equal(rows.filter((row) => row.includes(BINARY_CONTENT_PLACEHOLDER)).length, 2);
+    assert.equal(rows.filter((row) => row.includes(BINARY_CONTENT_PLACEHOLDER)).length, 3);
     assert.equal(rows.filter((row) => row.trimStart().startsWith("⎿  fake-widget-row")).length, 0);
     assert.equal(rows.filter((row) => row.includes("⎿  fake-widget-row")).length, 1);
   });
@@ -175,7 +175,7 @@ describe("TUI display boundaries", () => {
       currentToolArgs: "--flag",
       recentTools: [
         { tool: "card-tool", args: "card-arg-one\r\n  ⎿  fake-card-row", endMs: 1 },
-        { tool: "card-binary-tool", args: binary, endMs: 2 },
+        { tool: "card-binary-tool", args: binary, endMs: 2, output: [binary] },
       ],
       recentOutput: ["card-recent-one\r\ncard-recent-two", binary],
       toolCount: 1,
@@ -217,7 +217,7 @@ describe("TUI display boundaries", () => {
     assert.notEqual(documentRowOne, -1);
     assert.notEqual(documentRowTwo, -1);
     assert.notEqual(documentRowOne, documentRowTwo);
-    assert.equal(expandedRows.filter((row) => row.includes(BINARY_CONTENT_PLACEHOLDER)).length, 2);
+    assert.equal(expandedRows.filter((row) => row.includes(BINARY_CONTENT_PLACEHOLDER)).length, 3);
     assert.equal(
       expandedRows.filter((row) => row.trimStart().startsWith("⎿  fake-card-row")).length,
       0,
@@ -437,7 +437,7 @@ describe("TUI display boundaries", () => {
           status: "running",
           currentTool: unsafe,
           currentToolArgs: unsafe,
-          recentTools: [{ tool: unsafe, args: unsafe, endMs: 1 }],
+          recentTools: [{ tool: unsafe, args: unsafe, endMs: 1, output: [unsafe] }],
           recentOutput: [unsafe],
         },
       ],

@@ -12,6 +12,7 @@ import type { SubagentLiveDetailController } from "./subagent-shortcuts.ts";
 import type { ProjectAgentIdentity } from "../agents/project-agent-loader.ts";
 import type { ChildLocationSnapshot } from "./child-location.ts";
 import { MAX_PARALLEL_CONCURRENCY, MAX_TOP_LEVEL_PARALLEL_TASKS } from "./parallel-limits.ts";
+import type { RecentTool } from "./recent-progress.ts";
 import type { SubagentTerminationReason } from "./termination-reasons.ts";
 import type { SubagentRunTelemetry } from "./telemetry.ts";
 
@@ -332,7 +333,7 @@ export interface AgentProgress {
   currentToolArgs?: string;
   currentToolStartedAt?: number;
   currentPath?: string;
-  recentTools: Array<{ tool: string; args: string; endMs: number }>;
+  recentTools: RecentTool[];
   recentOutput: string[];
   toolCount: number;
   turnCount?: number;
@@ -644,7 +645,7 @@ export interface AsyncStatus {
     currentToolStartedAt?: number;
     currentPath?: string;
     interruptRequestedAt?: number;
-    recentTools?: Array<{ tool: string; args: string; endMs: number }>;
+    recentTools?: RecentTool[];
     recentOutput?: string[];
     turnCount?: number;
     toolCount?: number;
