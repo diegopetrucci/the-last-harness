@@ -167,7 +167,7 @@ function sameBackupSourceIdentity(left, right) {
     return left.dev === right.dev && left.ino === right.ino;
 }
 export function readRegularFileForBackup(path, label) {
-    const before = lstatSync(path);
+    const before = lstatSync(path, { bigint: true });
     validateBackupSourcePathStats(before, path, label);
     // A FIFO can replace the file between lstat and open, before we can check the descriptor.
     const openFlags = constants.O_RDONLY |
@@ -190,10 +190,10 @@ export function readRegularFileForBackup(path, label) {
             }
             throw error;
         }
-        const openedStats = fstatSync(fd);
+        const openedStats = fstatSync(fd, { bigint: true });
         if (!openedStats.isFile())
             throwNonRegularBackupSource(path, label);
-        const pathStats = lstatSync(path);
+        const pathStats = lstatSync(path, { bigint: true });
         validateBackupSourcePathStats(pathStats, path, label);
         if (!sameBackupSourceIdentity(before, openedStats) ||
             !sameBackupSourceIdentity(openedStats, pathStats)) {
@@ -201,7 +201,7 @@ export function readRegularFileForBackup(path, label) {
         }
         return {
             content: readFileSync(fd),
-            mode: openedStats.mode & 0o777,
+            mode: Number(openedStats.mode & 511n),
         };
     }
     finally {

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  type BigIntStats,
   closeSync,
   constants,
   existsSync,
@@ -253,10 +254,7 @@ function validateBackupSourcePathStats(
   if (!stats.isFile()) throwNonRegularBackupSource(path, label);
 }
 
-function sameBackupSourceIdentity(
-  left: { dev: number; ino: number },
-  right: { dev: number; ino: number },
-): boolean {
+function sameBackupSourceIdentity(left: BigIntStats, right: BigIntStats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
@@ -264,7 +262,7 @@ export function readRegularFileForBackup(
   path: string,
   label: string,
 ): { content: Buffer; mode: number } {
-  const before = lstatSync(path);
+  const before = lstatSync(path, { bigint: true });
   validateBackupSourcePathStats(before, path, label);
   // A FIFO can replace the file between lstat and open, before we can check the descriptor.
   const openFlags =
@@ -286,10 +284,10 @@ export function readRegularFileForBackup(
       throw error;
     }
 
-    const openedStats = fstatSync(fd);
+    const openedStats = fstatSync(fd, { bigint: true });
     if (!openedStats.isFile()) throwNonRegularBackupSource(path, label);
 
-    const pathStats = lstatSync(path);
+    const pathStats = lstatSync(path, { bigint: true });
     validateBackupSourcePathStats(pathStats, path, label);
     if (
       !sameBackupSourceIdentity(before, openedStats) ||
@@ -300,7 +298,7 @@ export function readRegularFileForBackup(
 
     return {
       content: readFileSync(fd),
-      mode: openedStats.mode & 0o777,
+      mode: Number(openedStats.mode & 0o777n),
     };
   } finally {
     if (fd !== undefined) closeSync(fd);
