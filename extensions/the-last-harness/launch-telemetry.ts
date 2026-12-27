@@ -54,6 +54,7 @@ import { normalizeAgentModelDefaults, parseFrontmatter } from "./prompts.js";
 import type {
   TlhExperimentalConfig,
   TlhOsMetadata,
+  TlhSubagentOverride,
   TlhTelemetryConfig,
   TlhTelemetryEnvelope,
   TlhTelemetrySnapshot,
@@ -125,21 +126,7 @@ function configuredTlhTelemetryIngestBaseUrl(): string {
     .replace(/\/+$/, "");
 }
 
-type SubagentOverrideEntry = {
-  /**
-   * `false` means the user explicitly cleared this value via `thinking: false` in
-   * `subagents.agentOverrides`. Unlike `undefined` (no override), a `false` value must NOT
-   * fall back to the frontmatter default — it is reported as the sentinel "cleared".
-   */
-  thinking?: string | false;
-  /**
-   * `false` means the user explicitly cleared this value via `model: false` in
-   * `subagents.agentOverrides`. Unlike `undefined` (no override), a `false` value must NOT
-   * fall back to the frontmatter default — it is reported as the sentinel "cleared".
-   */
-  model?: string | false;
-  disabled?: boolean;
-};
+type SubagentOverrideEntry = TlhSubagentOverride & { disabled?: boolean };
 
 type TlhLaunchSettings = {
   telemetry?: TlhTelemetryConfig;

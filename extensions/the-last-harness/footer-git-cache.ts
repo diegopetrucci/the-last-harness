@@ -18,10 +18,12 @@ export type CommandResult = {
  * result) when it is aborted. Implementations may throw for spawn errors (e.g.
  * missing binary); the cache swallows them.
  */
+type CommandOptions = { cwd: string; signal: AbortSignal };
+
 export type CommandRunner = (
   command: string,
   args: readonly string[],
-  options: { cwd: string; signal: AbortSignal },
+  options: CommandOptions,
 ) => Promise<CommandResult>;
 
 /**
@@ -83,7 +85,7 @@ const GH_PR_VIEW_ARGS = ["pr", "view", "--json", "number,state,isDraft,url,title
 function defaultRunner(
   command: string,
   args: readonly string[],
-  options: { cwd: string; signal: AbortSignal },
+  options: CommandOptions,
 ): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     let child;
