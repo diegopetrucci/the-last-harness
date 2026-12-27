@@ -1,3 +1,4 @@
+import type { LoadProjectAgentOptions } from "../../agents/project-agent-loader.ts";
 import * as path from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -7,10 +8,9 @@ import {
   resolveCanonicalGitWorktreeRoot,
   validateProjectAgentCwdContainment,
   type ProjectAgentIdentity,
-  type ProjectAgentTrustDependencies,
   type ProjectAgentTrustStore,
 } from "../../agents/project-agent-loader.ts";
-import type { AgentConfig, AgentDiscoveryDiagnostic, AgentScope } from "../../agents/agents.ts";
+import type { AgentConfig, AgentScope } from "../../agents/agents.ts";
 import type { ModelScopeConfig } from "./model-scope.ts";
 import type { ExecutorDeps, ProjectAgentAccess, SubagentParamsLike } from "./executor-types.ts";
 import { isCurrentInvocationEmbeddedOnly } from "../../../../the-last-harness/project-agent-access.mjs";
@@ -20,11 +20,7 @@ export interface ProjectAgentExecutionResolution {
   params: SubagentParamsLike;
   effectiveCwd: string;
   projectAgentIdentities?: readonly ProjectAgentIdentity[];
-  discovered: {
-    agents: AgentConfig[];
-    modelScope?: ModelScopeConfig;
-    agentDiagnostics?: AgentDiscoveryDiagnostic[];
-  };
+  discovered: ReturnType<ExecutorDeps["discoverAgents"]>;
 }
 
 export function isRecordValue(value: unknown): value is Record<string, unknown> {
@@ -131,11 +127,9 @@ function projectAgentDefinitionKey(value: Awaited<ReturnType<typeof loadProjectA
   return `${normalize(value.identity.root)}\0${normalize(value.agent.filePath)}`;
 }
 
-function projectAgentTrustOptions(access: ProjectAgentAccess): {
-  agentDir?: string;
-  trustStore?: ProjectAgentTrustStore;
-  trustDependencies?: ProjectAgentTrustDependencies;
-} {
+function projectAgentTrustOptions(
+  access: ProjectAgentAccess,
+): Pick<LoadProjectAgentOptions, "agentDir" | "trustStore" | "trustDependencies"> {
   return {
     ...(access.agentDir ? { agentDir: access.agentDir } : {}),
     ...(access.trustStore ? { trustStore: access.trustStore } : {}),
