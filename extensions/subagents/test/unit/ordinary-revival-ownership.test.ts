@@ -128,6 +128,7 @@ function snapshot(...targets: string[]): Record<string, string> {
 function makeExecutor(
   kill: (pid: number, signal?: NodeJS.Signals | 0) => boolean = () => true,
   onDiscover?: () => void,
+  failLaunch = false,
 ) {
   return createSubagentExecutor({
     pi: { events: { emit() {}, on: () => () => {} }, getSessionName: () => "parent" } as any,
@@ -142,6 +143,12 @@ function makeExecutor(
     },
     kill,
     executeAsyncSingle: ((runId: string, options: Record<string, any>) => {
+      if (failLaunch)
+        return {
+          isError: true,
+          content: [{ type: "text", text: "spawn failed" }],
+          details: { mode: "single", results: [] },
+        };
       launches.push({ runId, ...options });
       return {
         content: [{ type: "text", text: "dispatched" }],
@@ -178,6 +185,35 @@ const text = (result: { content: Array<{ type: string }> }) => {
 };
 
 describe("durable revival owner gate for ordinary runs", () => {
+  it("records ordinary lineage only after the runner starts", async () => {
+    const { runId, asyncDir } = writeRun("lineage", { statusOwner: PARENT_FILE });
+    const file = path.join(asyncDir, "status.json");
+    const status = JSON.parse(fs.readFileSync(file, "utf8"));
+    status.telemetry = {
+      schemaVersion: 1,
+      run: { id: runId, execution: "async", mode: "single" },
+      provenance: { tlhVersion: "1", piVersion: "1", loadedAt: 1 },
+      controls: {
+        needsAttentionAfterMs: 1,
+        failedToolAttemptsBeforeAttention: 1,
+        notifyOn: [],
+        notifyChannels: [],
+      },
+      outcome: { state: "completed" },
+      steps: [{ index: 0, agent: "code-reviewer", outcome: { state: "completed" } }],
+    };
+    fs.writeFileSync(file, JSON.stringify(status));
+    const edges = () =>
+      JSON.parse(fs.readFileSync(file, "utf8")).telemetry.lineage?.continuations ?? [];
+    const failed = await resume(makeExecutor(undefined, undefined, true), { id: runId }, PARENT_A);
+    assert.equal(failed.isError, true);
+    assert.deepEqual(edges(), []);
+    const ok = await resume(makeExecutor(), { id: runId }, PARENT_A);
+    assert.equal(ok.isError, undefined, text(ok));
+    assert.equal(edges().length, 1);
+    assert.equal(edges()[0].continuationRunId, launches[0]?.runId);
+  });
+
   it("revives for the owning parent keyed by session file and launches with that key", async () => {
     const { runId } = writeRun("same", { statusOwner: PARENT_FILE });
     const result = await resume(makeExecutor(), { id: runId }, PARENT_A);
