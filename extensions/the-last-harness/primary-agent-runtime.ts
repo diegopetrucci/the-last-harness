@@ -1,3 +1,4 @@
+import type { ActiveModel } from "./primary-agent-runtime-delegation.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   getAgentDir,
@@ -170,7 +171,9 @@ type TlhPrimaryAgentRuntimeOptions = {
   noDeveloperPolicyRuntime?: TlhNoDeveloperPolicyRuntime;
 };
 
-type ActiveModel = NonNullable<ExtensionContext["model"]>;
+type PrimaryEffortContext = { cwd: string; model?: { provider?: string } };
+type ToolEventIdentity = { toolName?: string; toolCallId?: string };
+type SelectionResolution = { selection: TlhPrimaryAgentSelection; invalidSelected?: string };
 
 type SessionThinkingOverride = {
   primary: TlhPrimaryAgentSelection;
@@ -197,10 +200,9 @@ export type TlhPrimaryAgentRuntime = {
    * the primary name, its packaged effort for the current provider, and whether
    * TLH auto-applies thinking. `undefined` when no primary is active.
    */
-  primaryEffortPersistenceTarget?(ctx: {
-    cwd: string;
-    model?: { provider?: string };
-  }): PrimaryEffortPersistenceTarget | undefined;
+  primaryEffortPersistenceTarget?(
+    ctx: PrimaryEffortContext,
+  ): PrimaryEffortPersistenceTarget | undefined;
   buildLaunchSystemPrompt(ctx: ExtensionContext, baseSystemPrompt: string): string;
   /**
    * Clear the stored model and effort overrides for a named primary agent (one
@@ -283,12 +285,10 @@ function createTlhPrimaryAgentRuntime(
   pi: ExtensionAPI,
   primaryAgents: Map<TlhPrimaryAgentSelection, AgentPrompt>,
   subagentMetadata: SubagentMetadata[],
-  runtimeOptions: {
-    getProviderAuthHealthStore?: () => ProviderAuthHealthStore | undefined;
-    now?: () => number;
-    argv?: string[];
-    noDeveloperPolicyRuntime?: TlhNoDeveloperPolicyRuntime;
-  } = {},
+  runtimeOptions: Pick<
+    TlhPrimaryAgentRuntimeOptions,
+    "getProviderAuthHealthStore" | "now" | "argv" | "noDeveloperPolicyRuntime"
+  > = {},
 ): TlhPrimaryAgentRuntime & { registerCommands(): void; registerLifecycleHooks(): void } {
   const {
     getProviderAuthHealthStore,
@@ -513,10 +513,7 @@ function createTlhPrimaryAgentRuntime(
   function syncPrimaryAgentState(ctx: ExtensionContext): void {
     const previousSelection = currentPrimaryAgentSelection();
     const primaryConfig = getTlhPrimaryAgentConfig(ctx.cwd);
-    const defaultResolution = resolvePrimaryAgentConfig(primaryConfig) as {
-      selection: TlhPrimaryAgentSelection;
-      invalidSelected?: string;
-    };
+    const defaultResolution = resolvePrimaryAgentConfig(primaryConfig) as SelectionResolution;
     if (defaultResolution.invalidSelected) {
       warnInvalidPrimarySelection(ctx, "default", defaultResolution.invalidSelected);
     }
@@ -526,10 +523,9 @@ function createTlhPrimaryAgentRuntime(
       "default",
     );
 
-    const sessionResolution = primaryAgentSelectionFromBranch(ctx.sessionManager.getBranch()) as {
-      selection?: TlhPrimaryAgentSelection;
-      invalidSelected?: string;
-    };
+    const sessionResolution = primaryAgentSelectionFromBranch(
+      ctx.sessionManager.getBranch(),
+    ) as Partial<SelectionResolution>;
     if (sessionResolution.invalidSelected) {
       warnInvalidPrimarySelection(ctx, "session", sessionResolution.invalidSelected);
     }
@@ -827,10 +823,9 @@ function createTlhPrimaryAgentRuntime(
     return clamped;
   }
 
-  function primaryEffortPersistenceTarget(ctx: {
-    cwd: string;
-    model?: { provider?: string };
-  }): PrimaryEffortPersistenceTarget | undefined {
+  function primaryEffortPersistenceTarget(
+    ctx: PrimaryEffortContext,
+  ): PrimaryEffortPersistenceTarget | undefined {
     const primary = activePrimaryAgent();
     if (!primary) {
       return undefined;
@@ -1586,11 +1581,11 @@ function createTlhPrimaryAgentRuntime(
     // pi emits one start before validation/hooks and one end per call; an id's
     // Rush mark is cleared only when all same-id executions have ended.
     pi.on("tool_execution_start", (_event) => {
-      const event = _event as { toolName?: string; toolCallId?: string };
+      const event = _event as ToolEventIdentity;
       if (event.toolName === "subagent") noteSubagentToolExecutionStart(event.toolCallId);
     });
     pi.on("tool_execution_end", (_event) => {
-      const event = _event as { toolName?: string; toolCallId?: string };
+      const event = _event as ToolEventIdentity;
       if (event.toolName === "subagent") noteSubagentToolExecutionEnd(event.toolCallId);
     });
 
@@ -1601,7 +1596,7 @@ function createTlhPrimaryAgentRuntime(
     // the failing attempt's error lives in details.results[*].modelAttempts[*].error.
     // Parsing is from unknown per the TypeScript boundaries skill.
     pi.on("tool_result", (_event, _ctx) => {
-      const event = _event as { toolName?: string; toolCallId?: string; details?: unknown };
+      const event = _event as ToolEventIdentity & { details?: unknown };
       if (event.toolName !== "subagent") return;
       const authStore = getProviderAuthHealthStore?.();
       if (!authStore) return;

@@ -230,13 +230,15 @@ function strictCanonicalPath(
   }
 }
 
+type WorktreeSearchOptions = { fileSystem?: ValidatedWorktreeFileSystem };
+
 /**
  * Resolve one cwd for both callers that need nearest guidance lookup and the
  * stricter custom-agent root lookup. This function never invokes Git.
  */
 export function findValidatedGitWorktree(
   cwdInput: unknown,
-  options: { fileSystem?: ValidatedWorktreeFileSystem } = {},
+  options: WorktreeSearchOptions = {},
 ): ValidatedGitWorktreeSearch {
   const fileSystem = options.fileSystem ?? DEFAULT_FILE_SYSTEM;
   if (typeof cwdInput !== "string" || cwdInput.trim().length === 0) {
@@ -281,7 +283,7 @@ export function findValidatedGitWorktree(
 /** Resolve an existing cwd to the canonical root of a validated Git worktree. */
 export function resolveValidatedGitWorktreeRoot(
   cwdInput: unknown,
-  options: { fileSystem?: ValidatedWorktreeFileSystem } = {},
+  options: WorktreeSearchOptions = {},
 ): string | undefined {
   const fileSystem = options.fileSystem ?? DEFAULT_FILE_SYSTEM;
   if (typeof cwdInput !== "string" || cwdInput.trim().length === 0) return undefined;

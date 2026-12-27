@@ -1,3 +1,4 @@
+import type { AgentSource } from "../agents/agents.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { discoverAgentsAll } from "../agents/agents.ts";
@@ -101,12 +102,7 @@ function formatExistingDirectory(label: string, dirPath: string): string {
   }
 }
 
-function formatSourceCounts(counts: {
-  builtin: number;
-  package: number;
-  user: number;
-  project: number;
-}): string {
+function formatSourceCounts(counts: Record<AgentSource, number>): string {
   return `builtin ${counts.builtin}, package ${counts.package}, user ${counts.user}, project ${counts.project}`;
 }
 

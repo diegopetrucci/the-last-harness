@@ -23,13 +23,9 @@ export interface ResolvedStepBehavior {
   modelFallbackNotice?: string;
 }
 
-export interface StepOverrides {
-  output?: string | false;
-  outputMode?: OutputMode;
-  skills?: string[] | false;
-  model?: string;
-  modelFallbackNotice?: string;
-}
+export type StepOverrides = Partial<
+  Pick<ResolvedStepBehavior, "output" | "outputMode" | "skills" | "model" | "modelFallbackNotice">
+>;
 
 function normalizeOutputOverride(output: string | false | undefined): string | false | undefined {
   return output === "false" ? false : output;

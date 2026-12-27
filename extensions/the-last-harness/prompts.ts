@@ -18,7 +18,7 @@ import type {
   SubagentMetadata,
   ThinkingLevel,
   TlhModelDefault,
-  TlhModelDefaultsSource,
+  NormalizedAgentModelDefaults,
   TlhPrimaryAgentSelection,
 } from "./types.js";
 
@@ -477,14 +477,7 @@ function parseBooleanValue(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export type NormalizedAgentModelDefaults = {
-  model?: string;
-  /** Legacy primary compatibility metadata; new-format primaries derive this in loadPrimaryAgents. */
-  preferredModel?: ProviderModelReference;
-  tlhModelDefaults: TlhModelDefault[];
-  tlhModelDefaultsSource: TlhModelDefaultsSource;
-  thinking?: ThinkingLevel;
-};
+export type { NormalizedAgentModelDefaults };
 
 /**
  * Normalize the model settings from parsed agent frontmatter once at the I/O

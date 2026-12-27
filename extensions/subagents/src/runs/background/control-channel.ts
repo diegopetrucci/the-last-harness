@@ -27,18 +27,16 @@ export type ControlChannelTimers = {
   setInterval: typeof setInterval;
   clearInterval: typeof clearInterval;
 };
-interface InterruptRequest {
-  type: "interrupt";
+interface ControlRequestMetadata {
   ts?: number;
   source?: string;
   reason?: string;
 }
-
-interface TimeoutRequest {
+interface InterruptRequest extends ControlRequestMetadata {
+  type: "interrupt";
+}
+interface TimeoutRequest extends ControlRequestMetadata {
   type: "timeout";
-  ts?: number;
-  source?: string;
-  reason?: string;
 }
 
 interface ChildMessageRequestBase {
@@ -49,6 +47,14 @@ interface ChildMessageRequestBase {
   deliveryDeadlineAt?: number;
   source?: string;
 }
+
+type ChildMessagePayload = Omit<ChildMessageRequestBase, "id" | "ts"> &
+  Partial<Pick<ChildMessageRequestBase, "id" | "ts">>;
+interface ChildMessageDependencies {
+  now?: () => number;
+  randomId?: () => string;
+}
+type InboxFileSystem = Pick<typeof fs, "existsSync" | "rmSync" | "readdirSync" | "readFileSync">;
 
 export interface SteerRequest extends ChildMessageRequestBase {
   type: "steer";
@@ -72,6 +78,8 @@ interface ChildMessageAcceptance {
   rejected?: Array<{ index: number; reason: string }>;
   reason?: string;
 }
+
+type MessageDelivery = Required<Pick<ChildMessageAcceptance, "acceptedIndexes" | "rejected">>;
 
 type ChildMessageAcceptanceWaitResult =
   | { outcome: "acknowledged"; acceptance: ChildMessageAcceptance }
@@ -167,15 +175,8 @@ function requestAsyncTimeout(
 function requestAsyncChildMessage(
   asyncDir: string,
   type: ChildMessageRequest["type"],
-  payload: {
-    message: string;
-    targetIndex?: number;
-    deliveryDeadlineAt?: number;
-    source?: string;
-    id?: string;
-    ts?: number;
-  },
-  deps: { now?: () => number; randomId?: () => string } = {},
+  payload: ChildMessagePayload,
+  deps: ChildMessageDependencies = {},
 ): string {
   const message = payload.message.trim();
   if (!message) throw new Error(`${type} message must not be empty.`);
@@ -207,30 +208,16 @@ function requestAsyncChildMessage(
 
 export function requestAsyncSteer(
   asyncDir: string,
-  payload: {
-    message: string;
-    targetIndex?: number;
-    deliveryDeadlineAt?: number;
-    source?: string;
-    id?: string;
-    ts?: number;
-  },
-  deps: { now?: () => number; randomId?: () => string } = {},
+  payload: ChildMessagePayload,
+  deps: ChildMessageDependencies = {},
 ): string {
   return requestAsyncChildMessage(asyncDir, "steer", payload, deps);
 }
 
 export function requestAsyncResume(
   asyncDir: string,
-  payload: {
-    message: string;
-    targetIndex?: number;
-    deliveryDeadlineAt?: number;
-    source?: string;
-    id?: string;
-    ts?: number;
-  },
-  deps: { now?: () => number; randomId?: () => string } = {},
+  payload: ChildMessagePayload,
+  deps: ChildMessageDependencies = {},
 ): string {
   return requestAsyncChildMessage(asyncDir, "resume", payload, deps);
 }
@@ -253,7 +240,7 @@ export function acceptChildMessageRequest(input: {
   steps: Array<{ status: string }>;
   enqueue: (index: number, request: ChildMessageRequest) => void;
   now?: () => number;
-}): { acceptedIndexes: number[]; rejected: Array<{ index: number; reason: string }> } {
+}): MessageDelivery {
   const runningIndexes = input.steps
     .map((step, index) => ({ step, index }))
     .filter(({ step }) => step.status === "running")
@@ -261,7 +248,7 @@ export function acceptChildMessageRequest(input: {
   const targets =
     input.request.targetIndex !== undefined ? [input.request.targetIndex] : runningIndexes;
   const acceptedIndexes: number[] = [];
-  const rejected: Array<{ index: number; reason: string }> = [];
+  const rejected: MessageDelivery["rejected"] = [];
   if (
     input.request.deliveryDeadlineAt !== undefined &&
     (input.now?.() ?? Date.now()) >= input.request.deliveryDeadlineAt
@@ -442,7 +429,7 @@ function parseChildMessageRequest(raw: unknown): ChildMessageRequest | undefined
 function consumeMatchingChildMessageRequestsFromDir<T extends ChildMessageRequest>(
   dir: string,
   matches: (request: ChildMessageRequest) => request is T,
-  fsImpl: Pick<typeof fs, "existsSync" | "rmSync" | "readdirSync" | "readFileSync"> = fs,
+  fsImpl: InboxFileSystem = fs,
 ): T[] {
   if (!fsImpl.existsSync(dir)) return [];
   const requests: T[] = [];
@@ -471,7 +458,7 @@ function consumeMatchingChildMessageRequestsFromDir<T extends ChildMessageReques
 
 export function consumeChildMessageRequestsFromDir(
   dir: string,
-  fsImpl: Pick<typeof fs, "existsSync" | "rmSync" | "readdirSync" | "readFileSync"> = fs,
+  fsImpl: InboxFileSystem = fs,
 ): ChildMessageRequest[] {
   return consumeMatchingChildMessageRequestsFromDir(
     dir,
@@ -483,7 +470,7 @@ export function consumeChildMessageRequestsFromDir(
 
 export function consumeChildMessageRequests(
   asyncDir: string,
-  fsImpl: Pick<typeof fs, "existsSync" | "rmSync" | "readdirSync" | "readFileSync"> = fs,
+  fsImpl: InboxFileSystem = fs,
 ): ChildMessageRequest[] {
   return consumeChildMessageRequestsFromDir(steerRequestsDir(asyncDir), fsImpl);
 }

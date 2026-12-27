@@ -17,10 +17,10 @@ import {
 export { buildRuntimeName, frontmatterNameForConfig, parsePackageName } from "./identity.ts";
 import { canonicalAgentMaxExecutionTimeMs, isPositiveSafeInteger } from "./execution-ceiling.ts";
 
-export type AgentScope = "user" | "project" | "both";
-
 export type AgentSource = "builtin" | "package" | "user" | "project";
-type SystemPromptMode = "append" | "replace";
+type OverrideScope = Extract<AgentSource, "user" | "project">;
+export type AgentScope = OverrideScope | "both";
+export type SystemPromptMode = "append" | "replace";
 
 function defaultSystemPromptMode(name: string): SystemPromptMode {
   return name === "delegate" ? "append" : "replace";
@@ -60,47 +60,50 @@ const KNOWN_FIELDS = new Set([
   "supervisorBridge",
 ]);
 
-interface BuiltinAgentOverrideBase {
-  model?: string;
-  fallbackModels?: string[];
-  thinking?: string | false;
-  systemPromptMode: SystemPromptMode;
-  inheritProjectContext: boolean;
-  inheritSkills: boolean;
-  disabled?: boolean;
-  systemPrompt: string;
-  skills?: string[];
-  tools?: string[] | null;
-  subagentOnlyExtensions?: string[];
-  supervisorBridge?: boolean;
-  maxExecutionTimeMs?: number;
-}
+type BuiltinAgentOverrideBase = Pick<
+  AgentConfig,
+  | "model"
+  | "fallbackModels"
+  | "thinking"
+  | "systemPromptMode"
+  | "inheritProjectContext"
+  | "inheritSkills"
+  | "disabled"
+  | "systemPrompt"
+  | "skills"
+  | "tools"
+  | "subagentOnlyExtensions"
+  | "supervisorBridge"
+  | "maxExecutionTimeMs"
+>;
 
-interface BuiltinAgentOverrideConfig {
+interface BuiltinAgentOverrideConfig extends Partial<
+  Pick<
+    AgentConfig,
+    | "thinking"
+    | "systemPromptMode"
+    | "inheritProjectContext"
+    | "inheritSkills"
+    | "disabled"
+    | "supervisorBridge"
+    | "maxExecutionTimeMs"
+  >
+> {
   model?: string | false;
   fallbackModels?: string[] | false;
-  thinking?: string | false;
-  systemPromptMode?: SystemPromptMode;
-  inheritProjectContext?: boolean;
-  inheritSkills?: boolean;
-  disabled?: boolean;
   skills?: string[] | false;
   tools?: string[] | false;
   subagentOnlyExtensions?: string[] | false;
-  supervisorBridge?: boolean;
-  maxExecutionTimeMs?: number;
 }
 
 interface BuiltinAgentOverrideInfo {
-  scope: "user" | "project";
+  scope: OverrideScope;
   path: string;
   base: BuiltinAgentOverrideBase;
 }
 
-interface AgentModelSourceInfo {
+interface AgentModelSourceInfo extends Pick<BuiltinAgentOverrideInfo, "scope" | "path"> {
   type: "subagents.defaultModel";
-  scope: "user" | "project";
-  path: string;
   model: string;
 }
 
@@ -167,7 +170,7 @@ export interface AgentDiscoveryDiagnostic {
   kind?: "notice";
 }
 
-interface AgentDiscoveryResult {
+export interface AgentDiscoveryResult {
   agents: AgentConfig[];
   projectAgentsDir: string | null;
   modelScope?: ModelScopeConfig;
@@ -440,7 +443,7 @@ function readSubagentSettings(filePath: string | null): SubagentSettings {
 
 function settingsDiagnostics(
   settings: SubagentSettings,
-  source: "user" | "project",
+  source: OverrideScope,
   filePath: string | null,
 ): AgentDiscoveryDiagnostic[] {
   if (!filePath || !settings.diagnostics?.length) return [];
@@ -522,7 +525,7 @@ function customAgentHasFrontmatterField(agent: AgentConfig, ...fields: string[])
 function applyCustomAgentOverride(
   agent: AgentConfig,
   override: BuiltinAgentOverrideConfig,
-  meta: { scope: "user" | "project"; path: string },
+  meta: Pick<BuiltinAgentOverrideInfo, "scope" | "path">,
 ): AgentConfig {
   let next: AgentConfig | undefined;
   let anyFilled = false;
