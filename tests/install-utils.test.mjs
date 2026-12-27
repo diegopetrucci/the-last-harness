@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -20,6 +21,7 @@ import {
   pathIsInNormalPiConfig,
   readJsonFile,
   readOptionValue,
+  readRegularFileForBackup,
   renderShellWords,
   requiredValue,
   resolveTlhAgentDir,
@@ -33,6 +35,41 @@ function tempFixture(t, prefix = "tlh-install-utils-test-") {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test("backup distinguishes inode changes that round to the same number", (t) => {
+  const source = join(tempFixture(t), "settings.json");
+  writeFileSync(source, "original");
+  const first = 2n ** 53n;
+  const second = first + 1n;
+  assert.equal(Number(first), Number(second));
+
+  function withInode(stats, ino) {
+    stats.ino = typeof stats.ino === "bigint" ? ino : Number(ino);
+    return stats;
+  }
+
+  function backup(before, opened, after) {
+    const { lstatSync, fstatSync } = fs;
+    let pathInode = before;
+    fs.lstatSync = (path, options) => withInode(lstatSync(path, options), pathInode);
+    fs.fstatSync = (fd, options) => {
+      pathInode = after;
+      return withInode(fstatSync(fd, options), opened);
+    };
+    syncBuiltinESMExports();
+    try {
+      return readRegularFileForBackup(source, "settings");
+    } finally {
+      fs.lstatSync = lstatSync;
+      fs.fstatSync = fstatSync;
+      syncBuiltinESMExports();
+    }
+  }
+
+  assert.equal(backup(first, first, first).content.toString(), "original");
+  assert.throws(() => backup(first, second, second), /changed settings source/);
+  assert.throws(() => backup(first, first, second), /changed settings source/);
+});
 
 test("required CLI value helpers preserve installer option errors", () => {
   assert.equal(requiredValue(["value"], 0, "--flag"), "value");
