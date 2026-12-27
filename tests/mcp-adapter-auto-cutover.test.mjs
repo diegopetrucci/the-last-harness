@@ -1,3 +1,4 @@
+import { offlineTkNodeOptions } from "./support/offline-tk.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs, {
@@ -114,6 +115,7 @@ function setup(
     PATH: `${fakebin}:${process.env.PATH || ""}`,
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
+    NODE_OPTIONS: offlineTkNodeOptions,
     PI_LOG: piLog,
     PI_FAKE_VERSION: TLH_PINNED_PI_VERSION,
   };

@@ -1,3 +1,4 @@
+import { offlineTkNodeOptions } from "./support/offline-tk.mjs";
 import assert from "node:assert/strict";
 import {
   chmodSync,
@@ -99,6 +100,7 @@ function setupHerdrInstall(
     PATH: `${fakebin}:${process.env.PATH || ""}`,
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
+    NODE_OPTIONS: offlineTkNodeOptions,
     HERDR_APP_HOME:
       appHome === "default" && appHomeRelativeToHome === undefined ? undefined : appHomePath,
   });
