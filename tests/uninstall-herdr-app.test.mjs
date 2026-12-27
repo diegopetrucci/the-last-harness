@@ -20,6 +20,8 @@ import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { configureHerdrPrograms } from "../scripts/lib/tlh-install-herdr-app.mjs";
+
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
@@ -570,4 +572,32 @@ test("removes the owned entry and icon through a symlinked app home", (t) => {
   });
   assert.equal(existsSync(join(ctx.appHome, "tlh")), false);
   assert.equal(backups(ctx.appHome).length, 1);
+});
+
+test("uninstall recognizes program and icon ownership from an actual Herdr setup", (t) => {
+  const ctx = setup(t);
+  const original = { version: 1, programs: { other: { name: "Other" } } };
+  writeFileSync(join(ctx.appHome, "programs.json"), JSON.stringify(original));
+  const wrapperPath = join(ctx.root, "bin", "tlh");
+  configureHerdrPrograms(
+    {
+      env: { HERDR_APP_HOME: ctx.appHome },
+      homeDir: ctx.homeDir,
+      noWrapper: false,
+      wrapperPath,
+      settingsPath: join(ctx.root, "profile", "agent", "settings.json"),
+      dryRun: false,
+      ref: "v1.2.3",
+      iconSourcePath: join(repoRoot, "config/herdr/tlh-mark.svg"),
+    },
+    { log() {}, detail() {}, warn: assert.fail },
+  );
+  const { tlh } = readPrograms(ctx.appHome).programs;
+  assert.deepEqual(tlh.run, [wrapperPath]);
+  const icon = join(ctx.appHome, tlh.icon);
+  assert.ok(existsSync(icon));
+  const result = run(ctx);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readPrograms(ctx.appHome), original);
+  assert.equal(existsSync(icon), false);
 });

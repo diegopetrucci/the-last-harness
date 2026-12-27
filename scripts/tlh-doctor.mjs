@@ -9,7 +9,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { disabledDefaultExtensionIds, MCPORTER_EXTENSION_ID, packageIdentity, readDefaultExtensions, } from "./lib/default-extensions.mjs";
 import { captureManagedRetiredSubagentPackages, captureRetiredSubagentNpmCommand, cleanupManagedRetiredSubagentPackages, copyTlhSubagentPrompts, migrateSubagentExtensionConfig, missingTlhSubagentPrompts, restoreNeededTlhSubagentPrompts, } from "./lib/tlh-install-subagents.mjs";
-import { PI_PACKAGE_NAME, RUNTIME_MARKER_FILENAME, readRuntimeMarker, } from "./lib/tlh-install-runtime.mjs";
+import { PI_PACKAGE_NAME, RUNTIME_MARKER_FILENAME, installedRuntimeLockPath, runtimeLockMatches, runtimeDirForAgent, runtimePiPath, readRuntimeMarker, } from "./lib/tlh-install-runtime.mjs";
 import { pathWithinOrEqual, realpathForCompare } from "./lib/tlh-install-paths.mjs";
 import { effectiveStartupDecisions, evaluateMcpAdapterCutover, readStartupJson, } from "./lib/mcp-adapter-cutover.mjs";
 import { mcpAdapterOffline, mcpAdapterProjectLayerHeld, planMcpAdapterExactPinRepair, } from "./lib/mcp-adapter-repair.mjs";
@@ -180,9 +180,6 @@ function gnosisScript(packageRoot) {
 function ticketsScript(packageRoot) {
     return join(packageRoot, "scripts", "tlh-tickets.mjs");
 }
-function runtimeDirForAgent(agentDir) {
-    return join(dirname(agentDir), "runtime");
-}
 function addProfileChecks(results, agentDir, settingsState) {
     const levels = [];
     const details = [];
@@ -298,15 +295,13 @@ function addRuntimeLockfileCheck(results, agentDir, packageRoot) {
         return;
     }
     const runtimeDir = runtimeDirForAgent(agentDir);
-    const runtimeLockPath = join(runtimeDir, "lib", "package-lock.json");
+    const runtimeLockPath = installedRuntimeLockPath(runtimeDir);
     if (!existsSync(runtimeLockPath)) {
         recordCheck(results, "WARN", "runtime lockfile", `runtime lib/package-lock.json missing at ${runtimeLockPath}; run \`tlh update\` to reprovision`);
         return;
     }
     try {
-        const runtimeLock = readFileSync(runtimeLockPath);
-        const shippedLock = readFileSync(shippedLockPath);
-        if (runtimeLock.equals(shippedLock)) {
+        if (runtimeLockMatches(runtimeLockPath, shippedLockPath)) {
             recordCheck(results, "OK", "runtime lockfile", "runtime lock matches shipped lock");
         }
         else {
@@ -319,7 +314,7 @@ function addRuntimeLockfileCheck(results, agentDir, packageRoot) {
 }
 function addRuntimeCheck(results, agentDir, expectedPiVersion) {
     const runtimeDir = runtimeDirForAgent(agentDir);
-    const piPath = join(runtimeDir, "bin", "pi");
+    const piPath = runtimePiPath(runtimeDir);
     if (!existsSync(piPath)) {
         recordCheck(results, "FAIL", "private runtime marker/version hints", `private runtime pi missing at ${piPath}`);
         return;

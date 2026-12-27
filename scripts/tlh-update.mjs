@@ -1,21 +1,21 @@
 #!/usr/bin/env node
 // Generated from scripts/tlh-update.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
 import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { pathIsProtectedPiConfig } from "./lib/tlh-install-paths.mjs";
+import { DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig } from "./lib/tlh-install-paths.mjs";
 import { formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, } from "./lib/tlh-install-subagents.mjs";
 import { assignOptionValue, defaultTlhAgentDir, defaultTlhBinDir, expandHomePath, isPinnedTagRef, } from "./lib/tlh-install-utils.mjs";
-import { readDefaultExtensions } from "./lib/default-extensions.mjs";
+import { packageSourceOf, readDefaultExtensions } from "./lib/default-extensions.mjs";
 import { evaluateMcpAdapterCutover, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
-const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 const DEFAULT_WRAPPER_NAME = "tlh";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const VALID_TRACKS = new Set(["latest-release", "pinned-tag", "ref", "custom"]);
+const VALID_TRACKS = new Set(DEFAULT_VALID_UPDATE_TRACKS);
 const DOWNLOAD_TIMEOUT_MS = 30_000;
 const PACKAGE_UPDATE_ARGS = ["update", "--extensions"];
 const PACKAGE_UPDATE_UNSUPPORTED_OPTIONS = [
@@ -248,16 +248,6 @@ function readJson(path) {
     const content = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
     const parsed = JSON.parse(content);
     return isJsonValue(parsed) ? parsed : undefined;
-}
-function packageSourceOf(entry) {
-    if (typeof entry === "string")
-        return entry;
-    if (entry &&
-        typeof entry === "object" &&
-        typeof entry.source === "string") {
-        return entry.source;
-    }
-    return undefined;
 }
 function splitRefFromPath(path) {
     const hashIndex = path.lastIndexOf("#");

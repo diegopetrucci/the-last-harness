@@ -53,7 +53,7 @@ function isDefaultPackageSource(state: TlhInstallState | undefined): boolean | u
   return undefined;
 }
 
-function normalizedCommitSha(value: unknown): string | undefined {
+export function normalizedCommitSha(value: unknown): string | undefined {
   const normalized = normalizedString(value)?.toLowerCase();
   return normalized && COMMIT_SHA_PATTERN.test(normalized) ? normalized : undefined;
 }

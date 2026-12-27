@@ -257,7 +257,14 @@ const packagedAgentFiles = ["primary", "subagents"].flatMap((group) =>
     .sort()
     .map((name) => `agents/${group}/${name}`),
 );
+// All generated extension modules are runtime dependencies, including lazy imports.
+const generatedExtensions = readFileSync(join(repoRoot, ".gitattributes"), "utf8")
+  .split(/\r?\n/)
+  .flatMap(
+    (line) => line.match(/^(extensions\/\S+\.js)\s+linguist-generated=true$/)?.slice(1) ?? [],
+  );
 const requiredFiles = [
+  ...generatedExtensions,
   ...piEntrypoints,
   "extensions/the-last-harness.ts",
   // Model/effort reconcile feature (ts-c1nw, ts-tr52, ts-d5vi, ts-x0p7)
@@ -279,7 +286,7 @@ const requiredFiles = [
   "README.md",
   "CHANGELOG.md",
 ];
-const missingFiles = requiredFiles.filter((file) => !files.has(file));
+const missingFiles = [...new Set(requiredFiles)].filter((file) => !files.has(file));
 if (missingFiles.length > 0) {
   console.error("Published package is missing required TLH runtime/profile files:");
   for (const file of missingFiles) console.error(`  - ${file}`);

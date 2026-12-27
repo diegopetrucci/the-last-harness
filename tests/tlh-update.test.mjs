@@ -1,3 +1,4 @@
+import { criticalGitSourceSpec } from "../scripts/lib/tlh-install-package-source.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -770,4 +771,118 @@ test("PI_OFFLINE=1 without --dry-run refuses with 'PI_OFFLINE is set' error", (t
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /PI_OFFLINE is set/);
+});
+
+test("normal and standalone updaters agree on stored and overridden targets", (t) => {
+  const { agentDir } = createFixture(t);
+  for (const custom of [false, true]) {
+    writeInstallState(agentDir, {
+      repo: "owner/example",
+      ref: "main",
+      track: "ref",
+      packageSourceIsDefault: !custom,
+      packageSource: custom ? "npm:example" : "git:github.com/owner/example@main",
+    });
+    for (const overrides of [
+      [],
+      ["--ref", "feature/one"],
+      ["--ref", "feature/one", "--package-source", "npm:alternate"],
+    ]) {
+      const args = ["--dry-run", ...overrides];
+      const normal = spawnUpdate(agentDir, args);
+      const recovery = spawnRecovery(agentDir, args);
+      const blocked = custom && overrides.length === 2;
+      for (const result of [normal, recovery]) {
+        if (blocked) {
+          assert.notEqual(result.status, 0);
+          assert.match(result.stderr, /custom package source/);
+        } else {
+          assert.equal(result.status, 0, result.stderr);
+          assert.match(result.stdout, /Installer:/);
+        }
+      }
+      if (!blocked) {
+        // Only the normal updater previews the post-install settings changes.
+        const plan = (output) =>
+          output.split("\n").filter((line) => /^(Track|Installer|Would run):/.test(line));
+        assert.equal(plan(normal.stdout).length, 3);
+        assert.deepEqual(plan(recovery.stdout), plan(normal.stdout));
+      }
+    }
+  }
+});
+
+test("both extension-only entrypoints reject target and installation options", (t) => {
+  const { agentDir } = createFixture(t);
+  for (const flag of [
+    ["--track", "ref"],
+    ["--ref", "main"],
+    ["--repo", "owner/name"],
+    ["--package-source", "npm:example"],
+    ["--force"],
+    ["--no-settings"],
+    ["--no-wrapper"],
+  ]) {
+    for (const run of [spawnUpdate, spawnRecovery]) {
+      const result = run(agentDir, ["--extensions", "--dry-run", ...flag]);
+      assert.notEqual(result.status, 0);
+      assert.ok(
+        result.stderr.includes(flag[0]) && result.stderr.includes("--extensions"),
+        result.stderr,
+      );
+    }
+  }
+});
+
+test("both update entrypoints reject blank installers and HTTP errors before execution", (t) => {
+  const { dir, agentDir } = createFixture(t);
+  const mock = join(dir, "mock-fetch.mjs");
+  writeFileSync(
+    mock,
+    `globalThis.fetch=async (_url,options)=>{
+ if(!options.signal || !options.headers.Accept.includes("text/x-shellscript")) throw new Error("Missing request policy");
+ return new Response("  ",{status:Number(process.env.RESPONSE_STATUS)});
+ };`,
+  );
+  for (const run of [spawnUpdate, spawnRecovery]) {
+    for (const status of ["200", "404"]) {
+      const result = run(agentDir, ["--track", "ref", "--ref", "main"], {
+        NODE_OPTIONS: '--import="' + mock + '"',
+        RESPONSE_STATUS: status,
+      });
+      assert.notEqual(result.status, 0);
+      assert.match(
+        result.stderr,
+        status === "200" ? /installer was empty/ : /failed to download installer \(404/,
+      );
+    }
+  }
+});
+
+test("installer checkout paths agree with update inference for GitHub package spellings", (t) => {
+  const { agentDir } = createFixture(t);
+  for (const source of [
+    "git:github.com/diegopetrucci/the-last-harness@main",
+    "git@github.com:diegopetrucci/the-last-harness.git#main",
+    "https://github.com/diegopetrucci/the-last-harness.git#main",
+  ]) {
+    const spec = criticalGitSourceSpec(source, { agentDir });
+    assert.equal(
+      spec.targetDir,
+      join(agentDir, "git", "github.com", "diegopetrucci", "the-last-harness"),
+    );
+    assert.equal(spec.ref, "main");
+    writeSettings(agentDir, { packages: [source] });
+    const result = spawnUpdate(agentDir, ["--dry-run"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(
+      result.stdout.includes(
+        `Installer: https://raw.githubusercontent.com/diegopetrucci/the-last-harness/${spec.ref}/install.sh`,
+      ),
+    );
+  }
+  const otherHost = "git:example.org/diegopetrucci/the-last-harness@main";
+  assert.ok(criticalGitSourceSpec(otherHost, { agentDir }));
+  writeSettings(agentDir, { packages: [otherHost] });
+  assert.notEqual(spawnUpdate(agentDir, ["--dry-run"]).status, 0);
 });

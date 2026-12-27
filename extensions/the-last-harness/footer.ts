@@ -18,7 +18,7 @@ import { usageCostUsd } from "../shared/usage.js";
 import { DEFAULT_PRIMARY_AGENT } from "../the-last-harness-primary-agent.mjs";
 import { formatCompactTokenCount, formatHomePath, sanitizeStatusText } from "./common.js";
 import type { FooterGitCache } from "./footer-git-cache.js";
-import { formatTlhInstallNoticeTrackLabel } from "./install-state.js";
+import { formatTlhInstallNoticeTrackLabel, normalizedCommitSha } from "./install-state.js";
 import { composeTlhFooterFirstLine } from "./footer-first-line.js";
 import {
   getTlhSubscriptionUsageFooterState,
@@ -332,10 +332,7 @@ function formatTlhInstallNoticeRows(
 ): string[] {
   const label = formatTlhInstallNoticeTrackLabel(notice);
   const isMainRef = notice.kind === "ref" && label === "main";
-  const hasMainTrackCommitSha =
-    isMainRef &&
-    typeof notice.commitSha === "string" &&
-    /^[0-9a-f]{40}$/i.test(notice.commitSha.trim());
+  const hasMainTrackCommitSha = isMainRef && normalizedCommitSha(notice.commitSha) !== undefined;
   const commitSubject =
     isMainRef && typeof notice.commitSubject === "string"
       ? sanitizeCommitSubject(notice.commitSubject)

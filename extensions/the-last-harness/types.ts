@@ -181,7 +181,7 @@ export type TlhStartupState = {
     /** Installed official-main commit used for the cached GitHub comparison. */
     mainTrackCommitSha?: string;
     /** GitHub compare status for the cached official-main commit. */
-    mainTrackStatus?: "behind" | "ahead" | "identical" | "diverged" | "unavailable";
+    mainTrackStatus?: TlhMainTrackComparisonStatus;
     /** Number of commits by which main is ahead when status is `behind`. */
     mainTrackBehindBy?: number;
   };
@@ -325,3 +325,6 @@ export type SettingsStorageLike = {
     fn: (current: string | undefined) => string | undefined,
   ): void;
 };
+
+export type TlhMainTrackComparisonStatus =
+  (typeof import("./constants.js").MAIN_TRACK_STATUSES)[number];
