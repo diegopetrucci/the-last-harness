@@ -13,3 +13,22 @@ export function modelIdentityKey(model: { provider?: unknown; id?: unknown }): s
     return undefined;
   return JSON.stringify([model.provider, model.id]);
 }
+
+export interface NativeContextWindowRecord {
+  contextWindow: number;
+  generation: number;
+}
+
+export interface SharedContextWindowPolicyState {
+  active: boolean;
+  enabled: boolean;
+  primaryContextWindowCap: number;
+  developerContextWindowCap: number;
+  generation: number;
+  nativeContextWindows: Map<string, NativeContextWindowRecord>;
+}
+
+export interface ModelContextWindowPolicy {
+  nativeContextWindow: number;
+  developerChildContextWindow: number;
+}

@@ -6,6 +6,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { formatHomePath, isRecord } from "./common.js";
 import {
   aggregateSessionUsage,
+  type ParsedSessionFileInput,
   type SessionAggregateResult,
   type SessionAggregateRow,
 } from "./session-limit-report-aggregator.js";
@@ -108,11 +109,7 @@ export function createSessionLimitReportCommandHandler(
         }
       }
 
-      const parsedFiles: Array<{
-        filePath: string;
-        entries: RawSessionEntry[];
-        malformedLineCount: number;
-      }> = [];
+      const parsedFiles: ParsedSessionFileInput[] = [];
       const parseFailureCaveats: string[] = [];
 
       const outcomes = await mapWithConcurrency(
