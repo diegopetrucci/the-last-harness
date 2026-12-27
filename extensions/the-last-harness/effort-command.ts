@@ -21,13 +21,12 @@ import {
   isThinkingLevel,
   setExtensionThinkingLevel,
 } from "./thinking.js";
-import type { ReasoningModel, ThinkingLevel, TlhPrimaryAgentConfig } from "./types.js";
-
-type TlhThinkingDefaultWriteResult = {
-  settingsPath: string;
-  backupPath?: string;
-  changed: boolean;
-};
+import type {
+  TlhSettingsWriteResult,
+  ReasoningModel,
+  ThinkingLevel,
+  TlhPrimaryAgentConfig,
+} from "./types.js";
 
 type ThinkingPickerResult = {
   level: ThinkingLevel;
@@ -66,10 +65,7 @@ function readTlhThinkingDefault(primary?: string): ThinkingLevel | undefined {
 }
 
 /** Persist a thinking default only in the guarded isolated TLH profile. */
-function persistTlhThinkingDefault(
-  cwd: string,
-  level: ThinkingLevel,
-): TlhThinkingDefaultWriteResult {
+function persistTlhThinkingDefault(cwd: string, level: ThinkingLevel): TlhSettingsWriteResult {
   return withLockedTlhSettingsWrite(
     cwd,
     "Refusing to write thinking defaults outside the isolated TLH profile.",
@@ -90,7 +86,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function formatBackupNotice(result: TlhThinkingDefaultWriteResult): string {
+function formatBackupNotice(result: TlhSettingsWriteResult): string {
   return result.backupPath ? ` Backup: ${formatHomePath(result.backupPath)}.` : "";
 }
 

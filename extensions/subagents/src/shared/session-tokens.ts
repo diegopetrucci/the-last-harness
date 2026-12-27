@@ -2,14 +2,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { usageTokens } from "../../../shared/usage.ts";
-import type { TokenUsage } from "./types.ts";
+import type { TokenUsage, SubagentAttemptFacts } from "./types.ts";
 
 /** Requested child tools included in the terminal-result evidence. */
-export interface RequestedToolCalls {
-  edit: number;
-  write: number;
-  bash: number;
-}
+export type RequestedToolCalls = SubagentAttemptFacts["requestedToolCalls"];
 
 /** A bounded, malformed-line-tolerant scan of one or more session files. */
 export interface SessionFacts {
@@ -242,7 +238,7 @@ function scanSessionContent(
  */
 function parseCompleteSessionTokens(
   filePath: string,
-): { tokens: TokenUsage; hasSession: boolean } | null {
+): Pick<SessionFacts, "tokens" | "hasSession"> | null {
   let handle: number | undefined;
   try {
     const stat = fs.statSync(filePath);

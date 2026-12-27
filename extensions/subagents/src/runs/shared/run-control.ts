@@ -1,3 +1,4 @@
+import type { RunStatusParams } from "../background/run-status.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -54,12 +55,15 @@ function isAsyncInterruptNotRunning(
 ): result is Extract<AsyncInterruptFailure, { kind: "not_running" }> {
   return result.kind === "not_running";
 }
-export function buildRunStatusParams(params: SubagentParamsLike): {
-  action: "status";
-  id?: string;
-  dir?: string;
-  index?: number;
-} {
+interface InterruptSummary {
+  asyncRunIds: string[];
+  skippedAsyncRunIds: string[];
+  errors: string[];
+}
+
+export function buildRunStatusParams(
+  params: SubagentParamsLike,
+): RunStatusParams & { action: "status" } {
   return {
     action: "status",
     id: params.id,
@@ -288,16 +292,8 @@ function discoverDiskOnlyRunningAsyncTargets(
 export function requestInterruptAllRunningSubagentRuns(
   state: SubagentState,
   callerKey: string | undefined,
-): {
-  asyncRunIds: string[];
-  skippedAsyncRunIds: string[];
-  errors: string[];
-} {
-  const result: {
-    asyncRunIds: string[];
-    skippedAsyncRunIds: string[];
-    errors: string[];
-  } = {
+): InterruptSummary {
+  const result: InterruptSummary = {
     asyncRunIds: [],
     skippedAsyncRunIds: [],
     errors: [],
@@ -492,11 +488,13 @@ export function steerAsyncRun(input: {
     details: { mode: "management", results: [] },
   };
 }
-export async function authorizeProjectSteerTarget(input: {
+
+interface TargetAuthorizationInput {
   params: SubagentParamsLike;
   ctx: ExtensionContext;
   deps: ExecutorDeps;
-}): Promise<void> {
+}
+export async function authorizeProjectSteerTarget(input: TargetAuthorizationInput): Promise<void> {
   let location;
   try {
     location = resolveAsyncRunLocation(
@@ -555,11 +553,9 @@ export async function authorizeProjectSteerTarget(input: {
   }
 }
 
-export async function authorizeProjectInterruptTarget(input: {
-  params: SubagentParamsLike;
-  ctx: ExtensionContext;
-  deps: ExecutorDeps;
-}): Promise<void> {
+export async function authorizeProjectInterruptTarget(
+  input: TargetAuthorizationInput,
+): Promise<void> {
   let location;
   try {
     location = resolveAsyncRunLocation(
