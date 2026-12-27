@@ -16,7 +16,7 @@ import { removeTempDir, tryImport } from "./helpers.ts";
 import type { MockPi } from "./helpers.ts";
 import { type ScaledMs, scaleTestTimeout } from "./scale-timeout.ts";
 import { SUBAGENT_ASYNC_STARTED_EVENT } from "../../src/shared/types.ts";
-import type { AsyncResultArtifact, AsyncStatus } from "../../src/shared/types.ts";
+import type { AsyncResultArtifact, AsyncStatus, Details } from "../../src/shared/types.ts";
 
 export type { MockPi };
 
@@ -27,7 +27,7 @@ export type { MockPi };
 export interface AsyncExecutionResult {
   content: Array<{ text?: string }>;
   isError?: boolean;
-  details: { asyncId?: string; timeoutMs?: number; deadlineAt?: number };
+  details: Pick<Details, "asyncId" | "timeoutMs" | "deadlineAt">;
 }
 
 /** Alias for live writer output; fields stay in sync with AsyncResultArtifact. */
@@ -75,11 +75,11 @@ interface TypesModule {
 
 interface ExecutorModule {
   createSubagentExecutor: (...args: unknown[]) => {
-    execute: (...args: unknown[]) => Promise<{
-      content: Array<{ text?: string }>;
-      isError?: boolean;
-      details?: { asyncId?: string };
-    }>;
+    execute: (
+      ...args: unknown[]
+    ) => Promise<
+      Pick<AsyncExecutionResult, "content" | "isError"> & { details?: Pick<Details, "asyncId"> }
+    >;
   };
 }
 
@@ -263,7 +263,7 @@ export async function waitForMockPiCall(
   index: number,
   timeoutMs: ScaledMs = scaleTestTimeout(30_000),
   options: WaitForMockPiCallOptions = {},
-): Promise<{ args: string[]; systemPrompts: NonNullable<MockPiCallRecord["systemPrompts"]> }> {
+): Promise<Required<MockPiCallRecord>> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const callFile = fs

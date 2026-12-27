@@ -1,5 +1,11 @@
 /** Regression guards for native supervisor and control-notice delivery. */
 
+import type {
+  SupervisorReason,
+  ContactSupervisorParams as ContactSupervisorFixtureParams,
+  SupervisorRequestToolDetails as SupervisorRequestFixtureDetails,
+  ParentSupervisorToolDetails as SupervisorChannelFixtureDetails,
+} from "../../src/supervisor/native-supervisor-channel.ts";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -23,33 +29,6 @@ import {
   SUBAGENT_SUPERVISOR_CHANNEL_DIR_ENV,
 } from "../../src/runs/shared/pi-args.ts";
 import type { ControlEvent, SubagentState } from "../../src/shared/types.ts";
-
-type SupervisorReason = "need_decision" | "interview_request" | "progress_update";
-
-interface ContactSupervisorFixtureParams {
-  reason: SupervisorReason;
-  message?: string;
-  interview?: unknown;
-}
-
-interface SupervisorRequestFixtureDetails {
-  delivered: boolean;
-  requestId: string;
-  reason: SupervisorReason;
-}
-
-interface PendingSupervisorFixture {
-  id: string;
-  runId: string;
-  agent: string;
-  childIndex: number;
-  reason: SupervisorReason;
-  expectsReply: boolean;
-}
-
-type SupervisorChannelFixtureDetails =
-  | { active: true; pending: number; root: string }
-  | { pending: PendingSupervisorFixture[] };
 
 type SupervisorRequestToolResult = AgentToolResult<SupervisorRequestFixtureDetails>;
 type SupervisorChannelToolResult = AgentToolResult<SupervisorChannelFixtureDetails>;
