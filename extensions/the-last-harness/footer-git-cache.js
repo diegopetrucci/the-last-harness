@@ -173,10 +173,10 @@ export class FooterGitCache {
         }
     }
     getStatusSnapshot() {
-        return this.statusSnapshot;
+        return this.lastSeenCwd === this.cwd() ? this.statusSnapshot : undefined;
     }
     getPullRequestSnapshot() {
-        return this.pullRequestSnapshot;
+        return this.lastSeenCwd === this.cwd() ? this.pullRequestSnapshot : undefined;
     }
     refresh() {
         if (this.disposed) {
@@ -194,34 +194,51 @@ export class FooterGitCache {
         return run;
     }
     async runRefresh() {
-        const cwd = this.cwd();
+        const previousCwd = this.lastSeenCwd;
         const previousStatusSnapshot = this.statusSnapshot;
         const previousPullRequestSnapshot = this.pullRequestSnapshot;
+        const cwd = this.cwd();
+        await this.refreshRepository(cwd);
+        if (!this.disposed && this.cwd() !== cwd)
+            await this.refreshRepository(this.cwd());
+        if (this.disposed)
+            return;
+        if (this.lastSeenCwd !== this.cwd())
+            this.clearRepositoryState();
+        const restored = this.statusSnapshot !== undefined && (previousCwd !== cwd || this.lastSeenCwd !== cwd);
+        if (!restored &&
+            gitStatusSnapshotsEqual(previousStatusSnapshot, this.statusSnapshot) &&
+            pullRequestSnapshotsEqual(previousPullRequestSnapshot, this.pullRequestSnapshot)) {
+            return;
+        }
+        try {
+            this.onChange?.();
+        }
+        catch {
+        }
+    }
+    clearRepositoryState() {
+        this.statusSnapshot = undefined;
+        this.pullRequestSnapshot = undefined;
+        this.lastSeenBranch = undefined;
+        this.lastSeenUpstream = undefined;
+        this.lastPrFetchMs = undefined;
+    }
+    async refreshRepository(cwd) {
         const cwdChanged = this.lastSeenCwd !== undefined && cwd !== this.lastSeenCwd;
         if (cwdChanged) {
-            this.pullRequestSnapshot = undefined;
-            this.lastSeenBranch = undefined;
-            this.lastSeenUpstream = undefined;
-            this.lastPrFetchMs = undefined;
+            this.clearRepositoryState();
         }
         this.lastSeenCwd = cwd;
         const result = await this.fetchGitStatus(cwd);
-        if (this.disposed) {
+        if (this.disposed || this.cwd() !== cwd) {
             return;
         }
         if (result.kind === "transient") {
-            if (cwdChanged) {
-                this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
-            }
             return;
         }
         if (result.kind === "not-a-repo") {
-            this.statusSnapshot = undefined;
-            this.pullRequestSnapshot = undefined;
-            this.lastSeenBranch = undefined;
-            this.lastSeenUpstream = undefined;
-            this.lastPrFetchMs = undefined;
-            this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
+            this.clearRepositoryState();
             return;
         }
         const status = result.status;
@@ -239,16 +256,14 @@ export class FooterGitCache {
         this.lastSeenUpstream = upstream;
         if (!isValidBranch) {
             this.pullRequestSnapshot = undefined;
-            this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
             return;
         }
         const isDefault = await this.isDefaultBranch(branch, cwd);
-        if (this.disposed) {
+        if (this.disposed || this.cwd() !== cwd) {
             return;
         }
         if (isDefault) {
             this.pullRequestSnapshot = undefined;
-            this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
             return;
         }
         const now = this.now();
@@ -261,7 +276,7 @@ export class FooterGitCache {
         if (shouldFetch) {
             this.lastPrFetchMs = now;
             const pr = await this.fetchPullRequest(cwd);
-            if (this.disposed) {
+            if (this.disposed || this.cwd() !== cwd) {
                 return;
             }
             if (pr !== undefined) {
@@ -270,21 +285,6 @@ export class FooterGitCache {
             else if (branchChanged) {
                 this.pullRequestSnapshot = undefined;
             }
-        }
-        this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
-    }
-    emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot) {
-        if (this.disposed) {
-            return;
-        }
-        if (gitStatusSnapshotsEqual(previousStatusSnapshot, this.statusSnapshot) &&
-            pullRequestSnapshotsEqual(previousPullRequestSnapshot, this.pullRequestSnapshot)) {
-            return;
-        }
-        try {
-            this.onChange?.();
-        }
-        catch {
         }
     }
     async getDefaultBranch(cwd) {

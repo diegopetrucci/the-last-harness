@@ -287,11 +287,11 @@ export class FooterGitCache {
   }
 
   getStatusSnapshot(): GitStatusSnapshot | undefined {
-    return this.statusSnapshot;
+    return this.lastSeenCwd === this.cwd() ? this.statusSnapshot : undefined;
   }
 
   getPullRequestSnapshot(): PullRequestSnapshot | undefined {
-    return this.pullRequestSnapshot;
+    return this.lastSeenCwd === this.cwd() ? this.pullRequestSnapshot : undefined;
   }
 
   /**
@@ -319,47 +319,61 @@ export class FooterGitCache {
   }
 
   private async runRefresh(): Promise<void> {
-    // Capture cwd once so git status, local default detection, and gh all use
-    // the same context even if the host changes cwd during this refresh.
-    const cwd = this.cwd();
+    // Both reads can clear stale state. Compare once against the last published snapshots.
+    const previousCwd = this.lastSeenCwd;
     const previousStatusSnapshot = this.statusSnapshot;
     const previousPullRequestSnapshot = this.pullRequestSnapshot;
-    const cwdChanged = this.lastSeenCwd !== undefined && cwd !== this.lastSeenCwd;
+    const cwd = this.cwd();
+    await this.refreshRepository(cwd);
+    if (!this.disposed && this.cwd() !== cwd) await this.refreshRepository(this.cwd());
+    if (this.disposed) return;
+    // The catch-up read can itself become stale after storing a partial snapshot.
+    if (this.lastSeenCwd !== this.cwd()) this.clearRepositoryState();
+    // A render during either read can see an empty footer, even if both repos look identical.
+    const restored =
+      this.statusSnapshot !== undefined && (previousCwd !== cwd || this.lastSeenCwd !== cwd);
+    if (
+      !restored &&
+      gitStatusSnapshotsEqual(previousStatusSnapshot, this.statusSnapshot) &&
+      pullRequestSnapshotsEqual(previousPullRequestSnapshot, this.pullRequestSnapshot)
+    ) {
+      return;
+    }
+    try {
+      this.onChange?.();
+    } catch {
+      // Silent: rendering hooks must not break refreshes.
+    }
+  }
 
-    // Clear cwd-invalid PR state after capturing the previous snapshots so the
-    // transition still reaches onChange, including when git fails early.
+  private clearRepositoryState(): void {
+    this.statusSnapshot = undefined;
+    this.pullRequestSnapshot = undefined;
+    this.lastSeenBranch = undefined;
+    this.lastSeenUpstream = undefined;
+    this.lastPrFetchMs = undefined;
+  }
+
+  private async refreshRepository(cwd: string): Promise<void> {
+    const cwdChanged = this.lastSeenCwd !== undefined && cwd !== this.lastSeenCwd;
     if (cwdChanged) {
-      this.pullRequestSnapshot = undefined;
-      this.lastSeenBranch = undefined;
-      this.lastSeenUpstream = undefined;
-      this.lastPrFetchMs = undefined;
+      this.clearRepositoryState();
     }
     this.lastSeenCwd = cwd;
 
     const result = await this.fetchGitStatus(cwd);
-    if (this.disposed) {
+    if (this.disposed || this.cwd() !== cwd) {
       return;
     }
     if (result.kind === "transient") {
-      // Timeout, spawn error, or exit-0-but-unparseable. Likely transient;
-      // keep last-known status and retry on the next tick. A cwd transition
-      // already invalidated PR state, so still notify about that visible
-      // change instead of losing it on this early return.
-      if (cwdChanged) {
-        this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
-      }
+      // Keep any last-known snapshots for this cwd and retry on the next tick.
       return;
     }
     if (result.kind === "not-a-repo") {
       // cwd is no longer inside a git worktree (e.g. user cd'd to /tmp).
       // Drop stale state so the footer renders just the path; otherwise the
       // 8s poll would never recover because exit 128 is persistent.
-      this.statusSnapshot = undefined;
-      this.pullRequestSnapshot = undefined;
-      this.lastSeenBranch = undefined;
-      this.lastSeenUpstream = undefined;
-      this.lastPrFetchMs = undefined;
-      this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
+      this.clearRepositoryState();
       return;
     }
     const status = result.status;
@@ -386,19 +400,17 @@ export class FooterGitCache {
 
     if (!isValidBranch) {
       this.pullRequestSnapshot = undefined;
-      this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
       return;
     }
 
     // Skip PR lookups on the repository's default branch while retaining the
     // normal git status polling cadence.
     const isDefault = await this.isDefaultBranch(branch, cwd);
-    if (this.disposed) {
+    if (this.disposed || this.cwd() !== cwd) {
       return;
     }
     if (isDefault) {
       this.pullRequestSnapshot = undefined;
-      this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
       return;
     }
 
@@ -417,7 +429,7 @@ export class FooterGitCache {
       // configuration, so absence is not proof that a branch is unpushed.
       this.lastPrFetchMs = now;
       const pr = await this.fetchPullRequest(cwd);
-      if (this.disposed) {
+      if (this.disposed || this.cwd() !== cwd) {
         return;
       }
       if (pr !== undefined) {
@@ -429,28 +441,6 @@ export class FooterGitCache {
       // Otherwise (same context, gh failed): keep the prior PR snapshot.
     }
     // Within TTL and with no transition: skip gh and keep existing PR state.
-
-    this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
-  }
-
-  private emitChangeIfSnapshotsChanged(
-    previousStatusSnapshot: GitStatusSnapshot | undefined,
-    previousPullRequestSnapshot: PullRequestSnapshot | undefined,
-  ): void {
-    if (this.disposed) {
-      return;
-    }
-    if (
-      gitStatusSnapshotsEqual(previousStatusSnapshot, this.statusSnapshot) &&
-      pullRequestSnapshotsEqual(previousPullRequestSnapshot, this.pullRequestSnapshot)
-    ) {
-      return;
-    }
-    try {
-      this.onChange?.();
-    } catch {
-      // Silent: rendering hooks must not break refreshes.
-    }
   }
 
   /**

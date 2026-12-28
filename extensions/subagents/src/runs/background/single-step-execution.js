@@ -20,6 +20,7 @@ import { boundChildError, boundChildStderrError, formatProtocolOutputLimit, } fr
 import { scheduleDeadline } from "../shared/deadline-timer.js";
 import { allocateChildSessionFile } from "../shared/session-path.js";
 import { durableContextBlockMessage, roleBudgetExhaustedMessage, } from "../shared/session-admission.js";
+import { sessionTicketScope } from "../shared/session-record.js";
 import { openAttemptSessionLease, } from "./attempt-session-lease.js";
 import { detectSubagentError, formatErrorWithOutput } from "../../shared/utils.js";
 import { captureGitWorkspaceSnapshot, captureSubagentAttemptFacts, providerTokensFromUsage, } from "../../shared/post-run-facts.js";
@@ -760,7 +761,7 @@ async function executeSingleStep(step, ctx, appendDiagnosticJsonl, outputReserva
         });
         let sessionLease;
         if (!attempt.buildError && attempt.sessionFile) {
-            const opened = openAttemptSessionLease(attempt.sessionFile, stepCtx.id);
+            const opened = openAttemptSessionLease(attempt.sessionFile, stepCtx.id, sessionTicketScope(step.ticketId, step.cwd ?? stepCtx.cwd, attempt.env?.TICKETS_DIR));
             if (opened.ok) {
                 sessionLease = opened.lease;
                 const gate = applyLeaseSnapshot({

@@ -23,7 +23,7 @@ import {
   roleBudgetExhaustedMessage,
   type SessionAdmission,
 } from "../shared/session-admission.ts";
-import type { SessionRecord } from "../shared/session-record.ts";
+import { sessionTicketScope, type SessionRecord } from "../shared/session-record.ts";
 import { resolveCurrentSessionId } from "../../shared/session-identity.ts";
 import type { ModelInfo } from "../../shared/model-info.ts";
 import { resolveControlConfig } from "../shared/subagent-control.ts";
@@ -1047,7 +1047,11 @@ export async function resumeAsyncRun(input: {
   let sessionRecord: SessionRecord | undefined;
   if (target.kind === "revive") {
     const admission: SessionAdmission = target.sessionFile
-      ? admitSessionForResume(target.sessionFile, { kill: input.deps.kill })
+      ? admitSessionForResume(
+          target.sessionFile,
+          { kill: input.deps.kill },
+          sessionTicketScope(resolveTargetTicketId(target), effectiveCwd, process.env.TICKETS_DIR),
+        )
       : { ok: false, refusal: { kind: "missing" } };
     if (!admission.ok) {
       return {

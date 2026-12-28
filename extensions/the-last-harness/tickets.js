@@ -1,6 +1,6 @@
 // Generated from extensions/the-last-harness/tickets.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { spawnSync } from "node:child_process";
-import { statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { expandHomePath } from "./common.js";
 const TK_VALIDATION_TIMEOUT_MS = 5000;
@@ -87,19 +87,44 @@ function prependProcessPath(dir) {
 function resolveGitWorktreeRoot(cwd) {
     const result = spawnSync("git", ["rev-parse", "--show-toplevel"], {
         cwd,
+        env: { ...process.env, LC_ALL: "C" },
         encoding: "utf8",
         timeout: TK_VALIDATION_TIMEOUT_MS,
     });
-    if (result.error || result.status !== 0) {
+    if (result.error)
         return undefined;
+    if (result.status === 128 &&
+        (result.stderr?.startsWith("fatal: not a git repository (or any ") ||
+            result.stderr?.startsWith("fatal: this operation must be run in a work tree"))) {
+        return null;
     }
+    if (result.status !== 0)
+        return undefined;
     const root = (result.stdout || "").trim();
     return root ? resolve(root) : undefined;
 }
-function resolveDefaultTicketsDir(cwd) {
-    return join(resolveGitWorktreeRoot(cwd) ?? resolve(cwd), ".tickets");
-}
 let lastAutoScope;
+function stillInWorktree(cwd, root) {
+    try {
+        const ceilings = process.env.GIT_CEILING_DIRECTORIES?.split(delimiter);
+        let dir = realpathSync(cwd);
+        while (!existsSync(join(dir, ".git"))) {
+            if (dir === root || dirname(dir) === dir)
+                return false;
+            if (existsSync(join(dir, "HEAD")) &&
+                existsSync(join(dir, "objects")) &&
+                existsSync(join(dir, "refs")))
+                return false;
+            dir = dirname(dir);
+            if (ceilings?.includes(dir))
+                return false;
+        }
+        return dir === root;
+    }
+    catch {
+        return false;
+    }
+}
 export function activateTlhTicketSessionScope(cwd) {
     const current = process.env.TICKETS_DIR?.trim();
     const marker = process.env[TICKETS_DIR_AUTO_MARKER]?.trim();
@@ -108,16 +133,21 @@ export function activateTlhTicketSessionScope(cwd) {
         return current;
     }
     const resolvedCwd = resolve(cwd);
-    if (current &&
-        lastAutoScope &&
-        current === lastAutoScope.dir &&
-        resolvedCwd === lastAutoScope.cwd) {
+    const previous = lastAutoScope;
+    const sameStore = previous && current === join(previous.root, ".tickets");
+    const sameCwd = sameStore && previous.cwd === resolvedCwd;
+    if (sameCwd && !previous.needsProbe && stillInWorktree(resolvedCwd, previous.root)) {
         return current;
     }
-    const scopedDir = resolveDefaultTicketsDir(resolvedCwd);
+    const root = resolveGitWorktreeRoot(resolvedCwd);
+    if (root === undefined && sameStore && (sameCwd || stillInWorktree(resolvedCwd, previous.root))) {
+        lastAutoScope = { cwd: resolvedCwd, root: previous.root, needsProbe: true };
+        return current;
+    }
+    lastAutoScope = root ? { cwd: resolvedCwd, root } : undefined;
+    const scopedDir = join(root ?? resolvedCwd, ".tickets");
     process.env.TICKETS_DIR = scopedDir;
     process.env[TICKETS_DIR_AUTO_MARKER] = scopedDir;
-    lastAutoScope = { cwd: resolvedCwd, dir: scopedDir };
     return scopedDir;
 }
 export function findValidTlhTicketCommand(settings, agentDir, options = {}) {

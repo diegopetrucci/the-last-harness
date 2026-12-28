@@ -85,6 +85,7 @@ describe("resume admission through the session record", () => {
       statusRuntimeMs?: number;
       sessionFile?: string;
       resultOnly?: boolean;
+      ticketId?: string;
     } = {},
   ): { id: string; sessionFile: string } {
     const id = uniqueId(label);
@@ -99,6 +100,7 @@ describe("resume admission through the session record", () => {
     const step = {
       agent: "worker",
       status: state,
+      ticketId: options.ticketId,
       ...(pause ? { pause } : {}),
       sessionFile,
       activeRuntimeMs: options.statusRuntimeMs ?? 400,
@@ -375,6 +377,41 @@ describe("resume admission through the session record", () => {
       assert.equal(record.lease, undefined);
       assert.equal(record.cleanFinal?.generation, record.generation);
     }
+  });
+
+  it("refuses a legacy ticketed pause when the original store is unknown", async () => {
+    const { id } = writeRun("legacy-ticket", { state: "paused", ticketId: "tlh-123" });
+    assertRefused(await resume(makeExecutor(), id), /start a fresh dispatch/);
+  });
+
+  it("keeps a pause claimable until the original ticket store is restored", async (t) => {
+    const { id, sessionFile } = writeRun("ticket", { state: "paused", ticketId: "tlh-123" });
+    const ticketStore = path.join(tempDir, ".tickets");
+    fs.writeFileSync(
+      sessionRecordPath(sessionFile),
+      JSON.stringify({ ...okRecord(sessionFile), ticketStore }),
+    );
+    const previous = process.env.TICKETS_DIR;
+    t.after(() => {
+      if (previous === undefined) delete process.env.TICKETS_DIR;
+      else process.env.TICKETS_DIR = previous;
+    });
+    const statusPath = path.join(ASYNC_DIR, id, "status.json");
+    const before = fs.readFileSync(statusPath, "utf-8");
+    const executor = makeExecutor(60_000);
+    mockPi.onCall({ output: "continued" });
+    process.env.TICKETS_DIR = path.join(tempDir, "nearer", ".tickets");
+    assertRefused(await resume(executor, id), /ticket store/);
+    assert.equal(fs.readFileSync(statusPath, "utf-8"), before);
+
+    process.env.TICKETS_DIR = ticketStore;
+    const reply = await resume(executor, id);
+    assert.equal(reply.isError, undefined, reply.content[0]?.text ?? "");
+    const runId = reply.details!.asyncId!;
+    createdIds.push(runId);
+    await waitForAsyncResultFile(runId);
+    assert.equal(readResult(runId).success, true);
+    assert.equal(mockPi.callCount(), 1);
   });
 
   it("leaves a paused run claimable when its session is refused, then resumes once it is clean", async () => {
