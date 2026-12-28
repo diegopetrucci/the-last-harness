@@ -1,32 +1,16 @@
 #!/usr/bin/env node
-import { DEFAULT_REPO as TLH_REPO } from "./lib/tlh-install-utils.mjs";
 import { relative, resolve, sep } from "node:path";
 import process from "node:process";
 
 import {
   assertNotInNormalPiConfig,
   assignOptionValue,
+  isOfficialMainRef,
+  normalizedCommitSha,
   readOptionValue,
   validateUpdateTarget,
 } from "./lib/tlh-install-utils.mjs";
 import { writeSafeProfileFile } from "./lib/tlh-safe-profile-write.mjs";
-
-const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
-
-function normalizeCommitSha(value) {
-  if (typeof value !== "string") return undefined;
-  const normalized = value.trim().toLowerCase();
-  return COMMIT_SHA_PATTERN.test(normalized) ? normalized : undefined;
-}
-
-function isOfficialMainRefState(args) {
-  return (
-    args.repo === TLH_REPO &&
-    args.ref === "main" &&
-    args.track === "ref" &&
-    String(args.packageSourceIsDefault).toLowerCase() === "true"
-  );
-}
 
 function usage() {
   return `Usage: tlh-install-state.mjs [options]
@@ -245,7 +229,7 @@ function buildState(args) {
   if (commitSubject) {
     state.commitSubject = commitSubject;
   }
-  const commitSha = isOfficialMainRefState(args) ? normalizeCommitSha(args.commitSha) : undefined;
+  const commitSha = isOfficialMainRef(state) ? normalizedCommitSha(args.commitSha) : undefined;
   if (commitSha) {
     state.commitSha = commitSha;
   }

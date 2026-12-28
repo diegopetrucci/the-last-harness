@@ -33,6 +33,26 @@ export function gnosisDefaults(env: NodeJS.ProcessEnv = process.env) {
   };
 }
 
+export function isOfficialMainRef(state: {
+  repo: string;
+  track: string;
+  ref: string;
+  packageSourceIsDefault: boolean;
+}): boolean {
+  return (
+    state.repo === DEFAULT_REPO &&
+    state.track === "ref" &&
+    state.ref === "main" &&
+    state.packageSourceIsDefault === true
+  );
+}
+
+export function normalizedCommitSha(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const sha = value.trim().toLowerCase();
+  return /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
+}
+
 /** Install/update track inference accepts historical ref spellings beyond published vX.Y.Z releases. */
 export function isPinnedTagRef(ref: string): boolean {
   return /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(ref);
