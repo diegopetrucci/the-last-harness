@@ -355,8 +355,11 @@ function parseGitHubPackageSource(source: unknown): { repo: string; ref?: string
   const value = source.trim().replace(/^(git:)?git\+/, "$1");
   const parsed = parseGitSource(value.startsWith("github.com/") ? `git:${value}` : value);
   if (parsed?.host !== "github.com") return undefined;
-  const [owner, name] = parsed.path.split("/").filter(Boolean);
-  if (!owner || !name) return undefined;
+  // Never discard an unrecognized URL suffix and silently infer main.
+  const [owner, name, extra] = parsed.path.split("/");
+  if (!owner || !name || extra !== undefined) return undefined;
+  if (parsed.ref?.split("/").some((part) => part === ".." || part === "." || !part))
+    return undefined;
   return { repo: `${owner}/${name}`, ref: parsed.ref };
 }
 
