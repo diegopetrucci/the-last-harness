@@ -351,6 +351,7 @@ describe("runner lastUpdate heartbeat", () => {
         state: "failed" as const,
         endedAt: Date.now(),
         error: "concurrent external failure",
+        steps: persistedBefore.steps?.map((step) => ({ ...step, status: "failed" as const })),
         lifecycle: {
           ...persistedBefore.lifecycle,
           generation: (persistedBefore.lifecycle?.generation ?? 0) + 1,

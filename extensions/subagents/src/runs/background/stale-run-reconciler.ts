@@ -91,12 +91,24 @@ const staleAlivePidMessage = (pid: number, ageMs: number): string =>
     `Async runner process ${pid} still has a live PID, but status has not updated for ${ageMs}ms. Marked run failed by stale-run reconciliation because PID ownership cannot be verified.`,
   )!;
 
+// Keep historical counters and events, but retire the live episode on rows we stop.
+const stoppedActivity = {
+  activityState: undefined,
+  idleEpisodeId: undefined,
+  compaction: undefined,
+  currentTool: undefined,
+  currentToolArgs: undefined,
+  currentToolStartedAt: undefined,
+  currentPath: undefined,
+};
+
 function failedStatus(status: AsyncStatus, now: number, message: string): AsyncStatus {
   const steps = status.steps?.map((step) =>
     statusStepIsTerminal(step.status)
       ? step
       : {
           ...step,
+          ...stoppedActivity,
           status: "failed" as const,
           endedAt: step.endedAt ?? now,
           durationMs:
@@ -122,6 +134,8 @@ function failedStatus(status: AsyncStatus, now: number, message: string): AsyncS
     : undefined;
   return {
     ...status,
+    resultPublisher: "reconciler",
+    ...stoppedActivity,
     state: "failed",
     pid: undefined,
     pause: undefined,
@@ -264,9 +278,12 @@ function commitStaleFailure(
 export { checkPidLiveness };
 
 /** Read the result artifact for stale repair, if available. */
-function readResultForRepair(resultPath: string):
+function readResultForRepair(
+  resultPath: string,
+  expectedId: string,
+  observed: AsyncStatus,
+):
   | {
-      id?: string;
       generation?: number;
       state: string;
       success?: boolean;
@@ -280,8 +297,16 @@ function readResultForRepair(resultPath: string):
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
     const rec = parsed as Record<string, unknown>;
     if (typeof rec.state !== "string") return undefined;
+    if (
+      [rec.id, rec.runId].some((id) => id !== undefined && id !== expectedId) ||
+      (rec.sessionId !== undefined && rec.sessionId !== observed.sessionId) ||
+      (rec.mode !== undefined && rec.mode !== observed.mode) ||
+      (rec.generation !== undefined && !Number.isSafeInteger(rec.generation)) ||
+      (rec.success !== undefined && typeof rec.success !== "boolean") ||
+      (rec.results !== undefined && !Array.isArray(rec.results))
+    )
+      return undefined;
     return {
-      id: typeof rec.id === "string" ? rec.id : undefined,
       generation:
         typeof rec.generation === "number" && Number.isSafeInteger(rec.generation)
           ? rec.generation
@@ -314,89 +339,18 @@ function repairStatusFromResult(
   resultPath: string,
   now: number,
 ): ReconcileAsyncRunResult | undefined {
-  const repair = readResultForRepair(resultPath);
-  if (!repair) return undefined;
-
-  // Validate result identity — reject an artifact that does not belong to this run.
   const expectedRunId = observed.runId || path.basename(asyncDir);
-  if (repair.id !== undefined && repair.id !== expectedRunId) return undefined;
-
+  const repair = readResultForRepair(resultPath, expectedRunId, observed);
+  if (!repair) return undefined;
   const isComplete = repair.state === "complete" || repair.state === "completed";
   const isFailed = repair.state === "failed";
   if (!isComplete && !isFailed) return undefined;
+  if (repair.success !== undefined && repair.success !== isComplete) return undefined;
 
   // Validate result generation — if the artifact carries one it must match the observed snapshot.
   const observedGeneration = lifecycleGeneration(observed);
   if (typeof repair.generation === "number" && repair.generation !== observedGeneration)
     return undefined;
-
-  const mergedTelemetry = mergeSubagentRunTelemetry(repair.telemetry, observed.telemetry);
-
-  // Adopt the result telemetry outcome when it is a valid terminal state; otherwise synthesize.
-  const isTerminalTelemetryState = (state?: string): boolean =>
-    state === "completed" || state === "failed" || state === "cancelled" || state === "paused";
-  const resultOutcome = mergedTelemetry?.outcome;
-  const runOutcome =
-    resultOutcome && isTerminalTelemetryState(resultOutcome.state)
-      ? resultOutcome
-      : resolveSubagentTelemetryOutcome({
-          state: repair.state,
-          success: isComplete,
-          terminationReason: isFailed ? "process_exit" : undefined,
-        });
-
-  // Update per-child telemetry steps based on the result file's child outcomes.
-  // Computed outside the lock because the result artifact is immutable and
-  // the generation check guarantees current === observed when we enter mutate.
-  let repairedTelemetry: SubagentRunTelemetry | undefined = mergedTelemetry;
-  if (repairedTelemetry) {
-    const updatedSteps = repairedTelemetry.steps.map((step) => {
-      // Skip already-terminal step outcomes; they are authoritative.
-      if (step.outcome && isTerminalTelemetryState(step.outcome.state)) return step;
-      const child = repair.results?.[step.index] as Record<string, unknown> | undefined;
-      if (!child) return { ...step, ...(runOutcome ? { outcome: runOutcome } : {}) };
-      const childOutcome = resolveSubagentTelemetryOutcome({
-        success: child.success === true,
-        terminationReason:
-          typeof child.terminationReason === "string"
-            ? (child.terminationReason as import("../../shared/types.ts").SubagentTerminationReason)
-            : isFailed
-              ? "process_exit"
-              : undefined,
-      });
-      return { ...step, ...(childOutcome ? { outcome: childOutcome } : {}) };
-    });
-    const aggregateOutcome =
-      updatedSteps.length > 1
-        ? (resolveParallelSubagentTelemetryOutcome(
-            updatedSteps.map((s) => (s.outcome ? { ...s.outcome } : {})),
-          ) ?? runOutcome)
-        : runOutcome;
-    repairedTelemetry = {
-      ...repairedTelemetry,
-      steps: updatedSteps,
-      ...(aggregateOutcome ? { outcome: aggregateOutcome } : {}),
-    };
-  }
-
-  // Build step repairs outside the lock for the same reason.
-  const repairedSteps = observed.steps?.map((step) => {
-    if (isCompletedLifecycleStepState(step.status) || step.status === "failed") return step;
-    const child = repair.results?.[observed.steps!.indexOf(step)] as
-      | Record<string, unknown>
-      | undefined;
-    const childSuccess = child?.success === true;
-    return {
-      ...step,
-      status: childSuccess ? ("complete" as const) : ("failed" as const),
-      endedAt: step.endedAt ?? now,
-      exitCode: childSuccess ? (step.exitCode ?? 0) : (step.exitCode ?? 1),
-      ...(typeof child?.error === "string" ? { error: child.error } : {}),
-      terminationReason:
-        step.terminationReason ?? (childSuccess ? undefined : ("process_exit" as const)),
-      terminalResult: terminalResultForStatusStep(step, childSuccess ? "complete" : "failed"),
-    };
-  });
 
   // Snapshot the PID before the lock so we can detect a concurrent claim inside mutate.
   const observedPid = observed.pid;
@@ -415,9 +369,118 @@ function repairStatusFromResult(
         if (isTerminalLifecycleState(current.state)) throw STALE_REPAIR_GUARD_FAILED;
         // Abort if the PID changed — a continuation was claimed or a new runner started.
         if (current.pid !== observedPid) throw STALE_REPAIR_GUARD_FAILED;
-        // Build the repaired status from current (generation-validated equal to observed).
+        // Ordinary progress writes do not advance the generation. Derive the
+        // repair from the locked rows, never from the earlier observation.
+        if (
+          current.runId !== observed.runId ||
+          current.sessionId !== observed.sessionId ||
+          current.mode !== observed.mode
+        )
+          throw STALE_REPAIR_GUARD_FAILED;
+        const children = new Map<number, Record<string, unknown>>();
+        for (const [position, child] of (repair.results ?? []).entries()) {
+          if (
+            !child ||
+            typeof child !== "object" ||
+            typeof child.success !== "boolean" ||
+            (isComplete && !child.success)
+          )
+            throw STALE_REPAIR_GUARD_FAILED;
+          const index = child.index === undefined ? position : child.index;
+          if (
+            typeof index !== "number" ||
+            !Number.isSafeInteger(index) ||
+            index < 0 ||
+            !current.steps?.[index] ||
+            children.has(index) ||
+            (child.agent !== undefined && child.agent !== current.steps[index].agent)
+          )
+            throw STALE_REPAIR_GUARD_FAILED;
+          children.set(index, child);
+        }
+        if (!children.size && current.mode === "single" && current.steps?.length === 1)
+          children.set(0, { success: isComplete });
+        const mergedTelemetry = mergeSubagentRunTelemetry(repair.telemetry, current.telemetry);
+
+        // Adopt the result telemetry outcome when it is a valid terminal state; otherwise synthesize.
+        const isTerminalTelemetryState = (state?: string): boolean =>
+          state === "completed" ||
+          state === "failed" ||
+          state === "cancelled" ||
+          state === "paused";
+        const resultOutcome = mergedTelemetry?.outcome;
+        const runOutcome =
+          resultOutcome && isTerminalTelemetryState(resultOutcome.state)
+            ? resultOutcome
+            : resolveSubagentTelemetryOutcome({
+                state: repair.state,
+                success: isComplete,
+                terminationReason: isFailed ? "process_exit" : undefined,
+              });
+
+        // Update per-child telemetry steps based on the result file's child outcomes.
+        let repairedTelemetry: SubagentRunTelemetry | undefined = mergedTelemetry;
+        if (repairedTelemetry) {
+          const updatedSteps = repairedTelemetry.steps.map((step) => {
+            // Skip already-terminal step outcomes; they are authoritative.
+            if (step.outcome && isTerminalTelemetryState(step.outcome.state)) return step;
+            const child = children.get(step.index);
+            if (!child) return { ...step, ...(runOutcome ? { outcome: runOutcome } : {}) };
+            const childOutcome = resolveSubagentTelemetryOutcome({
+              success: child.success === true,
+              terminationReason:
+                typeof child.terminationReason === "string"
+                  ? (child.terminationReason as import("../../shared/types.ts").SubagentTerminationReason)
+                  : isFailed
+                    ? "process_exit"
+                    : undefined,
+            });
+            return { ...step, ...(childOutcome ? { outcome: childOutcome } : {}) };
+          });
+          const aggregateOutcome =
+            updatedSteps.length > 1
+              ? (resolveParallelSubagentTelemetryOutcome(
+                  updatedSteps.map((s) => (s.outcome ? { ...s.outcome } : {})),
+                ) ?? runOutcome)
+              : runOutcome;
+          repairedTelemetry = {
+            ...repairedTelemetry,
+            steps: updatedSteps,
+            ...(aggregateOutcome ? { outcome: aggregateOutcome } : {}),
+          };
+        }
+
+        const repairedSteps = current.steps?.map((step, index) => {
+          const child = children.get(index);
+          if (
+            isCompletedLifecycleStepState(step.status) ||
+            step.status === "failed" ||
+            step.status === "cancelled"
+          ) {
+            const completed = isCompletedLifecycleStepState(step.status);
+            if ((isComplete && !completed) || (child && child.success !== completed))
+              throw STALE_REPAIR_GUARD_FAILED;
+            return step;
+          }
+          if (!child) throw STALE_REPAIR_GUARD_FAILED;
+          const childSuccess = child.success === true;
+          return {
+            ...step,
+            ...stoppedActivity,
+            status: childSuccess ? ("complete" as const) : ("failed" as const),
+            endedAt: step.endedAt ?? now,
+            exitCode: childSuccess ? (step.exitCode ?? 0) : (step.exitCode ?? 1),
+            ...(typeof child?.error === "string" ? { error: child.error } : {}),
+            terminationReason:
+              step.terminationReason ?? (childSuccess ? undefined : ("process_exit" as const)),
+            terminalResult: terminalResultForStatusStep(step, childSuccess ? "complete" : "failed"),
+          };
+        });
+
         return {
           ...current,
+          resultPublisher: "reconciler",
+          ...stoppedActivity,
           state: isComplete ? "complete" : "failed",
           pid: undefined,
           error: isFailed ? (current.error ?? "Async run failed.") : undefined,

@@ -97,7 +97,7 @@ describe("terminal persistence", () => {
     const appendEvent = mock.fn();
     const writeRunLog = mock.fn();
 
-    withLifecycleStatusLock(asyncDir, () =>
+    const persist = () =>
       persistRunnerTerminalRun({
         config: {
           id,
@@ -124,8 +124,8 @@ describe("terminal persistence", () => {
         pausedOutputForIndex: () => "",
         appendEvent,
         writeRunLog,
-      }),
-    );
+      });
+    withLifecycleStatusLock(asyncDir, persist);
 
     assert.equal(readStatus(asyncDir)?.state, "running");
     assert.equal(fs.existsSync(resultPath), false);
@@ -142,6 +142,13 @@ describe("terminal persistence", () => {
     const artifact = JSON.parse(fs.readFileSync(resultPath, "utf8"));
     assert.equal(artifact.state, repaired.status.state);
     assert.equal(artifact.success, false);
+
+    // The watcher already consumed recovery's result before this runner resumed.
+    fs.unlinkSync(resultPath);
+    owner.adoptConcurrentTerminalStatus();
+    persist();
+    assert.equal(fs.existsSync(resultPath), false);
+    assert.equal(appendEvent.mock.callCount(), 0);
   });
 
   it("recomputes result, event, and log from a post-pause adopted status", () => {
