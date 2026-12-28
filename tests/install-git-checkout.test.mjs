@@ -19,6 +19,7 @@ import test from "node:test";
 import { gitCheckoutIo, listBackupRefs, runCommand } from "./install-git-test-helpers.mjs";
 
 import {
+  captureCommand,
   cleanupGitCheckoutPreparation,
   finalizeGitCheckout,
   installManagedGitCheckout,
@@ -26,12 +27,53 @@ import {
   readVerifiedGitCommitMetadata,
   refreshGitCheckout,
 } from "../scripts/lib/tlh-install-git.mjs";
+import { renderShellWords } from "../scripts/lib/tlh-install-utils.mjs";
 
 function tempFixture(t, prefix = "tlh-install-git-test-") {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test("captured commands inherit only explicitly selected Git indexes", (t) => {
+  const cwd = realpathSync(tempFixture(t));
+  const config = { env: { GIT_INDEX_FILE: "ambient", ORIGINAL: "kept" } };
+  const command = [
+    process.execPath,
+    "-e",
+    `
+    console.log(JSON.stringify([process.cwd(), process.env.ORIGINAL, process.env.GIT_INDEX_FILE]));
+    console.error("diagnostic");
+    process.exitCode = 7;
+  `,
+  ];
+  for (const env of [{}, { GIT_INDEX_FILE: "" }, { GIT_INDEX_FILE: "chosen" }]) {
+    const result = captureCommand(config, command, { cwd, env, allowFailure: true });
+    assert.equal(result.status, 7, result.error?.message);
+    assert.deepEqual(JSON.parse(result.stdout), [cwd, "kept", env.GIT_INDEX_FILE || null]);
+    assert.equal(result.stderr.trim(), "diagnostic");
+  }
+  assert.equal(config.env.GIT_INDEX_FILE, "ambient");
+});
+
+test("captured failures prefer child output and preserve each caller's display format", () => {
+  const silent = [process.execPath, "-e", "process.exit(1)", "two words"];
+  assert.throws(() => captureCommand({}, silent), {
+    message: `command failed: ${silent.join(" ")}`,
+  });
+  assert.throws(() => captureCommand({}, silent, {}, renderShellWords), {
+    message: `command failed: ${renderShellWords(silent)}`,
+  });
+  assert.throws(
+    () =>
+      captureCommand({}, [
+        process.execPath,
+        "-e",
+        'console.log("out"); console.error("err"); process.exitCode = 2',
+      ]),
+    { message: "out\nerr" },
+  );
+});
 
 function runGit(args, options = {}) {
   return runCommand("git", args, options);

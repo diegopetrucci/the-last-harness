@@ -35,7 +35,7 @@ export const RECONCILIATION_EVENT_PREFIX = "TLH_INSTALL_RECONCILIATION_EVENT ";
 function commandDisplay(commandArgs) {
     return commandArgs.map(String).join(" ");
 }
-function inheritedCommandEnv(config, extraEnv = {}) {
+export function inheritedCommandEnv(config, extraEnv = {}) {
     const env = { ...(config.env || process.env), ...extraEnv };
     // An alternate index is opt-in for a specific TLH Git operation. Never let
     // an ambient value reach package-manager commands or foreign child tools.
@@ -43,7 +43,7 @@ function inheritedCommandEnv(config, extraEnv = {}) {
         delete env.GIT_INDEX_FILE;
     return env;
 }
-function defaultSpawnCapture(config, commandArgs, { cwd, env = {}, allowFailure = false } = {}) {
+export function captureCommand(config, commandArgs, { cwd, env = {}, allowFailure = false } = {}, display = commandDisplay) {
     const [command, ...args] = commandArgs;
     const result = spawnSync(command, args, {
         cwd,
@@ -54,7 +54,7 @@ function defaultSpawnCapture(config, commandArgs, { cwd, env = {}, allowFailure 
     });
     if (!allowFailure && (result.error || result.status !== 0)) {
         const output = `${result.stdout || ""}${result.stderr || ""}`.trim();
-        throw new Error(output || result.error?.message || `command failed: ${commandDisplay(commandArgs)}`);
+        throw new Error(output || result.error?.message || `command failed: ${display(commandArgs)}`);
     }
     return result;
 }
@@ -416,13 +416,13 @@ function restoreRealIndex(config, preparation, force = false) {
     }
 }
 function gitOutput(config, targetDir, args, io = {}, env = {}) {
-    const spawnCapture = io.spawnCapture || defaultSpawnCapture;
+    const spawnCapture = io.spawnCapture || captureCommand;
     return spawnCapture(config, ["git", "-C", targetDir, ...args], {
         env: gitEnvironment(env),
     }).stdout.trim();
 }
 function gitSucceeds(config, targetDir, args, io = {}, env = {}) {
-    const spawnCapture = io.spawnCapture || defaultSpawnCapture;
+    const spawnCapture = io.spawnCapture || captureCommand;
     const result = spawnCapture(config, ["git", "-C", targetDir, ...args], {
         allowFailure: true,
         env: gitEnvironment(env),
@@ -432,7 +432,7 @@ function gitSucceeds(config, targetDir, args, io = {}, env = {}) {
 export function readVerifiedGitCommitMetadata(config, targetDir, io = {}) {
     if (config.dryRun)
         return {};
-    const spawnCapture = io.spawnCapture || defaultSpawnCapture;
+    const spawnCapture = io.spawnCapture || captureCommand;
     const readGit = (args) => spawnCapture(config, ["git", "-C", targetDir, ...args], {
         allowFailure: true,
         env: gitEnvironment(),
@@ -472,7 +472,7 @@ function cleanCheckout(config, targetDir, io, env = {}) {
     runGitCommand(config, ["git", "-C", targetDir, "clean", "-fd", "-e", ROOT_NODE_MODULES_CLEAN_EXCLUDE], io, { env });
 }
 function backupRefs(config, targetDir, io = {}) {
-    const spawnCapture = io.spawnCapture || defaultSpawnCapture;
+    const spawnCapture = io.spawnCapture || captureCommand;
     const result = spawnCapture(config, ["git", "-C", targetDir, "for-each-ref", "refs/tlh-backup", "--format=%(refname)"], { allowFailure: true, env: gitEnvironment() });
     if (result.error || result.status !== 0)
         return [];

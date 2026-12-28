@@ -184,8 +184,8 @@ function commandDisplay(commandArgs: readonly string[]): string {
   return commandArgs.map(String).join(" ");
 }
 
-function inheritedCommandEnv(
-  config: GitInstallConfig,
+export function inheritedCommandEnv(
+  config: Pick<GitInstallConfig, "env">,
   extraEnv: NodeJS.ProcessEnv = {},
 ): NodeJS.ProcessEnv {
   const env = { ...(config.env || process.env), ...extraEnv };
@@ -195,10 +195,11 @@ function inheritedCommandEnv(
   return env;
 }
 
-function defaultSpawnCapture(
-  config: GitInstallConfig,
-  commandArgs: string[],
+export function captureCommand(
+  config: Pick<GitInstallConfig, "env">,
+  commandArgs: readonly string[],
   { cwd, env = {}, allowFailure = false }: SpawnCaptureOptions = {},
+  display: (args: readonly string[]) => string = commandDisplay,
 ): SpawnSyncReturns<string> {
   const [command, ...args] = commandArgs;
   const result = spawnSync(command, args, {
@@ -210,9 +211,7 @@ function defaultSpawnCapture(
   });
   if (!allowFailure && (result.error || result.status !== 0)) {
     const output = `${result.stdout || ""}${result.stderr || ""}`.trim();
-    throw new Error(
-      output || result.error?.message || `command failed: ${commandDisplay(commandArgs)}`,
-    );
+    throw new Error(output || result.error?.message || `command failed: ${display(commandArgs)}`);
   }
   return result;
 }
@@ -645,7 +644,7 @@ function gitOutput(
   io: GitIo = {},
   env: NodeJS.ProcessEnv = {},
 ): string {
-  const spawnCapture = io.spawnCapture || defaultSpawnCapture;
+  const spawnCapture = io.spawnCapture || captureCommand;
   return spawnCapture(config, ["git", "-C", targetDir, ...args], {
     env: gitEnvironment(env),
   }).stdout.trim();
@@ -658,7 +657,7 @@ function gitSucceeds(
   io: GitIo = {},
   env: NodeJS.ProcessEnv = {},
 ): boolean {
-  const spawnCapture = io.spawnCapture || defaultSpawnCapture;
+  const spawnCapture = io.spawnCapture || captureCommand;
   const result = spawnCapture(config, ["git", "-C", targetDir, ...args], {
     allowFailure: true,
     env: gitEnvironment(env),
@@ -678,7 +677,7 @@ export function readVerifiedGitCommitMetadata(
 ): VerifiedGitCommit {
   if (config.dryRun) return {};
 
-  const spawnCapture = io.spawnCapture || defaultSpawnCapture;
+  const spawnCapture = io.spawnCapture || captureCommand;
   const readGit = (args: string[]) =>
     spawnCapture(config, ["git", "-C", targetDir, ...args], {
       allowFailure: true,
@@ -741,7 +740,7 @@ function cleanCheckout(
 }
 
 function backupRefs(config: GitInstallConfig, targetDir: string, io: GitIo = {}): string[] {
-  const spawnCapture = io.spawnCapture || defaultSpawnCapture;
+  const spawnCapture = io.spawnCapture || captureCommand;
   const result = spawnCapture(
     config,
     ["git", "-C", targetDir, "for-each-ref", "refs/tlh-backup", "--format=%(refname)"],

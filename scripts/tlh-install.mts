@@ -574,23 +574,12 @@ function quietCommandEnv(
   extraEnv: NodeJS.ProcessEnv = {},
 ): NodeJS.ProcessEnv {
   return {
-    ...inheritedCommandEnv(config, extraEnv),
+    ...gitInstall.inheritedCommandEnv(config, extraEnv),
     GIT_TERMINAL_PROMPT: "0",
     NPM_CONFIG_AUDIT: "false",
     NPM_CONFIG_FUND: "false",
     NPM_CONFIG_LOGLEVEL: "error",
   };
-}
-
-function inheritedCommandEnv(
-  config: InstallConfig,
-  extraEnv: NodeJS.ProcessEnv = {},
-): NodeJS.ProcessEnv {
-  const env = { ...config.env, ...extraEnv };
-  // Alternate indexes are opt-in for TLH's own Git commands. Do not pass an
-  // ambient index to Pi, npm, hooks, or other child tools.
-  if (!extraEnv.GIT_INDEX_FILE) delete env.GIT_INDEX_FILE;
-  return env;
 }
 
 function runCommand(
@@ -610,7 +599,9 @@ function runCommand(
   const [command, ...args] = commandArgs;
   const result = spawnSync(command, args, {
     cwd,
-    env: config.verbose ? inheritedCommandEnv(config, env) : quietCommandEnv(config, env),
+    env: config.verbose
+      ? gitInstall.inheritedCommandEnv(config, env)
+      : quietCommandEnv(config, env),
     encoding: "utf8",
     maxBuffer: gitInstall.COMMAND_MAX_BUFFER,
     stdio: config.verbose ? "inherit" : ["ignore", "pipe", "pipe"],
@@ -627,7 +618,7 @@ function runCommand(
 
 function commandExists(config: InstallConfig, command: string): boolean {
   const result = spawnSync("sh", ["-c", 'command -v -- "$1"', "sh", command], {
-    env: inheritedCommandEnv(config),
+    env: gitInstall.inheritedCommandEnv(config),
     stdio: "ignore",
   });
   return !result.error && result.status === 0;
@@ -640,23 +631,9 @@ function requireCommand(config: InstallConfig, command: string): void {
 function spawnCapture(
   config: InstallConfig,
   commandArgs: CommandArgs,
-  { cwd, env = {}, allowFailure = false }: SpawnCaptureOptions = {},
+  options?: SpawnCaptureOptions,
 ): SpawnSyncReturns<string> {
-  const [command, ...args] = commandArgs;
-  const result = spawnSync(command, args, {
-    cwd,
-    env: inheritedCommandEnv(config, env),
-    encoding: "utf8",
-    maxBuffer: gitInstall.COMMAND_MAX_BUFFER,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  if (!allowFailure && (result.error || result.status !== 0)) {
-    const output = `${result.stdout || ""}${result.stderr || ""}`.trim();
-    throw new Error(
-      output || result.error?.message || `command failed: ${commandDisplay(commandArgs)}`,
-    );
-  }
-  return result;
+  return gitInstall.captureCommand(config, commandArgs, options, commandDisplay);
 }
 
 function runNodeScript(
@@ -667,7 +644,7 @@ function runNodeScript(
 ): string {
   const commandArgs = [process.execPath, scriptPath, ...args];
   const result = spawnSync(process.execPath, [scriptPath, ...args], {
-    env: inheritedCommandEnv(config, { PI_CODING_AGENT_DIR: config.agentDir }),
+    env: gitInstall.inheritedCommandEnv(config, { PI_CODING_AGENT_DIR: config.agentDir }),
     encoding: "utf8",
     maxBuffer: gitInstall.COMMAND_MAX_BUFFER,
     stdio: captureStdout ? ["ignore", "pipe", "inherit"] : "inherit",
@@ -1640,7 +1617,7 @@ function npmPreinstallIo(config: InstallConfig): NpmPreinstallIo {
     verboseLog: (message) => verboseLog(config, message),
     warn,
     runCommand: (commandArgs) => runCommand(config, commandArgs),
-    inheritedCommandEnv: () => inheritedCommandEnv(config),
+    inheritedCommandEnv: () => gitInstall.inheritedCommandEnv(config),
   };
 }
 const preInstallNpmDefaultExtensions = (config: InstallConfig): boolean =>
