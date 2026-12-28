@@ -60,6 +60,12 @@ function gitIdentity(source: string): string {
   if (value.startsWith("git:") && !/^git:\/\//i.test(value))
     value = value.slice("git:".length).trim();
 
+  // Pi treats a GitHub tree link and a trailing slash as the same package.
+  const github = value.match(
+    /^(?:(?:(?:https?|ssh|git):\/\/(?:[^/@]+@)?)?github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+)(?:\/tree\/[^/?#]+\/?|\/)$/i,
+  );
+  if (github) return `git:github.com/${stripGitPathRef(github[1]!).toLowerCase()}`;
+
   const scpMatch = value.match(/^git@([^:]+):(.+)$/);
   if (scpMatch) {
     return `git:${scpMatch[1]!.toLowerCase()}/${stripGitPathRef(scpMatch[2]!).toLowerCase()}`;

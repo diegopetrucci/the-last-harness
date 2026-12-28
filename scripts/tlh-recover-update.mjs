@@ -485,6 +485,21 @@ function recoveryNpmPackageReference(source) {
     return match ? { identity: `npm:${match[1]}`, selector: match[2] } : undefined;
 }
 function recoverySplitGitRef(url) {
+    // The standalone recovery launcher cannot import the installer. Keep GitHub refs in parity.
+    const github = url.match(/^((?:(?:(?:https?|ssh|git):\/\/(?:[^/@]+@)?)?github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]+)(?:\/tree\/([^/?#]+)\/?|\/?[@#]([^#]+)|\/)$/i);
+    if (github) {
+        const repo = github[1];
+        const selector = github[2] ?? github[3];
+        if (!selector)
+            return { repo };
+        try {
+            return { repo, ref: decodeURIComponent(selector) };
+        }
+        catch {
+            // Preserve literal percent signs in refs that are not URL encoded.
+            return { repo, ref: selector };
+        }
+    }
     const hashSeparator = url.lastIndexOf("#");
     if (hashSeparator >= 0) {
         const repo = url.slice(0, hashSeparator);

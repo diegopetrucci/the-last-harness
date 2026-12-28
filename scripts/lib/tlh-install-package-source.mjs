@@ -2,7 +2,25 @@
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+const GITHUB_SOURCE = /^((?:(?:(?:https?|ssh|git):\/\/(?:[^/@]+@)?)?github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]+)(?:\/tree\/([^/?#]+)\/?|\/?[@#]([^#]+)|\/)$/i;
 function splitGitRef(url) {
+    // Pi treats a GitHub tree URL as a checkout of the repository at a ref.
+    // Only infer a single path component here. Additional ones may describe a
+    // directory within a branch. Slash-containing refs can use @ or %2F.
+    const github = url.match(GITHUB_SOURCE);
+    if (github) {
+        const repo = github[1];
+        const selector = github[2] ?? github[3];
+        if (!selector)
+            return { repo };
+        try {
+            return { repo, ref: decodeURIComponent(selector) };
+        }
+        catch {
+            // Preserve literal percent signs in refs that are not URL encoded.
+            return { repo, ref: selector };
+        }
+    }
     const hashSeparator = url.lastIndexOf("#");
     if (hashSeparator >= 0) {
         const repo = url.slice(0, hashSeparator);
@@ -109,6 +127,15 @@ export function criticalGitSourceSpec(source, { agentDir = "" } = {}) {
 export function gitSourceInstallSource(source, options = {}) {
     const text = String(source ?? "");
     const spec = criticalGitSourceSpec(text, options);
+    // Pi resolves the ref but leaves /tree/<ref> on the clone URL.
+    if (spec?.ref &&
+        text
+            .trim()
+            .replace(/^git:(?!\/\/)/, "")
+            .trim()
+            .match(GITHUB_SOURCE)?.[2]) {
+        return `git:${spec.repo}@${encodeURIComponent(spec.ref)}`;
+    }
     if (spec && text.includes("#") && spec.repo && spec.ref)
         return `git:${spec.repo}@${spec.ref}`;
     return text;

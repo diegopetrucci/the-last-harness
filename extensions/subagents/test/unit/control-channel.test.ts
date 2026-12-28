@@ -793,6 +793,30 @@ describe("control channel: watchAsyncControlInbox", () => {
     }
   });
 
+  it("leaves later files in the inbox when an earlier handler throws", (t) => {
+    const asyncDir = tmpAsyncDir("pi-control-failed-handler-");
+    t.after(() => cleanup(asyncDir));
+    const h = harness();
+    const seen: string[] = [];
+    requestAsyncSteer(asyncDir, { message: "one", id: "first", ts: 1 });
+    const second = requestAsyncResume(asyncDir, { message: "two", id: "second", ts: 2 });
+    t.after(
+      watchAsyncControlInbox(asyncDir, {
+        fs: h.fsImpl,
+        timers: h.timers,
+        onInterrupt() {},
+        onSteer: () => {
+          throw new Error("status write failed");
+        },
+        onResume: (request) => seen.push(request.id),
+      }),
+    );
+    assert.equal(fs.existsSync(second), true);
+    h.trigger();
+    h.trigger();
+    assert.deepEqual(seen, ["second"]);
+  });
+
   it("delivers steer requests without firing interrupt", () => {
     const asyncDir = tmpAsyncDir("pi-control-watch-steer-");
     try {

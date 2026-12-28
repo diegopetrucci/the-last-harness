@@ -1,4 +1,8 @@
-import { criticalGitSourceSpec } from "../scripts/lib/tlh-install-package-source.mjs";
+import { pathToFileURL } from "node:url";
+import {
+  criticalGitSourceSpec,
+  gitSourceInstallSource,
+} from "../scripts/lib/tlh-install-package-source.mjs";
 import { DEFAULT_VALID_UPDATE_TRACKS } from "../scripts/lib/tlh-install-paths.mjs";
 import { runtimePiPathForAgent } from "../scripts/lib/tlh-install-runtime.mjs";
 import { DEFAULT_REPO } from "../scripts/lib/tlh-install-utils.mjs";
@@ -680,6 +684,12 @@ test("Git identity matrix is anchored to the installed SDK source parser", () =>
 test("main and recovery hold recognized MCP legacy and unresolved Git sources equally", (t) => {
   const sources = [
     {
+      label: "GitHub tree and trailing slash",
+      legacy: "https://github.com/diegopetrucci/pi-mcp-adapter/tree/v2.36.0",
+      unresolved: "git:github.com/diegopetrucci/pi-mcp-adapter/",
+      cachePath: "github.com/diegopetrucci/pi-mcp-adapter",
+    },
+    {
       label: "HTTPS",
       legacy: "https://github.com/diegopetrucci/pi-mcp-adapter.git#v2.36.0",
       unresolved: "https://github.com/diegopetrucci/pi-mcp-adapter.git",
@@ -952,6 +962,56 @@ test("both update entrypoints reject blank installers and HTTP errors before exe
         status === "200" ? /installer was empty/ : /failed to download installer \(404/,
       );
     }
+  }
+});
+
+test("settings-only update inference follows the installed Pi parser for GitHub refs", async (t) => {
+  const { agentDir } = createFixture(t);
+  const { parseGitUrl } = await import(pathToFileURL(sdkGitScript).href);
+  for (const host of ["github.com", "git.example.com"]) {
+    const source = `https://${host}/acme/tool@feature/tree/settings`;
+    assert.equal(gitSourceInstallSource(source), source);
+  }
+  const base = "https://github.com/" + DEFAULT_REPO;
+  for (const [source, ref, track] of [
+    [base + "/tree/v0.54.0", "v0.54.0", "pinned-tag"],
+    ["git:github.com/" + DEFAULT_REPO + "/tree/release", "release", "ref"],
+    [base + "@feature%2Fa", "feature/a", "ref"],
+    [base + "/tree/feature%2Fa", "feature/a", "ref"],
+  ]) {
+    const pi = parseGitUrl(source);
+    assert.equal(pi.ref, ref);
+    assert.equal(pi.path, DEFAULT_REPO);
+    const spec = criticalGitSourceSpec(source, { agentDir });
+    assert.equal(spec.repo, base);
+    assert.equal(spec.ref, pi.ref);
+    assert.equal(spec.targetDir, join(agentDir, "git", pi.host, pi.path));
+    const install = parseGitUrl(gitSourceInstallSource(source));
+    assert.equal(install.ref, ref);
+    assert.equal(install.repo, base);
+    writeSettings(agentDir, { packages: [{ source }] });
+    const output = runUpdate(agentDir, ["--dry-run"]);
+    assert.ok(output.includes(`Track: ${track} (${ref})`), output);
+    const url =
+      track === "pinned-tag"
+        ? base + "/releases/download/" + ref + "/install.sh"
+        : `https://raw.githubusercontent.com/${DEFAULT_REPO}/${ref}/install.sh`;
+    assert.ok(output.includes("Installer: " + url), output);
+  }
+});
+
+test("settings-only inference never guesses main for an ambiguous GitHub subpath", (t) => {
+  const { agentDir } = createFixture(t);
+  for (const suffix of [
+    "/tree/",
+    "/tree/branch/folder",
+    "/blob/main/README.md",
+    "@feature%2F..%2Fother",
+  ]) {
+    writeSettings(agentDir, { packages: ["https://github.com/" + DEFAULT_REPO + suffix] });
+    const result = spawnUpdate(agentDir, ["--dry-run"]);
+    assert.notEqual(result.status, 0, suffix);
+    assert.doesNotMatch(result.stdout, /main\/install\.sh/);
   }
 });
 

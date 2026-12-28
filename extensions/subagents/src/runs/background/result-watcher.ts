@@ -162,6 +162,7 @@ function resolveResultFileChildStatus(
 
 type PausedArtifactDecision =
   | "discard"
+  | "wait"
   | "retry"
   | "compat"
   | {
@@ -182,7 +183,8 @@ function resolvePausedArtifactDecision(data: ResultFileData): PausedArtifactDeci
     return withLifecycleStatusLock<PausedArtifactDecision>(
       data.asyncDir,
       (status) => {
-        if (!status || status.state === "pausing") return "retry";
+        if (!status) return "retry";
+        if (status.state === "pausing") return "wait";
         if (isCompletedLifecycleState(status.state) || status.state === "cancelled")
           return "discard";
         if (status.state !== "paused") return "retry";
@@ -211,7 +213,8 @@ function resolvePausedArtifactDecision(data: ResultFileData): PausedArtifactDeci
             block === "completed"
           )
             continue;
-          if (block || (step ? step.status !== "paused" : children.length > 1)) return "retry";
+          if (block || step?.status === "pausing") return "wait";
+          if (step ? step.status !== "paused" : children.length > 1) return "retry";
           // Offer the decision to the requester before any paused peers.
           if (step?.pause?.kind === "awaiting_supervisor") indexes.unshift(index);
           else indexes.push(index);
@@ -448,6 +451,13 @@ export function createResultWatcher(
 
         const runId = data.runId ?? data.id ?? file.replace(/\.json$/i, "");
         const pausedDecision = resolvePausedArtifactDecision(data);
+        if (pausedDecision === "wait") {
+          // A live continuation can take longer than the entire I/O retry budget.
+          // Keep the file claimable and let shutdown cancel the next check.
+          resetResultRetry(resultPath);
+          state.resultFileCoalescer.schedule(file, 500);
+          return;
+        }
         if (pausedDecision === "retry") {
           scheduleResultRetry(file, "wait for lifecycle decision");
           return;
