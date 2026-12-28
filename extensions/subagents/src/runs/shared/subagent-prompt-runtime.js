@@ -2,7 +2,7 @@
 import * as fs from "node:fs";
 import { getAgentDir, } from "@earendil-works/pi-coding-agent";
 import { registerNativeSupervisorClient } from "../../supervisor/native-supervisor-channel.js";
-import { consumeChildMessageRequestsFromDir, writeChildMessageRequestToDir, } from "../background/control-channel.js";
+import { takeChildMessageRequests, writeChildMessageRequestToDir, } from "../background/control-channel.js";
 import { SUBAGENT_CHILD_AGENT_ENV, SUBAGENT_CHILD_INDEX_ENV, SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV, SUBAGENT_PROJECT_AGENT_GUIDANCE_ENV, SUBAGENT_RUN_ID_ENV, SUBAGENT_STEER_INBOX_ENV, SUBAGENT_SUPERVISOR_BRIDGE_ENV, SUBAGENT_SUPERVISOR_CHANNEL_DIR_ENV, SUBAGENT_TK_TICKET_ID_ENV, } from "./pi-args.js";
 import { blockForcedSystemPrompt, CHILD_SUBAGENT_BOUNDARY_INSTRUCTIONS, CHILD_SUBAGENT_EXPLICIT_RUNTIME_SECTION, setStructuredChildPromptRuntime, } from "../../../../shared/subagent-child-boundary.js";
 import { formatProjectAgentGuidance, inventoryProjectAgentGuidance, PACKAGED_MINOR_AGENT_ROLES, } from "../../../../shared/project-agent-guidance.js";
@@ -164,15 +164,12 @@ function registerSteeringInbox(pi) {
             return;
         flushing = true;
         try {
-            const requests = consumeChildMessageRequestsFromDir(steerInbox);
-            for (let index = 0; index < requests.length; index++) {
-                const request = requests[index];
+            for (const request of takeChildMessageRequests(steerInbox)) {
                 try {
                     sendUserMessage(formatChildMessage(request), { deliverAs: "steer" });
                 }
                 catch {
-                    for (const pending of requests.slice(index))
-                        writeChildMessageRequestToDir(steerInbox, pending);
+                    writeChildMessageRequestToDir(steerInbox, request);
                     break;
                 }
             }
