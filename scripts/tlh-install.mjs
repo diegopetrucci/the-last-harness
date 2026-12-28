@@ -13,7 +13,7 @@ import { mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "
 import { DEFAULT_VALID_UPDATE_TRACKS, acquireProfileOperation, assertSafeSettingsTarget, copySafeProfileFile, ensureSafeProfileDir, isSymlink, RUNTIME_COMPILE_CACHE, isManagedWrapperFile, validateInstallerTargets, } from "./lib/tlh-install-paths.mjs";
 import { LEGACY_MANAGED_PROFILE_ARTIFACTS, cleanupLegacyManagedProfileArtifacts as cleanupLegacyManagedProfileArtifactsImpl, cleanupOldSettingsBackups as cleanupOldSettingsBackupsImpl, backupExistingSettingsBeforePiInstall as backupExistingSettingsBeforePiInstallImpl, reclaimRetiredExtensionResidues as reclaimRetiredExtensionResiduesImpl, pruneAndPrewarmRuntimeCompileCache as pruneRuntimeCache, } from "./lib/tlh-install-profile-cleanup.mjs";
 import { configuredPackageSource, extensionRefreshHasNoWork, followedRelease, mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, saveConfiguredPackageSource, } from "./lib/tlh-install-npm.mjs";
-import { DEFAULT_GNOSIS_REPO, DEFAULT_GNOSIS_VERSION, DEFAULT_REPO, MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, gnosisDefaults, nodeVersionMeetsMinimum, isPinnedTagRef, validateUpdateTarget, verifyPinnedInstaller, outputLines, readConfiguredNpmCommand, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
+import { DEFAULT_GNOSIS_REPO, DEFAULT_GNOSIS_VERSION, DEFAULT_REPO, MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, gnosisDefaults, nodeVersionMeetsMinimum, isPinnedTagRef, validateUpdateTarget, verifyPinnedInstaller, outputLines, readConfiguredNpmCommand, readOptionValue, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
 import { TLH_SUBAGENT_PROMPTS, captureManagedRetiredSubagentPackages, captureRetiredSubagentNpmCommand, cleanupManagedRetiredSubagentPackages, copyTlhSubagentPrompts, defaultExtensionsRequireCriticalInstall as defaultExtensionsFileRequiresCriticalInstall, findTlhSubagentsDir as findTlhSubagentsDirFromSources, formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, missingTlhSubagentPrompts, } from "./lib/tlh-install-subagents.mjs";
 import { applyMcpAdapterAutoCutover, captureMcpAdapterAutoCutover, repairMcpAdapterExactPin, } from "./lib/mcp-adapter-repair.mjs";
 import { configureHerdrPrograms } from "./lib/tlh-install-herdr-app.mjs";
@@ -166,19 +166,12 @@ function parseArgs(argv, env = process.env) {
             args.printSupportManifest = true;
             continue;
         }
-        if (arg === "--pi-installed-by-tlh") {
-            const raw = requiredValue(argv, ++index, arg);
-            const lower = raw.toLowerCase();
-            if (lower !== "true" && lower !== "false") {
-                throw new Error(`--pi-installed-by-tlh must be true or false (got: ${raw})`);
-            }
-            args.piInstalledByTlhOverride = lower === "true";
-            continue;
-        }
-        if (arg.startsWith("--pi-installed-by-tlh=")) {
-            const raw = arg.slice("--pi-installed-by-tlh=".length);
-            if (!raw)
-                throw new Error("--pi-installed-by-tlh requires a value");
+        const installed = readOptionValue(argv, index, "--pi-installed-by-tlh", {
+            requireEqualsValue: true,
+        });
+        if (installed) {
+            const { value: raw, nextIndex } = installed;
+            index = nextIndex;
             const lower = raw.toLowerCase();
             if (lower !== "true" && lower !== "false") {
                 throw new Error(`--pi-installed-by-tlh must be true or false (got: ${raw})`);

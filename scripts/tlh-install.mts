@@ -81,6 +81,7 @@ import {
   verifyPinnedInstaller,
   outputLines,
   readConfiguredNpmCommand,
+  readOptionValue,
   renderShellWords,
   requiredValue,
   shellWord,
@@ -357,18 +358,12 @@ function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env
       args.printSupportManifest = true;
       continue;
     }
-    if (arg === "--pi-installed-by-tlh") {
-      const raw = requiredValue(argv, ++index, arg);
-      const lower = raw.toLowerCase();
-      if (lower !== "true" && lower !== "false") {
-        throw new Error(`--pi-installed-by-tlh must be true or false (got: ${raw})`);
-      }
-      args.piInstalledByTlhOverride = lower === "true";
-      continue;
-    }
-    if (arg.startsWith("--pi-installed-by-tlh=")) {
-      const raw = arg.slice("--pi-installed-by-tlh=".length);
-      if (!raw) throw new Error("--pi-installed-by-tlh requires a value");
+    const installed = readOptionValue(argv, index, "--pi-installed-by-tlh", {
+      requireEqualsValue: true,
+    });
+    if (installed) {
+      const { value: raw, nextIndex } = installed;
+      index = nextIndex;
       const lower = raw.toLowerCase();
       if (lower !== "true" && lower !== "false") {
         throw new Error(`--pi-installed-by-tlh must be true or false (got: ${raw})`);

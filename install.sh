@@ -353,6 +353,14 @@ path_is_protected_pi_config_stage0() {
     || path_within_existing_identity_stage0 "${normal_pi_agent_root}" "${path}"
 }
 
+validate_pi_installed_flag() {
+  case "$1" in
+    [Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]) ;;
+    '') die "--pi-installed-by-tlh requires a value" ;;
+    *) die "--pi-installed-by-tlh must be true or false (got: $1)" ;;
+  esac
+}
+
 validate_stage0_track() {
   local track
   [[ -n "${UPDATE_TRACK_INPUT}" ]] || return 0
@@ -360,6 +368,10 @@ validate_stage0_track() {
     [[ "${UPDATE_TRACK_INPUT}" != "${track}" ]] || return 0
   done
   die "--track must be one of: ${TLH_UPDATE_TRACK_TEXT}"
+}
+
+stage0_wrapper_path() {
+  printf '%s/%s\n' "${1%/}" "${WRAPPER_NAME}"
 }
 
 validate_stage0_fallback_targets() {
@@ -373,7 +385,7 @@ validate_stage0_fallback_targets() {
   local compare_normal_pi_root compare_normal_pi_agent_root
   agent_dir="$(expand_path "${AGENT_DIR_INPUT}")"
   bin_dir="$(expand_path "${BIN_DIR_INPUT}")"
-  wrapper_path="${bin_dir}/${WRAPPER_NAME}"
+  wrapper_path="$(stage0_wrapper_path "${bin_dir}")"
   compare_agent_dir="$(realpath_for_compare_stage0 "${agent_dir}")"
   compare_bin_dir="$(realpath_for_compare_stage0 "${bin_dir}")"
   compare_wrapper_path="$(realpath_for_compare_stage0 "${wrapper_path}")"
@@ -440,12 +452,12 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --pi-installed-by-tlh)
-      # Accept and pass through to stage-1, which owns boolean validation.
       need_value "$1" "${2:-}" >/dev/null
+      validate_pi_installed_flag "$2"
       shift 2
       ;;
     --pi-installed-by-tlh=*)
-      [[ -n "${1#--pi-installed-by-tlh=}" ]] || die "--pi-installed-by-tlh requires a value"
+      validate_pi_installed_flag "${1#--pi-installed-by-tlh=}"
       shift
       ;;
     --quiet)
@@ -1080,7 +1092,7 @@ dry_run_without_stage1() {
     log "Wrapper creation would be skipped (--no-wrapper)."
     log "Start with: PI_CODING_AGENT_DIR=\"${agent_dir}\" \"${agent_dir%/*}/runtime/bin/pi\""
   else
-    log "Wrapper path would be: ${bin_dir}/${WRAPPER_NAME}"
+    log "Wrapper path would be: $(stage0_wrapper_path "${bin_dir}")"
     log "Start with: ${WRAPPER_NAME}"
   fi
   log "Normal Pi config was not modified: ~/.pi/agent"
