@@ -679,7 +679,7 @@ function showTextPopover(trigger, options) {
     <div class="mb-2 text-[11px] text-review-muted">${escapeHtml(options.description)}</div>
     <textarea id="review-popover-text" class="scrollbar-thin w-full resize-y rounded-md border border-review-border bg-[#010409] px-2.5 py-1.5 text-[13px] text-review-text outline-none focus:border-review-accent focus:ring-1 focus:ring-review-accent" placeholder="${escapeHtml(options.placeholder ?? "")}">${escapeHtml(options.initialValue ?? "")}</textarea>
     <div class="mt-2 flex items-center justify-between gap-2">
-      <div class="text-[10px] text-review-subtle">↵ to save · Esc to close</div>
+      <div role="status" class="text-[10px] text-review-subtle">Ctrl/⌘ + Enter to save · Esc to cancel</div>
       <div class="flex gap-2">
         <button id="review-popover-cancel" class="cursor-pointer rounded-md border border-review-border bg-review-panel px-3 py-1 text-[12px] font-medium text-review-text hover:bg-review-panel-hover">Cancel</button>
         <button id="review-popover-save" class="cursor-pointer rounded-md border border-white/10 bg-review-success-emphasis px-3 py-1 text-[12px] font-medium text-white hover:bg-review-success">${escapeHtml(options.saveLabel ?? "Save")}</button>
@@ -704,8 +704,8 @@ function showTextPopover(trigger, options) {
 
   const textarea = popover.querySelector("#review-popover-text");
   const save = () => {
-    const value = textarea.value.trim();
-    options.onSave(value);
+    options.apply(state, textarea.value.trim());
+    options.render();
     closePopover();
   };
   const closePopover = () => {
@@ -716,6 +716,8 @@ function showTextPopover(trigger, options) {
   };
   const onOutside = (event) => {
     if (popover.contains(event.target) || trigger.contains(event.target)) return;
+    // Let Submit inspect the pending edit before its click handler runs.
+    if (submitButton.contains(event.target)) return;
     closePopover();
   };
   const onKey = (event) => {
@@ -733,7 +735,22 @@ function showTextPopover(trigger, options) {
   document.addEventListener("mousedown", onOutside, true);
   document.addEventListener("keydown", onKey, true);
 
-  activePopover = { trigger, element: popover, dispose: closePopover };
+  activePopover = {
+    trigger,
+    element: popover,
+    dispose: closePopover,
+    includeInDraft(payload) {
+      const value = textarea.value.trim();
+      if (value) options.apply(payload, value);
+    },
+    canSubmit() {
+      if (textarea.value.trim() === options.initialValue) return true;
+      popover.querySelector("[role='status']").textContent =
+        "Save or cancel this edit before submitting.";
+      textarea.focus();
+      return false;
+    },
+  };
   requestAnimationFrame(() => textarea.focus());
 }
 
@@ -744,38 +761,34 @@ function showOverallCommentPopover() {
     initialValue: state.overallComment,
     placeholder: "High-level notes for this review...",
     saveLabel: "Save note",
-    onSave: (value) => {
-      state.overallComment = value;
-      reviewNavigation.renderTree();
+    apply(target, value) {
+      target.overallComment = value;
     },
+    render: reviewNavigation.renderTree,
   });
 }
 
 function showFileCommentPopover() {
   const file = reviewNavigation.activeFile();
   if (!file) return;
+  const comment = annotateCommentWithCommit({
+    id: `${Date.now()}:${Math.random().toString(16).slice(2)}`,
+    fileId: file.id,
+    scope: state.currentScope,
+    side: "file",
+    startLine: null,
+    endLine: null,
+  });
   showTextPopover(fileCommentButton, {
     title: `File comment — ${getScopeDisplayPath(file, state.currentScope)}`,
     description: `Applies to the whole file in ${reviewNavigation.scopeLabel(state.currentScope).toLowerCase()}.`,
     initialValue: "",
     placeholder: "Comment on the whole file...",
     saveLabel: "Add comment",
-    onSave: (value) => {
-      if (!value) return;
-      state.comments.push(
-        annotateCommentWithCommit({
-          id: `${Date.now()}:${Math.random().toString(16).slice(2)}`,
-          fileId: file.id,
-          scope: state.currentScope,
-          side: "file",
-          startLine: null,
-          endLine: null,
-          body: value,
-        }),
-      );
-      submitButton.disabled = false;
-      updateCommentsUI();
+    apply(target, value) {
+      if (value) target.comments.push({ ...comment, body: value });
     },
+    render: updateCommentsUI,
   });
 }
 
@@ -1268,6 +1281,7 @@ function hasSubmitPayloadContent(payload) {
 function submitDraftOnClose() {
   if (suppressAutoSubmitOnClose) return;
   const payload = buildSubmitPayload();
+  activePopover?.includeInDraft(payload);
   if (!hasSubmitPayloadContent(payload)) return;
   suppressAutoSubmitOnClose = true;
   window.glimpse?.send?.({ ...payload, draft: true });
@@ -1775,6 +1789,7 @@ window.addEventListener("beforeunload", submitDraftOnClose);
 window.addEventListener("pagehide", submitDraftOnClose);
 
 submitButton.addEventListener("click", () => {
+  if (activePopover && !activePopover.canSubmit()) return;
   const payload = buildSubmitPayload();
   suppressAutoSubmitOnClose = true;
   window.glimpse.send({ ...payload, draft: false });

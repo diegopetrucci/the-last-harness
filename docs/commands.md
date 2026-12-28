@@ -305,7 +305,8 @@ See [`extensions/the-last-harness/annotate-last-message/README.md`](../extension
 #### Behavior
 
 - Review branch diffs, individual commits (including working-tree changes), or the full file snapshot from one window.
-- Leave inline, file-level, and overall comments.
+- Leave inline, file-level, and overall comments. In a file or overall note, Enter inserts a line break and Ctrl+Enter or ⌘+Enter saves. Save or cancel an open edit before submitting.
+- Closing the window includes nonblank text from an open note in the draft. Cancel or press Esc in the note to discard that edit.
 - Clicking **Submit** sends a structured review-feedback prompt directly to the agent. If you close the window with comments not yet submitted, TLH pastes the draft prompt into the editor instead — so an accidental window close cannot fire a new agent turn. It does not auto-apply code changes or mutate your normal Pi profile.
 
 #### Attribution

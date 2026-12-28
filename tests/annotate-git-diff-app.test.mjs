@@ -49,8 +49,10 @@ function makeFile(path, inGitDiff = true) {
 function openReview({ files, commits = [] }) {
   const elements = new Map();
   const sent = [];
+  const windowEvents = new FakeElement("window");
+  let closed = 0;
   let buttonsCreated = 0;
-  const document = {
+  const document = Object.assign(new FakeElement("document"), {
     body: new FakeElement("body"),
     documentElement: { clientWidth: 1200 },
     getElementById(id) {
@@ -61,9 +63,8 @@ function openReview({ files, commits = [] }) {
       if (tagName === "button") buttonsCreated += 1;
       return new FakeElement(tagName);
     },
-    addEventListener() {},
-    removeEventListener() {},
-  };
+    querySelectorAll: () => [],
+  });
   document.getElementById("annotate-git-diff-data").textContent = JSON.stringify({
     repoRoot: "/repo",
     files,
@@ -72,9 +73,9 @@ function openReview({ files, commits = [] }) {
   const context = vm.createContext({
     document,
     Blob,
-    glimpse: { send: (message) => sent.push(message) },
+    glimpse: { send: (message) => sent.push(message), close: () => closed++ },
     require: Object.assign(() => {}, { config() {} }),
-    addEventListener() {},
+    addEventListener: windowEvents.addEventListener.bind(windowEvents),
     requestAnimationFrame() {},
     setTimeout: () => 0,
     clearTimeout() {},
@@ -122,11 +123,26 @@ function openReview({ files, commits = [] }) {
       byId("sidebar-search-input").dispatch("input");
     },
     selectCommit: (index) => byId("commit-list").children[index].dispatch("click"),
-    writeNote: (buttonId, note) => {
+    editNote: (buttonId, note) => {
       byId(buttonId).dispatch("click");
       const popover = document.body.children.at(-1);
       popover.querySelector("#review-popover-text").value = note;
-      popover.querySelector("#review-popover-save").dispatch("click");
+      return popover;
+    },
+    writeNote: (buttonId, note) =>
+      app.editNote(buttonId, note).querySelector("#review-popover-save").dispatch("click"),
+    key: (key, modifiers) =>
+      document.dispatch("keydown", { key, preventDefault() {}, ...modifiers }),
+    submit() {
+      document.dispatch("mousedown", { target: byId("submit-button").querySelector("svg") });
+      app.clickButton("submit-button");
+    },
+    dismiss() {
+      windowEvents.dispatch("beforeunload");
+      windowEvents.dispatch("pagehide");
+    },
+    get closed() {
+      return closed;
     },
     deleteFileComment: () =>
       byId("file-comments-container")
@@ -173,6 +189,96 @@ function openReview({ files, commits = [] }) {
   };
   return app;
 }
+
+test("window close recovers the open overall edit once without submitting it", () => {
+  const app = openReview({ files: [makeFile("a.js")] });
+  app.writeNote("overall-comment-button", "old");
+  const popover = app.editNote("overall-comment-button", "  revised\ntext  ");
+  app.key("Enter");
+  app.dismiss();
+  assert.deepEqual(structuredClone(app.sent), [
+    { type: "submit", overallComment: "revised\ntext", comments: [], draft: true },
+  ]);
+  assert.match(popover.innerHTML, /Ctrl.*⌘.*Enter/);
+});
+
+test("window close retains the original commit and file of an unsaved file comment", () => {
+  const app = openReview({
+    files: [],
+    commits: [
+      { sha: "abc123", shortSha: "abc", subject: "First", kind: "commit" },
+      { sha: "def456", shortSha: "def", subject: "Second", kind: "commit" },
+    ],
+  });
+  app.receive({ ...app.sent.at(-1), type: "commit-data", files: [makeFile("a.js")] });
+  app.editNote("file-comment-button", "  pending  ");
+  app.selectCommit(1);
+  app.dismiss();
+  const drafts = app.sent.filter((message) => message.type === "submit");
+  assert.equal(drafts.length, 1);
+  assert.equal(drafts[0].draft, true);
+  assert.equal(drafts[0].comments.length, 1);
+  const { id, ...comment } = drafts[0].comments[0];
+  assert.ok(id);
+  assert.deepEqual(comment, {
+    body: "pending",
+    fileId: "a.js",
+    side: "file",
+    scope: "commits",
+    commitSha: "abc123",
+    commitShort: "abc",
+    commitKind: "commit",
+    startLine: null,
+    endLine: null,
+  });
+});
+
+test("Submit waits for an explicit save before sending a revised note", () => {
+  const app = openReview({ files: [makeFile("a.js")] });
+  app.writeNote("overall-comment-button", "old");
+  const popover = app.editNote("overall-comment-button", "revised");
+  app.key("Enter");
+  app.submit();
+  assert.deepEqual(app.sent, []);
+  assert.equal(app.closed, 0);
+  assert.equal(popover.querySelector("#review-popover-text").focused, true);
+  app.key("Enter", { ctrlKey: true });
+  app.submit();
+  app.dismiss();
+  assert.equal(app.closed, 1);
+  assert.deepEqual(structuredClone(app.sent), [
+    { type: "submit", overallComment: "revised", comments: [], draft: false },
+  ]);
+});
+
+test("a saved file note appears once and a blank edit stays out of the draft", () => {
+  const app = openReview({ files: [makeFile("a.js")] });
+  app.editNote("file-comment-button", "keep");
+  app.key("Enter", { metaKey: true });
+  app.editNote("file-comment-button", "   ");
+  app.dismiss();
+  assert.equal(app.sent.length, 1);
+  assert.equal(app.sent[0].draft, true);
+  assert.equal(app.sent[0].overallComment, "");
+  assert.deepEqual(
+    Array.from(app.sent[0].comments, (c) => c.body),
+    ["keep"],
+  );
+});
+
+test("window close ignores edits explicitly discarded with Cancel or Escape", () => {
+  const app = openReview({ files: [makeFile("a.js")] });
+  app
+    .editNote("file-comment-button", "discard")
+    .querySelector("#review-popover-cancel")
+    .dispatch("click");
+  app.dismiss();
+  assert.deepEqual(app.sent, []);
+  app.editNote("overall-comment-button", "discard");
+  app.key("Escape");
+  app.dismiss();
+  assert.deepEqual(app.sent, []);
+});
 
 function manyFiles(count) {
   return Array.from({ length: count }, (_, index) =>

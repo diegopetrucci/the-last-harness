@@ -42,8 +42,20 @@ export class FakeElement {
 
   remove() {}
 
+  contains(element) {
+    return this === element || [...this._matches.values()].includes(element);
+  }
+
+  focus() {
+    this.focused = true;
+  }
+
   addEventListener(type, listener) {
     this.listeners.set(type, listener);
+  }
+
+  removeEventListener(type, listener) {
+    if (this.listeners.get(type) === listener) this.listeners.delete(type);
   }
 
   dispatch(type, event = {}) {
