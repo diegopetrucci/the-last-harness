@@ -98,7 +98,8 @@ let singleEditor = null;
 let originalModel = null;
 let modifiedModel = null;
 let singleModel = null;
-let pendingDiffReveal = null; // { dispose: Disposable, timeoutId: number }
+let editorMount = null;
+let pendingDiffReveal = null;
 let originalDecorations = [];
 let modifiedDecorations = [];
 let singleDecorations = [];
@@ -436,50 +437,27 @@ function scrollKey(scope, fileId, commitSha = null) {
   return `${scope}:${fileId}`;
 }
 
-function saveCurrentScrollPosition() {
-  if (!diffEditor || !state.activeFileId) return;
-  const originalEditor = diffEditor.getOriginalEditor();
-  const modifiedEditor = diffEditor.getModifiedEditor();
-  state.scrollPositions[scrollKey(state.currentScope, state.activeFileId)] = {
-    originalTop: originalEditor.getScrollTop(),
-    originalLeft: originalEditor.getScrollLeft(),
-    modifiedTop: modifiedEditor.getScrollTop(),
-    modifiedLeft: modifiedEditor.getScrollLeft(),
-  };
-}
-
-function restoreFileScrollPosition() {
-  if (!diffEditor || !state.activeFileId) return;
-  const scrollState = state.scrollPositions[scrollKey(state.currentScope, state.activeFileId)];
-  if (!scrollState) return;
-  const originalEditor = diffEditor.getOriginalEditor();
-  const modifiedEditor = diffEditor.getModifiedEditor();
-  originalEditor.setScrollTop(scrollState.originalTop);
-  originalEditor.setScrollLeft(scrollState.originalLeft);
-  modifiedEditor.setScrollTop(scrollState.modifiedTop);
-  modifiedEditor.setScrollLeft(scrollState.modifiedLeft);
-}
-
 function captureScrollState() {
-  if (!diffEditor) return null;
-  const originalEditor = diffEditor.getOriginalEditor();
-  const modifiedEditor = diffEditor.getModifiedEditor();
+  const offset = (editor) => ({ top: editor.getScrollTop(), left: editor.getScrollLeft() });
+  if (activeFileUsesSingleEditor()) return { single: offset(singleEditor) };
   return {
-    originalTop: originalEditor.getScrollTop(),
-    originalLeft: originalEditor.getScrollLeft(),
-    modifiedTop: modifiedEditor.getScrollTop(),
-    modifiedLeft: modifiedEditor.getScrollLeft(),
+    original: offset(diffEditor.getOriginalEditor()),
+    modified: offset(diffEditor.getModifiedEditor()),
   };
 }
 
-function restoreScrollState(scrollState) {
-  if (!diffEditor || !scrollState) return;
-  const originalEditor = diffEditor.getOriginalEditor();
-  const modifiedEditor = diffEditor.getModifiedEditor();
-  originalEditor.setScrollTop(scrollState.originalTop);
-  originalEditor.setScrollLeft(scrollState.originalLeft);
-  modifiedEditor.setScrollTop(scrollState.modifiedTop);
-  modifiedEditor.setScrollLeft(scrollState.modifiedLeft);
+function saveCurrentScrollPosition() {
+  // A freshly attached model still reports zero until its first scroll restoration.
+  if (!editorMount || editorMount.restoringScroll || !isActiveFileReady()) return;
+  const file = reviewNavigation.activeFile();
+  if (file?.kind !== "text") return;
+  state.scrollPositions[scrollKey(state.currentScope, file.id)] = captureScrollState();
+}
+
+function restoreOffset(editor, offset) {
+  if (!offset) return;
+  editor.setScrollTop(offset.top);
+  editor.setScrollLeft(offset.left);
 }
 
 function getRequestState(fileId, scope = state.currentScope, commitSha = null) {
@@ -679,7 +657,7 @@ function showTextPopover(trigger, options) {
     <div class="mb-2 text-[11px] text-review-muted">${escapeHtml(options.description)}</div>
     <textarea id="review-popover-text" class="scrollbar-thin w-full resize-y rounded-md border border-review-border bg-[#010409] px-2.5 py-1.5 text-[13px] text-review-text outline-none focus:border-review-accent focus:ring-1 focus:ring-review-accent" placeholder="${escapeHtml(options.placeholder ?? "")}">${escapeHtml(options.initialValue ?? "")}</textarea>
     <div class="mt-2 flex items-center justify-between gap-2">
-      <div class="text-[10px] text-review-subtle">↵ to save · Esc to close</div>
+      <div role="status" class="text-[10px] text-review-subtle">Ctrl/⌘ + Enter to save · Esc to cancel</div>
       <div class="flex gap-2">
         <button id="review-popover-cancel" class="cursor-pointer rounded-md border border-review-border bg-review-panel px-3 py-1 text-[12px] font-medium text-review-text hover:bg-review-panel-hover">Cancel</button>
         <button id="review-popover-save" class="cursor-pointer rounded-md border border-white/10 bg-review-success-emphasis px-3 py-1 text-[12px] font-medium text-white hover:bg-review-success">${escapeHtml(options.saveLabel ?? "Save")}</button>
@@ -704,8 +682,8 @@ function showTextPopover(trigger, options) {
 
   const textarea = popover.querySelector("#review-popover-text");
   const save = () => {
-    const value = textarea.value.trim();
-    options.onSave(value);
+    options.apply(state, textarea.value.trim());
+    options.render();
     closePopover();
   };
   const closePopover = () => {
@@ -716,6 +694,8 @@ function showTextPopover(trigger, options) {
   };
   const onOutside = (event) => {
     if (popover.contains(event.target) || trigger.contains(event.target)) return;
+    // Let Submit inspect the pending edit before its click handler runs.
+    if (submitButton.contains(event.target)) return;
     closePopover();
   };
   const onKey = (event) => {
@@ -733,7 +713,22 @@ function showTextPopover(trigger, options) {
   document.addEventListener("mousedown", onOutside, true);
   document.addEventListener("keydown", onKey, true);
 
-  activePopover = { trigger, element: popover, dispose: closePopover };
+  activePopover = {
+    trigger,
+    element: popover,
+    dispose: closePopover,
+    includeInDraft(payload) {
+      const value = textarea.value.trim();
+      if (value) options.apply(payload, value);
+    },
+    canSubmit() {
+      if (textarea.value.trim() === options.initialValue) return true;
+      popover.querySelector("[role='status']").textContent =
+        "Save or cancel this edit before submitting.";
+      textarea.focus();
+      return false;
+    },
+  };
   requestAnimationFrame(() => textarea.focus());
 }
 
@@ -744,38 +739,34 @@ function showOverallCommentPopover() {
     initialValue: state.overallComment,
     placeholder: "High-level notes for this review...",
     saveLabel: "Save note",
-    onSave: (value) => {
-      state.overallComment = value;
-      reviewNavigation.renderTree();
+    apply(target, value) {
+      target.overallComment = value;
     },
+    render: reviewNavigation.renderTree,
   });
 }
 
 function showFileCommentPopover() {
   const file = reviewNavigation.activeFile();
   if (!file) return;
+  const comment = annotateCommentWithCommit({
+    id: `${Date.now()}:${Math.random().toString(16).slice(2)}`,
+    fileId: file.id,
+    scope: state.currentScope,
+    side: "file",
+    startLine: null,
+    endLine: null,
+  });
   showTextPopover(fileCommentButton, {
     title: `File comment — ${getScopeDisplayPath(file, state.currentScope)}`,
     description: `Applies to the whole file in ${reviewNavigation.scopeLabel(state.currentScope).toLowerCase()}.`,
     initialValue: "",
     placeholder: "Comment on the whole file...",
     saveLabel: "Add comment",
-    onSave: (value) => {
-      if (!value) return;
-      state.comments.push(
-        annotateCommentWithCommit({
-          id: `${Date.now()}:${Math.random().toString(16).slice(2)}`,
-          fileId: file.id,
-          scope: state.currentScope,
-          side: "file",
-          startLine: null,
-          endLine: null,
-          body: value,
-        }),
-      );
-      submitButton.disabled = false;
-      updateCommentsUI();
+    apply(target, value) {
+      if (value) target.comments.push({ ...comment, body: value });
     },
+    render: updateCommentsUI,
   });
 }
 
@@ -1055,11 +1046,12 @@ function updateFileHeaderMeta(file) {
 function cancelPendingReveal() {
   if (!pendingDiffReveal) return;
   try {
-    pendingDiffReveal.dispose?.dispose();
+    pendingDiffReveal.listener?.dispose();
   } catch {
     // Ignore stale Monaco disposables during remounts.
   }
   clearTimeout(pendingDiffReveal.timeoutId);
+  clearTimeout(pendingDiffReveal.paintId);
   pendingDiffReveal = null;
 }
 
@@ -1073,40 +1065,41 @@ function hideEditorForMount() {
   if (editorCoverEl) editorCoverEl.dataset.active = "true";
 }
 
-function armDiffRevealListener(onSettled) {
+function armDiffRevealListener() {
+  const reveal = {};
+  pendingDiffReveal = reveal;
+  const settleOnce = () => {
+    if (pendingDiffReveal !== reveal) return;
+    cancelPendingReveal();
+    revealEditorNow();
+  };
   // Attach listener BEFORE setModel to avoid missing a synchronously-fired
   // onDidUpdateDiff event (Monaco can compute diffs synchronously for small files).
-  cancelPendingReveal();
   if (!diffEditor || typeof diffEditor.onDidUpdateDiff !== "function") {
-    pendingDiffReveal = { dispose: null, timeoutId: setTimeout(onSettled, 0) };
+    reveal.timeoutId = setTimeout(settleOnce, 0);
     return;
   }
-  let fired = false;
-  const settleOnce = () => {
-    if (fired) return;
-    fired = true;
-    onSettled();
-  };
-  const dispose = diffEditor.onDidUpdateDiff(() => {
+  reveal.listener = diffEditor.onDidUpdateDiff(() => {
     // onDidUpdateDiff only signals that diff DATA is ready. Monaco still needs
     // follow-up frames to insert hide-unchanged view zones and repaint the
     // folded geometry. Wait RAF → force layout → RAF → small setTimeout so the
     // paint pipeline is guaranteed to have flushed before we drop the cover.
     requestAnimationFrame(() => {
+      if (pendingDiffReveal !== reveal) return;
       try {
         layoutEditor();
       } catch {
         // Ignore transient layout failures while Monaco settles.
       }
       requestAnimationFrame(() => {
-        setTimeout(settleOnce, 40);
+        if (pendingDiffReveal !== reveal || reveal.paintId != null) return;
+        reveal.paintId = setTimeout(settleOnce, 40);
       });
     });
   });
   // Safety net: force-reveal after 600ms so the UI never stays hidden on edge
   // cases where onDidUpdateDiff doesn't fire (identical models, Monaco quirks).
-  const timeoutId = setTimeout(settleOnce, 600);
-  pendingDiffReveal = { dispose: { dispose: () => dispose.dispose() }, timeoutId };
+  reveal.timeoutId = setTimeout(settleOnce, 600);
 }
 
 function revealEditorNow() {
@@ -1115,6 +1108,14 @@ function revealEditorNow() {
 
 function mountFile(options = {}) {
   if (!diffEditor || !singleEditor || !monacoApi) return;
+  // Loading placeholders and their replacements share a file ID, but not queued frames.
+  const mount = { restoringScroll: false };
+  editorMount = mount;
+  cancelPendingReveal();
+  const onFrame = (callback) =>
+    requestAnimationFrame(() => {
+      if (mount === editorMount) callback();
+    });
   const file = reviewNavigation.activeFile();
   if (!file) {
     hideBinaryPreview();
@@ -1137,21 +1138,16 @@ function mountFile(options = {}) {
     // correct hideUnchangedRegions / renderSideBySide / added-only state.
     applyEditorOptions();
     hideEditorForMount();
-    armDiffRevealListener(() => {
-      cancelPendingReveal();
-      revealEditorNow();
-    });
+    armDiffRevealListener();
     diffEditor.setModel({ original: originalModel, modified: modifiedModel });
     updateDecorations();
     renderFileComments();
-    requestAnimationFrame(layoutEditor);
+    onFrame(layoutEditor);
     return;
   }
 
   ensureFileLoaded(file.id, state.currentScope);
 
-  const preserveScroll = options.preserveScroll === true;
-  const scrollState = preserveScroll ? captureScrollState() : null;
   const language = inferLanguage(getScopeFilePath(file) || file.path);
   const contents = getMountedContents(file, state.currentScope);
 
@@ -1160,22 +1156,26 @@ function mountFile(options = {}) {
   updateFileHeaderMeta(file);
 
   if (file.kind !== "text") {
-    cancelPendingReveal();
     revealEditorNow();
     renderBinaryPreview(file, contents);
     renderFileComments();
-    requestAnimationFrame(layoutEditor);
+    onFrame(layoutEditor);
     return;
   }
 
   hideBinaryPreview();
+  const scrollState = options.preserveScroll
+    ? captureScrollState()
+    : options.restoreFileScroll && isActiveFileReady()
+      ? state.scrollPositions[scrollKey(state.currentScope, file.id)]
+      : null;
+  mount.restoringScroll = scrollState != null;
   if (originalModel) originalModel.dispose();
   if (modifiedModel) modifiedModel.dispose();
   originalModel = null;
   modifiedModel = null;
 
   if (activeFileUsesSingleEditor()) {
-    cancelPendingReveal();
     setTextEditorMode("single");
     if (singleModel) {
       singleEditor.setModel(null);
@@ -1188,10 +1188,12 @@ function mountFile(options = {}) {
     syncViewZones();
     updateDecorations();
     renderFileComments();
-    requestAnimationFrame(() => {
+    onFrame(() => {
       layoutEditor();
-      requestAnimationFrame(() => {
+      onFrame(() => {
         layoutEditor();
+        restoreOffset(singleEditor, scrollState?.single);
+        mount.restoringScroll = false;
         revealEditorNow();
       });
     });
@@ -1214,12 +1216,7 @@ function mountFile(options = {}) {
   // once updateOptions runs a frame later — causing a visible layout shift.
   applyEditorOptions();
   hideEditorForMount();
-  // Arm the reveal listener BEFORE setModel so a synchronously-fired
-  // onDidUpdateDiff (possible for small files) can't be missed.
-  armDiffRevealListener(() => {
-    cancelPendingReveal();
-    revealEditorNow();
-  });
+  armDiffRevealListener();
   diffEditor.setModel({ original: originalModel, modified: modifiedModel });
   // Re-apply editor options AFTER setModel: Monaco can derive original-side
   // wrap overrides (`wordWrapOverride1`) from the swapped-in model, leaving the
@@ -1229,14 +1226,16 @@ function mountFile(options = {}) {
   syncViewZones();
   updateDecorations();
   renderFileComments();
-  requestAnimationFrame(() => {
+  const layoutDiff = () => {
     layoutEditor();
-    if (options.restoreFileScroll) restoreFileScrollPosition();
-    if (options.preserveScroll) restoreScrollState(scrollState);
+    restoreOffset(diffEditor.getOriginalEditor(), scrollState?.original);
+    restoreOffset(diffEditor.getModifiedEditor(), scrollState?.modified);
+    mount.restoringScroll = false;
+  };
+  onFrame(() => {
+    layoutDiff();
     setTimeout(() => {
-      layoutEditor();
-      if (options.restoreFileScroll) restoreFileScrollPosition();
-      if (options.preserveScroll) restoreScrollState(scrollState);
+      if (mount === editorMount) layoutDiff();
     }, 50);
   });
 }
@@ -1268,6 +1267,7 @@ function hasSubmitPayloadContent(payload) {
 function submitDraftOnClose() {
   if (suppressAutoSubmitOnClose) return;
   const payload = buildSubmitPayload();
+  activePopover?.includeInDraft(payload);
   if (!hasSubmitPayloadContent(payload)) return;
   suppressAutoSubmitOnClose = true;
   window.glimpse?.send?.({ ...payload, draft: true });
@@ -1775,6 +1775,7 @@ window.addEventListener("beforeunload", submitDraftOnClose);
 window.addEventListener("pagehide", submitDraftOnClose);
 
 submitButton.addEventListener("click", () => {
+  if (activePopover && !activePopover.canSubmit()) return;
   const payload = buildSubmitPayload();
   suppressAutoSubmitOnClose = true;
   window.glimpse.send({ ...payload, draft: false });

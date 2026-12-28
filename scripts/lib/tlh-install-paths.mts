@@ -41,18 +41,22 @@ export interface InstallerPathOptions {
   validUpdateTracks?: readonly string[];
 }
 
-const DEFAULT_VALID_UPDATE_TRACKS = Object.freeze([
+export const DEFAULT_VALID_UPDATE_TRACKS = Object.freeze([
   "latest-release",
   "pinned-tag",
   "ref",
   "custom",
 ] as const);
 
+export type UpdateTrack = (typeof DEFAULT_VALID_UPDATE_TRACKS)[number];
+
+export function isValidUpdateTrack(value: string | undefined): value is UpdateTrack {
+  return DEFAULT_VALID_UPDATE_TRACKS.some((track) => track === value);
+}
+
 function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
   return typeof error === "object" && error !== null && "code" in error;
 }
-
-export { DEFAULT_VALID_UPDATE_TRACKS };
 
 export const RUNTIME_COMPILE_CACHE = "node-compile-cache";
 export const DEFAULT_WRAPPER_MARKER = "Managed by The Last Harness installer";
@@ -123,7 +127,7 @@ export function validateInstallerTargets(
       "--wrapper-name must be a simple command name containing only letters, numbers, dot, underscore, or dash",
     );
   }
-  if (!config.updateTrack || !new Set(validUpdateTracks).has(config.updateTrack)) {
+  if (!config.updateTrack || !validUpdateTracks.includes(config.updateTrack)) {
     throw new Error(`--track must be one of: ${validUpdateTracks.join(", ")}`);
   }
   if (!config.binDir || !config.wrapperPath) {

@@ -95,6 +95,8 @@ The exact stdout body is appended only to that child’s initial prompt under `#
 
 When the parent has a non-empty `TICKETS_DIR`, each child receives that value explicitly and never inherits `TLH_TICKETS_DIR_AUTO`, so a child whose cwd is in another repo keeps the parent's ticket store instead of re-scoping to its own cwd.
 
+A ticketed child’s first launch saves the ticket directory in its private session ownership record. If the directory changes, TLH refuses to resume that session before claiming the pause. Restore the original `TICKETS_DIR` and retry. If a ticketed session has no saved directory binding, start a fresh dispatch. This can happen when an older release created the session or rewrote its ownership record during a downgrade. Sessions without tickets are unaffected.
+
 After each successful compaction, a pinned canonical developer receives exactly one visible scope reminder to re-run `tk show <id>`, reread the ticket acceptance criteria, and remain within scope. For overflow retries, TLH queues that custom message with Pi's `steer` delivery mode so it is present before the guaranteed retry; for non-retry compaction, it uses Pi's `nextTurn` delivery so the pending message is included with the next real prompt without creating an extra assistant turn. `session_compact_failed` events never inject it. Other agents and unpinned developer sessions receive no reminder, and Pi's default summary generation remains unchanged.
 
 ### Final-validation test-runner

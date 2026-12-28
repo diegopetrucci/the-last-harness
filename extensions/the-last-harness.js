@@ -286,6 +286,8 @@ export default function theLastHarness(pi) {
         subscriptionUsageService.setUsageChangeListener(undefined);
         publishRpcUsageStatus = undefined;
         await primaryAgentRuntime.applySessionStart(ctx, event.reason);
+        if (activeTlhHeaderSessionToken !== sessionToken)
+            return;
         refreshCachedTlhUsageWeeklyVisibility(ctx.cwd);
         if (ctx.mode === "rpc" && ctx.hasUI && typeof ctx.ui.setStatus === "function") {
             let hasPublished = false;
@@ -389,12 +391,16 @@ export default function theLastHarness(pi) {
             });
         }
         scheduleDeferredStartupTask(() => {
+            if (activeTlhHeaderSessionToken !== sessionToken)
+                return;
             persistTlhLastSeenVersion();
             maybeNotifyModelEffortDrift(ctx);
             void maybeNotifyAvailableTlhUpdate(ctx, {
                 canNotify: () => activeTlhHeaderSessionToken === sessionToken,
                 installNotice,
                 onMainTrackBehindCountChange: (behindCount) => {
+                    if (activeTlhHeaderSessionToken !== sessionToken)
+                        return;
                     if (mainTrackFooterState.behindCount === behindCount) {
                         return;
                     }

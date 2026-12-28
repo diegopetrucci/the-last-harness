@@ -23,8 +23,12 @@ import {
   pathWithinOrEqual,
   realpathForCompare,
 } from "./tlh-install-paths.mjs";
-import { directoryDigest, readRegularFileForBackup } from "./tlh-install-utils.mjs";
-export { readConfiguredNpmCommand } from "./tlh-install-utils.mjs";
+import {
+  directoryDigest,
+  normalizedCommitSha,
+  readRegularFileForBackup,
+} from "./tlh-install-utils.mjs";
+export { isOfficialMainRef, readConfiguredNpmCommand } from "./tlh-install-utils.mjs";
 
 export const COMMAND_MAX_BUFFER = 20 * 1024 * 1024;
 // Keep the completion marker in the checkout's resolved Git metadata so it
@@ -699,8 +703,8 @@ export function readVerifiedGitCommitMetadata(
 
   const shaResult = readGit(["rev-parse", "HEAD"]);
   if (!shaResult.error && shaResult.status === 0) {
-    const commitSha = shaResult.stdout.trim().toLowerCase();
-    if (/^[0-9a-f]{40}$/.test(commitSha)) metadata.commitSha = commitSha;
+    const commitSha = normalizedCommitSha(shaResult.stdout);
+    if (commitSha) metadata.commitSha = commitSha;
   }
 
   return metadata;

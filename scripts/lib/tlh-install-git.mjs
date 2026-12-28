@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { criticalGitSourceSpec, piUpdateMarkerPath } from "./tlh-install-package-source.mjs";
 import { assertProfilePathWithinAgent, isSymlink, pathWithinOrEqual, realpathForCompare, } from "./tlh-install-paths.mjs";
-import { directoryDigest, readRegularFileForBackup } from "./tlh-install-utils.mjs";
-export { readConfiguredNpmCommand } from "./tlh-install-utils.mjs";
+import { directoryDigest, normalizedCommitSha, readRegularFileForBackup, } from "./tlh-install-utils.mjs";
+export { isOfficialMainRef, readConfiguredNpmCommand } from "./tlh-install-utils.mjs";
 export const COMMAND_MAX_BUFFER = 20 * 1024 * 1024;
 // Keep the completion marker in the checkout's resolved Git metadata so it
 // neither dirties the worktree nor depends on node_modules being ignored.
@@ -459,8 +459,8 @@ export function readVerifiedGitCommitMetadata(config, targetDir, io = {}) {
     }
     const shaResult = readGit(["rev-parse", "HEAD"]);
     if (!shaResult.error && shaResult.status === 0) {
-        const commitSha = shaResult.stdout.trim().toLowerCase();
-        if (/^[0-9a-f]{40}$/.test(commitSha))
+        const commitSha = normalizedCommitSha(shaResult.stdout);
+        if (commitSha)
             metadata.commitSha = commitSha;
     }
     return metadata;

@@ -8,6 +8,7 @@ import { resolveExecutionAgentScope } from "../../agents/agent-scope.js";
 import { getArtifactsDir } from "../../shared/artifacts.js";
 import { UNCHANGED_SUPERVISOR_RESUME_MESSAGE } from "../../shared/pause-messages.js";
 import { admitSessionForResume, describeSessionRefusal, roleBudgetExhaustedMessage, } from "../shared/session-admission.js";
+import { sessionTicketScope } from "../shared/session-record.js";
 import { resolveCurrentSessionId } from "../../shared/session-identity.js";
 import { resolveControlConfig } from "../shared/subagent-control.js";
 import { canonicalSubagentModelIdentity, modelReferenceFromIdentity, } from "../shared/model-fallback.js";
@@ -728,7 +729,7 @@ export async function resumeAsyncRun(input) {
     let sessionRecord;
     if (target.kind === "revive") {
         const admission = target.sessionFile
-            ? admitSessionForResume(target.sessionFile, { kill: input.deps.kill })
+            ? admitSessionForResume(target.sessionFile, { kill: input.deps.kill }, sessionTicketScope(resolveTargetTicketId(target), effectiveCwd, process.env.TICKETS_DIR))
             : { ok: false, refusal: { kind: "missing" } };
         if (!admission.ok) {
             return {

@@ -239,6 +239,36 @@ describe("session lease on every launch", () => {
     assert.equal(final.lease, undefined);
   });
 
+  it("refuses a different ticket store before leasing or spawning a resumed child", async (t) => {
+    const root = createTempDir("tlh-lease-ticket-");
+    tempDirs.push(root);
+    const sessionFile = path.join(root, "sessions", "ticket.jsonl");
+    const previous = process.env.TICKETS_DIR;
+    t.after(() => {
+      if (previous === undefined) delete process.env.TICKETS_DIR;
+      else process.env.TICKETS_DIR = previous;
+    });
+    const run = (id: string) =>
+      runSingleStep(
+        makeRunnerStep("worker", "Go.", { sessionFile, ticketId: "tlh-123" }),
+        stepContext(root, id),
+        () => undefined,
+      );
+    process.env.TICKETS_DIR = path.join(root, ".tickets");
+    mockPi.onCall({ output: "ok" });
+    const first = await run("first");
+    assert.equal(first.exitCode, 0, first.error);
+    fs.writeFileSync(sessionFile, "{}\n");
+    const before = okRecord(sessionFile);
+    assert.equal(before.ticketStore, process.env.TICKETS_DIR);
+
+    process.env.TICKETS_DIR = path.join(root, "nearer", ".tickets");
+    const retry = await run("second");
+    assert.match(retry.error ?? "", /ticket store/);
+    assert.deepEqual(okRecord(sessionFile), before);
+    assert.equal(mockPi.callCount(), 1);
+  });
+
   it("leaves the lease held when the final write fails", async () => {
     const root = createTempDir("tlh-lease-final-fail-");
     tempDirs.push(root);

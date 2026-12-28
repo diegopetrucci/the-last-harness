@@ -82,7 +82,7 @@ import {
   durableContextBlockMessage,
   roleBudgetExhaustedMessage,
 } from "../shared/session-admission.ts";
-import type { SessionRecord } from "../shared/session-record.ts";
+import { sessionTicketScope, type SessionRecord } from "../shared/session-record.ts";
 import {
   openAttemptSessionLease,
   type AttemptLeaseProgress,
@@ -1212,7 +1212,11 @@ async function executeSingleStep(
     // attempt exactly like a setup error, without ever launching a second writer.
     let sessionLease: AttemptSessionLease | undefined;
     if (!attempt.buildError && attempt.sessionFile) {
-      const opened = openAttemptSessionLease(attempt.sessionFile, stepCtx.id);
+      const opened = openAttemptSessionLease(
+        attempt.sessionFile,
+        stepCtx.id,
+        sessionTicketScope(step.ticketId, step.cwd ?? stepCtx.cwd, attempt.env?.TICKETS_DIR),
+      );
       if (opened.ok) {
         sessionLease = opened.lease;
         const gate = applyLeaseSnapshot({

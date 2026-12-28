@@ -13,6 +13,8 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { classifyTlhInstallState } from "../extensions/the-last-harness/install-state.js";
+import { DEFAULT_REPO } from "../scripts/lib/tlh-install-utils.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const installStateScript = join(repoRoot, "scripts", "tlh-install-state.mjs");
@@ -26,7 +28,15 @@ function tempFixture(t) {
   return { dir, agentDir, statePath, binDir };
 }
 
-function runInstallState(fixture, extraArgs = []) {
+const officialMain = {
+  repo: DEFAULT_REPO,
+  track: "ref",
+  ref: "main",
+  packageSource: `git:github.com/${DEFAULT_REPO}@main`,
+  packageSourceIsDefault: true,
+};
+
+function runInstallState(fixture, extraArgs = [], state = officialMain) {
   return execFileSync(
     process.execPath,
     [
@@ -34,17 +44,17 @@ function runInstallState(fixture, extraArgs = []) {
       "--state-path",
       fixture.statePath,
       "--repo",
-      "diegopetrucci/the-last-harness",
+      state.repo,
       "--ref",
-      "main",
+      state.ref,
       "--track",
-      "ref",
+      state.track,
       "--package-source",
-      "git:github.com/diegopetrucci/the-last-harness@main",
+      state.packageSource,
       "--package-source-is-default",
-      "true",
+      String(state.packageSourceIsDefault),
       "--raw-base",
-      "https://raw.githubusercontent.com/diegopetrucci/the-last-harness/main",
+      `https://raw.githubusercontent.com/${state.repo}/${state.ref}`,
       "--agent-dir",
       fixture.agentDir,
       "--bin-dir",
@@ -81,28 +91,28 @@ test("tlh-install-state accepts a hyphen-leading installed commit subject", (t) 
   assert.equal(readJson(fixture.statePath).commitSubject, "-Record the installed commit subject");
 });
 
-test("tlh-install-state normalizes a full main-track commit SHA", (t) => {
-  const fixture = tempFixture(t);
-  const commitSha = "A".repeat(40);
-
-  runInstallState(fixture, ["--commit-sha", `  ${commitSha}  `]);
-
-  assert.equal(readJson(fixture.statePath).commitSha, "a".repeat(40));
-});
-
-test("tlh-install-state omits invalid or non-main commit SHAs", (t) => {
-  const cases = [
-    ["not-a-sha"],
-    ["a".repeat(39)],
-    ["g".repeat(40)],
-    ["a".repeat(40), "--ref", "feature/footer"],
-    ["a".repeat(40), "--package-source-is-default", "false"],
-  ];
-
-  for (const commitShaArgs of cases) {
+test("the state writer and extension only accept full SHAs from official main", (t) => {
+  const sha = "aB12".repeat(10);
+  for (const [overrides, expected] of [
+    [{}, sha.toLowerCase()],
+    [{ commitSha: "not-a-sha" }],
+    [{ commitSha: sha.slice(1) }],
+    [{ commitSha: sha + "0" }],
+    [{ commitSha: "g".repeat(40) }],
+    [{ repo: "example/fork" }],
+    [{ track: "latest-release" }],
+    [{ track: "pinned-tag" }],
+    [{ track: "custom" }],
+    [{ ref: "feature/footer" }],
+    [{ packageSourceIsDefault: false, packageSource: "npm:example" }],
+  ]) {
+    const state = { ...officialMain, commitSha: `  ${sha}  `, ...overrides };
     const fixture = tempFixture(t);
-    runInstallState(fixture, ["--commit-sha", ...commitShaArgs]);
-    assert.equal(readJson(fixture.statePath).commitSha, undefined, commitShaArgs.join(" "));
+    runInstallState(fixture, ["--commit-sha", state.commitSha], state);
+    const label = JSON.stringify(overrides);
+    assert.equal(readJson(fixture.statePath).commitSha, expected, label);
+    // Test the reader independently, including older state the writer would now filter.
+    assert.equal(classifyTlhInstallState(state)?.commitSha, expected, label);
   }
 });
 

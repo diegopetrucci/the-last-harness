@@ -50,6 +50,8 @@ export interface SessionRecord {
   /** Latest-by-generation, never max-merged. */
   contextUsage?: { generation: number; usage: ContextUsageDiagnostics };
   latestRunId?: string;
+  /** First ticketed lease's TICKETS_DIR. Null means no override, absent means unbound. */
+  ticketStore?: string | null;
   /** Set when the latest attempt (`generation`) finished cleanly; cleared on acquire. */
   cleanFinal?: { runId: string; generation: number };
   lease?: SessionLease;
@@ -73,6 +75,7 @@ export interface SessionLeaseHandle {
 export type FencedResult = SessionRecordReadResult | { status: "not-holder" } | { status: "busy" };
 
 export type AcquireResult =
+  | { status: "ticket-store-changed" }
   | { status: "acquired"; handle: SessionLeaseHandle; record: SessionRecord }
   | { status: "held"; holder: SessionLease }
   | { status: "retired"; reason?: string }
@@ -100,6 +103,17 @@ export interface SessionRecordDeps {
   now?: () => number;
   /** Platform used for the process-group capability check. */
   platform?: NodeJS.Platform;
+}
+
+export type SessionTicketScope = Pick<SessionRecord, "ticketStore">;
+
+export function sessionTicketScope(
+  ticketId: string | undefined,
+  cwd: string,
+  dir: string | undefined,
+): SessionTicketScope {
+  if (!ticketId) return {};
+  return { ticketStore: dir ? path.resolve(cwd, dir) : null };
 }
 
 export interface SessionLeaseUpdate {
@@ -204,6 +218,15 @@ function parseRecord(value: unknown): SessionRecord | SessionRecordReadFailure {
   if (value.retiredReason !== undefined) {
     if (typeof value.retiredReason !== "string") return corrupt("invalid retiredReason");
     record.retiredReason = value.retiredReason;
+  }
+  if (value.ticketStore !== undefined) {
+    if (
+      value.ticketStore !== null &&
+      (typeof value.ticketStore !== "string" || !path.isAbsolute(value.ticketStore))
+    ) {
+      return corrupt("invalid ticket store");
+    }
+    record.ticketStore = value.ticketStore;
   }
   if (value.latestRunId !== undefined) {
     if (typeof value.latestRunId !== "string") return corrupt("invalid latestRunId");
@@ -346,7 +369,10 @@ export function createSessionRecord(
 export function classifySessionForResume(
   record: SessionRecord,
   leaseIsStale: boolean,
-): Extract<AcquireResult, { status: "retired" | "held" | "abandoned" }> | undefined {
+  scope?: SessionTicketScope,
+):
+  | Extract<AcquireResult, { status: "retired" | "held" | "abandoned" | "ticket-store-changed" }>
+  | undefined {
   if (record.retired) {
     return {
       status: "retired",
@@ -361,6 +387,10 @@ export function classifySessionForResume(
   if (record.generation > 0 && record.cleanFinal?.generation !== record.generation) {
     return { status: "abandoned", generation: record.generation };
   }
+  // Retention checks omit scope. Only a fresh session can acquire a store binding.
+  if (scope && record.generation > 0 && record.ticketStore !== scope.ticketStore) {
+    return { status: "ticket-store-changed" };
+  }
   return undefined;
 }
 
@@ -370,12 +400,12 @@ export function classifySessionForResume(
  * released/vanished holder without a clean-final marker for the last generation,
  * is `abandoned` and the record is left untouched as evidence. Only a live or
  * unknown-liveness lease is `held`. Generation 0 (never acquired) is acquirable.
- * Check order: read failure, retired, held, abandoned, acquire.
+ * Check order: read failure, retired, held, abandoned, ticket store, acquire.
  */
 export function acquireSessionLease(
   sessionFile: string,
   holder: { runnerPid: number; processGroups?: readonly number[] },
-  deps: SessionRecordDeps = {},
+  deps: SessionRecordDeps & SessionTicketScope = {},
 ): AcquireResult {
   const resolved = resolveRecordFile(sessionFile);
   if (!resolved.ok) return resolved.failure;
@@ -387,12 +417,14 @@ export function acquireSessionLease(
     const refusal = classifySessionForResume(
       record,
       !record.retired && !!record.lease && isSessionLeaseStale(record.lease, deps),
+      deps,
     );
     if (refusal) return refusal;
     const token = randomUUID();
     const next: SessionRecord = {
       ...record,
       generation: record.generation + 1,
+      ...(deps.ticketStore !== undefined ? { ticketStore: deps.ticketStore } : {}),
       lease: {
         token,
         runnerPid: holder.runnerPid,

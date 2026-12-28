@@ -18,6 +18,7 @@ import {
   readSessionRecord,
   type SessionRecord,
   type SessionRecordDeps,
+  type SessionTicketScope,
 } from "./session-record.ts";
 
 export type SessionRefusal =
@@ -28,6 +29,7 @@ export type SessionRefusal =
   | { kind: "corrupt"; reason: string }
   | { kind: "unreadable"; detail: string }
   | { kind: "wrong-schema" }
+  | { kind: "ticket-store-changed" }
   | { kind: "busy" };
 
 const FRESH_DISPATCH =
@@ -50,6 +52,8 @@ export function describeSessionRefusal(refusal: SessionRefusal): string {
       return `The session's ownership record cannot be read (${refusal.detail}). ${FRESH_DISPATCH}`;
     case "wrong-schema":
       return `The session's ownership record has an unsupported schema version. ${FRESH_DISPATCH}`;
+    case "ticket-store-changed":
+      return "The original ticket store is missing or different. Restore the original TICKETS_DIR and retry. For sessions without a saved store, start a fresh dispatch.";
     case "busy":
       return "The session's ownership record is busy. Retry shortly.";
   }
@@ -63,6 +67,7 @@ export type SessionAdmission =
 export function admitSessionForResume(
   sessionFile: string,
   deps: SessionRecordDeps = {},
+  scope?: SessionTicketScope,
 ): SessionAdmission {
   const read = readSessionRecord(sessionFile);
   switch (read.status) {
@@ -81,6 +86,7 @@ export function admitSessionForResume(
   const refusal = classifySessionForResume(
     record,
     !record.retired && !!record.lease && isSessionLeaseStale(record.lease, deps),
+    scope,
   );
   switch (refusal?.status) {
     case "retired":
@@ -90,8 +96,9 @@ export function admitSessionForResume(
       };
     case "held":
       return { ok: false, refusal: { kind: "held", runnerPid: refusal.holder.runnerPid } };
+    case "ticket-store-changed":
     case "abandoned":
-      return { ok: false, refusal: { kind: "abandoned" } };
+      return { ok: false, refusal: { kind: refusal.status } };
   }
   return { ok: true, record };
 }

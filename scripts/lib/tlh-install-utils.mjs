@@ -4,7 +4,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readd
 import { homedir, release } from "node:os";
 import { join, relative } from "node:path";
 import process from "node:process";
-import { DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig as pathIsInNormalPiConfig, } from "./tlh-install-paths.mjs";
+import { isValidUpdateTrack, pathIsProtectedPiConfig as pathIsInNormalPiConfig, } from "./tlh-install-paths.mjs";
 export const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 export const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
 export const DEFAULT_GNOSIS_VERSION = "0.5.5";
@@ -14,12 +14,24 @@ export function gnosisDefaults(env = process.env) {
         gnosisVersion: env.TLH_GNOSIS_VERSION || DEFAULT_GNOSIS_VERSION,
     };
 }
+export function isOfficialMainRef(state) {
+    return (state.repo === DEFAULT_REPO &&
+        state.track === "ref" &&
+        state.ref === "main" &&
+        state.packageSourceIsDefault === true);
+}
+export function normalizedCommitSha(value) {
+    if (typeof value !== "string")
+        return undefined;
+    const sha = value.trim().toLowerCase();
+    return /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
+}
 /** Install/update track inference accepts historical ref spellings beyond published vX.Y.Z releases. */
 export function isPinnedTagRef(ref) {
     return /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(ref);
 }
 export function validateUpdateTarget(repo, track, ref) {
-    if (!DEFAULT_VALID_UPDATE_TRACKS.some((value) => value === track))
+    if (!isValidUpdateTrack(track))
         throw new Error("Unsupported update track: " + track);
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo))
         throw new Error("Unsupported GitHub repo value: " + repo);

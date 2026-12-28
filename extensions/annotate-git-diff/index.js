@@ -537,7 +537,7 @@ export function createAnnotateGitDiffController(pi, dependencies = {}) {
             void (async () => {
                 try {
                     const message = await terminalMessagePromise;
-                    if (windows.suppressed(window))
+                    if (!windows.current(generation) || windows.suppressed(window))
                         return;
                     if (message == null)
                         return;
@@ -558,7 +558,7 @@ export function createAnnotateGitDiffController(pi, dependencies = {}) {
                     }
                 }
                 catch (error) {
-                    if (windows.suppressed(window))
+                    if (!windows.current(generation) || windows.suppressed(window))
                         return;
                     const message = error instanceof Error ? error.message : String(error);
                     ctx.ui.notify(`Review failed: ${message}`, "error");

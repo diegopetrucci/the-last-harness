@@ -10,10 +10,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { criticalGitSourceSpec, packageSourceInstallDir, packageSourcePiSource, } from "./lib/tlh-install-package-source.mjs";
 import { packageIdentity, readDefaultExtensions } from "./lib/default-extensions.mjs";
 import { mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
-import { acquireProfileOperation, assertSafeSettingsTarget, copySafeProfileFile, ensureSafeProfileDir, isSymlink, RUNTIME_COMPILE_CACHE, isManagedWrapperFile, validateInstallerTargets, } from "./lib/tlh-install-paths.mjs";
+import { DEFAULT_VALID_UPDATE_TRACKS, acquireProfileOperation, assertSafeSettingsTarget, copySafeProfileFile, ensureSafeProfileDir, isSymlink, RUNTIME_COMPILE_CACHE, isManagedWrapperFile, validateInstallerTargets, } from "./lib/tlh-install-paths.mjs";
 import { LEGACY_MANAGED_PROFILE_ARTIFACTS, cleanupLegacyManagedProfileArtifacts as cleanupLegacyManagedProfileArtifactsImpl, cleanupOldSettingsBackups as cleanupOldSettingsBackupsImpl, backupExistingSettingsBeforePiInstall as backupExistingSettingsBeforePiInstallImpl, reclaimRetiredExtensionResidues as reclaimRetiredExtensionResiduesImpl, pruneAndPrewarmRuntimeCompileCache as pruneRuntimeCache, } from "./lib/tlh-install-profile-cleanup.mjs";
 import { configuredPackageSource, extensionRefreshHasNoWork, followedRelease, mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, saveConfiguredPackageSource, } from "./lib/tlh-install-npm.mjs";
-import { DEFAULT_GNOSIS_REPO, DEFAULT_GNOSIS_VERSION, DEFAULT_REPO, MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, gnosisDefaults, nodeVersionMeetsMinimum, isPinnedTagRef, validateUpdateTarget, verifyPinnedInstaller, outputLines, readConfiguredNpmCommand, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
+import { DEFAULT_GNOSIS_REPO, DEFAULT_GNOSIS_VERSION, DEFAULT_REPO, MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, gnosisDefaults, nodeVersionMeetsMinimum, isPinnedTagRef, validateUpdateTarget, verifyPinnedInstaller, outputLines, readConfiguredNpmCommand, readOptionValue, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
 import { TLH_SUBAGENT_PROMPTS, captureManagedRetiredSubagentPackages, captureRetiredSubagentNpmCommand, cleanupManagedRetiredSubagentPackages, copyTlhSubagentPrompts, defaultExtensionsRequireCriticalInstall as defaultExtensionsFileRequiresCriticalInstall, findTlhSubagentsDir as findTlhSubagentsDirFromSources, formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, missingTlhSubagentPrompts, } from "./lib/tlh-install-subagents.mjs";
 import { applyMcpAdapterAutoCutover, captureMcpAdapterAutoCutover, repairMcpAdapterExactPin, } from "./lib/mcp-adapter-repair.mjs";
 import { configureHerdrPrograms } from "./lib/tlh-install-herdr-app.mjs";
@@ -73,7 +73,7 @@ Options:
   --wrapper-name N           Wrapper command name
                              (default for main: tlh-main; default for release tags: tlh)
   --ref REF                  Install The Last Harness from a branch, tag, or commit
-  --track TRACK              Update track for future tlh update: latest-release, pinned-tag, ref, custom
+  --track TRACK              Update track for future tlh update: ${DEFAULT_VALID_UPDATE_TRACKS.join(", ")}
   --quiet                    Suppress installer progress output
   --verbose                  Show underlying pi, npm, and git output
   --print-support-manifest   Print pipe-delimited bootstrap support-file manifest and exit
@@ -166,19 +166,12 @@ function parseArgs(argv, env = process.env) {
             args.printSupportManifest = true;
             continue;
         }
-        if (arg === "--pi-installed-by-tlh") {
-            const raw = requiredValue(argv, ++index, arg);
-            const lower = raw.toLowerCase();
-            if (lower !== "true" && lower !== "false") {
-                throw new Error(`--pi-installed-by-tlh must be true or false (got: ${raw})`);
-            }
-            args.piInstalledByTlhOverride = lower === "true";
-            continue;
-        }
-        if (arg.startsWith("--pi-installed-by-tlh=")) {
-            const raw = arg.slice("--pi-installed-by-tlh=".length);
-            if (!raw)
-                throw new Error("--pi-installed-by-tlh requires a value");
+        const installed = readOptionValue(argv, index, "--pi-installed-by-tlh", {
+            requireEqualsValue: true,
+        });
+        if (installed) {
+            const { value: raw, nextIndex } = installed;
+            index = nextIndex;
             const lower = raw.toLowerCase();
             if (lower !== "true" && lower !== "false") {
                 throw new Error(`--pi-installed-by-tlh must be true or false (got: ${raw})`);
@@ -919,11 +912,13 @@ async function beginInstallState(config) {
     if (commitMetadata.commitSubject) {
         args.push(`--commit-subject=${commitMetadata.commitSubject}`);
     }
-    if (config.repo === DEFAULT_REPO &&
-        config.ref === DEFAULT_REF &&
-        config.updateTrack === "ref" &&
-        config.packageSourceIsDefault &&
-        commitMetadata.commitSha) {
+    if (commitMetadata.commitSha &&
+        gitInstall.isOfficialMainRef({
+            repo: config.repo,
+            track: config.updateTrack,
+            ref: config.ref,
+            packageSourceIsDefault: config.packageSourceIsDefault,
+        })) {
         args.push(`--commit-sha=${commitMetadata.commitSha}`);
     }
     const existingPiInstalledByTlhPreference = readPiInstalledByTlhPreference(config);
