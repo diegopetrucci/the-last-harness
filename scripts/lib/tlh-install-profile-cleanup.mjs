@@ -3,10 +3,9 @@ import { closeSync, constants, existsSync, fchmodSync, fsyncSync, linkSync, lsta
 import { basename, dirname, join } from "node:path";
 import { FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES, LEGACY_INFERRED_RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, packageIdentity, } from "./default-extensions.mjs";
 import { parseGitSource } from "./tlh-install-package-source.mjs";
-import { assertProfilePathWithinAgent, assertSafeSettingsTarget, isSymlink, validateProfileRelativePath, } from "./tlh-install-paths.mjs";
+import { assertProfilePathWithinAgent, assertSafeSettingsTarget, isSymlink, RUNTIME_COMPILE_CACHE, validateProfileRelativePath, } from "./tlh-install-paths.mjs";
 import { backupPathWithTimestamp, isTlhOwnedBackupFilename, selectExpiredBackups, } from "./tlh-install-utils.mjs";
 import { snapshotSettings } from "./tlh-settings-cas.mjs";
-const RUNTIME_COMPILE_CACHE_DIRNAME = "node-compile-cache";
 const RUNTIME_COMPILE_CACHE_KEY_PATTERN = /^v\d+\.\d+\.\d+-[A-Za-z0-9_]+-[0-9a-f]+-\d+$/;
 /** Run after the caller has successfully validated the exact TLH runtime prefix. */
 export function pruneAndPrewarmRuntimeCompileCache(config, io, runtimePrefix) {
@@ -14,7 +13,7 @@ export function pruneAndPrewarmRuntimeCompileCache(config, io, runtimePrefix) {
         io.warn(`refusing to prune runtime compile cache through symlinked runtime directory: ${runtimePrefix}`);
         return;
     }
-    const cacheDir = join(runtimePrefix, RUNTIME_COMPILE_CACHE_DIRNAME);
+    const cacheDir = join(runtimePrefix, RUNTIME_COMPILE_CACHE);
     if (isSymlink(cacheDir)) {
         io.warn(`refusing to traverse symlinked runtime compile-cache path: ${cacheDir}; remove the symlink (not its target) and rerun the installer/update`);
         return;
@@ -58,19 +57,18 @@ export function pruneAndPrewarmRuntimeCompileCache(config, io, runtimePrefix) {
         }
     }
     const piCommand = io.absolutePiCmd();
-    const cacheDirForWarm = join(runtimePrefix, RUNTIME_COMPILE_CACHE_DIRNAME);
     io.detailLog(`Pre-warming runtime compile cache with ${piCommand} --version`);
     try {
         io.runCommand([piCommand, "--version"], {
             cwd: config.agentDir,
             env: {
                 PI_CODING_AGENT_DIR: config.agentDir,
-                NODE_COMPILE_CACHE: cacheDirForWarm,
+                NODE_COMPILE_CACHE: cacheDir,
             },
             displayArgs: [
                 "env",
                 `PI_CODING_AGENT_DIR=${config.agentDir}`,
-                `NODE_COMPILE_CACHE=${cacheDirForWarm}`,
+                `NODE_COMPILE_CACHE=${cacheDir}`,
                 piCommand,
                 "--version",
             ],
