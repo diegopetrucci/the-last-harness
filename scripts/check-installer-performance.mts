@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { runtimePiPathForAgent } from "./lib/tlh-install-runtime.mjs";
 
 import {
   buildPtyCommand,
@@ -791,7 +792,7 @@ export async function readPiVersion(
   cleanup: CleanupController,
   runner: ProcessRunner = runProcess,
 ): Promise<string | null> {
-  const piPath = join(dirname(workspace.agentDir), "runtime", "bin", "pi");
+  const piPath = runtimePiPathForAgent(workspace.agentDir);
   if (!existsSync(piPath)) return null;
   const result = await runner(piPath, ["--version"], {
     cwd: workspace.cwd,

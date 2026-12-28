@@ -41,6 +41,9 @@ export function runtimeDirForAgent(agentDir) {
 export function runtimePiPath(prefix) {
     return join(prefix, "bin", "pi");
 }
+export function runtimePiPathForAgent(agentDir) {
+    return runtimePiPath(runtimeDirForAgent(agentDir));
+}
 /** Installer and doctor require a valid marker bound to this exact private runtime.
  * Uninstall additionally requires the installer's exact serialization before deleting files. */
 export function readRuntimeMarker(prefix) {

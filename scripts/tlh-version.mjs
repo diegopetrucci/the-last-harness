@@ -108,15 +108,15 @@ function readPiVersion(piCmd) {
     }
     return null;
 }
-const VALID_TRACKS = new Set([
+const VALID_TRACKS = [
     "latest-release",
     "pinned-tag",
     "ref",
     "custom",
-]);
+];
 function validTrack(value) {
     const track = nonEmptyString(value);
-    return track !== null && VALID_TRACKS.has(track) ? track : null;
+    return VALID_TRACKS.some((value) => value === track) ? track : null;
 }
 /**
  * Maps the wrapper-provided capability list onto the capabilities this helper
