@@ -31,7 +31,8 @@ import {
   BUDGET_EXHAUSTION_GUIDANCE,
   hasExistingSessionFile,
   isRoleBudgetExhausted,
-  normalizeSessionPath,
+  isValidChildIndex,
+  selectResumeChild,
 } from "./resume-evidence.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -244,16 +245,6 @@ export function formatPausedActionLines(details: SubagentNotifyDetails): string[
   ];
 }
 
-function isValidChildIndex(value: unknown, childCount: number): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isFinite(value) &&
-    Number.isInteger(value) &&
-    value >= 0 &&
-    value < childCount
-  );
-}
-
 function resolveAsyncIdentifier(result: SubagentResult): string | undefined {
   return normalizeAsyncIdentifier(result.id) ?? normalizeAsyncIdentifier(result.runId);
 }
@@ -361,30 +352,11 @@ function resolveResumeTarget(
     const sessionPath = children[0].sessionPath ?? result.sessionFile;
     return hasExistingSessionFile(sessionPath) ? { sessionPath } : undefined;
   }
-  const statusPriority: Array<NonNullable<SubagentChildResult["status"]>> = [
-    "failed",
-    "paused",
-    "completed",
-  ];
-  const resumableChild = statusPriority
-    .map((status) =>
-      children.find(
-        (child) =>
-          !isRoleBudgetExhausted(child) &&
-          resolveChildStatus(child) === status &&
-          isValidChildIndex(child.index, childCount) &&
-          hasExistingSessionFile(child.sessionPath),
-      ),
-    )
-    .find((child) => child !== undefined);
-  const sessionPath = normalizeSessionPath(resumableChild?.sessionPath);
-  if (
-    !resumableChild ||
-    sessionPath === undefined ||
-    !isValidChildIndex(resumableChild.index, childCount)
-  )
-    return undefined;
-  return { sessionPath, index: resumableChild.index, childCount };
+  return selectResumeChild(
+    children.map((child) => ({ ...child, status: resolveChildStatus(child) })),
+    childCount,
+    result.pausedChildCount === undefined ? "index" : "watcher",
+  );
 }
 
 function collectArtifactPaths(

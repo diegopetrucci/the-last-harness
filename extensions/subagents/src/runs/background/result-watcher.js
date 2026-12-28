@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createFileCoalescer } from "../../shared/file-coalescer.js";
 import { SUBAGENT_ASYNC_COMPLETE_EVENT, isSubagentPromptVariant, } from "../../shared/types.js";
-import { resolveSubagentResultStatus } from "../../shared/result-formatting.js";
+import { resolveResultFileChildStatus } from "../../shared/result-formatting.js";
 import { isCompletedLifecycleState, isCompletedLifecycleStepState, lifecycleContinuationForIndex, remainingLifecyclePause, withLifecycleStatusLock, } from "../shared/lifecycle-state.js";
 import { parseSubagentTerminalResult } from "../../shared/terminal-result.js";
 import { continuationResumeBlock } from "./async-resume.js";
@@ -46,20 +46,6 @@ function resolveNativeWatchDir(fsApi, resultsDir) {
     catch {
         return resultsDir;
     }
-}
-function resolveResultFileChildStatus(result, parentState) {
-    const hasChildStatusMetadata = typeof result.success === "boolean" || typeof result.exitCode === "number";
-    const interrupted = result.interrupted === true ||
-        (result.interrupted === undefined &&
-            parentState === "paused" &&
-            result.success === false &&
-            result.exitCode === 0);
-    return resolveSubagentResultStatus({
-        interrupted,
-        success: result.success,
-        exitCode: result.exitCode,
-        state: !hasChildStatusMetadata && parentState !== "paused" ? parentState : undefined,
-    });
 }
 function resolvePausedArtifactDecision(data) {
     if (data.state !== "paused")

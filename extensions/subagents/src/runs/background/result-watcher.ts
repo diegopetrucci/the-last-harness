@@ -12,7 +12,7 @@ import {
   isSubagentPromptVariant,
   type SubagentTerminalResult,
 } from "../../shared/types.ts";
-import { resolveSubagentResultStatus } from "../../shared/result-formatting.ts";
+import { resolveResultFileChildStatus } from "../../shared/result-formatting.ts";
 import {
   isCompletedLifecycleState,
   isCompletedLifecycleStepState,
@@ -138,26 +138,6 @@ function resolveNativeWatchDir(fsApi: ResultWatcherFs, resultsDir: string): stri
   } catch {
     return resultsDir;
   }
-}
-
-function resolveResultFileChildStatus(
-  result: ResultFileChild,
-  parentState: string | undefined,
-): ReturnType<typeof resolveSubagentResultStatus> {
-  const hasChildStatusMetadata =
-    typeof result.success === "boolean" || typeof result.exitCode === "number";
-  const interrupted =
-    result.interrupted === true ||
-    (result.interrupted === undefined &&
-      parentState === "paused" &&
-      result.success === false &&
-      result.exitCode === 0);
-  return resolveSubagentResultStatus({
-    interrupted,
-    success: result.success,
-    exitCode: result.exitCode,
-    state: !hasChildStatusMetadata && parentState !== "paused" ? parentState : undefined,
-  });
 }
 
 type PausedArtifactDecision =

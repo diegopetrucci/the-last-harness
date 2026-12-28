@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { resolveResultFileChildStatus } from "../../src/shared/result-formatting.ts";
 import { buildCompletionDetails } from "../../src/runs/background/notify.ts";
 import { inspectSubagentStatus } from "../../src/runs/background/run-status.ts";
 import { errno, textContent, ownerState, OWNER_SESSION } from "../support/run-status-fixtures.ts";
@@ -281,6 +282,61 @@ describe("async run status inspection", () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("selects the same eligible child for result status and completion notifications", (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-revive-choice-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const id = "mixed-children";
+    const results = [
+      { agent: "done", success: true, exitCode: 0 },
+      { agent: "paused", success: false, exitCode: 0, interrupted: true },
+      { agent: "failed", success: false, exitCode: 1 },
+      { agent: "also-failed", success: false, exitCode: 1 },
+    ].map((child, index) => {
+      const sessionFile = path.join(root, index + ".jsonl");
+      fs.writeFileSync(sessionFile, "");
+      return { ...child, sessionFile };
+    });
+    const data = {
+      id,
+      sessionId: OWNER_SESSION,
+      agent: "worker",
+      state: "failed",
+      success: false,
+      timestamp: 1,
+      summary: "",
+      results,
+    };
+    fs.writeFileSync(path.join(root, id + ".json"), JSON.stringify(data));
+    const details = () =>
+      buildCompletionDetails({
+        ...data,
+        results: results
+          .map((child, index) => ({
+            ...child,
+            index,
+            sessionPath: child.sessionFile,
+            status: resolveResultFileChildStatus(child, data.state),
+          }))
+          .reverse(),
+      });
+    for (const index of [2, 3, 1, 0]) {
+      const text = textContent(
+        inspectSubagentStatus(
+          { id },
+          {
+            state: ownerState,
+            asyncDirRoot: path.join(root, "runs"),
+            resultsDir: root,
+          },
+        ),
+      );
+      assert.ok(text.includes("index: " + index + ","), text);
+      assert.equal(details().resumeTarget?.index, index);
+      fs.unlinkSync(results[index]!.sessionFile);
+    }
+    assert.equal(details().resumeTarget, undefined);
   });
 
   it("shows indexed revive guidance for completed multi-child async runs with child sessions", () => {

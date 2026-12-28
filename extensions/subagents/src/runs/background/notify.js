@@ -1,6 +1,6 @@
 // Generated from extensions/subagents/src/runs/background/notify.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { canSuggestResultResume, resolveAsyncResultState, } from "./async-status-boundary.js";
-import { asyncRunIdError, BUDGET_EXHAUSTION_GUIDANCE, hasExistingSessionFile, isRoleBudgetExhausted, normalizeSessionPath, } from "./resume-evidence.js";
+import { asyncRunIdError, BUDGET_EXHAUSTION_GUIDANCE, hasExistingSessionFile, isRoleBudgetExhausted, isValidChildIndex, selectResumeChild, } from "./resume-evidence.js";
 import { SUBAGENT_ASYNC_COMPLETE_EVENT, } from "../../shared/types.js";
 import { isProtectedPausedLifecycle } from "../shared/lifecycle-privacy.js";
 import { normalizeSubagentRunTelemetry, } from "../../shared/telemetry.js";
@@ -96,13 +96,6 @@ export function formatPausedActionLines(details) {
         ...resume,
         `Cancel: subagent({ action: "interrupt", ${args} })`,
     ];
-}
-function isValidChildIndex(value, childCount) {
-    return (typeof value === "number" &&
-        Number.isFinite(value) &&
-        Number.isInteger(value) &&
-        value >= 0 &&
-        value < childCount);
 }
 function resolveAsyncIdentifier(result) {
     return normalizeAsyncIdentifier(result.id) ?? normalizeAsyncIdentifier(result.runId);
@@ -200,23 +193,7 @@ function resolveResumeTarget(result, asyncId) {
         const sessionPath = children[0].sessionPath ?? result.sessionFile;
         return hasExistingSessionFile(sessionPath) ? { sessionPath } : undefined;
     }
-    const statusPriority = [
-        "failed",
-        "paused",
-        "completed",
-    ];
-    const resumableChild = statusPriority
-        .map((status) => children.find((child) => !isRoleBudgetExhausted(child) &&
-        resolveChildStatus(child) === status &&
-        isValidChildIndex(child.index, childCount) &&
-        hasExistingSessionFile(child.sessionPath)))
-        .find((child) => child !== undefined);
-    const sessionPath = normalizeSessionPath(resumableChild?.sessionPath);
-    if (!resumableChild ||
-        sessionPath === undefined ||
-        !isValidChildIndex(resumableChild.index, childCount))
-        return undefined;
-    return { sessionPath, index: resumableChild.index, childCount };
+    return selectResumeChild(children.map((child) => ({ ...child, status: resolveChildStatus(child) })), childCount, result.pausedChildCount === undefined ? "index" : "watcher");
 }
 function collectArtifactPaths(result, children) {
     if (isProtectedPausedLifecycle(result))
