@@ -737,7 +737,7 @@ window.__reviewAssetConfig = __INLINE_ASSET_CONFIG__;
  * extension host and use DOM/Monaco APIs only to collect or insert text.
  */
 (() => {
-  const pendingClipboardReads = new Map();
+  let pendingClipboard = null;
   let clipboardRequestSeq = 0;
 
   function isTextControl(el) {
@@ -783,83 +783,75 @@ window.__reviewAssetConfig = __INLINE_ASSET_CONFIG__;
     return getDomSelectionText();
   }
 
-  function deleteSelectedText() {
-    const active = document.activeElement;
-    if (active && isEditableTextControl(active) && !isMonacoInput(active)) {
-      return replaceTextControlSelection(active, "");
-    }
-    if (active?.isContentEditable) {
-      return document.execCommand("delete");
-    }
-    return window.__reviewClipboard?.deleteSelection?.() === true;
+  // Only the review's text controls are writable. Monaco selections can still be copied.
+  function captureTarget() {
+    const field = document.activeElement;
+    if (!isEditableTextControl(field) || isMonacoInput(field)) return null;
+    const { value, selectionStart, selectionEnd } = field;
+    return {
+      field,
+      replace(text) {
+        if (document.activeElement !== field || !isEditableTextControl(field)) return;
+        if (field.value !== value || field.selectionStart !== selectionStart || field.selectionEnd !== selectionEnd) return;
+        replaceTextControlSelection(field, text);
+      },
+    };
   }
 
-  function canReceivePaste() {
-    const active = document.activeElement;
-    if (!active) return false;
-    if (isMonacoInput(active)) return window.__reviewClipboard?.canPaste?.() === true;
-    return isEditableTextControl(active) || active.isContentEditable || window.__reviewClipboard?.canPaste?.() === true;
-  }
-
-  function insertAtActiveTarget(text) {
-    const active = document.activeElement;
-    if (active && isEditableTextControl(active) && !isMonacoInput(active)) {
-      return replaceTextControlSelection(active, text);
-    }
-    if (active?.isContentEditable) {
-      return document.execCommand("insertText", false, text);
-    }
-    return window.__reviewClipboard?.insertText?.(text) === true;
-  }
-
-  function writeClipboardText(text) {
-    if (!text) return;
-    if (window.glimpse?.send) {
-      window.glimpse.send({ type: "clipboard-write", text });
-      return;
-    }
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(text).catch(() => {});
-    }
-  }
-
-  function requestClipboardText() {
-    if (!window.glimpse?.send) {
-      if (navigator.clipboard?.readText) return navigator.clipboard.readText();
-      return Promise.resolve("");
-    }
-    const requestId = `clipboard:${Date.now()}:${++clipboardRequestSeq}`;
-    return new Promise((resolve) => {
-      const timeoutId = setTimeout(() => {
-        pendingClipboardReads.delete(requestId);
-        resolve("");
-      }, 3000);
-      pendingClipboardReads.set(requestId, { resolve, timeoutId });
-      window.glimpse.send({ type: "clipboard-read", requestId });
-    });
+  function cancelClipboard() {
+    if (!pendingClipboard) return;
+    const { field, timeoutId } = pendingClipboard;
+    pendingClipboard = null;
+    clearTimeout(timeoutId);
+    field?.removeEventListener("blur", cancelClipboard);
+    field?.removeEventListener("input", cancelClipboard);
   }
 
   window.__reviewReceiveClipboardData = (message) => {
-    const pending = pendingClipboardReads.get(message?.requestId);
-    if (!pending) return;
-    clearTimeout(pending.timeoutId);
-    pendingClipboardReads.delete(message.requestId);
-    pending.resolve(typeof message.text === "string" ? message.text : "");
+    if (!pendingClipboard || pendingClipboard.requestId !== message?.requestId) return;
+    const { target, writing } = pendingClipboard;
+    cancelClipboard();
+    if (writing) {
+      if (message.written === true) target?.replace("");
+    } else if (typeof message.text === "string" && message.text) {
+      target.replace(message.text);
+    }
   };
+
+  async function requestClipboard(target, text) {
+    cancelClipboard();
+    const writing = text !== undefined;
+    const requestId = `clipboard:${Date.now()}:${++clipboardRequestSeq}`;
+    const field = target?.field;
+    pendingClipboard = { requestId, writing, target, field, timeoutId: setTimeout(cancelClipboard, 3000) };
+    field?.addEventListener("blur", cancelClipboard);
+    field?.addEventListener("input", cancelClipboard);
+    try {
+      if (window.glimpse?.send) {
+        window.glimpse.send(writing ? { type: "clipboard-write", requestId, text } : { type: "clipboard-read", requestId });
+      } else if (writing) {
+        await navigator.clipboard.writeText(text);
+        window.__reviewReceiveClipboardData({ requestId, written: true });
+      } else {
+        window.__reviewReceiveClipboardData({ requestId, text: await navigator.clipboard.readText() });
+      }
+    } catch {
+      if (pendingClipboard?.requestId === requestId) cancelClipboard();
+    }
+  }
 
   function handleCopyOrCut(e, cut) {
     const text = getSelectedText();
     if (!text) return;
     e.preventDefault();
-    writeClipboardText(text);
-    if (cut) deleteSelectedText();
+    void requestClipboard(cut ? captureTarget() : null, text);
   }
 
-  async function handlePaste(e) {
-    if (!canReceivePaste()) return;
+  function handlePaste(e) {
+    const target = captureTarget();
+    if (!target) return;
     e.preventDefault();
-    const text = await requestClipboardText();
-    if (text) insertAtActiveTarget(text);
+    void requestClipboard(target);
   }
 
   function handleSelectAll(e) {

@@ -151,9 +151,10 @@ function parseWindowMessage(data: unknown): ReviewWindowMessage | null {
         requestId: data.requestId,
       };
     case "clipboard-write":
-      if (!isString(data.text)) return null;
+      if (!isString(data.text) || !isString(data.requestId)) return null;
       return {
         type: "clipboard-write",
+        requestId: data.requestId,
         text: data.text,
       };
     default:
@@ -602,12 +603,15 @@ export function createAnnotateGitDiffController(
           };
 
           const handleClipboardWrite = (message: ReviewClipboardWritePayload): void => {
+            let written = false;
             try {
               writeClipboard(message.text);
+              written = true;
             } catch (error) {
               const messageText = error instanceof Error ? error.message : String(error);
               ctx.ui.notify(`Failed to copy from review window: ${messageText}`, "warning");
             }
+            sendWindowMessage({ type: "clipboard-data", requestId: message.requestId, written });
           };
 
           const onMessage = (data: unknown): void => {

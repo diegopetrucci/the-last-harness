@@ -1295,3 +1295,26 @@ test("shutdown after submit suppresses queued sends and editor writes", async ()
     assert.deepEqual(context.pasted, []);
   }
 });
+
+test("clipboard writes report success or failure to the matching review request", async () => {
+  const writes = [];
+  const { controller, context, window } = createController({
+    writeClipboard(text) {
+      if (text === "blocked") throw new Error("clipboard unavailable");
+      writes.push(text);
+    },
+  });
+  await controller.handler("", context.ctx);
+  try {
+    for (const text of ["ok", "blocked"])
+      window.emit("message", { type: "clipboard-write", text, requestId: text + "-id" });
+    assert.deepEqual(writes, ["ok"]);
+    assert.deepEqual(parseSentMessages(window), [
+      { type: "clipboard-data", requestId: "ok-id", written: true },
+      { type: "clipboard-data", requestId: "blocked-id", written: false },
+    ]);
+    assert.match(context.notifications.at(-1).message, /clipboard unavailable/);
+  } finally {
+    controller.shutdown();
+  }
+});
