@@ -57,15 +57,20 @@ export { DEFAULT_VALID_UPDATE_TRACKS };
 export const RUNTIME_COMPILE_CACHE = "node-compile-cache";
 export const DEFAULT_WRAPPER_MARKER = "Managed by The Last Harness installer";
 
-export function isManagedWrapperFile(path: string): boolean {
+export function readManagedWrapperFile(path: string): string | undefined {
   try {
     // Never open FIFOs/devices (or symlinks to them): reading could block forever.
-    if (!statSync(path).isFile()) return false;
-    const line = readFileSync(path, "utf8").split(/\r?\n/)[2] || "";
-    return line === `# ${DEFAULT_WRAPPER_MARKER}`;
+    if (!statSync(path).isFile()) return undefined;
+    const source = readFileSync(path, "utf8");
+    const line = source.split(/\r?\n/, 3)[2];
+    return line === `# ${DEFAULT_WRAPPER_MARKER}` ? source : undefined;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+export function isManagedWrapperFile(path: string): boolean {
+  return readManagedWrapperFile(path) !== undefined;
 }
 
 export function stripTrailingSlashes(path: string): string {

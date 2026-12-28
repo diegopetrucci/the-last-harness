@@ -9,7 +9,6 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -28,7 +27,8 @@ import {
   createReadinessObserver,
 } from "./lib/tlh-startup-readiness.mjs";
 import { renderShellWords } from "./lib/tlh-install-utils.mjs";
-import { DEFAULT_MARKER, renderWrapper } from "./tlh-wrapper.mjs";
+import { readManagedWrapperFile } from "./lib/tlh-install-paths.mjs";
+import { renderWrapper } from "./tlh-wrapper.mjs";
 
 const DEFAULT_BUDGET_MS = 1000;
 const DEFAULT_RUNS = 6;
@@ -42,7 +42,6 @@ const CONTROLLED_ENV = {
   TLH_SKIP_TELEMETRY: "1",
 };
 const BSD_SCRIPT_PLATFORMS = new Set(["darwin", "freebsd", "openbsd", "netbsd"]);
-const MANAGED_WRAPPER_MARKER = `# ${DEFAULT_MARKER}`;
 const MANAGED_WRAPPER_FIELDS = [
   ["default_agent_dir", "agentDir"],
   ["default_tlh_package_root", "packageRoot"],
@@ -835,8 +834,8 @@ function unwrapShellQuote(value) {
 }
 
 function readManagedWrapperConfig(wrapperPath) {
-  const source = readFileSync(wrapperPath, "utf8");
-  if (!source.includes(MANAGED_WRAPPER_MARKER)) {
+  const source = readManagedWrapperFile(wrapperPath);
+  if (source === undefined) {
     throw new Error(`default command must resolve to a managed tlh wrapper; got: ${wrapperPath}`);
   }
 

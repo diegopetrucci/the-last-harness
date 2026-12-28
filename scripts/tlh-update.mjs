@@ -7,6 +7,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { parseGitSource } from "./lib/tlh-install-package-source.mjs";
 import { acquireProfileOperation, DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig, } from "./lib/tlh-install-paths.mjs";
 import { formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, } from "./lib/tlh-install-subagents.mjs";
 import { assignOptionValue, defaultTlhAgentDir, defaultTlhBinDir, expandHomePath, isPinnedTagRef, pinnedInstallerUrl, validateUpdateTarget, } from "./lib/tlh-install-utils.mjs";
@@ -249,68 +250,18 @@ function readJson(path) {
     const parsed = JSON.parse(content);
     return isJsonValue(parsed) ? parsed : undefined;
 }
-function splitRefFromPath(path) {
-    const hashIndex = path.lastIndexOf("#");
-    const atIndex = path.lastIndexOf("@");
-    const refIndex = Math.max(hashIndex, atIndex);
-    if (refIndex === -1) {
-        return { path, ref: undefined };
-    }
-    const repoPath = path.slice(0, refIndex);
-    const ref = path.slice(refIndex + 1);
-    if (!repoPath || !ref) {
-        return { path, ref: undefined };
-    }
-    return { path: repoPath, ref };
-}
 function parseGitHubPackageSource(source) {
     if (typeof source !== "string")
         return undefined;
-    let value = source.trim();
-    if (!value)
+    // Older settings also contain bare GitHub paths and git+ transport URLs.
+    const value = source.trim().replace(/^(git:)?git\+/, "$1");
+    const parsed = parseGitSource(value.startsWith("github.com/") ? `git:${value}` : value);
+    if (parsed?.host !== "github.com")
         return undefined;
-    if (value.startsWith("git:"))
-        value = value.slice("git:".length).trim();
-    if (value.startsWith("git+"))
-        value = value.slice("git+".length);
-    let host;
-    let repoPathWithRef;
-    const scpLike = value.match(/^git@([^:]+):(.+)$/);
-    if (scpLike) {
-        host = scpLike[1] || "";
-        repoPathWithRef = scpLike[2] || "";
-    }
-    else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
-        try {
-            const parsed = new URL(value);
-            host = parsed.hostname;
-            repoPathWithRef = parsed.pathname.replace(/^\/+/, "");
-            if (parsed.hash && !repoPathWithRef.includes("#")) {
-                repoPathWithRef = `${repoPathWithRef}${parsed.hash}`;
-            }
-        }
-        catch {
-            return undefined;
-        }
-    }
-    else {
-        const slashIndex = value.indexOf("/");
-        if (slashIndex === -1)
-            return undefined;
-        host = value.slice(0, slashIndex);
-        repoPathWithRef = value.slice(slashIndex + 1);
-    }
-    if (host !== "github.com")
+    const [owner, name] = parsed.path.split("/").filter(Boolean);
+    if (!owner || !name)
         return undefined;
-    const split = splitRefFromPath(repoPathWithRef);
-    const repoPath = split.path.replace(/\.git$/, "").replace(/^\/+/, "");
-    const segments = repoPath.split("/").filter(Boolean);
-    if (segments.length < 2)
-        return undefined;
-    return {
-        repo: `${segments[0]}/${segments[1]}`,
-        ref: split.ref,
-    };
+    return { repo: `${owner}/${name}`, ref: parsed.ref };
 }
 function trackForPackageRef(ref) {
     if (!ref)

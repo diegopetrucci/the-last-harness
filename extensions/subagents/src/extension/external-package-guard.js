@@ -31,13 +31,9 @@ function npmIdentity(source) {
 }
 function stripGitPathRef(value) {
     const hashIndex = value.indexOf("#");
-    if (hashIndex !== -1)
-        value = value.slice(0, hashIndex);
-    value = value.replace(/\.git(?=@)/i, "");
-    const firstSlash = value.indexOf("/");
-    const lastAt = value.lastIndexOf("@");
-    if (lastAt > firstSlash)
-        value = value.slice(0, lastAt);
+    const separator = hashIndex !== -1 ? hashIndex : value.indexOf("@");
+    if (separator !== -1)
+        value = value.slice(0, separator);
     return value.replace(/\.git$/i, "");
 }
 function gitIdentity(source) {
