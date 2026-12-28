@@ -8,10 +8,10 @@
  *   3. Validate the staged bin before the swap.
  *   4. Atomically swap: rename old lib aside, rename staging → lib, (re)create bin/pi symlink.
  *   5. Revalidate bin/pi, then remove the old lib.
- *   6. On any failure: restore previous lib/bin; remove staging so a working runtime survives.
+ *   6. On failure, restore the previous runtime unless another writer replaced it.
  */
 import { randomUUID } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, } from "node:fs";
+import { closeSync, constants, copyFileSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import process from "node:process";
@@ -531,30 +531,42 @@ function statCreatedPiLink(piBin) {
         return lstatSync(piBin);
     }
 }
-/**
- * Best-effort rollback: restore previous lib and previous bin/pi entry;
- * remove the failed new lib. Return any bin/pi backup left for manual recovery.
- */
-function rollbackSwap(libDir, previousDir, piBin, prevPiBin, createdPiBin) {
-    // ── Restore lib ──────────────────────────────────────────────────────────
-    if (!existsSync(previousDir)) {
-        // Fresh install — no previous lib to restore; just remove the new lib.
-        rmSync(libDir, { recursive: true, force: true });
-    }
-    else {
-        // Rename the new (failed) lib to a temp name, then restore previous.
-        const failedDir = join(dirname(libDir), `${RUNTIME_FAILED_DIR_PREFIX}${process.pid}`);
-        try {
-            if (existsSync(libDir))
-                renameSync(libDir, failedDir);
+function rollbackLib(libDir, previousDir, stagedFd) {
+    let failedDir;
+    try {
+        const staged = fstatSync(stagedFd, { bigint: true });
+        const isStaged = (entry) => entry.dev === staged.dev && entry.ino === staged.ino;
+        const current = lstatSync(libDir, { bigint: true, throwIfNoEntry: false });
+        if (current) {
+            if (!isStaged(current))
+                return false;
+            failedDir = join(dirname(libDir), `${RUNTIME_FAILED_DIR_PREFIX}${randomUUID()}`);
+            renameSync(libDir, failedDir);
+            // Another writer may have replaced lib between the identity check and rename.
+            if (!isStaged(lstatSync(failedDir, { bigint: true }))) {
+                renameSync(failedDir, libDir);
+                return false;
+            }
+        }
+        if (lstatSync(libDir, { throwIfNoEntry: false }))
+            return false;
+        if (previousDir)
             renameSync(previousDir, libDir);
+    }
+    catch {
+        return false;
+    }
+    if (failedDir) {
+        try {
             rmSync(failedDir, { recursive: true, force: true });
         }
         catch {
-            // best-effort; leave the state for manual recovery
+            // Stale-runtime cleanup retries this after the next install.
         }
     }
-    // ── Restore bin/pi ───────────────────────────────────────────────────────
+    return true;
+}
+function rollbackPiBin(piBin, prevPiBin, createdPiBin, libRestored) {
     // A failed rename leaves the original in place. If another entry appeared
     // during setup or validation, keep the backup for manual recovery.
     try {
@@ -568,6 +580,9 @@ function rollbackSwap(libDir, previousDir, piBin, prevPiBin, createdPiBin) {
                 return prevPiBin;
             unlinkSync(piBin);
         }
+        // The old launcher may point into a lib directory we no longer own.
+        if (!libRestored)
+            return prevPiBin;
         if (prevPiBin)
             renameSync(prevPiBin, piBin);
         return null;
@@ -746,6 +761,7 @@ export function provisionPiRuntime(config, io) {
     const lockDir = join(prefix, RUNTIME_INSTALL_LOCK_NAME);
     let lockAcquired = false;
     let lockToken = null;
+    let stagedFd;
     if (!dryRun) {
         mkdirSync(prefix, { recursive: true }); // ensure prefix exists before lock dir
         lockToken = acquireInstallLock(lockDir, io.log);
@@ -959,6 +975,8 @@ export function provisionPiRuntime(config, io) {
         const previousDir = join(prefix, previousName);
         let renamedLibToPrevious = false;
         try {
+            // Keep the inode alive across validation, even if lib is removed and recreated.
+            stagedFd = openSync(stagingDir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
             if (existsSync(libDir)) {
                 renameSync(libDir, previousDir);
                 renamedLibToPrevious = true;
@@ -998,12 +1016,20 @@ export function provisionPiRuntime(config, io) {
             io.checkVersion(piBin, `freshly installed TLH private runtime at ${piBin}`);
         }
         catch (error) {
-            const retained = rollbackSwap(libDir, previousDir, piBin, prevPiBin, createdPiBin);
-            if (retained) {
+            const backup = renamedLibToPrevious ? previousDir : null;
+            const libRestored = rollbackLib(libDir, backup, stagedFd);
+            const retained = rollbackPiBin(piBin, prevPiBin, createdPiBin, libRestored);
+            if (!libRestored || retained) {
                 const reason = error instanceof Error ? error.message : String(error);
-                throw new Error(`${reason}. The previous bin/pi remains at ${retained} for manual recovery.`, {
-                    cause: error,
-                });
+                const messages = [reason];
+                if (!libRestored) {
+                    messages.push(`Could not safely roll back ${libDir}.`);
+                    if (backup)
+                        messages.push(`The previous lib remains at ${backup} for manual recovery.`);
+                }
+                if (retained)
+                    messages.push(`The previous bin/pi remains at ${retained} for manual recovery.`);
+                throw new Error(messages.join(" "), { cause: error });
             }
             throw error;
         }
@@ -1025,8 +1051,13 @@ export function provisionPiRuntime(config, io) {
         return { installed: true };
     }
     finally {
-        if (lockAcquired && lockToken !== null) {
-            releaseInstallLock(lockDir, lockToken);
+        try {
+            if (stagedFd !== undefined)
+                closeSync(stagedFd);
+        }
+        finally {
+            if (lockAcquired && lockToken !== null)
+                releaseInstallLock(lockDir, lockToken);
         }
     }
 }
