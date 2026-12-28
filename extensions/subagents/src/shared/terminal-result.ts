@@ -51,22 +51,26 @@ export function terminalResultForStatusStep(
   };
 }
 
-const TERMINAL_STATES: ReadonlySet<SubagentTerminalState> = new Set([
-  "completed",
-  "failed",
-  "cancelled",
-  "paused",
-]);
-const WORKSPACE_ATTRIBUTIONS: ReadonlySet<SubagentWorkspaceAttribution> = new Set([
-  "exclusive",
-  "shared",
-  "unknown",
-]);
-const WORKSPACE_UNAVAILABLE_REASONS: ReadonlySet<WorkspaceSnapshotUnavailableReason> = new Set([
-  "not_git_repository",
-  "command_failed",
-  "not_captured",
-]);
+const TERMINAL_STATES = {
+  completed: true,
+  failed: true,
+  cancelled: true,
+  paused: true,
+} satisfies Record<SubagentTerminalState, true>;
+const WORKSPACE_ATTRIBUTIONS = {
+  exclusive: true,
+  shared: true,
+  unknown: true,
+} satisfies Record<SubagentWorkspaceAttribution, true>;
+const WORKSPACE_UNAVAILABLE_REASONS = {
+  not_git_repository: true,
+  command_failed: true,
+  not_captured: true,
+} satisfies Record<WorkspaceSnapshotUnavailableReason, true>;
+
+function isKeyOf<K extends string>(lookup: Record<K, true>, value: unknown): value is K {
+  return typeof value === "string" && Object.hasOwn(lookup, value);
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
@@ -149,9 +153,8 @@ function parseWorkspaceSnapshot(value: unknown): GitWorkspaceSnapshot | undefine
   if (!isPlainObject(value) || typeof value.status !== "string") return undefined;
   if (value.status === "unavailable") {
     return hasExactKeys(value, ["status", "reason"]) &&
-      typeof value.reason === "string" &&
-      WORKSPACE_UNAVAILABLE_REASONS.has(value.reason as WorkspaceSnapshotUnavailableReason)
-      ? { status: "unavailable", reason: value.reason as WorkspaceSnapshotUnavailableReason }
+      isKeyOf(WORKSPACE_UNAVAILABLE_REASONS, value.reason)
+      ? { status: "unavailable", reason: value.reason }
       : undefined;
   }
   if (
@@ -183,18 +186,8 @@ function parseWorkspace(value: unknown): SubagentAttemptFacts["workspace"] | und
   const baseline = parseWorkspaceSnapshot(value.baseline);
   const post = parseWorkspaceSnapshot(value.post);
   const attribution = value.attribution;
-  if (
-    !baseline ||
-    !post ||
-    typeof attribution !== "string" ||
-    !WORKSPACE_ATTRIBUTIONS.has(attribution as SubagentWorkspaceAttribution)
-  )
-    return undefined;
-  return {
-    baseline,
-    post,
-    attribution: attribution as SubagentWorkspaceAttribution,
-  };
+  if (!baseline || !post || !isKeyOf(WORKSPACE_ATTRIBUTIONS, attribution)) return undefined;
+  return { baseline, post, attribution };
 }
 
 function boundedEvidence(value: string): string {
@@ -361,15 +354,11 @@ function parseFacts(value: unknown): PostRunFacts | undefined {
 export function parseSubagentTerminalResult(value: unknown): SubagentTerminalResult | undefined {
   try {
     if (!isPlainObject(value) || !hasExactKeys(value, ["state", "facts"])) return undefined;
-    if (
-      typeof value.state !== "string" ||
-      !TERMINAL_STATES.has(value.state as SubagentTerminalState)
-    )
-      return undefined;
+    if (!isKeyOf(TERMINAL_STATES, value.state)) return undefined;
     const facts = parseFacts(value.facts);
     if (!facts) return undefined;
     return {
-      state: value.state as SubagentTerminalState,
+      state: value.state,
       facts: {
         attempts: facts.attempts.map((attempt) => ({
           ...attempt,

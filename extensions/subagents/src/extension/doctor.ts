@@ -202,7 +202,8 @@ function formatDiscovery(input: DoctorReportInput, deps: DoctorDeps): string[] {
 function formatProjectAgentTrust(value: ProjectAgentDoctorTrust | undefined): string {
   if (!value || value.kind === "unavailable") return "- project-agent trust: unavailable";
   if (value.trusted) return "- project-agent trust: trusted";
-  switch (value.source) {
+  const { source } = value;
+  switch (source) {
     case "saved-negative":
     case "explicit-negative":
       return "- project-agent trust: denied";
@@ -212,9 +213,8 @@ function formatProjectAgentTrust(value: ProjectAgentDoctorTrust | undefined): st
       return "- project-agent trust: path mismatch";
     case "trust-store-error":
       return "- project-agent trust: trust-store error";
-    default:
-      return "- project-agent trust: unavailable";
   }
+  void (source satisfies never);
 }
 
 function formatLegacyHeartbeatNotice(config: ExtensionConfig): string[] {
