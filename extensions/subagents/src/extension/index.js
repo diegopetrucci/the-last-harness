@@ -78,7 +78,7 @@ export function scheduleDetachedRuntimeCleanup(deps = {}) {
             fs.utimesSync(markerPath, leaseDate, leaseDate);
         }
         catch {
-            fs.writeFileSync(markerPath, "");
+            fs.writeFileSync(markerPath, "", { flag: "wx" });
             fs.utimesSync(markerPath, leaseDate, leaseDate);
         }
     }

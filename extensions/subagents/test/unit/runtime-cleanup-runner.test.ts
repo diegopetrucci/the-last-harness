@@ -72,6 +72,42 @@ function createStaleAsyncDir(asyncDir: string, name: string, mtimeMs: number): v
 // ---------------------------------------------------------------------------
 
 describe("runCleanupRunner (unit, injectable deps)", () => {
+  it("skips concurrent sweepers and late runners even after another scheduler backdates the marker", () => {
+    const root = makeIsolatedRoot();
+    try {
+      const { markerPath } = makeMarker(root, 2 * ONE_DAY_MS);
+      let sweeps = 0;
+      const second = () =>
+        runCleanupRunner({
+          markerPath,
+          cleanup: () => {
+            sweeps++;
+          },
+        });
+      runCleanupRunner({
+        markerPath,
+        cleanup: () => {
+          sweeps++;
+          second();
+        },
+      });
+      assert.equal(sweeps, 1);
+      fs.utimesSync(markerPath, new Date(0), new Date(0));
+      second();
+      assert.equal(sweeps, 1);
+      runCleanupRunner({
+        markerPath,
+        cleanup: () => {
+          sweeps++;
+        },
+        now: () => Date.now() + ONE_DAY_MS + 1,
+      });
+      assert.equal(sweeps, 2);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("calls cleanup and refreshes the marker on success", () => {
     const root = makeIsolatedRoot();
     try {
