@@ -132,6 +132,18 @@ for (const scenario of [
   });
 }
 
+test("GitHub tree URLs and trailing slashes retain the retired subagent identity", () => {
+  const identity = "git:github.com/diegopetrucci/pi-subagents";
+  for (const source of [
+    identity + "/",
+    identity + "/tree/release",
+    "https://github.com/diegopetrucci/pi-subagents/tree/v0.31.0",
+  ]) {
+    assert.equal(packageIdentity(source), identity);
+    assert.equal(externalSubagentPackageIdentity(source), identity);
+  }
+});
+
 test("coexistence and retirement package identities normalize consistently", () => {
   for (const source of [
     ...RETIRED_TLH_SUBAGENTS_DEFAULT_PACKAGE_SOURCES,
