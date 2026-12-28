@@ -1349,3 +1349,65 @@ test("a second cwd change during status collection still notifies when leaving G
     cache.dispose();
   }
 });
+
+test("a partial catch-up cannot hide the next repository's first visible snapshot", async () => {
+  let cwd = "/a";
+  const seen = [];
+  const reads = [];
+  const cache = new FooterGitCache({
+    cwd: () => cwd,
+    clock: createFakeClock(),
+    skipInitialRefresh: true,
+    onChange: () => seen.push(cache.getStatusSnapshot()?.ahead),
+    runner: async (_command, args, options) => {
+      if (args[0] === "symbolic-ref") {
+        if (options.cwd === "/b") cwd = "/c";
+        return handleSymbolicRef(args);
+      }
+      reads.push(options.cwd);
+      if (reads.length === 2) cwd = "/b";
+      const stdout = gitStatusStdout({ ahead: options.cwd === "/a" ? 1 : 0 });
+      return { exitCode: 0, stdout, stderr: "" };
+    },
+  });
+  try {
+    await cache.refresh();
+    await cache.refresh();
+    assert.deepEqual(reads, ["/a", "/a", "/b"]);
+    assert.deepEqual(seen, [1, undefined]);
+    await cache.refresh();
+    assert.equal(cache.getStatusSnapshot()?.ahead, 0);
+    assert.deepEqual(seen, [1, undefined, 0]);
+    await cache.refresh();
+    assert.deepEqual(seen, [1, undefined, 0]);
+  } finally {
+    cache.dispose();
+  }
+});
+
+test("restoring identical status after a cwd change requests a redraw", async () => {
+  let cwd = "/a";
+  const seen = [];
+  const cache = new FooterGitCache({
+    cwd: () => cwd,
+    clock: createFakeClock(),
+    skipInitialRefresh: true,
+    onChange: () => seen.push(cache.getStatusSnapshot()?.branch),
+    runner: async (_command, args) =>
+      args[0] === "symbolic-ref"
+        ? handleSymbolicRef(args)
+        : { exitCode: 0, stdout: gitStatusStdout(), stderr: "" },
+  });
+  try {
+    await cache.refresh();
+    cwd = "/b";
+    const pending = cache.refresh();
+    assert.equal(cache.getStatusSnapshot(), undefined);
+    await pending;
+    assert.deepEqual(seen, ["main", "main"]);
+    await cache.refresh();
+    assert.deepEqual(seen, ["main", "main"]);
+  } finally {
+    cache.dispose();
+  }
+});

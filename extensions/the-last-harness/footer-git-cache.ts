@@ -320,22 +320,44 @@ export class FooterGitCache {
 
   private async runRefresh(): Promise<void> {
     // Both reads can clear stale state. Compare once against the last published snapshots.
+    const previousCwd = this.lastSeenCwd;
     const previousStatusSnapshot = this.statusSnapshot;
     const previousPullRequestSnapshot = this.pullRequestSnapshot;
     const cwd = this.cwd();
     await this.refreshRepository(cwd);
     if (!this.disposed && this.cwd() !== cwd) await this.refreshRepository(this.cwd());
-    this.emitChangeIfSnapshotsChanged(previousStatusSnapshot, previousPullRequestSnapshot);
+    if (this.disposed) return;
+    // The catch-up read can itself become stale after storing a partial snapshot.
+    if (this.lastSeenCwd !== this.cwd()) this.clearRepositoryState();
+    // A render during either read can see an empty footer, even if both repos look identical.
+    const restored =
+      this.statusSnapshot !== undefined && (previousCwd !== cwd || this.lastSeenCwd !== cwd);
+    if (
+      !restored &&
+      gitStatusSnapshotsEqual(previousStatusSnapshot, this.statusSnapshot) &&
+      pullRequestSnapshotsEqual(previousPullRequestSnapshot, this.pullRequestSnapshot)
+    ) {
+      return;
+    }
+    try {
+      this.onChange?.();
+    } catch {
+      // Silent: rendering hooks must not break refreshes.
+    }
+  }
+
+  private clearRepositoryState(): void {
+    this.statusSnapshot = undefined;
+    this.pullRequestSnapshot = undefined;
+    this.lastSeenBranch = undefined;
+    this.lastSeenUpstream = undefined;
+    this.lastPrFetchMs = undefined;
   }
 
   private async refreshRepository(cwd: string): Promise<void> {
     const cwdChanged = this.lastSeenCwd !== undefined && cwd !== this.lastSeenCwd;
     if (cwdChanged) {
-      this.statusSnapshot = undefined;
-      this.pullRequestSnapshot = undefined;
-      this.lastSeenBranch = undefined;
-      this.lastSeenUpstream = undefined;
-      this.lastPrFetchMs = undefined;
+      this.clearRepositoryState();
     }
     this.lastSeenCwd = cwd;
 
@@ -351,11 +373,7 @@ export class FooterGitCache {
       // cwd is no longer inside a git worktree (e.g. user cd'd to /tmp).
       // Drop stale state so the footer renders just the path; otherwise the
       // 8s poll would never recover because exit 128 is persistent.
-      this.statusSnapshot = undefined;
-      this.pullRequestSnapshot = undefined;
-      this.lastSeenBranch = undefined;
-      this.lastSeenUpstream = undefined;
-      this.lastPrFetchMs = undefined;
+      this.clearRepositoryState();
       return;
     }
     const status = result.status;
@@ -423,26 +441,6 @@ export class FooterGitCache {
       // Otherwise (same context, gh failed): keep the prior PR snapshot.
     }
     // Within TTL and with no transition: skip gh and keep existing PR state.
-  }
-
-  private emitChangeIfSnapshotsChanged(
-    previousStatusSnapshot: GitStatusSnapshot | undefined,
-    previousPullRequestSnapshot: PullRequestSnapshot | undefined,
-  ): void {
-    if (this.disposed) {
-      return;
-    }
-    if (
-      gitStatusSnapshotsEqual(previousStatusSnapshot, this.statusSnapshot) &&
-      pullRequestSnapshotsEqual(previousPullRequestSnapshot, this.pullRequestSnapshot)
-    ) {
-      return;
-    }
-    try {
-      this.onChange?.();
-    } catch {
-      // Silent: rendering hooks must not break refreshes.
-    }
   }
 
   /**
