@@ -28,7 +28,7 @@ Buttons and keys in the window:
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | Click **Submit**, or press `⌘ ↵` (`Ctrl ↵` on other platforms) | TLH sends the feedback to the agent as a follow-up message. Your editor text does not change.                      |
 | Press Esc inside an inline note                                | TLH closes that note and keeps its text.                                                                           |
-| Press Esc anywhere else, with notes                            | TLH asks you to press Esc again within about 2 seconds. The second press discards the notes and closes the window. |
+| Press Esc anywhere else, with notes                            | Press Esc again within 2 seconds to discard notes and close the window. Editing your note resets the confirmation. |
 | Press Esc anywhere else, with no notes                         | The window closes.                                                                                                 |
 | Click **Cancel**                                               | TLH discards the notes and closes the window.                                                                      |
 | Close the window with its close button                         | TLH discards unsent notes and sends nothing to the agent.                                                          |
