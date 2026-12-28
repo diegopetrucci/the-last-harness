@@ -1,10 +1,10 @@
 // Preloaded by the test runners. Every test file gets its own home with a decoy
 // normal-Pi profile, so none can reach the real ~/.pi/agent. If the file used that
 // profile, the home stays behind under a name that says so, and the runner's check
-// for leftovers fails the run. Pi takes a lock next to settings.json and
-// models-store.json on every read, which moves the folder's date, so comparing
-// names and dates is enough to notice.
+// for leftovers fails the run. Pi's read locks change the directory timestamp,
+// but an in-place write changes only the file.
 import {
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -30,8 +30,15 @@ if (testFile.endsWith(".test.mjs") && !isRunner) {
   process.env.USERPROFILE = home;
   delete process.env.PI_CODING_AGENT_DIR;
 
-  const snapshot = () =>
-    `${statSync(agentDir, { bigint: true }).mtimeNs} ${readdirSync(agentDir).sort()}`;
+  const snapshot = () => {
+    const files = readdirSync(agentDir)
+      .sort()
+      .map((name) => {
+        const file = lstatSync(join(agentDir, name), { bigint: true, throwIfNoEntry: false });
+        return `${name}:${file?.mtimeNs}:${file?.size}`;
+      });
+    return `${statSync(agentDir, { bigint: true }).mtimeNs} ${files}`;
+  };
   const before = snapshot();
   process.on("exit", () => {
     if (snapshot() === before) rmSync(home, { recursive: true, force: true });
