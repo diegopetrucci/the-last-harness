@@ -6,6 +6,14 @@ import { join, relative } from "node:path";
 import process from "node:process";
 import { DEFAULT_VALID_UPDATE_TRACKS, pathIsProtectedPiConfig as pathIsInNormalPiConfig, } from "./tlh-install-paths.mjs";
 export const DEFAULT_REPO = "diegopetrucci/the-last-harness";
+export const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
+export const DEFAULT_GNOSIS_VERSION = "0.5.5";
+export function gnosisDefaults(env = process.env) {
+    return {
+        gnosisRepo: env.TLH_GNOSIS_REPO || DEFAULT_GNOSIS_REPO,
+        gnosisVersion: env.TLH_GNOSIS_VERSION || DEFAULT_GNOSIS_VERSION,
+    };
+}
 /** Install/update track inference accepts historical ref spellings beyond published vX.Y.Z releases. */
 export function isPinnedTagRef(ref) {
     return /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(ref);

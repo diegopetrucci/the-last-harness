@@ -185,7 +185,7 @@ function tempFixture({
   }
   writeFileSync(
     gnosisScriptMtsPath,
-    `const DEFAULT_GNOSIS_VERSION = ${JSON.stringify(gnosisMtsVersion)};\n`,
+    `export const DEFAULT_GNOSIS_VERSION = ${JSON.stringify(gnosisMtsVersion)};\n`,
   );
   writeFileSync(
     gnosisScriptPath,

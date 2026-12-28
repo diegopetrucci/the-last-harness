@@ -16,9 +16,8 @@ const FLOATING_GIT_REF_RE = /^(?:head|latest|main|master|trunk|develop)$/i;
 const BRANCH_LIKE_GIT_REF_RE =
   /^(?:feature|features|release|releases|hotfix|bugfix|fix|feat|chore|develop|dev)(?:$|[/-])/i;
 const DEFAULT_GNOSIS_SCRIPT_PATHS = Object.freeze([
-  "scripts/tlh-gnosis.mts",
-  "scripts/tlh-gnosis.mjs",
-  "scripts/tlh-install.mjs",
+  "scripts/lib/tlh-install-utils.mts",
+  "scripts/lib/tlh-install-utils.mjs",
 ]);
 const DEFAULT_PI_INSTALL_SCRIPT_PATHS = Object.freeze([
   "scripts/tlh-install.mts",
@@ -51,7 +50,7 @@ Options:
   --install-sh <path>          install.sh path for Pi pin and Node requirement validation (default: install.sh)
   --model-selection-scope <path> Authoritative model-selection scope to validate PINNED_PI_VERSION in (default: extensions/the-last-harness/model-selection-scope.ts)
   --node-modules-dir <path>    node_modules directory to check installed versions against (default: derived from --package path)
-  --gnosis-script <path>       Managed Gnosis script to validate (repeatable; defaults: scripts/tlh-gnosis.mts, scripts/tlh-gnosis.mjs, scripts/tlh-install.mjs)
+  --gnosis-script <path>       Managed Gnosis script to validate (repeatable; defaults: ${DEFAULT_GNOSIS_SCRIPT_PATHS.join(", ")})
   --pi-install-script <path>   TLH install script to validate PINNED_PI_VERSION in (repeatable; defaults: scripts/tlh-install.mts, scripts/tlh-install.mjs)
   --runtime-manifest-dir <dir> Directory with package.json+package-lock.json for Pi runtime lock validation (default: config/pi-runtime; pass "" to skip)
   --tests-dir <dir>            Test tree scanned for hardcoded current Pi and default-extension pins (default: tests; pass "" to skip)
@@ -492,7 +491,10 @@ function escapeRegex(value) {
 
 function readDeclaredStringConstant(path, name) {
   const source = readTextFile(path);
-  const pattern = new RegExp(`(?:^|\\n)const\\s+${escapeRegex(name)}\\s*=\\s*["']([^"'\\n]+)["'];`);
+  const pattern = new RegExp(
+    `^(?:export\\s+)?const\\s+${escapeRegex(name)}\\s*=\\s*["']([^"'\\n]+)["'];`,
+    "m",
+  );
   const match = source.match(pattern);
   if (!match) {
     throw new Error(`Missing ${name} constant in ${path}`);

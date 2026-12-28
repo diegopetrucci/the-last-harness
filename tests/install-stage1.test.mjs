@@ -13,6 +13,7 @@ import {
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import test from "node:test";
 
+import { DEFAULT_GNOSIS_REPO, DEFAULT_GNOSIS_VERSION } from "../scripts/lib/tlh-install-utils.mjs";
 import { makeTempDir, readPiLogRecords } from "./install-stage1-test-helpers.mjs";
 import {
   TLH_PINNED_PI_VERSION,
@@ -279,12 +280,21 @@ test("installer and update help describe the private runtime and pinned versions
   assert.equal(stage0Help.status, 0, stage0Help.stderr);
   assert.match(stage0Help.stdout, new RegExp(`Upstream Pi ${escapeRegExp(TLH_PINNED_PI_VERSION)}`));
   assert.match(stage0Help.stdout, /installed into a private TLH runtime/);
-  assert.match(
-    stage0Help.stdout,
-    /TLH_GNOSIS_VERSION\s+Gnosis version to install \(default: 0.5.5\)/,
-  );
   assert.match(usage(), new RegExp(`Upstream Pi ${escapeRegExp(TLH_PINNED_PI_VERSION)}`));
-  assert.match(usage(), /TLH_GNOSIS_VERSION\s+Gnosis version to install \(default: 0.5.5\)/);
+  for (const help of [stage0Help.stdout, usage()]) {
+    assert.match(
+      help,
+      new RegExp(
+        `TLH_GNOSIS_VERSION\\s+Gnosis version to install \\(default: ${escapeRegExp(DEFAULT_GNOSIS_VERSION)}\\)`,
+      ),
+    );
+    assert.match(
+      help,
+      new RegExp(
+        `TLH_GNOSIS_REPO\\s+Gnosis GitHub repo, owner/name \\(default: ${escapeRegExp(DEFAULT_GNOSIS_REPO)}\\)`,
+      ),
+    );
+  }
 
   const updateHelp = spawnSync(
     process.execPath,
@@ -482,7 +492,9 @@ test("stage-1 defaults managed Gnosis to the pinned release and still honors env
     return buildInstallConfig(parseArgs(["--agent-dir", agentDir, "--bin-dir", binDir], env), env);
   };
 
-  assert.equal(configFor().gnosisVersion, "0.5.5");
+  assert.equal(configFor().gnosisVersion, DEFAULT_GNOSIS_VERSION);
+  assert.equal(configFor().gnosisRepo, DEFAULT_GNOSIS_REPO);
+  assert.equal(configFor({ TLH_GNOSIS_REPO: "example/gnosis" }).gnosisRepo, "example/gnosis");
   assert.equal(configFor({ TLH_GNOSIS_VERSION: "latest" }).gnosisVersion, "latest");
   assert.equal(configFor({ TLH_GNOSIS_VERSION: "0.5.2" }).gnosisVersion, "0.5.2");
 });

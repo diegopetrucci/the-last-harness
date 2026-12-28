@@ -5,7 +5,6 @@ import type {
   SpawnCaptureOptions,
 } from "./lib/tlh-install-utils.mjs";
 import type { InstallerPathConfig, InstallerSettingsPaths } from "./lib/tlh-install-paths.mjs";
-import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
 import { randomUUID } from "node:crypto";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
@@ -67,10 +66,14 @@ import {
   type NpmPreinstallIo,
 } from "./lib/tlh-install-npm.mjs";
 import {
+  DEFAULT_GNOSIS_REPO,
+  DEFAULT_GNOSIS_VERSION,
+  DEFAULT_REPO,
   MIN_NODE_VERSIONS,
   NODE_REQUIREMENT_TEXT,
   assertSupportedNodeRuntime,
   assignRequiredEqualsValue,
+  gnosisDefaults,
   nodeVersionMeetsMinimum,
   isPinnedTagRef,
   validateUpdateTarget,
@@ -126,10 +129,8 @@ import {
 } from "./lib/tlh-install-runtime.mjs";
 
 const DEFAULT_REF = "main";
-const PINNED_PI_VERSION = "1.12.0";
 // Keep in sync with TLH_PINNED_PI_VERSION in install.sh.
-const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
-const DEFAULT_GNOSIS_VERSION = "0.5.5";
+const PINNED_PI_VERSION = "1.12.0";
 const DEFAULT_WRAPPER_NAME = "tlh";
 // Runtime prefix layout after lockfile-based provisioning (npm ci staged swap):
 // the only top-level entries a TLH-owned runtime prefix should contain are
@@ -304,8 +305,7 @@ function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env
     noWrapper: false,
     quiet: false,
     verbose: false,
-    gnosisRepo: env.TLH_GNOSIS_REPO || DEFAULT_GNOSIS_REPO,
-    gnosisVersion: env.TLH_GNOSIS_VERSION || DEFAULT_GNOSIS_VERSION,
+    ...gnosisDefaults(env),
     packageSourceInput: env.TLH_PACKAGE_SOURCE || "",
     updateTrackInput: env.TLH_UPDATE_TRACK || "",
     rawBaseInput: env.TLH_RAW_BASE || "",
