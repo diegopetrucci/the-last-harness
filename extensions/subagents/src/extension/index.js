@@ -19,6 +19,7 @@ import { clearLegacyResultAnimationTimer, holdOffscreenSpinners, renderWidget, r
 import { SubagentParams } from "./schemas.js";
 import { createSubagentExecutor, normalizeProjectAgentAccess, } from "./subagent-executor.js";
 import { createAsyncJobTracker } from "../runs/background/async-job-tracker.js";
+import { asyncRunIdError } from "../runs/background/resume-evidence.js";
 import { createResultWatcher } from "../runs/background/result-watcher.js";
 import { disposeAwaitedRuns } from "../runs/background/awaited-run-registry.js";
 import { registerSlashCommands } from "../slash/slash-commands.js";
@@ -228,17 +229,6 @@ function parseSubagentNotifyContent(content) {
         ],
     };
 }
-function isSafeNotifyAsyncId(value) {
-    return (typeof value === "string" &&
-        value.trim().length > 0 &&
-        value.length <= 200 &&
-        !/[\\/]/.test(value) &&
-        !value.includes("..") &&
-        ![...value].some((character) => {
-            const code = character.codePointAt(0) ?? 0;
-            return code <= 0x1f || code === 0x7f || code === 0x2028 || code === 0x2029;
-        }));
-}
 function structuredNotifyReferenceLines(details) {
     const lines = [];
     if (Array.isArray(details.artifactPaths)) {
@@ -257,8 +247,8 @@ function structuredNotifyReferenceLines(details) {
                 lines.push(`Session: ${boundedReference(value)}`);
         }
     }
-    const asyncId = isSafeNotifyAsyncId(details.asyncId) ? details.asyncId : undefined;
-    if (!asyncId)
+    const asyncId = details.asyncId;
+    if (!asyncId || asyncRunIdError(asyncId))
         return lines;
     lines.push(`Async id: ${asyncId}`);
     const target = details.resumeTarget;
