@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { criticalGitSourceSpec, packageSourceInstallDir, packageSourcePiSource, } from "./lib/tlh-install-package-source.mjs";
 import { packageIdentity, readDefaultExtensions } from "./lib/default-extensions.mjs";
 import { mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
-import { acquireProfileOperation, assertSafeSettingsTarget, copySafeProfileFile, ensureSafeProfileDir, isSymlink, RUNTIME_COMPILE_CACHE, isManagedWrapperFile, validateInstallerTargets, } from "./lib/tlh-install-paths.mjs";
+import { DEFAULT_VALID_UPDATE_TRACKS, acquireProfileOperation, assertSafeSettingsTarget, copySafeProfileFile, ensureSafeProfileDir, isSymlink, RUNTIME_COMPILE_CACHE, isManagedWrapperFile, validateInstallerTargets, } from "./lib/tlh-install-paths.mjs";
 import { LEGACY_MANAGED_PROFILE_ARTIFACTS, cleanupLegacyManagedProfileArtifacts as cleanupLegacyManagedProfileArtifactsImpl, cleanupOldSettingsBackups as cleanupOldSettingsBackupsImpl, backupExistingSettingsBeforePiInstall as backupExistingSettingsBeforePiInstallImpl, reclaimRetiredExtensionResidues as reclaimRetiredExtensionResiduesImpl, pruneAndPrewarmRuntimeCompileCache as pruneRuntimeCache, } from "./lib/tlh-install-profile-cleanup.mjs";
 import { configuredPackageSource, extensionRefreshHasNoWork, followedRelease, mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, saveConfiguredPackageSource, } from "./lib/tlh-install-npm.mjs";
 import { DEFAULT_GNOSIS_REPO, DEFAULT_GNOSIS_VERSION, DEFAULT_REPO, MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, gnosisDefaults, nodeVersionMeetsMinimum, isPinnedTagRef, validateUpdateTarget, verifyPinnedInstaller, outputLines, readConfiguredNpmCommand, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
@@ -73,7 +73,7 @@ Options:
   --wrapper-name N           Wrapper command name
                              (default for main: tlh-main; default for release tags: tlh)
   --ref REF                  Install The Last Harness from a branch, tag, or commit
-  --track TRACK              Update track for future tlh update: latest-release, pinned-tag, ref, custom
+  --track TRACK              Update track for future tlh update: ${DEFAULT_VALID_UPDATE_TRACKS.join(", ")}
   --quiet                    Suppress installer progress output
   --verbose                  Show underlying pi, npm, and git output
   --print-support-manifest   Print pipe-delimited bootstrap support-file manifest and exit

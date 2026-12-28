@@ -44,6 +44,9 @@ else
   WRAPPER_NAME_EXPLICIT=false
 fi
 UPDATE_TRACK_INPUT="${TLH_UPDATE_TRACK:-}"
+TLH_UPDATE_TRACKS=(latest-release pinned-tag ref custom)
+printf -v TLH_UPDATE_TRACK_TEXT '%s, ' "${TLH_UPDATE_TRACKS[@]}"
+TLH_UPDATE_TRACK_TEXT="${TLH_UPDATE_TRACK_TEXT%, }"
 RAW_BASE_INPUT="${TLH_RAW_BASE:-}"
 TMP_DIR=""
 ORIGINAL_ARGS=("$@")
@@ -83,7 +86,7 @@ Options:
   --wrapper-name N  Wrapper command name
                     (default for main: tlh-main; default for release tags: tlh)
   --ref REF         Install The Last Harness from a branch, tag, or commit
-  --track TRACK     Update track for future tlh update: latest-release, pinned-tag, ref, custom
+  --track TRACK     Update track for future tlh update: ${TLH_UPDATE_TRACK_TEXT}
   --quiet           Suppress installer progress output
   --verbose         Show underlying pi, npm, and git output
   -h, --help        Show this help
@@ -350,17 +353,20 @@ path_is_protected_pi_config_stage0() {
     || path_within_existing_identity_stage0 "${normal_pi_agent_root}" "${path}"
 }
 
+validate_stage0_track() {
+  local track
+  [[ -n "${UPDATE_TRACK_INPUT}" ]] || return 0
+  for track in "${TLH_UPDATE_TRACKS[@]}"; do
+    [[ "${UPDATE_TRACK_INPUT}" != "${track}" ]] || return 0
+  done
+  die "--track must be one of: ${TLH_UPDATE_TRACK_TEXT}"
+}
+
 validate_stage0_fallback_targets() {
   if [[ ! "${WRAPPER_NAME}" =~ ^[A-Za-z0-9._-]+$ ]]; then
     die "--wrapper-name must be a simple command name containing only letters, numbers, dot, underscore, or dash"
   fi
-  case "${UPDATE_TRACK_INPUT}" in
-    ''|latest-release|pinned-tag|ref|custom)
-      ;;
-    *)
-      die "--track must be one of: latest-release, pinned-tag, ref, custom"
-      ;;
-  esac
+  validate_stage0_track
 
   local agent_dir bin_dir wrapper_path
   local compare_agent_dir compare_bin_dir compare_wrapper_path

@@ -34,7 +34,8 @@ import {
   MCP_ADAPTER_CUTOVER_EXTENSION_ID,
 } from "./lib/mcp-adapter-cutover.mjs";
 import {
-  type DEFAULT_VALID_UPDATE_TRACKS as VALID_UPDATE_TRACKS,
+  DEFAULT_VALID_UPDATE_TRACKS,
+  type UpdateTrack,
   acquireProfileOperation,
   type ProfileOperation,
   assertSafeSettingsTarget,
@@ -151,7 +152,6 @@ const RUNTIME_OWNED_TOPLEVEL = new Set([
   RUNTIME_MARKER_FILENAME,
 ]);
 type RuntimePrefixOwnership = { origin: RuntimeMarkerOrigin; checkpointFreshPrefix: boolean };
-type UpdateTrack = (typeof VALID_UPDATE_TRACKS)[number];
 type CommandArgs = readonly string[];
 
 interface ParsedArgs extends Record<string, unknown> {
@@ -261,7 +261,7 @@ Options:
   --wrapper-name N           Wrapper command name
                              (default for main: tlh-main; default for release tags: tlh)
   --ref REF                  Install The Last Harness from a branch, tag, or commit
-  --track TRACK              Update track for future tlh update: latest-release, pinned-tag, ref, custom
+  --track TRACK              Update track for future tlh update: ${DEFAULT_VALID_UPDATE_TRACKS.join(", ")}
   --quiet                    Suppress installer progress output
   --verbose                  Show underlying pi, npm, and git output
   --print-support-manifest   Print pipe-delimited bootstrap support-file manifest and exit

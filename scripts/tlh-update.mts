@@ -26,6 +26,8 @@ import {
   acquireProfileOperation,
   type ProfileOperation,
   DEFAULT_VALID_UPDATE_TRACKS,
+  isValidUpdateTrack,
+  type UpdateTrack as ValidTrack,
   pathIsProtectedPiConfig,
 } from "./lib/tlh-install-paths.mjs";
 import {
@@ -50,7 +52,6 @@ import {
 const DEFAULT_WRAPPER_NAME = "tlh";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const VALID_TRACKS = new Set(DEFAULT_VALID_UPDATE_TRACKS);
 const DOWNLOAD_TIMEOUT_MS = 30_000;
 const PACKAGE_UPDATE_ARGS = ["update", "--extensions"] as const;
 const PACKAGE_UPDATE_UNSUPPORTED_OPTIONS = [
@@ -63,7 +64,6 @@ const PACKAGE_UPDATE_UNSUPPORTED_OPTIONS = [
   ["noWrapper", "--no-wrapper"],
 ] as const;
 
-type ValidTrack = (typeof DEFAULT_VALID_UPDATE_TRACKS)[number];
 type EnvMap = NodeJS.ProcessEnv;
 
 export interface UpdateOptions {
@@ -123,7 +123,7 @@ Options:
   --bin-dir DIR         Wrapper install dir (default: ~/.local/bin)
   --wrapper-name NAME   Wrapper command name (default: tlh)
   --extensions          Update isolated extensions/packages only via pi update --extensions
-  --track TRACK         Override update track: latest-release, pinned-tag, ref, custom
+  --track TRACK         Override update track: ${DEFAULT_VALID_UPDATE_TRACKS.join(", ")}
   --ref REF             Override git ref/tag for pinned-tag or ref tracks
   --repo OWNER/REPO     Override GitHub repository
   --package-source SRC  Preserve a custom package source via TLH_PACKAGE_SOURCE
@@ -375,16 +375,14 @@ function normalizeState(
   const repo =
     typeof record.repo === "string" && record.repo.trim() ? record.repo.trim() : fallback.repo;
   const track =
-    typeof record.track === "string" && record.track.trim()
-      ? (record.track.trim() as ValidTrack)
-      : fallback.track;
+    typeof record.track === "string" && record.track.trim() ? record.track.trim() : fallback.track;
   const ref =
     typeof record.ref === "string" && record.ref.trim() ? record.ref.trim() : fallback.ref;
   const packageSource =
     typeof record.packageSource === "string" && record.packageSource.trim()
       ? record.packageSource.trim()
       : fallback.packageSource;
-  if (!repo || !track || !VALID_TRACKS.has(track)) return undefined;
+  if (!repo || !isValidUpdateTrack(track)) return undefined;
   return {
     schemaVersion: Number.isInteger(record.schemaVersion)
       ? (record.schemaVersion as number)
@@ -485,7 +483,7 @@ function resolvePlan(
     );
   }
 
-  if (!track || !VALID_TRACKS.has(track)) {
+  if (!isValidUpdateTrack(track)) {
     throw new Error(
       "Could not determine update track. Re-run the installer with --track latest-release, --track pinned-tag, or --track ref.",
     );
@@ -809,7 +807,7 @@ async function main(): Promise<void> {
     runPackageUpdate(args);
     return;
   }
-  if (args.track && !VALID_TRACKS.has(args.track)) {
+  if (args.track && !isValidUpdateTrack(args.track)) {
     throw new Error(`Invalid --track value: ${args.track}`);
   }
 

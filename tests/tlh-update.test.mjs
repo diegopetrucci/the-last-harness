@@ -1,8 +1,12 @@
 import { criticalGitSourceSpec } from "../scripts/lib/tlh-install-package-source.mjs";
+import { DEFAULT_VALID_UPDATE_TRACKS } from "../scripts/lib/tlh-install-paths.mjs";
+import { DEFAULT_REPO } from "../scripts/lib/tlh-install-utils.mjs";
+import { classifyTlhInstallState } from "../extensions/the-last-harness/install-state.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -810,6 +814,52 @@ test("PI_OFFLINE=1 without --dry-run refuses with 'PI_OFFLINE is set' error", (t
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /PI_OFFLINE is set/);
+});
+
+test("standalone helpers and the extension recognize the installer's update tracks", (t) => {
+  const { dir, agentDir } = createFixture(t);
+  // Recovery and version reporting must keep working without the rest of the checkout.
+  const recovery = join(dir, "recover-update.mjs");
+  const version = join(dir, "tlh-version.mjs");
+  const bootstrap = join(dir, "install.sh");
+  copyFileSync(recoveryScript, recovery);
+  copyFileSync(join(repoRoot, "scripts", "tlh-version.mjs"), version);
+  copyFileSync(join(repoRoot, "install.sh"), bootstrap);
+  const options = { cwd: dir, env: buildChildEnv(agentDir, { HOME: dir }), encoding: "utf8" };
+  for (const track of [...DEFAULT_VALID_UPDATE_TRACKS, "stable", "REF", "unknown"]) {
+    const valid = DEFAULT_VALID_UPDATE_TRACKS.includes(track);
+    const state = {
+      repo: DEFAULT_REPO,
+      track,
+      ref: "v1.2.3",
+      packageSource: `git:github.com/${DEFAULT_REPO}@v1.2.3`,
+      packageSourceIsDefault: true,
+    };
+    writeInstallState(agentDir, state);
+    const info = execFileSync(
+      process.execPath,
+      [version, "--json", "--agent-dir", agentDir, "--package-root", dir],
+      options,
+    );
+    assert.equal(JSON.parse(info).track, valid ? track : null, track);
+    assert.equal(classifyTlhInstallState(state)?.kind !== "unknown", valid, track);
+    const preview = spawnSync("bash", [bootstrap, "--dry-run", "--track", track], options);
+    assert.equal(preview.status, valid ? 0 : 1, preview.stderr);
+    if (!valid) assert.match(preview.stderr, /--track must be one of/);
+    for (const script of [updateScript, recovery]) {
+      const result = spawnSync(process.execPath, [script, "--dry-run"], options);
+      if (!valid || track === "custom") {
+        assert.notEqual(result.status, 0, track);
+        assert.match(
+          result.stderr,
+          valid ? /custom update track/ : /Could not determine update track/,
+        );
+      } else {
+        assert.equal(result.status, 0, result.stderr);
+        assert.ok(result.stdout.includes(`Track: ${track}`), result.stdout);
+      }
+    }
+  }
 });
 
 test("normal and standalone updaters agree on stored and overridden targets", (t) => {

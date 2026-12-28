@@ -7,6 +7,13 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 import process from "node:process";
 const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 const DEFAULT_WRAPPER_NAME = "tlh";
+// The recovery launcher ships alone. Check its embedded list at compile time.
+const VALID_TRACKS = [
+    "latest-release",
+    "pinned-tag",
+    "ref",
+    "custom",
+];
 const DOWNLOAD_TIMEOUT_MS = 30_000;
 const PACKAGE_UPDATE_ARGS = ["update", "--extensions"];
 const PACKAGE_UPDATE_UNSUPPORTED_OPTIONS = [
@@ -35,7 +42,7 @@ Options:
   --bin-dir DIR         Wrapper install dir (default: ~/.local/bin)
   --wrapper-name NAME   Wrapper command name (default: tlh)
   --extensions          Update isolated extensions/packages only via pi update --extensions
-  --track TRACK         Override update track: latest-release, pinned-tag, ref, custom
+  --track TRACK         Override update track: ${VALID_TRACKS.join(", ")}
   --ref REF             Override git ref/tag for pinned-tag or ref tracks
   --repo OWNER/REPO     Override GitHub repository
   --package-source SRC  Preserve a custom package source via TLH_PACKAGE_SOURCE
@@ -273,15 +280,7 @@ function readInteger(value) {
     return typeof value === "number" && Number.isInteger(value) ? value : undefined;
 }
 function isValidTrack(value) {
-    switch (value) {
-        case "latest-release":
-        case "pinned-tag":
-        case "ref":
-        case "custom":
-            return true;
-        default:
-            return false;
-    }
+    return VALID_TRACKS.some((track) => track === value);
 }
 function normalizeState(raw) {
     if (!isInstallStatePayload(raw)) {
