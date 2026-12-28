@@ -6,7 +6,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { registerNativeSupervisorClient } from "../../supervisor/native-supervisor-channel.ts";
 import {
-  consumeChildMessageRequestsFromDir,
+  takeChildMessageRequests,
   writeChildMessageRequestToDir,
   type ChildMessageRequest,
   type ResumeRequest,
@@ -239,14 +239,11 @@ function registerSteeringInbox(pi: ExtensionAPI): void {
     if (disposed || flushing || !canSteer) return;
     flushing = true;
     try {
-      const requests = consumeChildMessageRequestsFromDir(steerInbox);
-      for (let index = 0; index < requests.length; index++) {
-        const request = requests[index]!;
+      for (const request of takeChildMessageRequests(steerInbox)) {
         try {
           sendUserMessage(formatChildMessage(request), { deliverAs: "steer" });
         } catch {
-          for (const pending of requests.slice(index))
-            writeChildMessageRequestToDir(steerInbox, pending);
+          writeChildMessageRequestToDir(steerInbox, request);
           break;
         }
       }

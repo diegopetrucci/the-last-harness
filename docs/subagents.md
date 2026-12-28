@@ -275,7 +275,7 @@ An asynchronous receipt includes an `asyncId` and `asyncDir`. Status and lifecyc
 The runtime distinguishes these controls:
 
 - `steer` queues guidance to a currently live async child without first pausing it.
-- `resume` interrupts a live child before delivering the follow-up. The runner must queue the message before its deadline. If the acknowledgement never arrives, delivery is unknown. Check the child session before retrying because the message may already be queued.
+- `resume` sends a live follow-up through the steering inbox. The runner rejects requests that have expired when it starts accepting them. An acknowledgement confirms enqueueing, and delivery to the child can happen later. If the acknowledgement never arrives, delivery is unknown. Check the child session before retrying because the message may already be queued.
 - `interrupt` pauses active work. Once the runner stops, a second interrupt cancels that child's continuation. A pending parent abort takes priority over a queued soft interrupt.
 - A blocking supervisor decision pauses the cohort durably. After cleanup, the parent can resume the requester unchanged. Any paused child can receive guidance on resume or be cancelled. Resolving the requester leaves its paused siblings at their original indexes without creating another supervisor request.
 
