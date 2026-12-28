@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
+import { withEnv } from "./test-fixture-helpers.mjs";
 import { bundledMcporterVersion } from "./support/bundled-pins.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
@@ -831,6 +832,37 @@ test("PI_OFFLINE=1 without --dry-run refuses with 'PI_OFFLINE is set' error", (t
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /PI_OFFLINE is set/);
+});
+
+test("all four install-state readers accept one leading UTF-8 BOM", async (t) => {
+  const { dir, agentDir } = createFixture(t);
+  const state = { repo: DEFAULT_REPO, track: "ref", ref: "audit-branch" };
+  mkdirSync(join(agentDir, "tlh"));
+  writeFileSync(join(agentDir, "tlh", "install-state.json"), "\uFEFF" + JSON.stringify(state));
+  const options = { cwd: dir, env: buildChildEnv(agentDir, { HOME: dir }), encoding: "utf8" };
+  const version = execFileSync(
+    process.execPath,
+    [
+      join(repoRoot, "scripts/tlh-version.mjs"),
+      "--json",
+      "--agent-dir",
+      agentDir,
+      "--package-root",
+      dir,
+    ],
+    options,
+  );
+  const info = JSON.parse(version);
+  assert.equal(info.track, state.track);
+  assert.equal(info.ref, state.ref);
+  for (const script of [updateScript, recoveryScript]) {
+    const preview = execFileSync(process.execPath, [script, "--dry-run"], options);
+    assert.ok(preview.includes("Track: ref (audit-branch)"), preview);
+  }
+  const { readTlhInstallState } = await import("../extensions/the-last-harness/profile-state.js");
+  await withEnv({ HOME: dir, PI_CODING_AGENT_DIR: agentDir }, () => {
+    assert.deepEqual(readTlhInstallState(), state);
+  });
 });
 
 test("standalone helpers and the extension recognize the installer's update tracks", (t) => {

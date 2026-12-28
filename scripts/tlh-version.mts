@@ -86,7 +86,7 @@ function parseArgs(argv: string[]): CliArgs {
 
 function readJsonObject(path: string): Record<string, unknown> | null {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
       return Object.fromEntries(Object.entries(parsed));
     }
