@@ -1,8 +1,8 @@
 // Generated from extensions/the-last-harness/session-limit-report-scan.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { SUBAGENT_ARTIFACTS_DIR, isSessionFileName } from "../shared/session-files.js";
 import { createReadStream, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 const DEFAULT_WINDOW_DURATION_MS = 5 * 60 * 60 * 1000;
-const SUBAGENT_ARTIFACTS_DIR = "subagent-artifacts";
 export function resolveSessionLimitWindow(snapshot, nowMs = Date.now()) {
     const sessionWindow = snapshot?.windows?.session;
     if (sessionWindow) {
@@ -28,7 +28,7 @@ export function discoverSessionFiles(sessionsRoot, windowStartMs) {
     let projectDirs;
     try {
         projectDirs = readdirSync(sessionsRoot, { withFileTypes: true, encoding: "utf8" })
-            .filter((entry) => entry.isDirectory())
+            .filter((entry) => entry.isDirectory() && entry.name !== SUBAGENT_ARTIFACTS_DIR)
             .map((entry) => join(sessionsRoot, entry.name));
     }
     catch (error) {
@@ -37,42 +37,18 @@ export function discoverSessionFiles(sessionsRoot, windowStartMs) {
         return { files, caveats };
     }
     for (const projectDir of projectDirs) {
-        collectSessionFilesFromProjectDir(projectDir, windowStartMs, files, caveats);
+        collectSessionFilesRecursive(projectDir, windowStartMs, files, caveats, true);
     }
     return { files, caveats };
 }
-function collectSessionFilesFromProjectDir(projectDir, windowStartMs, files, caveats) {
-    let entries;
-    try {
-        entries = readdirSync(projectDir, { withFileTypes: true, encoding: "utf8" });
-    }
-    catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        caveats.push(`Could not read project directory: ${message}`);
-        return;
-    }
-    for (const entry of entries) {
-        const entryPath = join(projectDir, entry.name);
-        if (entry.isDirectory()) {
-            if (entry.name === SUBAGENT_ARTIFACTS_DIR) {
-                continue;
-            }
-            collectSessionFilesRecursive(entryPath, windowStartMs, files, caveats);
-            continue;
-        }
-        if (entry.isFile() && entry.name.endsWith(".jsonl")) {
-            collectIfFresh(entryPath, windowStartMs, files, caveats);
-        }
-    }
-}
-function collectSessionFilesRecursive(dir, windowStartMs, files, caveats) {
+function collectSessionFilesRecursive(dir, windowStartMs, files, caveats, projectRoot = false) {
     let entries;
     try {
         entries = readdirSync(dir, { withFileTypes: true, encoding: "utf8" });
     }
     catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        caveats.push(`Could not read directory: ${message}`);
+        caveats.push(`Could not read ${projectRoot ? "project " : ""}directory: ${message}`);
         return;
     }
     for (const entry of entries) {
@@ -84,7 +60,7 @@ function collectSessionFilesRecursive(dir, windowStartMs, files, caveats) {
             collectSessionFilesRecursive(entryPath, windowStartMs, files, caveats);
             continue;
         }
-        if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+        if (entry.isFile() && isSessionFileName(entry.name)) {
             collectIfFresh(entryPath, windowStartMs, files, caveats);
         }
     }
