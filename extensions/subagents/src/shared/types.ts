@@ -667,6 +667,8 @@ export type AsyncStatusStep = {
 };
 
 export interface AsyncStatus {
+  /** A delayed runner must not recreate an artifact already owned by recovery. */
+  resultPublisher?: "reconciler";
   lifecycleArtifactVersion?: SubagentLifecycleArtifactVersion;
   /** Internal-only marker for a caller that owns terminal settlement. */
   awaited?: boolean;

@@ -528,13 +528,18 @@ describe("async stale-run reconciliation", () => {
     }
   });
 
-  it("preserves health metadata while failing the active stale step", () => {
+  it("retires live activity when failing the active stale step", () => {
     const root = tempRoot("pi-stale-health-repair-");
     try {
       const asyncDir = path.join(root, "run-stale-health");
       const resultsDir = path.join(root, "results");
       writeStatus(asyncDir, {
         runId: "run-stale-health",
+        activityState: "needs_attention",
+        currentTool: "bash",
+        currentToolStartedAt: 1001,
+        currentPath: "file",
+        toolCount: 3,
         mode: "parallel",
         state: "running",
         pid: 12345,
@@ -571,9 +576,14 @@ describe("async stale-run reconciliation", () => {
       assert.equal(repaired.status?.steps?.[0]?.status, "complete");
       assert.equal(repaired.status?.steps?.[0]?.activityState, "needs_attention");
       assert.equal(repaired.status?.steps?.[1]?.status, "failed");
-      assert.equal(repaired.status?.steps?.[1]?.activityState, "needs_attention");
-      assert.equal(repaired.status?.steps?.[1]?.idleEpisodeId, "attempt-a~idle~1");
-      assert.deepEqual(repaired.status?.steps?.[1]?.compaction, { reason: "overflow" });
+      assert.equal(repaired.status?.steps?.[1]?.activityState, undefined);
+      assert.equal(repaired.status?.steps?.[1]?.idleEpisodeId, undefined);
+      assert.equal(repaired.status?.activityState, undefined);
+      assert.equal(repaired.status?.currentTool, undefined);
+      assert.equal(repaired.status?.currentToolStartedAt, undefined);
+      assert.equal(repaired.status?.currentPath, undefined);
+      assert.equal(repaired.status?.toolCount, 3);
+      assert.equal(repaired.status?.steps?.[1]?.compaction, undefined);
 
       const result = JSON.parse(
         fs.readFileSync(path.join(resultsDir, "run-stale-health.json"), "utf-8"),
@@ -662,8 +672,8 @@ describe("async stale-run reconciliation", () => {
       assert.equal(repaired.status?.steps?.[0]?.activityState, "needs_attention");
       assert.equal(repaired.status?.steps?.[1]?.status, "failed");
       assert.equal(repaired.status?.steps?.[1]?.error, "worker stopped before completion");
-      assert.equal(repaired.status?.steps?.[1]?.activityState, "needs_attention");
-      assert.deepEqual(repaired.status?.steps?.[1]?.compaction, { reason: "threshold" });
+      assert.equal(repaired.status?.steps?.[1]?.activityState, undefined);
+      assert.equal(repaired.status?.steps?.[1]?.compaction, undefined);
       assert.equal(fs.readFileSync(resultPath, "utf-8"), resultContent);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
@@ -1504,4 +1514,45 @@ describe("async stale-run reconciliation", () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+});
+
+it("derives the only step from a summary but leaves incomplete or contradictory results alone", (t) => {
+  const root = tempRoot("pi-repair-summary-");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const runId = "summary",
+    asyncDir = path.join(root, runId);
+  const step = { agent: "worker", status: "running" };
+  const base = { runId, mode: "single", state: "running", startedAt: 1, steps: [step] };
+  const result = { id: runId, state: "complete", success: true };
+  const repair = (status: Record<string, unknown>, artifact: Record<string, unknown>) => {
+    writeStatus(asyncDir, status);
+    fs.writeFileSync(path.join(root, runId + ".json"), JSON.stringify(artifact));
+    return reconcileAsyncRun(asyncDir, { resultsDir: root });
+  };
+  const repaired = repair(base, result);
+  assert.equal(repaired.status?.state, "complete");
+  assert.equal(repaired.status?.steps?.[0]?.status, "complete");
+  for (const invalid of [
+    { runId: "other" },
+    { generation: "0" },
+    { success: false },
+    { results: [{ success: false }] },
+    { results: [{ index: 2, success: true }] },
+  ])
+    assert.equal(repair(base, { ...result, ...invalid }).repaired, false);
+  const parallel = { ...base, mode: "parallel", steps: [step, step] };
+  assert.equal(repair(parallel, { ...result, results: [{ success: true }] }).repaired, false);
+  const mixed = repair(parallel, {
+    ...result,
+    state: "failed",
+    success: false,
+    results: [
+      { index: 1, success: true },
+      { index: 0, success: false },
+    ],
+  });
+  assert.deepEqual(
+    mixed.status?.steps?.map((row) => row.status),
+    ["failed", "complete"],
+  );
 });
