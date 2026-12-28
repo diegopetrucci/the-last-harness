@@ -3,16 +3,16 @@
 import { TELEMETRY_STATES as OUTCOME_STATES, ACCEPTANCE_STATUSES, SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION, } from "../../extensions/subagents/src/shared/telemetry-contract.js";
 import { TERMINATION_REASONS } from "../../extensions/subagents/src/shared/termination-reasons.js";
 export { TERMINATION_REASONS };
-function isObject(value) {
+export function isObject(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function hasOwn(value, key) {
+export function hasOwn(value, key) {
     return Object.prototype.hasOwnProperty.call(value, key);
 }
-function finiteNonNegativeNumber(value) {
+export function finiteNonNegativeNumber(value) {
     return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
-function safeStepIndex(value) {
+export function safeStepIndex(value) {
     return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 export function safeOpaqueString(value, maxLength = 512) {

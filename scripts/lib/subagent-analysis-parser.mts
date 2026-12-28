@@ -7,6 +7,10 @@ import {
   ACCEPTANCE_STATUSES,
   OUTCOME_STATES,
   TERMINATION_REASONS,
+  isObject,
+  hasOwn,
+  finiteNonNegativeNumber,
+  safeStepIndex,
   safeOpaqueString,
   parseTelemetryUsage,
   isStrictTelemetryEnvelope,
@@ -117,17 +121,7 @@ export interface ParsedCompletionBatch {
   invalid: boolean;
 }
 
-export function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function hasOwn(value: Record<string, unknown>, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
-}
-
-export function finiteNonNegativeNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
+export { isObject, hasOwn, finiteNonNegativeNumber, safeStepIndex };
 
 /** Legacy metadata excludes path separators; it is also used for legacy IDs. */
 export function safeMetadataString(value: unknown, maxLength = 128): string | undefined {
@@ -299,10 +293,6 @@ export function parseCompletionBatchDetails(value: unknown): ParsedCompletionBat
     completions,
     invalid,
   };
-}
-
-export function safeStepIndex(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 export function parseTelemetryModel(value: unknown): TelemetryModel | undefined {
