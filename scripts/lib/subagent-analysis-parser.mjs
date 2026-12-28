@@ -3,7 +3,7 @@ import { SUBAGENT_RUN_TELEMETRY_SCHEMA_VERSION } from "../../extensions/subagent
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { parseProviderModelReference } from "../../extensions/the-last-harness/model-defaults.js";
-import { ACCEPTANCE_STATUSES, OUTCOME_STATES, TERMINATION_REASONS, safeOpaqueString, parseTelemetryUsage, isStrictTelemetryEnvelope, } from "./subagent-analysis-validation.mjs";
+import { ACCEPTANCE_STATUSES, OUTCOME_STATES, TERMINATION_REASONS, isObject, hasOwn, finiteNonNegativeNumber, safeStepIndex, safeOpaqueString, parseTelemetryUsage, isStrictTelemetryEnvelope, } from "./subagent-analysis-validation.mjs";
 import { tupleKey } from "./subagent-analysis-keys.mjs";
 const require = createRequire(import.meta.url);
 const { normalizeSubagentRunTelemetry, resolveParallelSubagentTelemetryOutcome: resolveRuntimeParallelSubagentTelemetryOutcome, } = require("../../extensions/subagents/src/shared/telemetry.js");
@@ -35,15 +35,7 @@ export const SUBAGENT_ACTIONS = new Set([
     "doctor",
 ]);
 export const TARGETING_ACTIONS = new Set(["status", "interrupt", "resume", "steer"]);
-export function isObject(value) {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-export function hasOwn(value, key) {
-    return Object.prototype.hasOwnProperty.call(value, key);
-}
-export function finiteNonNegativeNumber(value) {
-    return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
+export { isObject, hasOwn, finiteNonNegativeNumber, safeStepIndex };
 /** Legacy metadata excludes path separators; it is also used for legacy IDs. */
 export function safeMetadataString(value, maxLength = 128) {
     const trimmed = safeOpaqueString(value, maxLength);
@@ -199,9 +191,6 @@ export function parseCompletionBatchDetails(value) {
         completions,
         invalid,
     };
-}
-export function safeStepIndex(value) {
-    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 export function parseTelemetryModel(value) {
     if (!isObject(value))
