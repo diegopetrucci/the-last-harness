@@ -1,6 +1,6 @@
 // Generated from scripts/lib/subagent-analysis-aggregation.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { tupleKey } from "./subagent-analysis-keys.mjs";
-import { resolveParallelTelemetryOutcome } from "./subagent-analysis-parser.mjs";
+import { reportedRuntime, resolveParallelTelemetryOutcome } from "./subagent-analysis-parser.mjs";
 export function emptySubagentUsage() {
     return {
         inputTokens: 0,
@@ -127,24 +127,17 @@ export function outcomeForRun(run, steps) {
 export function effectiveRunSteps(run) {
     const telemetrySteps = run.telemetry?.steps ?? [];
     const telemetryIndexes = new Set(telemetrySteps.map((step) => step.index));
-    const steps = telemetrySteps.map((step) => ({
-        index: step.index,
-        role: step.agent,
-        ...(step.model ? { model: { ...step.model } } : {}),
-        ...(step.outcome ? { outcome: { ...step.outcome } } : {}),
-        ...(step.usage ? { usage: cloneSubagentUsage(step.usage) } : {}),
-        ...(step.timing &&
-            (step.timing.durationMs !== undefined || step.timing.activeRuntimeMs !== undefined)
-            ? {
-                runtime: {
-                    ...(step.timing.durationMs !== undefined ? { durationMs: step.timing.durationMs } : {}),
-                    ...(step.timing.activeRuntimeMs !== undefined
-                        ? { activeRuntimeMs: step.timing.activeRuntimeMs }
-                        : {}),
-                },
-            }
-            : {}),
-    }));
+    const steps = telemetrySteps.map((step) => {
+        const runtime = reportedRuntime(step.timing);
+        return {
+            index: step.index,
+            role: step.agent,
+            ...(step.model ? { model: { ...step.model } } : {}),
+            ...(step.outcome ? { outcome: { ...step.outcome } } : {}),
+            ...(step.usage ? { usage: cloneSubagentUsage(step.usage) } : {}),
+            ...(runtime ? { runtime } : {}),
+        };
+    });
     for (const legacy of run.legacySteps.values()) {
         if (telemetryIndexes.has(legacy.index) || !legacy.role)
             continue;
@@ -187,7 +180,7 @@ export function runRuntime(run, steps) {
     const stepDurationMs = steps.reduce((total, step) => total + (step.runtime?.durationMs ?? 0), 0);
     const stepActiveRuntimeMs = steps.reduce((total, step) => total + (step.runtime?.activeRuntimeMs ?? 0), 0);
     return {
-        durationMs: run.telemetry?.timing?.durationMs ??
+        durationMs: reportedRuntime(run.telemetry?.timing)?.durationMs ??
             run.legacyRuntime?.durationMs ??
             (steps.some((step) => step.runtime?.durationMs !== undefined) ? stepDurationMs : null),
         activeRuntimeMs: run.telemetry?.timing?.activeRuntimeMs ??

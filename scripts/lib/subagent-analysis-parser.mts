@@ -339,20 +339,15 @@ export function parseTelemetryTiming(value: unknown): TelemetryTiming | undefine
   if (!isObject(value)) return undefined;
   const startedAt = value.startedAt === undefined ? undefined : value.startedAt;
   const endedAt = value.endedAt === undefined ? undefined : value.endedAt;
-  const rawDurationMs = value.durationMs === undefined ? undefined : value.durationMs;
+  const durationMs = value.durationMs === undefined ? undefined : value.durationMs;
   const activeRuntimeMs = value.activeRuntimeMs === undefined ? undefined : value.activeRuntimeMs;
   if (
     (startedAt !== undefined && !finiteNonNegativeNumber(startedAt)) ||
     (endedAt !== undefined && !finiteNonNegativeNumber(endedAt)) ||
-    (rawDurationMs !== undefined && !finiteNonNegativeNumber(rawDurationMs)) ||
+    (durationMs !== undefined && !finiteNonNegativeNumber(durationMs)) ||
     (activeRuntimeMs !== undefined && !finiteNonNegativeNumber(activeRuntimeMs))
   )
     return undefined;
-  const durationMs =
-    rawDurationMs ??
-    (startedAt !== undefined && endedAt !== undefined
-      ? Math.max(0, endedAt - startedAt)
-      : undefined);
   if (
     startedAt === undefined &&
     endedAt === undefined &&
@@ -444,29 +439,28 @@ export function parseLegacyModel(value: Record<string, unknown>): TelemetryModel
   return { provider: provider ?? "unknown", model };
 }
 
-export function parseLegacyStepTiming(value: Record<string, unknown>): LegacyStep["timing"] {
-  const timing = parseTelemetryTiming(value.timing);
-  if (timing) {
-    return {
-      ...(timing.durationMs !== undefined ? { durationMs: timing.durationMs } : {}),
-      ...(timing.activeRuntimeMs !== undefined ? { activeRuntimeMs: timing.activeRuntimeMs } : {}),
-    };
-  }
-  const direct = parseTelemetryTiming(value);
-  if (direct) {
-    return {
-      ...(direct.durationMs !== undefined ? { durationMs: direct.durationMs } : {}),
-      ...(direct.activeRuntimeMs !== undefined ? { activeRuntimeMs: direct.activeRuntimeMs } : {}),
-    };
-  }
-  const progress = isObject(value.progress) ? parseTelemetryTiming(value.progress) : undefined;
-  if (!progress) return undefined;
+/** Derive elapsed time only after merging. An earlier estimate must not mask a later endpoint. */
+export function reportedRuntime(timing: TelemetryTiming | undefined): LegacyStep["timing"] {
+  if (!timing) return undefined;
+  const { startedAt, endedAt, activeRuntimeMs } = timing;
+  const durationMs =
+    timing.durationMs ??
+    (startedAt !== undefined && endedAt !== undefined
+      ? Math.max(0, endedAt - startedAt)
+      : undefined);
+  if (durationMs === undefined && activeRuntimeMs === undefined) return undefined;
   return {
-    ...(progress.durationMs !== undefined ? { durationMs: progress.durationMs } : {}),
-    ...(progress.activeRuntimeMs !== undefined
-      ? { activeRuntimeMs: progress.activeRuntimeMs }
-      : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(activeRuntimeMs !== undefined ? { activeRuntimeMs } : {}),
   };
+}
+
+export function parseLegacyStepTiming(value: Record<string, unknown>): LegacyStep["timing"] {
+  return reportedRuntime(
+    parseTelemetryTiming(value.timing) ??
+      parseTelemetryTiming(value) ??
+      parseTelemetryTiming(value.progress),
+  );
 }
 
 export function parseNormalizedTelemetry(value: unknown): NormalizedTelemetry | undefined {
@@ -643,12 +637,13 @@ export function mergeTelemetrySnapshots(
   for (const step of older.steps) stepsByIndex.set(step.index, { ...step });
   for (const step of newer.steps) {
     const previous = stepsByIndex.get(step.index);
+    const stepTiming = mergeTelemetryTiming(previous?.timing, step.timing);
     const mergedStep = {
       ...previous,
       ...step,
       ...(previous?.model && !step.model ? { model: { ...previous.model } } : {}),
       ...(previous?.usage && !step.usage ? { usage: { ...previous.usage } } : {}),
-      ...(previous?.timing && !step.timing ? { timing: { ...previous.timing } } : {}),
+      ...(stepTiming ? { timing: stepTiming } : {}),
       ...(previous?.outcome && !step.outcome ? { outcome: { ...previous.outcome } } : {}),
     };
     if (step.usage && !step.model) delete mergedStep.model;
