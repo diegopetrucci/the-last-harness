@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { isRecord, pathWithinOrEqual, readText, realpathForCompare } from "./common.js";
 import type {
@@ -22,28 +22,21 @@ import type {
   TlhStartupState,
 } from "./types.js";
 
-function isDefaultPiAgentDir(agentDir: string): boolean {
-  const home = process.env.HOME || process.env.USERPROFILE;
-  if (!home) return false;
-  try {
-    return realpathForCompare(agentDir) === realpathForCompare(join(home, ".pi", "agent"));
-  } catch {
-    return resolve(agentDir) === resolve(home, ".pi", "agent");
-  }
-}
-
 function isNormalPiConfigPath(resolvedPath: string): boolean {
   const home = process.env.HOME || process.env.USERPROFILE;
   if (!home) {
     return false;
   }
-  const normalPiRoot = realpathForCompare(join(home, ".pi"));
-  return pathWithinOrEqual(normalPiRoot, resolvedPath);
+  // The agent directory can be a symlink outside the physical .pi tree.
+  return (
+    pathWithinOrEqual(realpathForCompare(join(home, ".pi")), resolvedPath) ||
+    pathWithinOrEqual(realpathForCompare(join(home, ".pi", "agent")), resolvedPath)
+  );
 }
 
 export function safeTlhProfileFilePath(relativePath: string): string | undefined {
   const agentDir = getAgentDir();
-  if (!process.env.PI_CODING_AGENT_DIR || isDefaultPiAgentDir(agentDir)) {
+  if (!process.env.PI_CODING_AGENT_DIR) {
     return undefined;
   }
 
@@ -329,7 +322,10 @@ export function updateTlhStartupState(updates: Partial<TlhStartupState>): void {
 
 export function tlhSettingsPathForWrite(): string | undefined {
   const agentDir = getAgentDir();
-  if (!process.env.PI_CODING_AGENT_DIR || isDefaultPiAgentDir(agentDir)) {
+  if (!process.env.PI_CODING_AGENT_DIR) return undefined;
+  try {
+    if (isNormalPiConfigPath(realpathForCompare(agentDir))) return undefined;
+  } catch {
     return undefined;
   }
   return join(agentDir, "settings.json");

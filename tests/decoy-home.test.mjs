@@ -8,7 +8,7 @@ import { repoRoot } from "../scripts/run-test-tmpdir-guard.mjs";
 import { makeTempDir } from "./test-fixture-helpers.mjs";
 
 const lockProfile = `
-  import { mkdirSync, mkdtempSync, rmdirSync, rmSync } from "node:fs";
+  import { mkdirSync, mkdtempSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
   import { homedir, tmpdir } from "node:os";
   import { join } from "node:path";
   import test, { after } from "node:test";
@@ -54,6 +54,10 @@ function runTestFile(t, source) {
 for (const [when, body] of [
   ["in a test", "lockProfile();"],
   ["after its last test", "setTimeout(lockProfile, 50);"],
+  ...["settings.json", "models-store.json"].map((name) => [
+    `by overwriting ${name} in place`,
+    `writeFileSync(join(homedir(), ".pi", "agent", "${name}"), '{"changed":true}');`,
+  ]),
 ]) {
   test(`the runner names a test file that uses the default Pi profile ${when}`, (t) => {
     const { status, output } = runTestFile(t, `test("forgets its profile", () => { ${body} });`);

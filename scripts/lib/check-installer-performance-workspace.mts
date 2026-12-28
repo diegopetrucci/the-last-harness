@@ -10,8 +10,9 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
+import { DEFAULT_REPO as REPOSITORY } from "./tlh-install-utils.mjs";
 
-export const REPOSITORY = "diegopetrucci/the-last-harness";
+export { REPOSITORY };
 export const BENCHMARK_ROOT_PREFIX = "tlh-installer-performance-";
 const DEFAULT_REF = "main";
 

@@ -1,16 +1,20 @@
+import type { InstallerPathOptions } from "./tlh-install-paths.mjs";
 import { createHash } from "node:crypto";
 import {
+  type BigIntStats,
   closeSync,
   constants,
   existsSync,
   fstatSync,
   lstatSync,
   openSync,
+  readdirSync,
   readFileSync,
+  readlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { homedir, release } from "node:os";
+import { join, relative } from "node:path";
 import process from "node:process";
 
 import {
@@ -19,6 +23,15 @@ import {
 } from "./tlh-install-paths.mjs";
 
 export const DEFAULT_REPO = "diegopetrucci/the-last-harness";
+export const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
+export const DEFAULT_GNOSIS_VERSION = "0.5.5";
+
+export function gnosisDefaults(env: NodeJS.ProcessEnv = process.env) {
+  return {
+    gnosisRepo: env.TLH_GNOSIS_REPO || DEFAULT_GNOSIS_REPO,
+    gnosisVersion: env.TLH_GNOSIS_VERSION || DEFAULT_GNOSIS_VERSION,
+  };
+}
 
 /** Install/update track inference accepts historical ref spellings beyond published vX.Y.Z releases. */
 export function isPinnedTagRef(ref: string): boolean {
@@ -57,6 +70,17 @@ export async function verifyPinnedInstaller(
         url +
         ". Use --track ref for branches.",
     );
+}
+
+export interface CommandEnvironment {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+}
+export interface SpawnCaptureOptions extends CommandEnvironment {
+  allowFailure?: boolean;
+}
+export interface RunCommandOptions extends CommandEnvironment {
+  displayArgs?: readonly string[];
 }
 
 interface JsonReadOptions<T> {
@@ -290,14 +314,7 @@ function validateBackupSourcePathStats(
   if (!stats.isFile()) throwNonRegularBackupSource(path, label);
 }
 
-function backupSourceIdentity(stats: { dev: number; ino: number }): { dev: number; ino: number } {
-  return { dev: stats.dev, ino: stats.ino };
-}
-
-function sameBackupSourceIdentity(
-  left: { dev: number; ino: number },
-  right: { dev: number; ino: number },
-): boolean {
+function sameBackupSourceIdentity(left: BigIntStats, right: BigIntStats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
@@ -305,8 +322,13 @@ export function readRegularFileForBackup(
   path: string,
   label: string,
 ): { content: Buffer; mode: number } {
+  const before = lstatSync(path, { bigint: true });
+  validateBackupSourcePathStats(before, path, label);
+  // A FIFO can replace the file between lstat and open, before we can check the descriptor.
   const openFlags =
-    constants.O_RDONLY | (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0);
+    constants.O_RDONLY |
+    (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0) |
+    (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
   let fd: number | undefined;
   try {
     try {
@@ -322,20 +344,21 @@ export function readRegularFileForBackup(
       throw error;
     }
 
-    const openedStats = fstatSync(fd);
+    const openedStats = fstatSync(fd, { bigint: true });
     if (!openedStats.isFile()) throwNonRegularBackupSource(path, label);
 
-    const pathStats = lstatSync(path);
+    const pathStats = lstatSync(path, { bigint: true });
     validateBackupSourcePathStats(pathStats, path, label);
     if (
-      !sameBackupSourceIdentity(backupSourceIdentity(openedStats), backupSourceIdentity(pathStats))
+      !sameBackupSourceIdentity(before, openedStats) ||
+      !sameBackupSourceIdentity(openedStats, pathStats)
     ) {
       throw new Error(`refusing to back up changed ${label} source during read: ${path}`);
     }
 
     return {
       content: readFileSync(fd),
-      mode: openedStats.mode & 0o777,
+      mode: Number(openedStats.mode & 0o777n),
     };
   } finally {
     if (fd !== undefined) closeSync(fd);
@@ -530,7 +553,7 @@ export { pathIsInNormalPiConfig };
 export function assertNotInNormalPiConfig(
   path: string,
   message: string | ((path: string) => string),
-  options: { homeDir?: string; alreadyNormalized?: boolean } = {},
+  options: Pick<InstallerPathOptions, "homeDir" | "alreadyNormalized"> = {},
 ): void {
   if (!pathIsInNormalPiConfig(path, options)) return;
   throw new Error(typeof message === "function" ? message(path) : message);
@@ -541,6 +564,37 @@ export function outputLines(output: string): string[] {
     .split(/\r?\n/)
     .map((line: string) => line.trim())
     .filter(Boolean);
+}
+
+/**
+ * Digest of a directory: its mode and the names, modes and contents below it, for this OS release and
+ * the ABI of this Node. After an upgrade of either, compiled files may have to be built again. Links
+ * count as links: the recursive mode of readdirSync would follow them out of the directory.
+ */
+export function directoryDigest(root: string): string | undefined {
+  const { platform, arch, versions } = process;
+  const hash = createHash("sha256").update(`${platform}-${arch}-${release()}-${versions.modules}`);
+  try {
+    const paths = [root];
+    const collect = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        paths.push(path);
+        if (entry.isDirectory()) collect(path);
+      }
+    };
+    collect(root);
+    for (const path of paths.sort()) {
+      const stats = lstatSync(path);
+      let content: string | Buffer = "";
+      if (stats.isSymbolicLink()) content = readlinkSync(path);
+      else if (stats.isFile()) content = readFileSync(path);
+      hash.update(`\0${relative(root, path)}\0${stats.mode}\0${content.length}\0`).update(content);
+    }
+    return hash.digest("hex");
+  } catch {
+    return undefined;
+  }
 }
 
 // Keep in sync with TLH_MIN_NODE_VERSIONS in install.sh.

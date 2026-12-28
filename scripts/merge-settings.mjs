@@ -8,11 +8,11 @@ import process from "node:process";
 import { ANTHROPIC_AUTH_EXTENSION_ID, criticalDefaultExtensionOptOutIds, defaultExtensionPackageFilterDisables, removeAnthropicWarning, BUILTIN_MCP_EXCLUSION, isBuiltinMcpExclusionManaged, markBuiltinMcpExclusionManaged, clearBuiltinMcpExclusionManaged, defaultExtensionDisabled, replacementPackageIdentities, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES, managedDefaultExtensionPackageIdentities, MCPORTER_EXTENSION_ID, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
 import { cloneMcpAdapterEntries, evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterLegacyFloorSource, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterPackageIdentities, sameMcpAdapterEntries, } from "./lib/mcp-adapter-cutover.mjs";
 import { isLocalPackageSource, packageSourceInstallDir, packageSourcePiSource, } from "./lib/tlh-install-package-source.mjs";
-import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, readJsonFile, } from "./lib/tlh-install-utils.mjs";
+import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, DEFAULT_REPO, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, readJsonFile, } from "./lib/tlh-install-utils.mjs";
 import { commitSettings, MAX_CONFLICT_RETRIES, SettingsConflictError, settingsSnapshotText, SettingsWriteError, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const DEFAULT_PACKAGE_SOURCE = "git:github.com/diegopetrucci/the-last-harness";
+const DEFAULT_PACKAGE_SOURCE = `git:github.com/${DEFAULT_REPO}`;
 const TLH_CHANGELOG_SENTINEL = "9999.0.0";
 const HARNESS_PACKAGE_IDENTITY = packageIdentity(DEFAULT_PACKAGE_SOURCE);
 function usage() {
@@ -109,7 +109,7 @@ function isUnpinnedNpmSource(source) {
         source.trim().startsWith("npm:") &&
         packageIdentity(source) === source.trim());
 }
-function shouldMigrateManagedDefaultExtensionSource(currentSource, extension, { force, managedPackageIdentities = new Set(), }) {
+function shouldMigrateManagedDefaultExtensionSource(currentSource, extension, { force, managedPackageIdentities = new Set() }) {
     if (force || extension.critical === true)
         return true;
     const identity = packageIdentity(extension.source);
@@ -427,7 +427,7 @@ function applyDefaultExtensionPackageDedupes(settings, defaultExtensions, disabl
         }
     }
 }
-function applyDefaultExtensionSourceUpdates(settings, defaultExtensions, disabledIds, changes, { force, managedPackageIdentities = new Set(), mcpCutover, }) {
+function applyDefaultExtensionSourceUpdates(settings, defaultExtensions, disabledIds, changes, { force, managedPackageIdentities = new Set(), mcpCutover }) {
     const updatedIdentities = new Set();
     if (!Array.isArray(settings.packages))
         return updatedIdentities;
@@ -797,7 +797,7 @@ function assertNotNormalPiSettings(settingsPath) {
  * Advance a held, TLH-owned exact pre-v5 adapter pin to the legacy floor. The
  * decision is always the one computed from the original settings.
  */
-function applyMcpAdapterLegacyFloor(settings, extension, decision, { force, managedPackageIdentities }) {
+function applyMcpAdapterLegacyFloor(settings, extension, decision, { force, managedPackageIdentities, }) {
     const floor = mcpAdapterLegacyFloorSource(extension, decision, settings);
     if (!floor || !Array.isArray(settings.packages))
         return undefined;

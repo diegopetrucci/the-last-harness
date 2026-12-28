@@ -21,7 +21,9 @@ import test from "node:test";
 import {
   createWorkspace,
   PYTHON_PTY_BRIDGE_FOR_TESTS,
+  readManagedWrapperConfig,
 } from "../scripts/check-startup-performance.mjs";
+import { isManagedWrapperFile } from "../scripts/lib/tlh-install-paths.mjs";
 import {
   hasFooterMarker,
   hasHeaderMarker,
@@ -805,6 +807,23 @@ done
     5000,
     "fixture process group cleanup after stdout close",
   );
+});
+
+test("startup measurement and installation require the same exact wrapper marker", (t) => {
+  const { root, wrapperPath, agentDir } = createManagedWrapperFixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const source = readFileSync(wrapperPath, "utf8");
+  const marker = source.split("\n")[2];
+  for (const valid of [source, source.replaceAll("\n", "\r\n")]) {
+    writeFileSync(wrapperPath, valid);
+    assert.equal(isManagedWrapperFile(wrapperPath), true);
+    assert.equal(readManagedWrapperConfig(wrapperPath).agentDir, agentDir);
+  }
+  for (const invalid of [`\n${source}`, source.replace(marker, `${marker} (old)`)]) {
+    writeFileSync(wrapperPath, invalid);
+    assert.equal(isManagedWrapperFile(wrapperPath), false);
+    assert.throws(() => readManagedWrapperConfig(wrapperPath), /managed tlh wrapper/);
+  }
 });
 
 test("check-startup-performance uses a temporary tlh wrapper for the default command", (t) => {

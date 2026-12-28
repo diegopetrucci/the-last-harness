@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 
 import type { JsonValue } from "@earendil-works/pi-ai";
 
+import { parseGitSource } from "./lib/tlh-install-package-source.mjs";
 import {
   acquireProfileOperation,
   type ProfileOperation,
@@ -65,7 +66,7 @@ const PACKAGE_UPDATE_UNSUPPORTED_OPTIONS = [
 type ValidTrack = (typeof DEFAULT_VALID_UPDATE_TRACKS)[number];
 type EnvMap = NodeJS.ProcessEnv;
 
-interface CliArgs extends Record<string, unknown> {
+export interface UpdateOptions {
   agentDir: string;
   binDir: string;
   wrapperName: string;
@@ -84,7 +85,9 @@ interface CliArgs extends Record<string, unknown> {
   help: boolean;
 }
 
-interface NormalizedInstallState {
+type CliArgs = UpdateOptions & Record<string, unknown>;
+
+export interface NormalizedInstallState {
   schemaVersion?: number;
   repo: string;
   track: ValidTrack;
@@ -95,7 +98,7 @@ interface NormalizedInstallState {
   piInstalledByTlh?: boolean;
 }
 
-interface UpdatePlan {
+export interface UpdatePlan {
   repo: string;
   track: Exclude<ValidTrack, "custom">;
   ref?: string;
@@ -104,7 +107,7 @@ interface UpdatePlan {
   url: string;
 }
 
-interface DownloadedInstaller {
+export interface DownloadedInstaller {
   dir: string;
   installerPath: string;
 }
@@ -345,61 +348,15 @@ function readJson(path: string): JsonValue | undefined {
   return isJsonValue(parsed) ? parsed : undefined;
 }
 
-function splitRefFromPath(path: string): { path: string; ref?: string } {
-  const hashIndex = path.lastIndexOf("#");
-  const atIndex = path.lastIndexOf("@");
-  const refIndex = Math.max(hashIndex, atIndex);
-  if (refIndex === -1) {
-    return { path, ref: undefined };
-  }
-  const repoPath = path.slice(0, refIndex);
-  const ref = path.slice(refIndex + 1);
-  if (!repoPath || !ref) {
-    return { path, ref: undefined };
-  }
-  return { path: repoPath, ref };
-}
-
 function parseGitHubPackageSource(source: unknown): { repo: string; ref?: string } | undefined {
   if (typeof source !== "string") return undefined;
-  let value = source.trim();
-  if (!value) return undefined;
-  if (value.startsWith("git:")) value = value.slice("git:".length).trim();
-  if (value.startsWith("git+")) value = value.slice("git+".length);
-
-  let host;
-  let repoPathWithRef;
-  const scpLike = value.match(/^git@([^:]+):(.+)$/);
-  if (scpLike) {
-    host = scpLike[1] || "";
-    repoPathWithRef = scpLike[2] || "";
-  } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
-    try {
-      const parsed = new URL(value);
-      host = parsed.hostname;
-      repoPathWithRef = parsed.pathname.replace(/^\/+/, "");
-      if (parsed.hash && !repoPathWithRef.includes("#")) {
-        repoPathWithRef = `${repoPathWithRef}${parsed.hash}`;
-      }
-    } catch {
-      return undefined;
-    }
-  } else {
-    const slashIndex = value.indexOf("/");
-    if (slashIndex === -1) return undefined;
-    host = value.slice(0, slashIndex);
-    repoPathWithRef = value.slice(slashIndex + 1);
-  }
-
-  if (host !== "github.com") return undefined;
-  const split = splitRefFromPath(repoPathWithRef);
-  const repoPath = split.path.replace(/\.git$/, "").replace(/^\/+/, "");
-  const segments = repoPath.split("/").filter(Boolean);
-  if (segments.length < 2) return undefined;
-  return {
-    repo: `${segments[0]}/${segments[1]}`,
-    ref: split.ref,
-  };
+  // Older settings also contain bare GitHub paths and git+ transport URLs.
+  const value = source.trim().replace(/^(git:)?git\+/, "$1");
+  const parsed = parseGitSource(value.startsWith("github.com/") ? `git:${value}` : value);
+  if (parsed?.host !== "github.com") return undefined;
+  const [owner, name] = parsed.path.split("/").filter(Boolean);
+  if (!owner || !name) return undefined;
+  return { repo: `${owner}/${name}`, ref: parsed.ref };
 }
 
 function trackForPackageRef(

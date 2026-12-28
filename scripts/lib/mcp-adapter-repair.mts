@@ -1,3 +1,6 @@
+import type { Semver } from "./mcp-adapter-cutover.mjs";
+import type { InstallerSettingsPaths } from "./tlh-install-paths.mjs";
+import type { FileIdentity } from "./tlh-settings-cas.mjs";
 import { MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME } from "./mcp-adapter-cutover.mjs";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -144,14 +147,10 @@ export function planMcpAdapterExactPinRepair(
   return { action: "repair", source, ...staleness };
 }
 
-export interface McpAdapterRepairConfig {
-  agentDir: string;
-  homeDir: string;
-  settingsPath: string;
+export interface McpAdapterRepairConfig extends InstallerSettingsPaths {
   dryRun: boolean;
   noSettings: boolean;
   env: NodeJS.ProcessEnv;
-  supportFilePaths: Record<string, string>;
 }
 
 export interface McpAdapterRepairIo {
@@ -251,16 +250,13 @@ export function repairMcpAdapterExactPin(
 // identical source already present.
 
 export type McpAdapterAutoCutoverAssessment =
-  | {
+  | (McpAdapterExpectedFloor & {
       kind: "eligible";
       index: number;
-      from: string;
-      to: string;
-      fromVersion: string;
       toVersion: string;
       /** Pre-merge prediction of merge-settings' legacy-floor rewrite of this pin, if any. */
       floor?: McpAdapterExpectedFloor;
-    }
+    })
   | { kind: "ineligible"; reason: string };
 
 /** The exact pin transition merge-settings' legacy floor is expected to make. */
@@ -281,8 +277,7 @@ export interface McpAdapterAutoCutoverIo extends McpAdapterRepairIo {
 
 const GLOBAL_MCP_CONFIG_FILES = [MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME] as const;
 
-const formatSemver = (v: { major: number; minor: number; patch: number }): string =>
-  `${v.major}.${v.minor}.${v.patch}`;
+const formatSemver = (v: Semver): string => `${v.major}.${v.minor}.${v.patch}`;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -597,7 +592,7 @@ export function applyMcpAdapterAutoCutover(
     `  2. To finish the move to v5: set the adapter entry to "${to}" and run \`${npmFor(to)}\`, then \`tlh update\`.`,
     `  3. To stay on the legacy adapter: set the entry to "${from}" and run \`${npmFor(from)}\`, and set "tlh": { "mcpAdapter": { "stayOnLegacy": true } } in ${config.settingsPath} so the next full \`tlh update\` does not move the profile again.`,
   ];
-  let committedIdentity: { dev: number; ino: number } | undefined;
+  let committedIdentity: FileIdentity | undefined;
   /** Restore `restore` only when settings.json is byte-identical to `expected` and still the file TLH wrote (CAS commit). */
   const rollbackIf = (expected: string | Buffer, restore: string | Buffer): boolean => {
     try {

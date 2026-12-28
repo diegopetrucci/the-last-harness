@@ -13,6 +13,7 @@ import {
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import test from "node:test";
 
+import { DEFAULT_GNOSIS_REPO, DEFAULT_GNOSIS_VERSION } from "../scripts/lib/tlh-install-utils.mjs";
 import { makeTempDir, readPiLogRecords } from "./install-stage1-test-helpers.mjs";
 import {
   TLH_PINNED_PI_VERSION,
@@ -31,6 +32,7 @@ import {
 } from "./install-stage1-core-test-helpers.mjs";
 
 import { buildInstallConfig, parseArgs, usage } from "../scripts/tlh-install.mjs";
+import { parseReconciliationEvents } from "../scripts/check-installer-performance.mjs";
 import { validateInstallerTargets } from "../scripts/lib/tlh-install-paths.mjs";
 import { supportFileManifest } from "../scripts/lib/tlh-install-support-manifest.mjs";
 
@@ -43,7 +45,10 @@ function makeRepoNestedFixture(prefix) {
 
 test("stage-1 hides PATH-adjustment and refresh fallback detail lines unless --verbose", (t) => {
   for (const verbose of [false, true]) {
-    const { result, agentDir } = runStage1LocalPackageInstall(t, { verbose });
+    const { result, agentDir } = runStage1LocalPackageInstall(t, {
+      verbose,
+      existingAgentFiles: { "settings.json": JSON.stringify({ packages: ["npm:unpinned"] }) },
+    });
     const output = `${result.stdout}\n${result.stderr}`;
     const runtimeBinDir = join(dirname(agentDir), "runtime", "bin");
     const runtimePiPath = join(runtimeBinDir, "pi");
@@ -170,11 +175,16 @@ test("managed Pi child gets a normal Git index namespace during a foreign clone"
   assert.equal(lstatSync(join(targetDir, ".git", "index")).mode & 0o777, targetIndexMode);
   assert.equal(existsSync(join(foreignDir, ".git", "index")), true);
   assert.equal(readFileSync(pnpmLog, "utf8").trim(), "install");
-  assert.match(output, /TLH_INSTALL_RECONCILIATION_EVENT .*"type":"pi-reconciliation"/);
-  assert.match(output, /TLH_INSTALL_RECONCILIATION_EVENT .*"type":"tlh-repair"/);
-  assert.match(
-    output,
-    /TLH_INSTALL_RECONCILIATION_EVENT .*"type":"managed-checkout-summary".*"tlhGitFetches":0.*"tlhPackageManagerInstalls":1/,
+  const events = parseReconciliationEvents(output);
+  assert.ok(events.some((event) => event.type === "pi-reconciliation"));
+  assert.ok(events.some((event) => event.type === "tlh-repair"));
+  assert.deepEqual(
+    events.find((event) => event.type === "managed-checkout-summary"),
+    {
+      type: "managed-checkout-summary",
+      tlhGitFetches: 0,
+      tlhPackageManagerInstalls: 1,
+    },
   );
 
   const firstRunSettingsBackups = readdirSync(agentDir).filter((entry) =>
@@ -270,12 +280,21 @@ test("installer and update help describe the private runtime and pinned versions
   assert.equal(stage0Help.status, 0, stage0Help.stderr);
   assert.match(stage0Help.stdout, new RegExp(`Upstream Pi ${escapeRegExp(TLH_PINNED_PI_VERSION)}`));
   assert.match(stage0Help.stdout, /installed into a private TLH runtime/);
-  assert.match(
-    stage0Help.stdout,
-    /TLH_GNOSIS_VERSION\s+Gnosis version to install \(default: 0.5.5\)/,
-  );
   assert.match(usage(), new RegExp(`Upstream Pi ${escapeRegExp(TLH_PINNED_PI_VERSION)}`));
-  assert.match(usage(), /TLH_GNOSIS_VERSION\s+Gnosis version to install \(default: 0.5.5\)/);
+  for (const help of [stage0Help.stdout, usage()]) {
+    assert.match(
+      help,
+      new RegExp(
+        `TLH_GNOSIS_VERSION\\s+Gnosis version to install \\(default: ${escapeRegExp(DEFAULT_GNOSIS_VERSION)}\\)`,
+      ),
+    );
+    assert.match(
+      help,
+      new RegExp(
+        `TLH_GNOSIS_REPO\\s+Gnosis GitHub repo, owner/name \\(default: ${escapeRegExp(DEFAULT_GNOSIS_REPO)}\\)`,
+      ),
+    );
+  }
 
   const updateHelp = spawnSync(
     process.execPath,
@@ -473,7 +492,9 @@ test("stage-1 defaults managed Gnosis to the pinned release and still honors env
     return buildInstallConfig(parseArgs(["--agent-dir", agentDir, "--bin-dir", binDir], env), env);
   };
 
-  assert.equal(configFor().gnosisVersion, "0.5.5");
+  assert.equal(configFor().gnosisVersion, DEFAULT_GNOSIS_VERSION);
+  assert.equal(configFor().gnosisRepo, DEFAULT_GNOSIS_REPO);
+  assert.equal(configFor({ TLH_GNOSIS_REPO: "example/gnosis" }).gnosisRepo, "example/gnosis");
   assert.equal(configFor({ TLH_GNOSIS_VERSION: "latest" }).gnosisVersion, "latest");
   assert.equal(configFor({ TLH_GNOSIS_VERSION: "0.5.2" }).gnosisVersion, "0.5.2");
 });

@@ -1,6 +1,7 @@
+import type { SingleResult } from "../../src/shared/types.ts";
 import { describe, it, before, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import type { MockPi } from "../support/helpers.ts";
+import type { MockPi, TestExecutorModule, TestExecutorResult } from "../support/helpers.ts";
 import {
   createMockPi,
   createTempDir,
@@ -9,40 +10,17 @@ import {
   tryImport,
 } from "../support/helpers.ts";
 
-interface ResultContent {
-  text?: string;
-}
-
-interface SingleResultLike {
-  agent?: string;
-  exitCode?: number;
-  finalOutput?: string;
+type SingleResultLike = Partial<Pick<SingleResult, "agent" | "exitCode" | "finalOutput">> & {
   messages?: unknown[];
-  toolCalls?: Array<{ text?: string; expandedText?: string }>;
+  toolCalls?: Array<Partial<NonNullable<SingleResult["toolCalls"]>[number]>>;
   progress?: unknown;
-}
-
-interface ExecutorResult {
-  isError?: boolean;
-  content: ResultContent[];
-  details?: {
-    mode?: string;
-    results?: SingleResultLike[];
-    progress?: unknown;
-  };
-}
-
-interface ExecutorModule {
-  createSubagentExecutor: (...args: unknown[]) => {
-    execute: (
-      id: string,
-      params: Record<string, unknown>,
-      signal: AbortSignal,
-      onUpdate: ((result: unknown) => void) | undefined,
-      ctx: unknown,
-    ) => Promise<ExecutorResult>;
-  };
-}
+};
+type ExecutorResult = TestExecutorResult<{
+  mode?: string;
+  results?: SingleResultLike[];
+  progress?: unknown;
+}>;
+type ExecutorModule = TestExecutorModule<ExecutorResult>;
 
 const executorMod = await tryImport<ExecutorModule>("./src/extension/subagent-executor.ts");
 const createSubagentExecutor = executorMod.createSubagentExecutor;

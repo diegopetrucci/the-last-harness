@@ -11,12 +11,13 @@ import * as path from "node:path";
 import {
   ASYNC_DIR,
   RESULTS_DIR,
-  type ArtifactPaths,
+  type Details,
+  type SingleResult,
   type AsyncStatus,
 } from "../../src/shared/types.ts";
 import { parsePersistedAsyncStatus } from "../../src/runs/background/async-status-boundary.ts";
-import type { MockPi } from "./helpers.ts";
-import { makeAgent, tryImport } from "./helpers.ts";
+import type { MockPi, TestExecutor, TestExecutorModule, TestExecutorResult } from "./helpers.ts";
+import { makeAgent, makeSubagentState, tryImport } from "./helpers.ts";
 import { type ScaledMs, scaleTestTimeout } from "./scale-timeout.ts";
 import {
   startedMockPiPids,
@@ -29,41 +30,28 @@ import {
 
 export { startedMockPiPids };
 
-export interface ExecutorResult {
-  content: Array<{ text?: string }>;
-  isError?: boolean;
-  details?: {
-    mode?: string;
-    runId?: string;
-    results?: Array<{
-      agent?: string;
-      finalOutput?: string;
-      outputMode?: string;
-      savedOutputPath?: string;
-      outputSaveError?: string;
-      truncation?: { truncated?: boolean };
-      attemptedModels?: string[];
-      modelFallbackNotice?: string;
-      sessionFile?: string;
-      artifactPaths?: ArtifactPaths;
-    }>;
-    asyncId?: string;
-  };
-}
+type NativeResult = Partial<
+  Pick<
+    SingleResult,
+    | "agent"
+    | "finalOutput"
+    | "outputMode"
+    | "savedOutputPath"
+    | "outputSaveError"
+    | "attemptedModels"
+    | "modelFallbackNotice"
+    | "sessionFile"
+    | "artifactPaths"
+  >
+> & {
+  truncation?: Partial<Pick<NonNullable<SingleResult["truncation"]>, "truncated">>;
+};
 
-export interface NativeExecutor {
-  execute(
-    id: string,
-    params: Record<string, unknown>,
-    signal: AbortSignal,
-    onUpdate: ((result: unknown) => void) | undefined,
-    ctx: unknown,
-  ): Promise<ExecutorResult>;
-}
-
-interface ExecutorModule {
-  createSubagentExecutor: (...args: unknown[]) => NativeExecutor;
-}
+export type ExecutorResult = TestExecutorResult<
+  Partial<Pick<Details, "mode" | "runId" | "asyncId">> & { results?: NativeResult[] }
+>;
+export type NativeExecutor = TestExecutor<ExecutorResult>;
+type ExecutorModule = TestExecutorModule<ExecutorResult>;
 
 export interface NativeExecutorOptions {
   agents?: ReturnType<typeof makeAgent>[];
@@ -72,16 +60,7 @@ export interface NativeExecutorOptions {
   kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
 }
 
-interface NativeExecutorState {
-  baseCwd: string;
-  currentSessionId: null;
-  asyncJobs: Map<unknown, unknown>;
-  cleanupTimers: Map<unknown, unknown>;
-  lastUiContext: null;
-  poller: null;
-  watcher: null;
-  resultFileCoalescer: { schedule: () => boolean; clear: () => void };
-}
+type NativeExecutorState = ReturnType<typeof makeSubagentState>;
 
 const executorMod = await tryImport<ExecutorModule>("./src/extension/subagent-executor.ts");
 const createSubagentExecutor = executorMod.createSubagentExecutor;
@@ -137,12 +116,9 @@ export function waitForAsyncState(
   return waitForAsyncDirState(path.join(ASYNC_DIR, runId), expected, timeoutMs);
 }
 
-interface AsyncStatusProbe {
-  state?: string;
-  currentStep?: number;
-  sessionFile?: string;
-  steps?: Array<{ status?: string; sessionFile?: string }>;
-}
+type AsyncStatusProbe = Partial<
+  Pick<AsyncStatus, "state" | "currentStep" | "sessionFile" | "steps">
+>;
 
 export async function waitForAsyncStatusPredicate(
   runId: string,
@@ -158,16 +134,16 @@ export async function waitForAsyncStatusPredicate(
   );
 }
 
-export function readAsyncStatusJson<T extends Partial<Record<keyof AsyncStatus, unknown>>>(
+export function readAsyncStatusJson<K extends keyof AsyncStatus>(
   runId: string,
-): Pick<AsyncStatus, keyof T & keyof AsyncStatus> {
+): Pick<AsyncStatus, K> {
   const asyncDir = path.join(ASYNC_DIR, runId);
   const statusPath = path.join(asyncDir, "status.json");
   const status: unknown = JSON.parse(fs.readFileSync(statusPath, "utf-8"));
   assert.ok(typeof status === "object" && status !== null && !Array.isArray(status));
   // Validate a copy so raw field-presence assertions remain observable.
   parsePersistedAsyncStatus(structuredClone(status), asyncDir, statusPath);
-  return status as Pick<AsyncStatus, keyof T & keyof AsyncStatus>;
+  return status as Pick<AsyncStatus, K>;
 }
 
 export async function waitForMockPiCall(
@@ -212,19 +188,7 @@ export function makeNativeResultLifecycleExecutor(
   state: NativeExecutorState;
 } {
   const events = createRecordingEventBus();
-  const state: NativeExecutorState = {
-    baseCwd: tempDir,
-    currentSessionId: null,
-    asyncJobs: new Map(),
-    cleanupTimers: new Map(),
-    lastUiContext: null,
-    poller: null,
-    watcher: null,
-    resultFileCoalescer: {
-      schedule: () => false,
-      clear: () => {},
-    },
-  };
+  const state = makeSubagentState({ baseCwd: tempDir });
   const executor = createSubagentExecutor({
     pi: {
       events,

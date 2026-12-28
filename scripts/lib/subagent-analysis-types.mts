@@ -27,13 +27,36 @@ export interface SubagentAggregate {
 
 export type SubagentAggregateMap = Record<string, SubagentAggregate>;
 
+export interface TelemetryModel {
+  provider: string;
+  model: string;
+  thinking?: string;
+}
+export interface TelemetryOutcome {
+  state: string;
+  terminationReason?: string;
+  acceptanceStatus?: string;
+}
+export interface ContinuationEdge {
+  sourceRunId: string;
+  continuationRunId: string;
+  sourceStepIndex?: number;
+}
+export interface NestedEdge {
+  rootRunId: string;
+  parentRunId: string;
+  childRunId: string;
+  parentStepIndex?: number;
+  depth?: number;
+}
+
 export interface SubagentRunStepSummary {
   index: number;
   role: string;
-  model?: { provider: string; model: string; thinking?: string };
-  outcome?: { state: string; terminationReason?: string; acceptanceStatus?: string };
+  model?: TelemetryModel;
+  outcome?: TelemetryOutcome;
   usage?: SubagentUsageTotals;
-  runtime?: { durationMs?: number; activeRuntimeMs?: number };
+  runtime?: Partial<SubagentRuntimeTotals>;
 }
 
 export interface SubagentRunSummary {
@@ -41,23 +64,17 @@ export interface SubagentRunSummary {
   execution: "foreground" | "async" | "unknown";
   mode: "single" | "parallel" | "management" | "unknown";
   roles: string[];
-  models: Array<{ provider: string; model: string; thinking?: string }>;
-  outcome: { state: string; terminationReason?: string; acceptanceStatus?: string } | null;
+  models: Array<TelemetryModel>;
+  outcome: TelemetryOutcome | null;
   usage: SubagentUsageTotals | null;
   runtime: { durationMs: number | null; activeRuntimeMs: number | null };
   steps: SubagentRunStepSummary[];
   sourceKinds: string[];
   telemetryRecordCount: number;
   continuation?: {
-    from?: { sourceRunId: string; sourceStepIndex?: number };
-    to?: Array<{ continuationRunId: string; sourceStepIndex?: number }>;
-    nested?: {
-      rootRunId: string;
-      parentRunId: string;
-      childRunId: string;
-      parentStepIndex?: number;
-      depth?: number;
-    };
+    from?: Pick<ContinuationEdge, "sourceRunId" | "sourceStepIndex">;
+    to?: Array<Pick<ContinuationEdge, "continuationRunId" | "sourceStepIndex">>;
+    nested?: NestedEdge;
   };
 }
 
@@ -196,10 +213,7 @@ export interface SyntheticWakeupRecord {
     | "mismatched-nudge"
     | "ambiguous-next-turn";
   assistantUsage: SubagentUsageTotals | null;
-  managementCalls: {
-    total: number;
-    byAction: Record<string, number>;
-  };
+  managementCalls: Pick<SubagentOperations["management"], "total" | "byAction">;
 }
 
 export interface SubagentAnalysisOutput {
@@ -207,12 +221,8 @@ export interface SubagentAnalysisOutput {
   mode: "subagents";
   coverage: SubagentCoverage;
   runs: SubagentRunSummary[];
-  aggregates: {
-    runs: number;
-    steps: number;
-    usage: SubagentUsageTotals;
+  aggregates: Pick<SubagentAggregate, "runs" | "steps" | "usage" | "runtime"> & {
     attributedWakeupUsage: SubagentUsageTotals;
-    runtime: SubagentRuntimeTotals;
     byRole: SubagentAggregateMap;
     byModel: SubagentAggregateMap;
     byExecution: SubagentAggregateMap;
@@ -220,18 +230,8 @@ export interface SubagentAnalysisOutput {
   };
   operations: SubagentOperations;
   lineage: {
-    continuationEdges: Array<{
-      sourceRunId: string;
-      continuationRunId: string;
-      sourceStepIndex?: number;
-    }>;
-    nestedEdges: Array<{
-      rootRunId: string;
-      parentRunId: string;
-      childRunId: string;
-      parentStepIndex?: number;
-      depth?: number;
-    }>;
+    continuationEdges: ContinuationEdge[];
+    nestedEdges: NestedEdge[];
   };
   wakeups: SyntheticWakeupRecord[];
 }

@@ -224,7 +224,7 @@ test("fresh selection announces v5, cold pre-install is fake, and warm profiles 
   ]);
 
   installDefaultExtensions(config);
-  assertPiCommands(piLog, agentDir, ["update --extensions"]);
+  assertPiCommands(piLog, agentDir, []);
   preInstallNpmDefaultExtensions(config);
   const npmLogPath = join(agentDir, "npm.log");
   const coldNpmLog = readFileSync(npmLogPath, "utf8");
@@ -278,9 +278,9 @@ test("acknowledged migration selects v5, while rollback re-holds the old source 
   assert.doesNotMatch(sources.stderr, /cutover held/u);
 
   installDefaultExtensions(config);
+  assertPiCommands(piLog, agentDir, []);
   preInstallNpmDefaultExtensions(config);
   assert.match(readFileSync(join(agentDir, "npm.log"), "utf8"), nativeVersionPattern);
-  assertNoMcpSource(readFileSync(piLog, "utf8"));
 
   const rollbackSettings = JSON.parse(readFileSync(config.settingsPath, "utf8"));
   rollbackSettings.packages = [legacySource];
@@ -352,7 +352,7 @@ function setupFlow(t, { pin, installed, mode = "materialize" }) {
   writeFileSync(
     join(agentDir, "settings.json"),
     JSON.stringify({
-      packages: [pin],
+      packages: [pin, "npm:unpinned"],
       tlh: { defaultExtensionProvenance: { managedPackageIdentities: [canonicalIdentity] } },
     }),
   );

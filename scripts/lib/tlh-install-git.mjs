@@ -4,9 +4,9 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { criticalGitSourceSpec } from "./tlh-install-package-source.mjs";
+import { criticalGitSourceSpec, piUpdateMarkerPath } from "./tlh-install-package-source.mjs";
 import { assertProfilePathWithinAgent, isSymlink, pathWithinOrEqual, realpathForCompare, } from "./tlh-install-paths.mjs";
-import { readRegularFileForBackup } from "./tlh-install-utils.mjs";
+import { directoryDigest, readRegularFileForBackup } from "./tlh-install-utils.mjs";
 export { readConfiguredNpmCommand } from "./tlh-install-utils.mjs";
 export const COMMAND_MAX_BUFFER = 20 * 1024 * 1024;
 // Keep the completion marker in the checkout's resolved Git metadata so it
@@ -15,16 +15,23 @@ export const COMMAND_MAX_BUFFER = 20 * 1024 * 1024;
 //   schemaVersion: 2,
 //   head: <full installed checkout HEAD>,
 //   dependencyInputs: { dependencies, optionalDependencies, peerDependencies,
-//                       peerDependenciesMeta }
+//                       peerDependenciesMeta },
+//   release?: <release tag HEAD was installed for>,
+//   dependencyTree?: <digest of the node_modules npm built from nothing for HEAD>
 // }.
 // A marker from schema 1 is intentionally not reusable: HEAD alone cannot
 // prove that the installed dependency tree matches the checkout manifest.
 const NPM_INSTALL_MARKER_FILENAME = "tlh-npm-install-complete.json";
 const NPM_INSTALL_MARKER_SCHEMA_VERSION = 2;
+// npm builds this file when it installs glimpseui, unless the build tools are missing or install
+// scripts are off. Every release install tries again, so a tree without it must not be kept.
+const NATIVE_HELPER_PATH = join("node_modules", "glimpseui", "src", "glimpse");
+const ROOT_INSTALL_SCRIPT_RE = /^((pre|post)?(install|prepare)|prepublish)$/;
 const READ_ONLY_GIT_ENV = { GIT_OPTIONAL_LOCKS: "0" };
 const ROOT_NODE_MODULES_PATHSPEC = ":(top,exclude)node_modules";
 const BACKUP_CHECKOUT_PATHSPEC = ":(top,glob)**/*";
 const ROOT_NODE_MODULES_CLEAN_EXCLUDE = "/node_modules/";
+export const RECONCILIATION_EVENT_PREFIX = "TLH_INSTALL_RECONCILIATION_EVENT ";
 function commandDisplay(commandArgs) {
     return commandArgs.map(String).join(" ");
 }
@@ -161,20 +168,26 @@ function dependencyInputsEqual(left, right) {
 }
 function readNpmInstallMarker(markerPath, head, dependencyInputs) {
     if (!dependencyInputs)
-        return false;
+        return undefined;
     try {
         const stats = lstatSync(markerPath);
         if (stats.isSymbolicLink() || !stats.isFile())
-            return false;
+            return undefined;
         const parsed = JSON.parse(readFileSync(markerPath, "utf8"));
-        if (!isJsonRecord(parsed))
-            return false;
-        return (parsed.schemaVersion === NPM_INSTALL_MARKER_SCHEMA_VERSION &&
-            parsed.head === head &&
-            dependencyInputsEqual(parsed.dependencyInputs, dependencyInputs));
+        if (!isJsonRecord(parsed) ||
+            parsed.schemaVersion !== NPM_INSTALL_MARKER_SCHEMA_VERSION ||
+            parsed.head !== head ||
+            !dependencyInputsEqual(parsed.dependencyInputs, dependencyInputs)) {
+            return undefined;
+        }
+        const { release, dependencyTree } = parsed;
+        return {
+            release: typeof release === "string" ? release : undefined,
+            dependencyTree: typeof dependencyTree === "string" ? dependencyTree : undefined,
+        };
     }
     catch {
-        return false;
+        return undefined;
     }
 }
 /**
@@ -272,7 +285,7 @@ function invalidateNpmInstallMarker(markerPath) {
         throw error;
     }
 }
-function writeNpmInstallMarker(markerPath, head, dependencyInputs) {
+function writeNpmInstallMarker(markerPath, head, dependencyInputs, releaseRecord = {}) {
     if (isSymlink(markerPath)) {
         throw symlinkedMarkerError("replace", markerPath);
     }
@@ -282,6 +295,7 @@ function writeNpmInstallMarker(markerPath, head, dependencyInputs) {
             schemaVersion: NPM_INSTALL_MARKER_SCHEMA_VERSION,
             head,
             dependencyInputs,
+            ...releaseRecord,
         })}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
         if (isSymlink(markerPath)) {
             throw symlinkedMarkerError("replace", markerPath);
@@ -780,12 +794,16 @@ export function prepareGitCheckout(config, options, io = {}) {
     const markerPath = join(gitDir, NPM_INSTALL_MARKER_FILENAME);
     const dependencyInputs = readDependencyInputs(targetDir);
     const directDependenciesPresent = allDirectDepsPresent(targetDir);
+    const releaseRecord = directDependenciesPresent
+        ? readNpmInstallMarker(markerPath, head, dependencyInputs)
+        : undefined;
     return {
         targetDir,
         status: statusOutput === "" ? "clean" : "dirty",
         head,
         markerPath,
-        markerValid: readNpmInstallMarker(markerPath, head, dependencyInputs) && directDependenciesPresent,
+        markerValid: releaseRecord !== undefined,
+        releaseRecord,
         directDependenciesPresent,
         indexFile,
         gitDir,
@@ -917,13 +935,106 @@ function dependencyInstallCommand(config) {
 function runDependencyInstall(config, targetDir, io) {
     runCommandInDir(config, targetDir, dependencyInstallCommand(config), io);
 }
-function persistNpmInstallMarker(config, targetDir, label, head, io) {
+function persistNpmInstallMarker(config, targetDir, label, head, io, releaseRecord) {
     const dependencyInputs = readDependencyInputs(targetDir);
     if (!dependencyInputs) {
         throw new Error(`cannot record npm install completion for ${label}: invalid package.json`);
     }
     const markerPath = npmInstallMarkerPath(config, targetDir, label, io);
-    writeNpmInstallMarker(markerPath, head, dependencyInputs);
+    writeNpmInstallMarker(markerPath, head, dependencyInputs, releaseRecord);
+}
+/**
+ * What the marker says about the installed release from now on.
+ *
+ * A digest belongs to a commit: it is what npm builds from nothing for the dependencies locked
+ * there. Only a run in which Pi built the tree that way may set one. Later runs compare the tree
+ * with it, so the record never vouches for the disk by itself.
+ */
+function nextReleaseRecord(config, { targetDir, releaseRef }, { releaseRecord, reused }, { sameHead, repaired }) {
+    if (!releaseRef || config.npmCommand?.length)
+        return {};
+    let dependencyTree = releaseRecord?.dependencyTree;
+    if (!sameHead && !reused) {
+        const builtFromNothing = !repaired &&
+            !existsSync(piUpdateMarkerPath(targetDir)) &&
+            existsSync(join(targetDir, NATIVE_HELPER_PATH));
+        dependencyTree = builtFromNothing
+            ? directoryDigest(join(targetDir, "node_modules"))
+            : undefined;
+    }
+    return { release: releaseRef, dependencyTree };
+}
+/**
+ * Everything that decides what a production install of a commit puts in node_modules. `overrides`
+ * is not listed because the lock already holds its result.
+ */
+function lockedDependencies(config, targetDir, commit, io) {
+    const readJson = (file) => JSON.parse(gitOutput(config, targetDir, ["show", `${commit}:${file}`], io));
+    const { dependencies, optionalDependencies, allowScripts, scripts } = readJson("package.json");
+    const locked = Object.entries(readJson("package-lock.json").packages);
+    return JSON.stringify(stableJsonValue([
+        dependencies,
+        optionalDependencies,
+        allowScripts,
+        Object.entries(scripts ?? {}).filter(([name]) => ROOT_INSTALL_SCRIPT_RE.test(name)),
+        locked.filter(([path, entry]) => path !== "" && !entry.dev),
+    ]));
+}
+/**
+ * Do Pi's part of a release install without Pi when an earlier install already covers it.
+ *
+ * The same release needs nothing. A release that locks the same runtime dependencies needs only
+ * the Git steps Pi would run, provided that node_modules is still exactly what npm built. Pi's own
+ * marker guards those steps, so an interrupted move is rebuilt like an interrupted Pi update.
+ * Any doubt or failure returns false, and Pi does the whole job. Only a failed fetch is thrown:
+ * Pi would start with the same fetch, and the user would wait for a dead connection twice.
+ */
+function reuseInstalledRelease(config, { targetDir, label, releaseRef, mayReuse, saveSource }, { head, releaseRecord }, io) {
+    const piMarkerPath = piUpdateMarkerPath(targetDir);
+    if (!mayReuse || !releaseRef || !head || !releaseRecord?.release)
+        return false;
+    if (config.npmCommand?.length || existsSync(piMarkerPath))
+        return false;
+    const sameRelease = releaseRecord.release === releaseRef;
+    if (!sameRelease) {
+        if (!releaseRecord.dependencyTree)
+            return false;
+        runGitCommand(config, ["git", "-C", targetDir, "fetch", "origin", releaseRef], io);
+    }
+    try {
+        if (sameRelease) {
+            const { version } = JSON.parse(readFileSync(join(targetDir, "package.json"), "utf8"));
+            if (releaseRef !== `v${version}`)
+                return false;
+            saveSource?.();
+            logVerbose(config, `${label}: ${releaseRef} is already installed; skipping pi install`, io);
+            return true;
+        }
+        const commit = gitOutput(config, targetDir, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], io);
+        const otherInputs = [".npmrc", "npm-shrinkwrap.json", "binding.gyp"];
+        if (
+        // Pi leaves a checkout that already has the commit as it is, ignored files included.
+        commit === head ||
+            // The reset would delete a dependency that is in the index.
+            gitOutput(config, targetDir, ["ls-files", "--", "node_modules"], io) !== "" ||
+            lockedDependencies(config, targetDir, head, io) !==
+                lockedDependencies(config, targetDir, commit, io) ||
+            !gitSucceeds(config, targetDir, ["diff", "--quiet", head, commit, "--", ...otherInputs], io) ||
+            directoryDigest(join(targetDir, "node_modules")) !== releaseRecord.dependencyTree) {
+            return false;
+        }
+        writeFileSync(piMarkerPath, "", { flag: "wx" });
+        runGitCommand(config, ["git", "-C", targetDir, "reset", "--hard", commit], io);
+        runGitCommand(config, ["git", "-C", targetDir, "clean", "-fdx", "-e", ROOT_NODE_MODULES_CLEAN_EXCLUDE], io);
+        rmSync(piMarkerPath);
+        saveSource?.();
+    }
+    catch (error) {
+        logVerbose(config, `${label}: could not keep the installed dependencies: ${String(error)}; running pi install`, io);
+        return false;
+    }
+    logVerbose(config, `${label}: moved to ${releaseRef}, which locks the same dependencies; skipping pi install`, io);
+    return true;
 }
 function instrumentManagedCheckoutIo(io, counts) {
     const originalRunCommand = io.runCommand;
@@ -956,7 +1067,8 @@ function instrumentManagedCheckoutIo(io, counts) {
 /**
  * Complete a managed checkout after Pi has installed or reconciled it.
  *
- * Pi owns the ordinary fetch/ref/package-manager pass. This function only
+ * Pi owns the ordinary fetch/ref/package-manager pass, which is left out when
+ * an earlier release install already covers it. Beyond that this function only
  * repairs an ambiguous same-HEAD state that Pi cannot identify from TLH's
  * dependency-aware marker, then records the resulting local state. A missing
  * direct dependency is allowed to count as a Pi repair when Pi was given a
@@ -976,12 +1088,16 @@ export function installManagedGitCheckout(config, options, runPi, io = {}) {
             throw new Error(`refusing to install into malformed ${options.label}: ${options.targetDir}; repair the Git index or checkout manually, then rerun`);
         }
         let piFailure;
-        emitInstrumentationEvent(managedIo, { type: "pi-reconciliation", phase: "start" });
+        preparation.reused = reuseInstalledRelease(config, options, preparation, managedIo);
+        if (!preparation.reused) {
+            emitInstrumentationEvent(managedIo, { type: "pi-reconciliation", phase: "start" });
+        }
         try {
             // Deliberately pass no alternate-index environment to Pi. Pi may invoke
             // npm, hooks, or a foreign Git clone, all of which must use their own
             // normal index namespace.
-            runPi();
+            if (!preparation.reused)
+                runPi();
         }
         catch (error) {
             piFailure = error;
@@ -997,11 +1113,13 @@ export function installManagedGitCheckout(config, options, runPi, io = {}) {
         const piHead = currentCheckoutHead(config, options.targetDir, managedIo);
         const priorHead = preparation.head;
         const headChanged = priorHead !== undefined && piHead !== undefined && priorHead !== piHead;
-        emitInstrumentationEvent(managedIo, {
-            type: "pi-reconciliation",
-            phase: "complete",
-            headChanged,
-        });
+        if (!preparation.reused) {
+            emitInstrumentationEvent(managedIo, {
+                type: "pi-reconciliation",
+                phase: "complete",
+                headChanged,
+            });
+        }
         if (headChanged) {
             if (!priorHead)
                 throw new Error(`could not resolve pre-Pi HEAD for ${options.label}`);
@@ -1127,7 +1245,10 @@ export function reconcileGitCheckoutDependencies(config, options, preparation, i
         throw new Error(`package-manager install did not produce a complete ${label} dependency tree; rerun the installer with --verbose`);
     }
     try {
-        persistNpmInstallMarker(config, targetDir, label, head, io);
+        const releaseRecord = preparation
+            ? nextReleaseRecord(config, options, preparation, { sameHead, repaired: needsRepair })
+            : {};
+        persistNpmInstallMarker(config, targetDir, label, head, io, releaseRecord);
     }
     catch (error) {
         if (String(error).includes("symlinked npm install marker"))

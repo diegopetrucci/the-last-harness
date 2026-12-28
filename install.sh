@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="${TLH_REPO:-diegopetrucci/the-last-harness}"
+DEFAULT_REPO="diegopetrucci/the-last-harness"
+REPO="${TLH_REPO:-${DEFAULT_REPO}}"
 REF="${TLH_REF:-main}"
 # Keep in sync with MIN_NODE_VERSIONS in scripts/lib/tlh-install-utils.mjs and
 # PINNED_PI_VERSION in scripts/tlh-install.mjs.
@@ -69,8 +70,6 @@ Requirements:
   ${TLH_NODE_REQUIREMENT_TEXT} on PATH
   Upstream Pi ${TLH_PINNED_PI_VERSION} (installed into a private TLH runtime at ~/.the-last-harness/runtime;
   a global pi is never used or modified; install or repair failures stop with an actionable error)
-USAGE
-  cat <<'USAGE'
 
 Options:
   --dry-run        Print actions and settings/keybinding changes without writing
@@ -93,21 +92,21 @@ Environment overrides:
   TLH_AGENT_DIR        Isolated Pi agent dir
   TLH_BIN_DIR          Wrapper install dir
   TLH_WRAPPER_NAME     Wrapper command name
-  TLH_REPO             GitHub repo, owner/name (default: diegopetrucci/the-last-harness)
+  TLH_REPO             GitHub repo, owner/name (default: ${DEFAULT_REPO})
   TLH_REF              Raw-file ref and package ref (default: main in source; release assets pin this to their tag)
   TLH_UPDATE_TRACK     Update track for future tlh update
-  TLH_PACKAGE_SOURCE   Package source passed to `pi install`
+  TLH_PACKAGE_SOURCE   Package source passed to \`pi install\`
   TLH_RAW_BASE         Base URL for installer support files
   TLH_GNOSIS_VERSION   Gnosis version to install (default: 0.5.5)
   TLH_GNOSIS_REPO      Gnosis GitHub repo, owner/name (default: skorokithakis/gnosis)
 
 Examples:
-  curl -fsSL https://github.com/diegopetrucci/the-last-harness/releases/latest/download/install.sh | bash -s --
-  curl -fsSL https://github.com/diegopetrucci/the-last-harness/releases/latest/download/install.sh | bash -s -- --dry-run
+  curl -fsSL https://github.com/${DEFAULT_REPO}/releases/latest/download/install.sh | bash -s --
+  curl -fsSL https://github.com/${DEFAULT_REPO}/releases/latest/download/install.sh | bash -s -- --dry-run
   bash install.sh --agent-dir ~/.tlh/agent --bin-dir ~/.local/bin
 
 Test any pushed branch by fetching that branch's installer and matching --ref:
-  curl -fsSL https://raw.githubusercontent.com/diegopetrucci/the-last-harness/subagents/install.sh | bash -s -- --ref subagents --track ref
+  curl -fsSL https://raw.githubusercontent.com/${DEFAULT_REPO}/subagents/install.sh | bash -s -- --ref subagents --track ref
 USAGE
 }
 
@@ -823,15 +822,50 @@ fetch_support_file() {
     -o "${target_path}" "${url}"
 }
 
+# Copy the support files that the installed checkout already has with this
+# release's SHA-256, so that only the others are downloaded. All of them are
+# verified afterwards.
+reuse_installed_support_files_stage0() {
+  local installed_root
+  installed_root="$(normalize_path_for_stage0 "${AGENT_DIR_INPUT}")/git/github.com/${REPO}"
+  [[ -d "${installed_root}" ]] || return 0
+  bootstrap_release_integrity_manifest >"${TMP_DIR}/.release-integrity-manifest"
+  node --input-type=commonjs - "${TMP_DIR}" "${installed_root}" "$@" <<'NODE_REUSE_SUPPORT_FILES'
+const { createHash } = require('node:crypto');
+const { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { dirname, join } = require('node:path');
+
+const [root, installedRoot, ...relativePaths] = process.argv.slice(2);
+const manifest = readFileSync(join(root, '.release-integrity-manifest'), 'utf8').split('\n');
+const digests = new Map(manifest.map((line) => line.split('|')));
+
+for (const relativePath of relativePaths) {
+  const installedPath = join(installedRoot, relativePath);
+  const targetPath = join(root, relativePath);
+  try {
+    if (!lstatSync(installedPath).isFile()) continue;
+    const content = readFileSync(installedPath);
+    if (createHash('sha256').update(content).digest('hex') !== digests.get(relativePath)) continue;
+    mkdirSync(dirname(targetPath), { recursive: true });
+    writeFileSync(targetPath, content);
+  } catch {
+    rmSync(targetPath, { force: true });
+  }
+}
+NODE_REUSE_SUPPORT_FILES
+}
+
 fetch_remote_support_root() {
   # Bash 3.2 has no wait -n, so fetch in bounded batches and wait for every
   # worker before inspecting results. Status files keep background failures
   # from triggering the parent shell's set -e trap prematurely.
   local status_dir fetched_support_file requirement relative_path prompt pid
   local i batch_start batch_end total req rel_path target_path status_file exit_status
-  local -a all_requirements all_paths batch_pids
+  local pending_index
+  local -a all_requirements all_paths batch_pids pending
   all_requirements=()
   all_paths=()
+  pending=()
 
   require_command curl
   TMP_DIR="$(mktemp -d)"
@@ -862,15 +896,27 @@ fetch_remote_support_root() {
   fi
 
   total=${#all_paths[@]}
+  if release_integrity_enabled_stage0; then
+    reuse_installed_support_files_stage0 "${all_paths[@]}" || true
+  fi
+  for ((i = 0; i < total; i++)); do
+    if [[ -f "${TMP_DIR}/${all_paths[$i]}" ]]; then
+      printf '0\n' >"${status_dir}/${i}"
+    else
+      pending+=("${i}")
+    fi
+  done
+
   batch_start=0
-  while [[ "${batch_start}" -lt "${total}" ]]; do
+  while [[ "${batch_start}" -lt "${#pending[@]}" ]]; do
     batch_end=$((batch_start + TLH_STAGE0_FETCH_CONCURRENCY))
-    if [[ "${batch_end}" -gt "${total}" ]]; then
-      batch_end="${total}"
+    if [[ "${batch_end}" -gt "${#pending[@]}" ]]; then
+      batch_end="${#pending[@]}"
     fi
 
     batch_pids=()
-    for ((i = batch_start; i < batch_end; i++)); do
+    for ((pending_index = batch_start; pending_index < batch_end; pending_index++)); do
+      i="${pending[$pending_index]}"
       rel_path="${all_paths[$i]}"
       target_path="${TMP_DIR}/${rel_path}"
       status_file="${status_dir}/${i}"
@@ -906,7 +952,7 @@ fetch_remote_support_root() {
     status_file="${status_dir}/${i}"
     exit_status=1
     if [[ -f "${status_file}" ]]; then
-      exit_status="$(cat "${status_file}")"
+      IFS= read -r exit_status <"${status_file}" || true
     fi
 
     if [[ "${exit_status}" != "0" ]]; then

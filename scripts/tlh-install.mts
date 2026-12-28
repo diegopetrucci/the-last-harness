@@ -1,5 +1,10 @@
 #!/usr/bin/env node
-import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
+import type {
+  CommandEnvironment,
+  RunCommandOptions,
+  SpawnCaptureOptions,
+} from "./lib/tlh-install-utils.mjs";
+import type { InstallerPathConfig, InstallerSettingsPaths } from "./lib/tlh-install-paths.mjs";
 import { randomUUID } from "node:crypto";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
@@ -50,17 +55,25 @@ import {
 } from "./lib/tlh-install-profile-cleanup.mjs";
 import type { ProfileCleanupConfig, ProfileCleanupIo } from "./lib/tlh-install-profile-cleanup.mjs";
 import {
+  configuredPackageSource,
+  extensionRefreshHasNoWork,
+  followedRelease,
   mcpAdapterCutoverHeldForInstall,
   pinnedNpmInstallPresent,
   preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl,
+  saveConfiguredPackageSource,
   type NpmPreinstallConfig,
   type NpmPreinstallIo,
 } from "./lib/tlh-install-npm.mjs";
 import {
+  DEFAULT_GNOSIS_REPO,
+  DEFAULT_GNOSIS_VERSION,
+  DEFAULT_REPO,
   MIN_NODE_VERSIONS,
   NODE_REQUIREMENT_TEXT,
   assertSupportedNodeRuntime,
   assignRequiredEqualsValue,
+  gnosisDefaults,
   nodeVersionMeetsMinimum,
   isPinnedTagRef,
   validateUpdateTarget,
@@ -103,7 +116,6 @@ import {
   formatSupportFileManifest,
   installableSupportFiles,
   supportFileManifest,
-  type SupportFileDescriptor,
 } from "./lib/tlh-install-support-manifest.mjs";
 import {
   PI_PACKAGE_NAME,
@@ -117,10 +129,8 @@ import {
 } from "./lib/tlh-install-runtime.mjs";
 
 const DEFAULT_REF = "main";
-const PINNED_PI_VERSION = "1.12.0";
 // Keep in sync with TLH_PINNED_PI_VERSION in install.sh.
-const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
-const DEFAULT_GNOSIS_VERSION = "0.5.5";
+const PINNED_PI_VERSION = "1.12.0";
 const DEFAULT_WRAPPER_NAME = "tlh";
 // Runtime prefix layout after lockfile-based provisioning (npm ci staged swap):
 // the only top-level entries a TLH-owned runtime prefix should contain are
@@ -168,30 +178,27 @@ interface ParsedArgs extends Record<string, unknown> {
   piInstalledByTlhOverride: boolean | undefined;
 }
 
-interface InstallConfig extends ParsedArgs {
+interface InstallConfig
+  extends
+    ParsedArgs,
+    InstallerSettingsPaths,
+    Required<Pick<InstallerPathConfig, "binDir" | "wrapperPath">>,
+    Pick<
+      SupportFilesConfig,
+      "keybindingsPath" | "rawBase" | "subagentPrompts" | "supportFiles" | "localRepoCandidate"
+    > {
   env: NodeJS.ProcessEnv;
-  homeDir: string;
-  agentDir: string;
-  binDir: string;
-  settingsPath: string;
-  keybindingsPath: string;
   supportDir: string;
   statePath: string;
-  wrapperPath: string;
   packageRoot: string;
   packageHelperRoot: string;
   packageSource: string;
   packageSourceIsDefault: boolean;
-  rawBase: string;
   updateTrack: UpdateTrack;
-  subagentPrompts: string[];
-  supportFiles: SupportFileDescriptor[];
   piInstalledByTlh: boolean | undefined;
   piCmd: string;
-  supportFilePaths: Record<string, string>;
   scriptPath: string;
   scriptDir: string;
-  localRepoCandidate: string;
   tmpDir: string;
   supportFilesDryRunSkipped: boolean;
   gnosisSummary: string;
@@ -203,18 +210,6 @@ interface CommandFailureContext {
   output: string;
   displayArgs: Iterable<unknown>;
   cwd?: string;
-}
-
-interface RunCommandOptions {
-  cwd?: string;
-  env?: NodeJS.ProcessEnv;
-  displayArgs?: CommandArgs;
-}
-
-interface SpawnCaptureOptions {
-  cwd?: string;
-  env?: NodeJS.ProcessEnv;
-  allowFailure?: boolean;
 }
 
 interface RunNodeScriptOptions {
@@ -310,8 +305,7 @@ function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env
     noWrapper: false,
     quiet: false,
     verbose: false,
-    gnosisRepo: env.TLH_GNOSIS_REPO || DEFAULT_GNOSIS_REPO,
-    gnosisVersion: env.TLH_GNOSIS_VERSION || DEFAULT_GNOSIS_VERSION,
+    ...gnosisDefaults(env),
     packageSourceInput: env.TLH_PACKAGE_SOURCE || "",
     updateTrackInput: env.TLH_UPDATE_TRACK || "",
     rawBaseInput: env.TLH_RAW_BASE || "",
@@ -750,7 +744,7 @@ function gitCheckoutIo(config: InstallConfig) {
     runCommand: (
       _gitConfig: GitInstallConfig,
       commandArgs: string[],
-      options?: { cwd?: string; env?: NodeJS.ProcessEnv },
+      options?: CommandEnvironment,
     ) => runCommand(config, commandArgs, options),
     runInDir: (_gitConfig: GitInstallConfig, dir: string, commandArgs: string[]) =>
       runCommand(config, commandArgs, { cwd: dir }),
@@ -759,7 +753,7 @@ function gitCheckoutIo(config: InstallConfig) {
     warn,
     onInstrumentationEvent: (event: gitInstall.GitCheckoutInstrumentationEvent) => {
       if (config.env.TLH_INSTALL_RECONCILIATION_TRACE === "1") {
-        log(config, `TLH_INSTALL_RECONCILIATION_EVENT ${JSON.stringify(event)}`);
+        log(config, `${gitInstall.RECONCILIATION_EVENT_PREFIX}${JSON.stringify(event)}`);
       }
     },
   };
@@ -1106,6 +1100,12 @@ function installHarnessPackage(config: InstallConfig): void {
     repo: managedPackageSpec.repo,
     label: "The Last Harness package checkout",
     missingMessage: `expected installed package checkout not found or invalid: ${managedPackageSpec.targetDir}`,
+    releaseRef: followedRelease(config),
+    mayReuse:
+      !config.noSettings &&
+      config.repo === DEFAULT_REPO &&
+      configuredPackageSource(config.settingsPath, piPackageSource) !== undefined,
+    saveSource: () => saveConfiguredPackageSource(config, piPackageSource),
   };
   gitInstall.installManagedGitCheckout(
     { ...config, npmCommand },
@@ -1476,6 +1476,10 @@ function updateNonCriticalDefaultExtensions(
       "MCP adapter cutover is held; skipping the settings-wide extension refresh and updating only non-MCP defaults.",
     );
     return updateDefaultExtensionSourcesBestEffort(config, sources);
+  }
+  if (!config.dryRun && extensionRefreshHasNoWork(config)) {
+    verboseLog(config, "Every package is pinned; skipping the settings-wide extension refresh.");
+    return 0;
   }
   if (config.dryRun) {
     log(config, "Dry run: settings-wide extension refresh will run from merged settings.");
@@ -1971,6 +1975,7 @@ export {
   buildInstallConfig,
   expandPath,
   installDefaultExtensions,
+  installHarnessPackage,
   nodeVersionMeetsMinimum,
   preInstallNpmDefaultExtensions,
   repairStaleMcpAdapter,

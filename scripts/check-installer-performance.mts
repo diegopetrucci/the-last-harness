@@ -24,6 +24,10 @@ import {
   REPOSITORY,
 } from "./lib/check-installer-performance-workspace.mjs";
 import {
+  type GitCheckoutInstrumentationEvent,
+  RECONCILIATION_EVENT_PREFIX,
+} from "./lib/tlh-install-git.mjs";
+import {
   createReadinessObserver,
   observeReadinessChunk,
   stripTerminalNoise,
@@ -82,8 +86,7 @@ interface PhaseMeasurementMap {
   [phase: string]: PhaseMeasurement;
 }
 
-export type ReconciliationEvent =
-  import("./lib/tlh-install-git.mjs").GitCheckoutInstrumentationEvent;
+export type ReconciliationEvent = GitCheckoutInstrumentationEvent;
 
 export type ReconciliationAvailability = "available" | "no-summary" | "no-trace";
 
@@ -100,9 +103,11 @@ export interface ReconciliationObservation {
   tlhPackageManagerInstalls: number | null;
 }
 
+type ProcessExit = Pick<ProcessResult, "code" | "signal" | "timedOut">;
+
 interface InstallerMeasurement {
   wallMs: number;
-  exit: { code: number | null; signal: string | null; timedOut: boolean };
+  exit: ProcessExit;
   phases: PhaseMeasurementMap;
   reconciliation: ReconciliationObservation;
   success: boolean;
@@ -115,7 +120,7 @@ interface LaunchMeasurement {
   headerMs: number | null;
   footerMs: number | null;
   ready: boolean;
-  exit: { code: number | null; signal: string | null; timedOut: boolean };
+  exit: ProcessExit;
   diagnostics: string[];
 }
 
@@ -359,7 +364,6 @@ function excerptOutput(text: string): string {
   return lines.length === 0 ? "(no output captured)" : lines.slice(-12).join("\n");
 }
 
-const RECONCILIATION_EVENT_PREFIX = "TLH_INSTALL_RECONCILIATION_EVENT ";
 const RECONCILIATION_EVENT_TYPES = new Set([
   "pi-reconciliation",
   "tlh-repair",
@@ -463,10 +467,7 @@ export function parseReconciliationObservation(
   };
 }
 
-function diagnoseReadinessFailure(
-  state: ReadinessObservationState,
-  status: { code: number | null; signal: string | null; timedOut: boolean },
-): string[] {
+function diagnoseReadinessFailure(state: ReadinessObservationState, status: ProcessExit): string[] {
   const diagnostics: string[] = [];
   if (state.headerMs === undefined) diagnostics.push("TLH header marker was not observed");
   if (state.footerMs === undefined) diagnostics.push("TLH footer marker was not observed");
@@ -839,7 +840,7 @@ export function parseBundledNpmPins(jsonText: string): NpmPinSet {
 }
 
 export function compareBundledNpmPins(before: NpmPinSet, after: NpmPinSet): PinChange {
-  const packages: Array<{ name: string; from: string; to: string }> = [];
+  const packages: PinChange["packages"] = [];
   for (const [name, from] of before.packages) {
     const to = after.packages.get(name);
     if (to && to !== from) packages.push({ name, from, to });

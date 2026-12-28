@@ -78,11 +78,13 @@ export function registerTmpdirCleanup(tmpdirRoot) {
   };
 }
 
+/** @typedef {{ shard: number; shardStr: string }} ShardIdentity */
+
 /**
  * Parse and validate the shard argument (must be "<N>/2" with N in 1..2).
  *
  * @param {string | undefined} shardArg
- * @returns {{ shard: number; shardStr: string }}
+ * @returns {ShardIdentity}
  */
 export function parseShard(shardArg) {
   const match = /^(\d+)\/(\d+)$/.exec(shardArg ?? "");
@@ -118,7 +120,7 @@ export function parseLaneLayout(value) {
  *
  * @param {string[]} [argv]
  * @param {Record<string, string | undefined>} [env]
- * @returns {{ shard: number; shardStr: string; laneLayout: "baseline" | "experimental" }}
+ * @returns {ShardIdentity & { laneLayout: "baseline" | "experimental" }}
  */
 export function parseShardRunnerOptions(argv = process.argv.slice(2), env = process.env) {
   const [shardArg, ...options] = argv;
@@ -210,7 +212,7 @@ export function buildLanes(
    * @param {string} lane
    * @param {number} index
    * @param {string} suite
-   * @returns {{ commandEnv: Record<string, string | undefined> | undefined; timing: { suite: string; eventFile: string } | undefined }}
+   * @returns {{ commandEnv: Record<string, string | undefined> | undefined; timing: import("./ci-timings.mjs").TimingCommandFiles | undefined }}
    */
   const timingFor = (lane, index, suite) => {
     if (!config) return { commandEnv: undefined, timing: undefined };

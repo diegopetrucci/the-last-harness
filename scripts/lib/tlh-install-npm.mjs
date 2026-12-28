@@ -4,9 +4,13 @@ import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { disabledDefaultExtensionIds, packageIdentity, packageSourceOf, readDefaultExtensions, } from "./default-extensions.mjs";
 import { evaluateMcpAdapterCutover, mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./mcp-adapter-cutover.mjs";
+import { packageSourceInstallDir, packageSourcePiSource, piUpdateMarkerPath, } from "./tlh-install-package-source.mjs";
 import { assertProfilePathWithinAgent, isSymlink } from "./tlh-install-paths.mjs";
-import { readJsonFile } from "./tlh-install-utils.mjs";
-const EXACT_NPM_VERSION_RE = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+import { invalidJsonMessage, isPinnedTagRef, readJsonFile } from "./tlh-install-utils.mjs";
+import { commitSettings, settingsSnapshotText, snapshotSettings } from "./tlh-settings-cas.mjs";
+// The grammar of semver.org, which Pi applies too. npm allows a tag such as 1.2.3-a..b that only
+// looks like a version, and a tag can move. The same goes for more than 256 characters.
+const EXACT_NPM_VERSION_RE = /^(?=.{1,256}$)v?(?:0|[1-9]\d{0,14})(?:\.(?:0|[1-9]\d{0,14})){2}(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const NPM_PREINSTALL_STAGE_PREFIX = ".tlh-npm-defaults-";
 // Read a settings file for a gate-check layer.  Returns:
 //   { kind: "absent" }   — file does not exist (ENOENT); contributes no hold
@@ -140,6 +144,76 @@ export function pinnedNpmInstallPresent(config, source, io) {
     }
     io.verboseLog(`Skipping pi install for ${source}: pinned version already present in the npm root.`);
     return true;
+}
+/**
+ * The source configured for a package. Pi and the settings merge use the first entry that matches.
+ * Pi fails on an entry without a source, so nothing counts as configured next to one.
+ */
+export function configuredPackageSource(settingsPath, source) {
+    const settings = readSettingsLayerForInstall(settingsPath);
+    if (settings.kind !== "settings" || !Array.isArray(settings.value.packages))
+        return undefined;
+    if (!settings.value.packages.every(packageSourceOf))
+        return undefined;
+    const identity = packageIdentity(source);
+    return packageSourceOf(settings.value.packages.find((entry) => packageIdentity(entry) === identity));
+}
+/**
+ * Names the installed source in the settings, as Pi does right after an install. Without this, a run
+ * that fails before the settings merge would leave settings that take the checkout back. The
+ * installer has backed the settings up by then.
+ */
+export function saveConfiguredPackageSource({ settingsPath, homeDir }, source) {
+    const snapshot = snapshotSettings(settingsPath, { homeDir });
+    const text = settingsSnapshotText(snapshot) ?? "";
+    let settings;
+    try {
+        settings = JSON.parse(text);
+    }
+    catch (error) {
+        throw new Error(invalidJsonMessage(settingsPath, text, error));
+    }
+    const identity = packageIdentity(source);
+    const index = settings.packages.findIndex((entry) => packageIdentity(entry) === identity);
+    if (index === -1)
+        throw new Error(`${source} is no longer in the settings`);
+    const entry = settings.packages[index];
+    if (packageSourceOf(entry) === source)
+        return;
+    settings.packages[index] = typeof entry === "string" ? source : { ...entry, source };
+    commitSettings(settingsPath, snapshot, `${JSON.stringify(settings, null, 2)}\n`, { homeDir });
+}
+/** Pi runs in the profile directory, so a .pi folder there adds a second layer of settings. */
+function profileHasProjectSettings(agentDir) {
+    return readSettingsLayerForInstall(join(agentDir, ".pi", "settings.json")).kind !== "absent";
+}
+/** The release this install follows, unless its ref may be a branch or Pi has settings TLH ignores. */
+export function followedRelease(config) {
+    const followsTag = ["latest-release", "pinned-tag"].includes(config.updateTrack);
+    if (!followsTag || !isPinnedTagRef(config.ref))
+        return undefined;
+    return profileHasProjectSettings(config.agentDir) ? undefined : config.ref;
+}
+/**
+ * True when `pi update --extensions` has nothing to do. Pi skips exact npm pins there (split into
+ * name and version as below). This run has already installed the harness package, so Pi would go
+ * back to it only to finish a clean install that failed.
+ */
+export function extensionRefreshHasNoWork(config) {
+    const settings = readSettingsLayerForInstall(config.settingsPath);
+    if (settings.kind !== "settings" || profileHasProjectSettings(config.agentDir))
+        return false;
+    if (!Array.isArray(settings.value.packages))
+        return false;
+    const checkout = packageSourceInstallDir(config.packageSource, config);
+    if (checkout && existsSync(piUpdateMarkerPath(checkout)))
+        return false;
+    const installedSource = packageSourcePiSource(config.packageSource, config);
+    return settings.value.packages.every((entry) => {
+        const source = packageSourceOf(entry);
+        const version = /^npm:@?[^@]+@(.+)$/.exec(source ?? "")?.[1];
+        return source === installedSource || EXACT_NPM_VERSION_RE.test(version ?? "");
+    });
 }
 function readNpmPreinstallSettings(config, io) {
     try {

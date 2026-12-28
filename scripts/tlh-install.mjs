@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // Generated from scripts/tlh-install.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, } from "node:fs";
@@ -13,8 +12,8 @@ import { packageIdentity, readDefaultExtensions } from "./lib/default-extensions
 import { mcpAdapterPackageIdentities, MCP_ADAPTER_CUTOVER_EXTENSION_ID, } from "./lib/mcp-adapter-cutover.mjs";
 import { acquireProfileOperation, assertSafeSettingsTarget, copySafeProfileFile, ensureSafeProfileDir, isSymlink, RUNTIME_COMPILE_CACHE, isManagedWrapperFile, validateInstallerTargets, } from "./lib/tlh-install-paths.mjs";
 import { LEGACY_MANAGED_PROFILE_ARTIFACTS, cleanupLegacyManagedProfileArtifacts as cleanupLegacyManagedProfileArtifactsImpl, cleanupOldSettingsBackups as cleanupOldSettingsBackupsImpl, backupExistingSettingsBeforePiInstall as backupExistingSettingsBeforePiInstallImpl, reclaimRetiredExtensionResidues as reclaimRetiredExtensionResiduesImpl, pruneAndPrewarmRuntimeCompileCache as pruneRuntimeCache, } from "./lib/tlh-install-profile-cleanup.mjs";
-import { mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, } from "./lib/tlh-install-npm.mjs";
-import { MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, nodeVersionMeetsMinimum, isPinnedTagRef, validateUpdateTarget, verifyPinnedInstaller, outputLines, readConfiguredNpmCommand, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
+import { configuredPackageSource, extensionRefreshHasNoWork, followedRelease, mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, saveConfiguredPackageSource, } from "./lib/tlh-install-npm.mjs";
+import { DEFAULT_GNOSIS_REPO, DEFAULT_GNOSIS_VERSION, DEFAULT_REPO, MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, gnosisDefaults, nodeVersionMeetsMinimum, isPinnedTagRef, validateUpdateTarget, verifyPinnedInstaller, outputLines, readConfiguredNpmCommand, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
 import { TLH_SUBAGENT_PROMPTS, captureManagedRetiredSubagentPackages, captureRetiredSubagentNpmCommand, cleanupManagedRetiredSubagentPackages, copyTlhSubagentPrompts, defaultExtensionsRequireCriticalInstall as defaultExtensionsFileRequiresCriticalInstall, findTlhSubagentsDir as findTlhSubagentsDirFromSources, formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, missingTlhSubagentPrompts, } from "./lib/tlh-install-subagents.mjs";
 import { applyMcpAdapterAutoCutover, captureMcpAdapterAutoCutover, repairMcpAdapterExactPin, } from "./lib/mcp-adapter-repair.mjs";
 import { configureHerdrPrograms } from "./lib/tlh-install-herdr-app.mjs";
@@ -24,10 +23,8 @@ import { findLocalRepoDir, ensureSupportFilesPrepared, installableSupportFilesAr
 import { formatSupportFileManifest, installableSupportFiles, supportFileManifest, } from "./lib/tlh-install-support-manifest.mjs";
 import { PI_PACKAGE_NAME, RUNTIME_MARKER_FILENAME, runtimeDirForAgent, runtimePiPath, RUNTIME_MARKER_SCHEMA_VERSION, provisionPiRuntime, readRuntimeMarker, } from "./lib/tlh-install-runtime.mjs";
 const DEFAULT_REF = "main";
-const PINNED_PI_VERSION = "1.12.0";
 // Keep in sync with TLH_PINNED_PI_VERSION in install.sh.
-const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
-const DEFAULT_GNOSIS_VERSION = "0.5.5";
+const PINNED_PI_VERSION = "1.12.0";
 const DEFAULT_WRAPPER_NAME = "tlh";
 // Runtime prefix layout after lockfile-based provisioning (npm ci staged swap):
 // the only top-level entries a TLH-owned runtime prefix should contain are
@@ -118,8 +115,7 @@ function parseArgs(argv, env = process.env) {
         noWrapper: false,
         quiet: false,
         verbose: false,
-        gnosisRepo: env.TLH_GNOSIS_REPO || DEFAULT_GNOSIS_REPO,
-        gnosisVersion: env.TLH_GNOSIS_VERSION || DEFAULT_GNOSIS_VERSION,
+        ...gnosisDefaults(env),
         packageSourceInput: env.TLH_PACKAGE_SOURCE || "",
         updateTrackInput: env.TLH_UPDATE_TRACK || "",
         rawBaseInput: env.TLH_RAW_BASE || "",
@@ -489,7 +485,7 @@ function gitCheckoutIo(config) {
         warn,
         onInstrumentationEvent: (event) => {
             if (config.env.TLH_INSTALL_RECONCILIATION_TRACE === "1") {
-                log(config, `TLH_INSTALL_RECONCILIATION_EVENT ${JSON.stringify(event)}`);
+                log(config, `${gitInstall.RECONCILIATION_EVENT_PREFIX}${JSON.stringify(event)}`);
             }
         },
     };
@@ -764,6 +760,11 @@ function installHarnessPackage(config) {
         repo: managedPackageSpec.repo,
         label: "The Last Harness package checkout",
         missingMessage: `expected installed package checkout not found or invalid: ${managedPackageSpec.targetDir}`,
+        releaseRef: followedRelease(config),
+        mayReuse: !config.noSettings &&
+            config.repo === DEFAULT_REPO &&
+            configuredPackageSource(config.settingsPath, piPackageSource) !== undefined,
+        saveSource: () => saveConfiguredPackageSource(config, piPackageSource),
     };
     gitInstall.installManagedGitCheckout({ ...config, npmCommand }, checkoutOptions, () => runIsolatedPi(config, [absolutePiCmd(config), "install", piPackageSource]), checkoutIo);
 }
@@ -1053,6 +1054,10 @@ function updateNonCriticalDefaultExtensions(config, sources, { mcpAdapterHeld = 
     if (mcpAdapterHeld) {
         verboseLog(config, "MCP adapter cutover is held; skipping the settings-wide extension refresh and updating only non-MCP defaults.");
         return updateDefaultExtensionSourcesBestEffort(config, sources);
+    }
+    if (!config.dryRun && extensionRefreshHasNoWork(config)) {
+        verboseLog(config, "Every package is pinned; skipping the settings-wide extension refresh.");
+        return 0;
     }
     if (config.dryRun) {
         log(config, "Dry run: settings-wide extension refresh will run from merged settings.");
@@ -1471,4 +1476,4 @@ if (isMainModule()) {
         process.exitCode = 1;
     });
 }
-export { LEGACY_MANAGED_PROFILE_ARTIFACTS, MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, RUNTIME_MARKER_FILENAME, RUNTIME_OWNED_TOPLEVEL, assertSupportedNodeRuntime, buildInstallConfig, expandPath, installDefaultExtensions, nodeVersionMeetsMinimum, preInstallNpmDefaultExtensions, repairStaleMcpAdapter, parseArgs, run, usage, validateInputs, };
+export { LEGACY_MANAGED_PROFILE_ARTIFACTS, MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, RUNTIME_MARKER_FILENAME, RUNTIME_OWNED_TOPLEVEL, assertSupportedNodeRuntime, buildInstallConfig, expandPath, installDefaultExtensions, installHarnessPackage, nodeVersionMeetsMinimum, preInstallNpmDefaultExtensions, repairStaleMcpAdapter, parseArgs, run, usage, validateInputs, };

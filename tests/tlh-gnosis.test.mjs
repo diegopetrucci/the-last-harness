@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
 
+import { DEFAULT_GNOSIS_REPO, DEFAULT_GNOSIS_VERSION } from "../scripts/lib/tlh-install-utils.mjs";
 import { makeInjectedScripts } from "./support/settings-cas-inject.mjs";
 
 const _tmpDirs = [];
@@ -95,13 +96,15 @@ test("install-managed dry-run uses the pinned default Gnosis release", () => {
       "--dry-run",
       "install-managed",
     ],
-    { env: { HOME: fixture.home } },
+    { env: { HOME: fixture.home, TLH_GNOSIS_REPO: "", TLH_GNOSIS_VERSION: "" } },
   );
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(
+  assert.ok(
+    result.stderr.includes(
+      `Would download Gnosis ${DEFAULT_GNOSIS_VERSION} from https://github.com/${DEFAULT_GNOSIS_REPO}`,
+    ),
     result.stderr,
-    /Would download Gnosis 0\.5\.5 from https:\/\/github\.com\/skorokithakis\/gnosis/,
   );
   assert.equal(result.stdout.trim(), join(fixture.agent, "bin", "gn"));
 });
@@ -110,9 +113,17 @@ test("help shows the pinned default Gnosis release", () => {
   const result = runGnosis(["--help"]);
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(
+  assert.ok(
+    result.stdout.includes(
+      `--gnosis-version <v> Gnosis version to install (default: ${DEFAULT_GNOSIS_VERSION})`,
+    ),
     result.stdout,
-    /--gnosis-version <v> Gnosis version to install \(default: 0\.5\.5\)/,
+  );
+  assert.ok(
+    result.stdout.includes(
+      `--gnosis-repo <r>    Gnosis GitHub repo, owner/name (default: ${DEFAULT_GNOSIS_REPO})`,
+    ),
+    result.stdout,
   );
 });
 
@@ -123,13 +134,13 @@ test("install-managed dry-run still honors TLH_GNOSIS_VERSION and CLI overrides"
   const envOverride = runGnosis(
     ["--agent-dir", fixture.agent, "--target", target, "--dry-run", "install-managed"],
     {
-      env: { HOME: fixture.home, TLH_GNOSIS_VERSION: "latest" },
+      env: { HOME: fixture.home, TLH_GNOSIS_VERSION: "latest", TLH_GNOSIS_REPO: "example/gnosis" },
     },
   );
   assert.equal(envOverride.status, 0, envOverride.stderr);
   assert.match(
     envOverride.stderr,
-    /Would download latest compatible release from https:\/\/github\.com\/skorokithakis\/gnosis/,
+    /Would download latest compatible release from https:\/\/github\.com\/example\/gnosis/,
   );
 
   const cliOverride = runGnosis(
@@ -140,15 +151,19 @@ test("install-managed dry-run still honors TLH_GNOSIS_VERSION and CLI overrides"
       target,
       "--gnosis-version",
       "0.5.2",
+      "--gnosis-repo",
+      "fork/gnosis",
       "--dry-run",
       "install-managed",
     ],
-    { env: { HOME: fixture.home, TLH_GNOSIS_VERSION: "latest" } },
+    {
+      env: { HOME: fixture.home, TLH_GNOSIS_VERSION: "latest", TLH_GNOSIS_REPO: "example/gnosis" },
+    },
   );
   assert.equal(cliOverride.status, 0, cliOverride.stderr);
   assert.match(
     cliOverride.stderr,
-    /Would download Gnosis 0\.5\.2 from https:\/\/github\.com\/skorokithakis\/gnosis/,
+    /Would download Gnosis 0\.5\.2 from https:\/\/github\.com\/fork\/gnosis/,
   );
 });
 

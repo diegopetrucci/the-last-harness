@@ -9,9 +9,9 @@
  * record leaves the lease held, which becomes `abandoned` (permanent refusal)
  * once the owners die. Nothing here ever signals a process.
  */
+import type { SessionLeaseUpdate } from "../shared/session-record.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ContextUsageDiagnostics } from "../../shared/types.ts";
 import {
   acquireSessionLease,
   createSessionRecord,
@@ -27,10 +27,7 @@ import {
 import { describeSessionRefusal, type SessionRefusal } from "../shared/session-admission.ts";
 import { supportsOwnedProcessGroupCleanup } from "../shared/process-group-cleanup.ts";
 
-export interface AttemptLeaseProgress {
-  activeRuntimeMs?: number;
-  contextUsage?: ContextUsageDiagnostics;
-}
+export type AttemptLeaseProgress = Pick<SessionLeaseUpdate, "activeRuntimeMs" | "contextUsage">;
 
 export interface AttemptSessionLease {
   readonly sessionFile: string;

@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { MCPORTER_EXTENSION_ID, defaultExtensionPackageIdentities, packageIdentity, packageSourceOf, readDefaultExtensions, } from "./default-extensions.mjs";
+import { MCPORTER_EXTENSION_ID, defaultExtensionPackageIdentities, npmPackageReference, packageIdentity, packageSourceOf, readDefaultExtensions, } from "./default-extensions.mjs";
 import { criticalGitSourceSpec, parseGitSource, packageSourceInstallDir, } from "./tlh-install-package-source.mjs";
 export const MCP_ADAPTER_CUTOVER_EXTENSION_ID = MCPORTER_EXTENSION_ID;
 export const MCP_ADAPTER_NATIVE_MAJOR = 5;
@@ -47,14 +47,8 @@ function isErrno(error, code) {
  * prove without importing a semver range parser into the startup guard.
  */
 function parseBoundedNpmSelector(source) {
-    const trimmed = source.trim();
-    if (!trimmed.startsWith("npm:"))
-        return undefined;
-    const identity = packageIdentity(trimmed);
-    if (!identity || identity === trimmed)
-        return undefined;
-    const selector = trimmed.slice(identity.length);
-    const match = selector.match(/^@([~^])(\d+)(?:\.(\d+))?(?:\.(\d+))?$/);
+    const selector = npmPackageReference(source)?.selector;
+    const match = selector?.match(/^([~^])(\d+)(?:\.(\d+))?(?:\.(\d+))?$/);
     if (!match)
         return undefined;
     const operator = match[1];
@@ -85,27 +79,15 @@ function versionSatisfiesBoundedNpmSelector(version, selector) {
     return (compareVersions(version, selector.lower) >= 0 && compareVersions(version, selector.upper) < 0);
 }
 function exactSourceVersion(source) {
-    const trimmed = source.trim();
-    if (trimmed.startsWith("npm:")) {
-        const identity = packageIdentity(trimmed);
-        if (!identity?.startsWith("npm:"))
-            return undefined;
-        const packageName = identity.slice("npm:".length);
-        const spec = trimmed.slice("npm:".length);
-        if (!spec.startsWith(`${packageName}@`))
-            return undefined;
-        return parseReleaseVersion(spec.slice(packageName.length + 1));
-    }
-    const parsed = parseGitSource(trimmed);
+    const npm = npmPackageReference(source);
+    if (npm)
+        return parseReleaseVersion(npm.selector);
+    const parsed = parseGitSource(source);
     return parsed ? parseReleaseVersion(parsed.ref) : undefined;
 }
 function hasExplicitUnresolvedVersionSelector(source) {
-    const trimmed = source.trim();
-    if (trimmed.startsWith("npm:")) {
-        const identity = packageIdentity(trimmed);
-        return identity !== undefined && identity !== trimmed;
-    }
-    return parseGitSource(trimmed)?.ref !== undefined;
+    const npm = npmPackageReference(source);
+    return npm ? npm.selector !== undefined : parseGitSource(source)?.ref !== undefined;
 }
 function hasObviousNativeIntent(source) {
     const bounded = parseBoundedNpmSelector(source);
