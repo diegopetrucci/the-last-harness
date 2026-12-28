@@ -1,4 +1,5 @@
 // Generated from extensions/shared/subagent-overrides.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { parseSettingsJson } from "./settings-json.js";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -43,14 +44,13 @@ export function readSubagentSettingsFile(filePath) {
     }
     let parsed;
     try {
-        const normalizedRaw = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
-        parsed = JSON.parse(normalizedRaw);
+        parsed = parseSettingsJson(raw);
     }
     catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         throw new Error(`Failed to parse settings file '${filePath}': ${message}`, { cause: error });
     }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    if (!parsed) {
         throw new Error(`Settings file '${filePath}' must contain a JSON object.`);
     }
     return parsed;

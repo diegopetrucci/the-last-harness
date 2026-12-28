@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/extension/external-package-guard.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { parseSettingsJson } from "../../../shared/settings-json.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 const EXTERNAL_SUBAGENT_PACKAGE_SOURCES = Object.freeze([
@@ -71,12 +72,12 @@ export function externalSubagentPackageIdentity(entry) {
 function settingsMatches(settingsPath, scope) {
     let settings;
     try {
-        settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+        settings = parseSettingsJson(fs.readFileSync(settingsPath, "utf8"));
     }
     catch {
         return [];
     }
-    if (!isPlainObject(settings) || !Array.isArray(settings.packages))
+    if (!settings || !Array.isArray(settings.packages))
         return [];
     const matches = [];
     const seen = new Set();
