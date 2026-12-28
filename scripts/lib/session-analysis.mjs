@@ -12,6 +12,7 @@
  * This module is for out-of-process CLI use only.  Do NOT import it
  * from the extension startup path.
  */
+import { RUN_HISTORY_FILENAME } from "../../extensions/shared/session-files.js";
 import { mapWithConcurrency } from "../../extensions/shared/map-with-concurrency.js";
 import { createHash } from "node:crypto";
 import { parseProviderModelReference } from "../../extensions/the-last-harness/model-defaults.js";
@@ -44,7 +45,7 @@ function assertNotRunHistory(filePath) {
         // Fall back to the literal path for the basename check.
         resolved = filePath;
     }
-    if (basename(resolved) === "run-history.jsonl") {
+    if (basename(resolved) === RUN_HISTORY_FILENAME) {
         throw new Error(`Refusing to open run-history.jsonl: the Pi runtime truncates that file on read. ` +
             `Resolve using a session-specific path instead. Attempted path: ${filePath}`);
     }

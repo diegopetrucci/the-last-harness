@@ -30,6 +30,7 @@ import {
   type SubagentAnalysisOutput,
 } from "./lib/session-analysis.mjs";
 import { resolveTlhAgentDir } from "./lib/tlh-install-utils.mjs";
+import { SUBAGENT_ARTIFACTS_DIR, isSessionFileName } from "../extensions/shared/session-files.js";
 import { computeMedian } from "../extensions/the-last-harness/tool-pairing.js";
 
 // ---------------------------------------------------------------------------
@@ -44,9 +45,6 @@ const SCHEMA_VERSION = "1";
  */
 const TIMING_QUALITY_NOTE =
   "observedLatencyMs is wall-clock between recorded events; includes queueing, subprocess startup, streaming, supervisor pauses, and in-tool retries. It is not execution time.";
-
-/** Filename that must never be read. */
-const RUN_HISTORY_FILENAME = "run-history.jsonl";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -217,7 +215,7 @@ interface DiscoveryResult {
 
 /**
  * Recursively enumerate all .jsonl files under `dir`, excluding
- * run-history.jsonl at every level.  Returns absolute paths and a count of
+ * run-history.jsonl and subagent-artifacts at every level.  Returns absolute paths and a count of
  * directories that could not be read.
  */
 function findSessionFiles(dir: string): DiscoveryResult {
@@ -233,14 +231,11 @@ function findSessionFiles(dir: string): DiscoveryResult {
   for (const entry of entries) {
     const fullPath = join(dir, entry.name);
     if (entry.isDirectory()) {
+      if (entry.name === SUBAGENT_ARTIFACTS_DIR) continue;
       const sub = findSessionFiles(fullPath);
       files.push(...sub.files);
       unreadableDirectories += sub.unreadableDirectories;
-    } else if (
-      entry.isFile() &&
-      entry.name.endsWith(".jsonl") &&
-      entry.name !== RUN_HISTORY_FILENAME
-    ) {
+    } else if (entry.isFile() && isSessionFileName(entry.name)) {
       files.push(fullPath);
     }
   }

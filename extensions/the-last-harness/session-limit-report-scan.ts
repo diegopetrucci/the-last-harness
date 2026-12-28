@@ -1,3 +1,4 @@
+import { SUBAGENT_ARTIFACTS_DIR, isSessionFileName } from "../shared/session-files.js";
 import { createReadStream, type Dirent, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -5,9 +6,6 @@ import type { TlhSubscriptionUsageSnapshot } from "./types.js";
 
 // Default session-limit window duration: 5 hours in milliseconds.
 const DEFAULT_WINDOW_DURATION_MS = 5 * 60 * 60 * 1000;
-
-// Subagent artifacts directory name — never treated as session content.
-const SUBAGENT_ARTIFACTS_DIR = "subagent-artifacts";
 
 /**
  * Resolved session-limit time window.
@@ -99,7 +97,7 @@ export function discoverSessionFiles(
   let projectDirs: string[];
   try {
     projectDirs = readdirSync(sessionsRoot, { withFileTypes: true, encoding: "utf8" })
-      .filter((entry) => entry.isDirectory())
+      .filter((entry) => entry.isDirectory() && entry.name !== SUBAGENT_ARTIFACTS_DIR)
       .map((entry) => join(sessionsRoot, entry.name));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -108,51 +106,14 @@ export function discoverSessionFiles(
   }
 
   for (const projectDir of projectDirs) {
-    collectSessionFilesFromProjectDir(projectDir, windowStartMs, files, caveats);
+    collectSessionFilesRecursive(projectDir, windowStartMs, files, caveats, true);
   }
 
   return { files, caveats };
 }
 
 /**
- * Recursively collect session .jsonl files from a project directory, honouring
- * the subagent-artifacts exclusion and mtime pruning.
- */
-function collectSessionFilesFromProjectDir(
-  projectDir: string,
-  windowStartMs: number,
-  files: string[],
-  caveats: string[],
-): void {
-  let entries: Dirent<string>[];
-  try {
-    entries = readdirSync(projectDir, { withFileTypes: true, encoding: "utf8" });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    caveats.push(`Could not read project directory: ${message}`);
-    return;
-  }
-
-  for (const entry of entries) {
-    const entryPath = join(projectDir, entry.name);
-
-    if (entry.isDirectory()) {
-      // Never descend into subagent-artifacts.
-      if (entry.name === SUBAGENT_ARTIFACTS_DIR) {
-        continue;
-      }
-      collectSessionFilesRecursive(entryPath, windowStartMs, files, caveats);
-      continue;
-    }
-
-    if (entry.isFile() && entry.name.endsWith(".jsonl")) {
-      collectIfFresh(entryPath, windowStartMs, files, caveats);
-    }
-  }
-}
-
-/**
- * Recursively collect .jsonl files from a subdirectory (used for subagent child sessions).
+ * Collect primary and nested child sessions.
  * Excludes subagent-artifacts at every level.
  */
 function collectSessionFilesRecursive(
@@ -160,13 +121,14 @@ function collectSessionFilesRecursive(
   windowStartMs: number,
   files: string[],
   caveats: string[],
+  projectRoot = false,
 ): void {
   let entries: Dirent<string>[];
   try {
     entries = readdirSync(dir, { withFileTypes: true, encoding: "utf8" });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    caveats.push(`Could not read directory: ${message}`);
+    caveats.push(`Could not read ${projectRoot ? "project " : ""}directory: ${message}`);
     return;
   }
 
@@ -181,7 +143,7 @@ function collectSessionFilesRecursive(
       continue;
     }
 
-    if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+    if (entry.isFile() && isSessionFileName(entry.name)) {
       collectIfFresh(entryPath, windowStartMs, files, caveats);
     }
   }

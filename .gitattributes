@@ -68,6 +68,7 @@ extensions/shared/settings-json.js linguist-generated=true
 extensions/shared/subagent-overrides.js linguist-generated=true
 extensions/shared/quiet-glimpse.js linguist-generated=true
 extensions/shared/map-with-concurrency.js linguist-generated=true
+extensions/shared/session-files.js linguist-generated=true
 extensions/shared/subagent-temp-root.js linguist-generated=true
 extensions/shared/subagent-restore-contract.js linguist-generated=true
 extensions/shared/thinking-levels.js linguist-generated=true
