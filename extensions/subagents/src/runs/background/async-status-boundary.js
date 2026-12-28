@@ -111,6 +111,29 @@ function validateOptionalFiniteFields(asyncDir, statusPath, value, fields, prefi
             throw invalidStatus(asyncDir, statusPath, `${prefix}${field} must be a finite number.`);
     }
 }
+export function validateStatusProjection(status, asyncDir, statusPath) {
+    const invalid = (message) => invalidStatus(asyncDir, statusPath, message);
+    if (status.currentStep !== undefined &&
+        (!Number.isSafeInteger(status.currentStep) ||
+            status.currentStep < 0 ||
+            (status.steps?.length && status.currentStep >= status.steps.length)))
+        throw invalid("currentStep is outside the step range.");
+    const versioned = status.lifecycleArtifactVersion === 1;
+    for (const row of [status, ...(status.steps ?? [])]) {
+        if (row.timedOut !== undefined && typeof row.timedOut !== "boolean")
+            throw invalid("timedOut must be a boolean.");
+        if (versioned &&
+            row.startedAt !== undefined &&
+            row.endedAt !== undefined &&
+            row.endedAt < row.startedAt)
+            throw invalid("endedAt precedes startedAt.");
+    }
+    if (!versioned)
+        return;
+    if (["complete", "completed", "cancelled", "failed", "paused"].includes(status.state) &&
+        status.steps?.some((step) => step.status === "running" || step.status === "pausing"))
+        throw invalid("A terminal run cannot have an active step.");
+}
 function validateCoreStatus(asyncDir, statusPath, value) {
     if (!isRecordValue(value))
         throw invalidStatus(asyncDir, statusPath, "status must be an object.");
@@ -228,6 +251,7 @@ function projectLegacyContinuationMetadata(status, rootWasContinued, continuedIn
 }
 export function parsePersistedAsyncStatus(value, asyncDir, statusPath) {
     validateCoreStatus(asyncDir, statusPath, value);
+    validateStatusProjection(value, asyncDir, statusPath);
     const status = value;
     const rootWasContinued = status.state === "continued";
     const continuedIndexes = (status.steps ?? [])

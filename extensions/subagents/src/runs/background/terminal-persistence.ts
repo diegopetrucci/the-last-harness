@@ -647,6 +647,8 @@ export function persistRunnerTerminalRun(input: TerminalPersistenceInput): void 
     );
     return;
   }
+  // A stale repair owns publication even after its artifact has been consumed.
+  if (input.statusPayload.resultPublisher === "reconciler") return;
   const resultPaused = resultPauseFromCanonicalStatus(input, preWritePaused);
   const startedAt = input.statusPayload.startedAt ?? input.overallStartTime;
   const endedAt = input.statusPayload.endedAt ?? input.runEndedAt;

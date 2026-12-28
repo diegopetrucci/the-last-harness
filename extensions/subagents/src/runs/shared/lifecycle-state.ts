@@ -25,6 +25,7 @@ import {
   CONTINUATION_PHASES,
   canonicalLifecycleState,
   canonicalLifecycleStepState,
+  validateStatusProjection,
 } from "../background/async-status-boundary.ts";
 import {
   carryMalformedAccounting,
@@ -340,6 +341,13 @@ export function writeNormalizedLifecycleStatus(
 ): AsyncStatus {
   const normalized = normalizeAsyncLifecycleStatus(status);
   const statusFile = path.join(asyncDir, "status.json");
+  if (normalized.lifecycleArtifactVersion === 1) {
+    for (const row of [normalized, ...(normalized.steps ?? [])]) {
+      if (row.startedAt !== undefined && row.endedAt !== undefined)
+        row.endedAt = Math.max(row.startedAt, row.endedAt);
+    }
+    validateStatusProjection(normalized, asyncDir, statusFile);
+  }
   writeAtomicJson(
     statusFile,
     rawEvidence === undefined ? normalized : carryMalformedAccounting(normalized, rawEvidence),
