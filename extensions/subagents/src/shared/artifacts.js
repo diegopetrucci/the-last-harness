@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/shared/artifacts.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { SUBAGENT_ARTIFACTS_DIR } from "../../../shared/session-files.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { DEFAULT_ARTIFACT_CONFIG, TEMP_ARTIFACTS_DIR, } from "./types.js";
@@ -100,7 +101,7 @@ export function getArtifactsDir(sessionFile, projectCwd) {
         return getProjectArtifactsDir(projectCwd);
     if (sessionFile) {
         const sessionDir = path.dirname(sessionFile);
-        return path.join(sessionDir, "subagent-artifacts");
+        return path.join(sessionDir, SUBAGENT_ARTIFACTS_DIR);
     }
     return TEMP_ARTIFACTS_DIR;
 }
@@ -195,7 +196,7 @@ export function cleanupAllArtifactDirs(maxAgeDays) {
         return;
     }
     for (const dir of dirs) {
-        const artifactsDir = path.join(sessionsBase, dir, "subagent-artifacts");
+        const artifactsDir = path.join(sessionsBase, dir, SUBAGENT_ARTIFACTS_DIR);
         try {
             cleanupOldArtifacts(artifactsDir, maxAgeDays);
         }

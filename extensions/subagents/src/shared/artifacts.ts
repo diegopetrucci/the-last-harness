@@ -1,3 +1,4 @@
+import { SUBAGENT_ARTIFACTS_DIR } from "../../../shared/session-files.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -142,7 +143,7 @@ export function getArtifactsDir(sessionFile: string | null, projectCwd?: string)
   if (projectCwd) return getProjectArtifactsDir(projectCwd);
   if (sessionFile) {
     const sessionDir = path.dirname(sessionFile);
-    return path.join(sessionDir, "subagent-artifacts");
+    return path.join(sessionDir, SUBAGENT_ARTIFACTS_DIR);
   }
   return TEMP_ARTIFACTS_DIR;
 }
@@ -271,7 +272,7 @@ export function cleanupAllArtifactDirs(maxAgeDays: number): void {
   }
 
   for (const dir of dirs) {
-    const artifactsDir = path.join(sessionsBase, dir, "subagent-artifacts");
+    const artifactsDir = path.join(sessionsBase, dir, SUBAGENT_ARTIFACTS_DIR);
     try {
       cleanupOldArtifacts(artifactsDir, maxAgeDays);
     } catch {

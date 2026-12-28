@@ -1,4 +1,5 @@
 // Generated from extensions/the-last-harness/model-visibility.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { parseSettingsJson } from "../shared/settings-json.js";
 import { InteractiveMode, ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { isRecord, readText, uniqueSorted } from "./common.js";
 import { safeTlhProfileFilePath } from "./profile-state.js";
@@ -89,8 +90,8 @@ function readTlhSettings() {
         return settingsPath ? {} : undefined;
     }
     try {
-        const parsed = JSON.parse(content.replace(/^\uFEFF/, ""));
-        return isRecord(parsed) ? parsed : {};
+        const parsed = parseSettingsJson(content);
+        return (parsed ?? {});
     }
     catch {
         return {};

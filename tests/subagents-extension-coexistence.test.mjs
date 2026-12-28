@@ -17,7 +17,10 @@ const extensionUrl = pathToFileURL(
   join(repoRoot, "extensions", "subagents", "src", "extension", "index.js"),
 ).href;
 
-function runPackageLoadScenario(t, { scope, packageEntry, hasUI = true, mode = "tui" }) {
+function runPackageLoadScenario(
+  t,
+  { scope, packageEntry, bom = false, hasUI = true, mode = "tui" },
+) {
   const root = mkdtempSync(join(tmpdir(), "tlh-subagents-coexistence-"));
   const agentDir = join(root, "agent");
   const projectDir = join(root, "project");
@@ -27,7 +30,10 @@ function runPackageLoadScenario(t, { scope, packageEntry, hasUI = true, mode = "
 
   const settingsPath =
     scope === "user" ? join(agentDir, "settings.json") : join(projectDir, ".pi", "settings.json");
-  writeFileSync(settingsPath, JSON.stringify({ packages: [packageEntry] }, null, 2));
+  writeFileSync(
+    settingsPath,
+    (bom ? "\uFEFF" : "") + JSON.stringify({ packages: [packageEntry] }, null, 2),
+  );
 
   const script = `
 		import registerSubagentExtension from ${JSON.stringify(extensionUrl)};
@@ -89,6 +95,12 @@ for (const scenario of [
     scope: "project",
     packageEntry: { source: "git:github.com/nicobailon/pi-subagents@v0.31.0" },
   },
+  ...["user", "project"].map((scope) => ({
+    name: scope + " settings with a leading BOM",
+    scope,
+    bom: true,
+    packageEntry: "npm:pi-subagents@0.29.0",
+  })),
 ]) {
   test(`bundled subagents package load defers for ${scenario.name}`, (t) => {
     const result = runPackageLoadScenario(t, scenario);
@@ -131,6 +143,18 @@ for (const scenario of [
     assert.match(result.stderr, /external pi-subagents package remains active in user settings/);
   });
 }
+
+test("GitHub tree URLs and trailing slashes retain the retired subagent identity", () => {
+  const identity = "git:github.com/diegopetrucci/pi-subagents";
+  for (const source of [
+    identity + "/",
+    identity + "/tree/release",
+    "https://github.com/diegopetrucci/pi-subagents/tree/v0.31.0",
+  ]) {
+    assert.equal(packageIdentity(source), identity);
+    assert.equal(externalSubagentPackageIdentity(source), identity);
+  }
+});
 
 test("coexistence and retirement package identities normalize consistently", () => {
   for (const source of [

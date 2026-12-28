@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import process from "node:process";
 import test from "node:test";
 
+import { discoverSessionFiles } from "../extensions/the-last-harness/session-limit-report-scan.js";
 import { makeTempDir } from "./test-fixture-helpers.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
@@ -625,6 +626,31 @@ test("tlh-sessions: enumerates child session files nested deeper than one level"
   const output = parseJsonOutput(result);
 
   assert.equal(output.coverage.filesScanned, 2, "must scan both parent and child session");
+});
+
+test("both session reports exclude history and debug artifacts while keeping nested children", (t) => {
+  const { agentDir, sessionsDir } = makeAgentFixture(t);
+  const primary = join(sessionsDir, "project");
+  const child = join(primary, "parent", "run-id", "run-0");
+  for (const [dir, id] of [
+    [primary, "parent"],
+    [child, "child"],
+  ]) {
+    const artifacts = join(dir, "subagent-artifacts");
+    mkdirSync(artifacts, { recursive: true });
+    writeFileSync(join(dir, "session.jsonl"), sessionHeaderLine(id) + "\n");
+    writeFileSync(join(dir, "run-history.jsonl"), sessionHeaderLine("history") + "\n");
+    writeFileSync(join(artifacts, "worker_transcript.jsonl"), sessionHeaderLine("debug") + "\n");
+  }
+  const output = parseJsonOutput(runSessions(agentDir));
+  assert.deepEqual(output.sessions.map((session) => session.sessionId).sort(), ["child", "parent"]);
+  assert.equal(output.coverage.filesDiscovered, 2);
+  const scan = discoverSessionFiles(sessionsDir, 0);
+  assert.deepEqual(scan.caveats, []);
+  assert.deepEqual(
+    scan.files.sort(),
+    [join(child, "session.jsonl"), join(primary, "session.jsonl")].sort(),
+  );
 });
 
 test("tlh-sessions: never reads run-history.jsonl", (t) => {

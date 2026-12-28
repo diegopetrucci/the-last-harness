@@ -163,6 +163,21 @@ test("launch telemetry maps unknown provider and primary-agent identifiers to cu
   assert.equal(event.payload["Tlh.PrimaryAgent.name"], "custom");
 });
 
+for (const enabled of [true, false]) {
+  test("launch telemetry respects enabled=" + enabled + " in BOM-prefixed settings", async (t) => {
+    const fixture = createIsolatedProfileFixture("tlh-launch-telemetry-test-", { test: t });
+    writeTelemetryState(fixture);
+    writeFileSync(
+      join(fixture.agent, "settings.json"),
+      "\uFEFF" + JSON.stringify({ tlh: { telemetry: { enabled } } }),
+    );
+    const requests = await captureLaunchPayload(fixture, async () => {
+      await sendTlhLaunchTelemetry({ version: "1.2.3", modelId: "gpt-4o" });
+    });
+    assert.equal(requests.length, enabled ? 1 : 0);
+  });
+}
+
 test("launch telemetry skips when the isolated profile has telemetry opt-out enabled", async (t) => {
   const fixture = createIsolatedProfileFixture("tlh-launch-telemetry-test-", { test: t });
   writeTelemetryState(fixture);
