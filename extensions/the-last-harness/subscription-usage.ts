@@ -1021,11 +1021,7 @@ class TlhSubscriptionUsageService {
 
     const target = targetResult.target;
     const cacheKey = target.cacheKey;
-    const activeCacheKey = this.activeCacheKeys.get(provider);
-    if (activeCacheKey && activeCacheKey !== cacheKey) {
-      this.clearProvider(provider);
-    }
-    this.activeCacheKeys.set(provider, cacheKey);
+    this.activateTarget(provider, cacheKey);
     const cached = this.snapshots.get(cacheKey);
     const lastAttempt = this.lastAttempts.get(cacheKey);
     if (!options.force && cached && nowMs - cached.fetchedAt < this.cacheTtlMs) {
@@ -1045,18 +1041,24 @@ class TlhSubscriptionUsageService {
     }
 
     this.lastAttempts.set(cacheKey, nowMs);
-    const pending: Promise<TlhSubscriptionUsageSnapshot | undefined> = (async () => {
-      const snapshot = await fetchTlhSubscriptionUsage(target, {
+    const pending: Promise<TlhSubscriptionUsageSnapshot | undefined> = fetchTlhSubscriptionUsage(
+      target,
+      {
         fetch: this.fetch,
         nowMs,
         timeoutMs: this.timeoutMs,
-      });
-      if (snapshot?.provider === provider && this.activeCacheKeys.get(provider) === cacheKey) {
+      },
+    ).then((snapshot) => {
+      if (
+        snapshot?.provider === provider &&
+        this.activeCacheKeys.get(provider) === cacheKey &&
+        this.inFlight.get(cacheKey) === pending
+      ) {
         this.snapshots.set(cacheKey, snapshot);
         return snapshot;
       }
       return this.snapshotForCacheKey(provider, cacheKey);
-    })();
+    });
     this.inFlight.set(cacheKey, pending);
     try {
       return await pending;

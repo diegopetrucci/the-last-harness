@@ -1690,3 +1690,62 @@ test("ignores out-of-range ISO reset strings instead of throwing", () => {
   assert.equal(anthropicSnapshot?.windows.session.resetsAt, undefined);
   assert.equal(anthropicSnapshot?.windows.weekly?.resetsAt, undefined);
 });
+
+function usageContextWithSwitchableCredential() {
+  let token = "stored";
+  const ctx = {
+    model: { provider: "anthropic" },
+    modelRegistry: {
+      isUsingOAuth: () => true,
+      getApiKeyForProvider: async () => token,
+      authStorage: { get: () => ({ type: "oauth", access: "stored" }) },
+    },
+  };
+  return {
+    ctx,
+    setToken: (value) => {
+      token = value;
+    },
+  };
+}
+
+function usageResponse(used) {
+  return { ok: true, json: async () => ({ five_hour: { used, limit: 100 } }) };
+}
+
+test("restores context eligibility when a mismatched runtime credential matches again", async () => {
+  const { ctx, setToken } = usageContextWithSwitchableCredential();
+  const service = createTlhSubscriptionUsageService({ fetch: async () => usageResponse(20) });
+  setToken("different");
+  await service.refresh(ctx);
+  assert.equal(service.isEligible(ctx), false);
+  setToken("stored");
+  await service.refresh(ctx);
+  assert.ok(service.getSnapshotForContext(ctx));
+  assert.equal(service.isEligible(ctx), true);
+  assert.equal(service.isEligible("anthropic"), true);
+});
+
+test("an invalidated fetch cannot replace a newer snapshot for the same credential", async () => {
+  const { ctx, setToken } = usageContextWithSwitchableCredential();
+  const gate = createDeferred(),
+    started = createDeferred();
+  let requests = 0;
+  const service = createTlhSubscriptionUsageService({
+    fetch: async () => {
+      if (++requests > 1) return usageResponse(70);
+      started.resolve();
+      return gate.promise;
+    },
+  });
+  const old = service.refresh(ctx);
+  await started.promise;
+  setToken("different");
+  await service.refresh(ctx);
+  setToken("stored");
+  const current = await service.refresh(ctx);
+  assert.equal(current.windows.session.used, 70);
+  gate.resolve(usageResponse(10));
+  await old;
+  assert.equal(service.getSnapshotForContext(ctx), current);
+});
