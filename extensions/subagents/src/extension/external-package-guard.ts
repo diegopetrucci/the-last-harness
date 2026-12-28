@@ -1,3 +1,4 @@
+import { parseSettingsJson } from "../../../shared/settings-json.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -105,13 +106,13 @@ function settingsMatches(
   settingsPath: string,
   scope: ExternalSubagentPackageMatch["scope"],
 ): ExternalSubagentPackageMatch[] {
-  let settings: unknown;
+  let settings: ReturnType<typeof parseSettingsJson>;
   try {
-    settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    settings = parseSettingsJson(fs.readFileSync(settingsPath, "utf8"));
   } catch {
     return [];
   }
-  if (!isPlainObject(settings) || !Array.isArray(settings.packages)) return [];
+  if (!settings || !Array.isArray(settings.packages)) return [];
 
   const matches: ExternalSubagentPackageMatch[] = [];
   const seen = new Set<string>();

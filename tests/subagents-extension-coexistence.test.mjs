@@ -17,7 +17,10 @@ const extensionUrl = pathToFileURL(
   join(repoRoot, "extensions", "subagents", "src", "extension", "index.js"),
 ).href;
 
-function runPackageLoadScenario(t, { scope, packageEntry, hasUI = true, mode = "tui" }) {
+function runPackageLoadScenario(
+  t,
+  { scope, packageEntry, bom = false, hasUI = true, mode = "tui" },
+) {
   const root = mkdtempSync(join(tmpdir(), "tlh-subagents-coexistence-"));
   const agentDir = join(root, "agent");
   const projectDir = join(root, "project");
@@ -27,7 +30,10 @@ function runPackageLoadScenario(t, { scope, packageEntry, hasUI = true, mode = "
 
   const settingsPath =
     scope === "user" ? join(agentDir, "settings.json") : join(projectDir, ".pi", "settings.json");
-  writeFileSync(settingsPath, JSON.stringify({ packages: [packageEntry] }, null, 2));
+  writeFileSync(
+    settingsPath,
+    (bom ? "\uFEFF" : "") + JSON.stringify({ packages: [packageEntry] }, null, 2),
+  );
 
   const script = `
 		import registerSubagentExtension from ${JSON.stringify(extensionUrl)};
@@ -89,6 +95,12 @@ for (const scenario of [
     scope: "project",
     packageEntry: { source: "git:github.com/nicobailon/pi-subagents@v0.31.0" },
   },
+  ...["user", "project"].map((scope) => ({
+    name: scope + " settings with a leading BOM",
+    scope,
+    bom: true,
+    packageEntry: "npm:pi-subagents@0.29.0",
+  })),
 ]) {
   test(`bundled subagents package load defers for ${scenario.name}`, (t) => {
     const result = runPackageLoadScenario(t, scenario);

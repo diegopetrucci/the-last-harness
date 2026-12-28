@@ -1,3 +1,4 @@
+import { parseSettingsJson } from "../shared/settings-json.js";
 import { getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 
 import { isRecord } from "./common.js";
@@ -73,8 +74,8 @@ export function parseTlhSettingsContent(content: string | undefined): Record<str
   if (!content) {
     return {};
   }
-  const parsed = JSON.parse(content.replace(/^\uFEFF/, "")) as unknown;
-  if (!isRecord(parsed)) {
+  const parsed = parseSettingsJson(content);
+  if (!parsed) {
     throw new Error("settings.json must contain a JSON object");
   }
   return parsed;

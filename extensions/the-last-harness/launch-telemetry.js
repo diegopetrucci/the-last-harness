@@ -1,4 +1,5 @@
 // Generated from extensions/the-last-harness/launch-telemetry.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { parseSettingsJson } from "../shared/settings-json.js";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -126,12 +127,12 @@ function readTlhLaunchSettings() {
     }
     let settings;
     try {
-        settings = JSON.parse(settingsContent);
+        settings = parseSettingsJson(settingsContent);
     }
     catch {
         return { ok: false };
     }
-    if (!isPlainObject(settings)) {
+    if (!settings) {
         return { ok: false };
     }
     const tlh = settings.tlh;

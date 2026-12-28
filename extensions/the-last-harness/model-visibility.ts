@@ -1,5 +1,6 @@
 // Pi compatibility shim for TLH model visibility/filtering behavior.
 // See ../../docs/upstream-sync-inventory.md for sync/review guidance.
+import { parseSettingsJson } from "../shared/settings-json.js";
 import { InteractiveMode, ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 
 import { isRecord, readText, uniqueSorted } from "./common.js";
@@ -155,8 +156,8 @@ function readTlhSettings(): TlhSettings | undefined {
     return settingsPath ? {} : undefined;
   }
   try {
-    const parsed = JSON.parse(content.replace(/^\uFEFF/, "")) as unknown;
-    return isRecord(parsed) ? (parsed as TlhSettings) : {};
+    const parsed = parseSettingsJson(content);
+    return (parsed ?? {}) as TlhSettings;
   } catch {
     return {};
   }
