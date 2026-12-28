@@ -135,7 +135,8 @@ function formatProjectAgentTrust(value) {
         return "- project-agent trust: unavailable";
     if (value.trusted)
         return "- project-agent trust: trusted";
-    switch (value.source) {
+    const { source } = value;
+    switch (source) {
         case "saved-negative":
         case "explicit-negative":
             return "- project-agent trust: denied";
@@ -145,9 +146,8 @@ function formatProjectAgentTrust(value) {
             return "- project-agent trust: path mismatch";
         case "trust-store-error":
             return "- project-agent trust: trust-store error";
-        default:
-            return "- project-agent trust: unavailable";
     }
+    void source;
 }
 function formatLegacyHeartbeatNotice(config) {
     if (!("heartbeat" in config))

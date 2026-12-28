@@ -73,11 +73,17 @@ export type ProjectAgentTrustSource =
   | "no-persisted-trust"
   | "trust-store-error";
 
-export interface ProjectAgentTrustResult {
-  readonly kind: "project-agent";
-  readonly trusted: boolean;
-  readonly source: ProjectAgentTrustSource;
-}
+export type ProjectAgentTrustResult =
+  | {
+      readonly kind: "project-agent";
+      readonly trusted: true;
+      readonly source: "saved-positive";
+    }
+  | {
+      readonly kind: "project-agent";
+      readonly trusted: false;
+      readonly source: Exclude<ProjectAgentTrustSource, "saved-positive">;
+    };
 
 export interface ProjectAgentIdentity {
   readonly slug: string;
@@ -88,7 +94,7 @@ export interface ProjectAgentIdentity {
 export interface LoadedProjectAgent {
   readonly agent: AgentConfig;
   readonly identity: ProjectAgentIdentity;
-  readonly trust: ProjectAgentTrustResult;
+  readonly trust: Extract<ProjectAgentTrustResult, { trusted: true }>;
 }
 
 export interface LoadProjectAgentOptions extends Pick<
