@@ -145,18 +145,18 @@ export function gitSourceInstallSource(
 ): string {
   const text = String(source ?? "");
   const spec = criticalGitSourceSpec(text, options);
-  // Pi resolves the ref but leaves /tree/<ref> on the clone URL.
-  if (
-    spec?.ref &&
-    text
-      .trim()
-      .replace(/^git:(?!\/\/)/, "")
-      .trim()
-      .match(GITHUB_SOURCE)?.[2]
-  ) {
-    return `git:${spec.repo}@${encodeURIComponent(spec.ref)}`;
+  if (!spec?.ref) return text;
+  const github = text
+    .trim()
+    .replace(/^git:(?!\/\/)/, "")
+    .trim()
+    .match(GITHUB_SOURCE);
+  // Pi needs a cloneable URL for tree links and hash refs. Only GitHub
+  // selectors were decoded in splitGitRef, so encode those before Pi parses them.
+  if (github?.[2] || text.includes("#")) {
+    const ref = github ? encodeURIComponent(spec.ref) : spec.ref;
+    return `git:${spec.repo}@${ref}`;
   }
-  if (spec && text.includes("#") && spec.repo && spec.ref) return `git:${spec.repo}@${spec.ref}`;
   return text;
 }
 
