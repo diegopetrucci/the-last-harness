@@ -584,6 +584,45 @@ test("--extensions and recovery hold project overrides with a shadowed unsafe gl
   }
 });
 
+test("normal and recovery updates trim npm specs before evaluating MCP migration", (t) => {
+  const { dir, agentDir } = createFixture(t);
+  const piLog = join(dir, "pi.log");
+  writeFakeRuntimePi(dir, piLog);
+  for (const entry of [
+    "npm: pi-mcp-adapter@2.36.0",
+    { source: "npm: @diegopetrucci/pi-mcp-adapter@2.36.0" },
+    "npm: @diegopetrucci/pi-mcp-adapter@^5.0.0",
+    { source: "npm: pi-mcp-adapter" },
+  ]) {
+    writeSettings(agentDir, { packages: [entry] });
+    for (const run of [spawnUpdate, spawnRecovery]) {
+      const result = run(agentDir, ["--extensions"], {}, dir);
+      assert.notEqual(result.status, 0, `${run.name} allowed ${JSON.stringify(entry)}`);
+      assert.match(result.stderr, /MCP adapter extension update held/);
+      assert.equal(existsSync(piLog), false);
+    }
+  }
+
+  writeInstalledMcpMetadata(agentDir, "5.0.0");
+  writeSettings(agentDir, { packages: ["npm: @diegopetrucci/pi-mcp-adapter@"] });
+  for (const run of [spawnUpdate, spawnRecovery]) {
+    const result = run(agentDir, ["--extensions"], {}, dir);
+    assert.match(result.stderr, /MCP adapter extension update held/);
+    assert.equal(existsSync(piLog), false);
+  }
+  for (const source of [
+    "npm: @diegopetrucci/pi-mcp-adapter@5.0.0",
+    "npm: @diegopetrucci/pi-mcp-adapter",
+  ]) {
+    writeSettings(agentDir, { packages: [{ source }] });
+    for (const run of [spawnUpdate, spawnRecovery]) {
+      const result = run(agentDir, ["--extensions"], {}, dir);
+      assert.equal(result.status, 0, result.stderr);
+    }
+  }
+  assert.equal(readFileSync(piLog, "utf8"), "update --extensions\n".repeat(4));
+});
+
 test("--extensions permits exact native profile/project selections and records the real executor", (t) => {
   const { dir, agentDir } = createFixture(t);
   const project = join(dir, "project");
@@ -861,28 +900,46 @@ test("both update entrypoints reject blank installers and HTTP errors before exe
 
 test("installer checkout paths agree with update inference for GitHub package spellings", (t) => {
   const { agentDir } = createFixture(t);
-  for (const source of [
-    "git:github.com/diegopetrucci/the-last-harness@main",
-    "git@github.com:diegopetrucci/the-last-harness.git#main",
-    "https://github.com/diegopetrucci/the-last-harness.git#main",
+  for (const [source, ref, encodedRef] of [
+    ["git:github.com/diegopetrucci/the-last-harness@main", "main"],
+    ["git@github.com:diegopetrucci/the-last-harness.git#main", "main"],
+    ["https://github.com/diegopetrucci/the-last-harness.git#main", "main"],
+    ["git://github.com/diegopetrucci/the-last-harness.git#main", "main"],
+    ["git:github.com/diegopetrucci/the-last-harness@fix@2", "fix@2", "fix%402"],
+    ["https://github.com/diegopetrucci/the-last-harness.git#fix@2", "fix@2", "fix%402"],
+    [
+      "ssh://git@github.com/diegopetrucci/the-last-harness.git@fix/topic@2",
+      "fix/topic@2",
+      "fix/topic%402",
+    ],
   ]) {
     const spec = criticalGitSourceSpec(source, { agentDir });
     assert.equal(
       spec.targetDir,
       join(agentDir, "git", "github.com", "diegopetrucci", "the-last-harness"),
     );
-    assert.equal(spec.ref, "main");
+    assert.equal(spec.ref, ref);
     writeSettings(agentDir, { packages: [source] });
     const result = spawnUpdate(agentDir, ["--dry-run"]);
     assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.includes(`Track: ref (${ref})`), result.stdout);
     assert.ok(
       result.stdout.includes(
-        `Installer: https://raw.githubusercontent.com/diegopetrucci/the-last-harness/${spec.ref}/install.sh`,
+        `Installer: https://raw.githubusercontent.com/diegopetrucci/the-last-harness/${encodedRef ?? ref}/install.sh`,
       ),
+      result.stdout,
     );
   }
   const otherHost = "git:example.org/diegopetrucci/the-last-harness@main";
   assert.ok(criticalGitSourceSpec(otherHost, { agentDir }));
   writeSettings(agentDir, { packages: [otherHost] });
   assert.notEqual(spawnUpdate(agentDir, ["--dry-run"]).status, 0);
+});
+
+test("update inference still supports git+ URLs from older settings", (t) => {
+  const { agentDir } = createFixture(t);
+  writeSettings(agentDir, {
+    packages: ["git+https://github.com/diegopetrucci/the-last-harness.git#feature-x"],
+  });
+  assert.match(runUpdate(agentDir, ["--dry-run"]), /Track: ref \(feature-x\)/);
 });

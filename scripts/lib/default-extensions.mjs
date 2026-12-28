@@ -57,16 +57,16 @@ function readBooleanField(entry, key, label) {
     }
     return entry[key];
 }
-function npmIdentity(spec) {
-    const withoutPrefix = spec.slice("npm:".length).trim();
-    if (!withoutPrefix)
-        return spec;
-    if (withoutPrefix.startsWith("@")) {
-        const secondAt = withoutPrefix.indexOf("@", 1);
-        return `npm:${secondAt === -1 ? withoutPrefix : withoutPrefix.slice(0, secondAt)}`;
-    }
-    const firstAt = withoutPrefix.indexOf("@");
-    return `npm:${firstAt === -1 ? withoutPrefix : withoutPrefix.slice(0, firstAt)}`;
+export function npmPackageReference(source) {
+    const trimmed = source.trim();
+    if (!trimmed.startsWith("npm:"))
+        return undefined;
+    // Pi trims the spec after the prefix. Split the name and selector on that same string.
+    const spec = trimmed.slice("npm:".length).trim();
+    const separator = spec.indexOf("@", spec.startsWith("@") ? 1 : 0);
+    if (separator === -1)
+        return { identity: `npm:${spec}` };
+    return { identity: `npm:${spec.slice(0, separator)}`, selector: spec.slice(separator + 1) };
 }
 function gitIdentity(source) {
     // Normalize only identity. Preserve the original checkout URL and on-disk path.
@@ -164,7 +164,7 @@ export function packageIdentity(entry) {
         return undefined;
     const trimmed = source.trim();
     if (trimmed.startsWith("npm:"))
-        return npmIdentity(trimmed);
+        return npmPackageReference(trimmed)?.identity;
     if (trimmed.startsWith("git:") ||
         /^(https?|ssh|git):\/\//i.test(trimmed) ||
         trimmed.startsWith("git@")) {
