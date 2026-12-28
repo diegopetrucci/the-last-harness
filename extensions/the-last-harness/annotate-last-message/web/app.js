@@ -42,6 +42,7 @@ function setStatus(message, status = "idle") {
 }
 
 function updateSubmitState() {
+  escArmedUntil = 0;
   const count = feedbackCount();
   elements.submitButton.disabled = count === 0;
   if (count === 0) {

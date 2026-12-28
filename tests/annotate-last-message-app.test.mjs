@@ -351,6 +351,45 @@ test("app.js: Esc without notes closes immediately", () => {
   assert.deepEqual(plain(app.sent), [{ type: "cancel" }]);
 });
 
+for (const kind of ["overall", "section", "inline"]) {
+  test(`app.js: editing ${kind} feedback requires a new Esc confirmation`, () => {
+    const app = runAppWithData({
+      ...NOTE_DATA,
+      sections: [{ id: "s1", index: 1, startLine: 1, endLine: 1, text: NOTE_DATA.text }],
+    });
+    const overall = app.elements.get("overall-comment");
+    overall.value = "Original";
+    overall.dispatch("input");
+    app.document.dispatch("keydown", escEvent());
+    app.clock.now += 500;
+
+    let field = overall;
+    if (kind === "section") {
+      field = app.elements
+        .get("section-comments")
+        ._children[0]._children.find((c) => c._tag === "textarea");
+    } else if (kind === "inline") {
+      const line = app.messageLinesEl._children[0];
+      const editor = line._children.find((c) => c.className === "inline-editor");
+      field = editor._children.find((c) => c._tag === "textarea");
+    }
+    field.value = "New feedback";
+    field.dispatch("input");
+    app.document.dispatch("keydown", escEvent());
+    assert.deepEqual(plain(app.sent), []);
+    assert.equal(app.getCloseCalls(), 0);
+    assert.equal(
+      app.elements.get("status").textContent,
+      kind === "overall"
+        ? "Press Esc again to discard 1 note"
+        : "Press Esc again to discard 2 notes",
+    );
+    app.document.dispatch("keydown", escEvent());
+    assert.deepEqual(plain(app.sent), [{ type: "cancel" }]);
+    assert.equal(app.getCloseCalls(), 1);
+  });
+}
+
 test("app.js: auto-repeated Esc with notes does not confirm the discard", () => {
   const app = runAppWithData(NOTE_DATA);
   app.elements.get("overall-comment").value = "Keep this";
