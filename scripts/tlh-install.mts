@@ -1313,11 +1313,13 @@ async function beginInstallState(config: InstallConfig): Promise<(() => void) | 
     args.push(`--commit-subject=${commitMetadata.commitSubject}`);
   }
   if (
-    config.repo === DEFAULT_REPO &&
-    config.ref === DEFAULT_REF &&
-    config.updateTrack === "ref" &&
-    config.packageSourceIsDefault &&
-    commitMetadata.commitSha
+    commitMetadata.commitSha &&
+    gitInstall.isOfficialMainRef({
+      repo: config.repo,
+      track: config.updateTrack,
+      ref: config.ref,
+      packageSourceIsDefault: config.packageSourceIsDefault,
+    })
   ) {
     args.push(`--commit-sha=${commitMetadata.commitSha}`);
   }

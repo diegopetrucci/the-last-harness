@@ -14,6 +14,18 @@ export function gnosisDefaults(env = process.env) {
         gnosisVersion: env.TLH_GNOSIS_VERSION || DEFAULT_GNOSIS_VERSION,
     };
 }
+export function isOfficialMainRef(state) {
+    return (state.repo === DEFAULT_REPO &&
+        state.track === "ref" &&
+        state.ref === "main" &&
+        state.packageSourceIsDefault === true);
+}
+export function normalizedCommitSha(value) {
+    if (typeof value !== "string")
+        return undefined;
+    const sha = value.trim().toLowerCase();
+    return /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
+}
 /** Install/update track inference accepts historical ref spellings beyond published vX.Y.Z releases. */
 export function isPinnedTagRef(ref) {
     return /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(ref);

@@ -930,11 +930,13 @@ async function beginInstallState(config) {
     if (commitMetadata.commitSubject) {
         args.push(`--commit-subject=${commitMetadata.commitSubject}`);
     }
-    if (config.repo === DEFAULT_REPO &&
-        config.ref === DEFAULT_REF &&
-        config.updateTrack === "ref" &&
-        config.packageSourceIsDefault &&
-        commitMetadata.commitSha) {
+    if (commitMetadata.commitSha &&
+        gitInstall.isOfficialMainRef({
+            repo: config.repo,
+            track: config.updateTrack,
+            ref: config.ref,
+            packageSourceIsDefault: config.packageSourceIsDefault,
+        })) {
         args.push(`--commit-sha=${commitMetadata.commitSha}`);
     }
     const existingPiInstalledByTlhPreference = readPiInstalledByTlhPreference(config);
