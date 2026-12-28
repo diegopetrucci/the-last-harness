@@ -489,7 +489,7 @@ function gitCheckoutIo(config) {
         warn,
         onInstrumentationEvent: (event) => {
             if (config.env.TLH_INSTALL_RECONCILIATION_TRACE === "1") {
-                log(config, `TLH_INSTALL_RECONCILIATION_EVENT ${JSON.stringify(event)}`);
+                log(config, `${gitInstall.RECONCILIATION_EVENT_PREFIX}${JSON.stringify(event)}`);
             }
         },
     };

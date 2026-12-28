@@ -31,6 +31,7 @@ const READ_ONLY_GIT_ENV = { GIT_OPTIONAL_LOCKS: "0" };
 const ROOT_NODE_MODULES_PATHSPEC = ":(top,exclude)node_modules";
 const BACKUP_CHECKOUT_PATHSPEC = ":(top,glob)**/*";
 const ROOT_NODE_MODULES_CLEAN_EXCLUDE = "/node_modules/";
+export const RECONCILIATION_EVENT_PREFIX = "TLH_INSTALL_RECONCILIATION_EVENT ";
 function commandDisplay(commandArgs) {
     return commandArgs.map(String).join(" ");
 }

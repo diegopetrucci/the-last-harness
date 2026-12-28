@@ -31,6 +31,7 @@ import {
 } from "./install-stage1-core-test-helpers.mjs";
 
 import { buildInstallConfig, parseArgs, usage } from "../scripts/tlh-install.mjs";
+import { parseReconciliationEvents } from "../scripts/check-installer-performance.mjs";
 import { validateInstallerTargets } from "../scripts/lib/tlh-install-paths.mjs";
 import { supportFileManifest } from "../scripts/lib/tlh-install-support-manifest.mjs";
 
@@ -173,11 +174,16 @@ test("managed Pi child gets a normal Git index namespace during a foreign clone"
   assert.equal(lstatSync(join(targetDir, ".git", "index")).mode & 0o777, targetIndexMode);
   assert.equal(existsSync(join(foreignDir, ".git", "index")), true);
   assert.equal(readFileSync(pnpmLog, "utf8").trim(), "install");
-  assert.match(output, /TLH_INSTALL_RECONCILIATION_EVENT .*"type":"pi-reconciliation"/);
-  assert.match(output, /TLH_INSTALL_RECONCILIATION_EVENT .*"type":"tlh-repair"/);
-  assert.match(
-    output,
-    /TLH_INSTALL_RECONCILIATION_EVENT .*"type":"managed-checkout-summary".*"tlhGitFetches":0.*"tlhPackageManagerInstalls":1/,
+  const events = parseReconciliationEvents(output);
+  assert.ok(events.some((event) => event.type === "pi-reconciliation"));
+  assert.ok(events.some((event) => event.type === "tlh-repair"));
+  assert.deepEqual(
+    events.find((event) => event.type === "managed-checkout-summary"),
+    {
+      type: "managed-checkout-summary",
+      tlhGitFetches: 0,
+      tlhPackageManagerInstalls: 1,
+    },
   );
 
   const firstRunSettingsBackups = readdirSync(agentDir).filter((entry) =>

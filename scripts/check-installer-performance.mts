@@ -24,6 +24,10 @@ import {
   REPOSITORY,
 } from "./lib/check-installer-performance-workspace.mjs";
 import {
+  type GitCheckoutInstrumentationEvent,
+  RECONCILIATION_EVENT_PREFIX,
+} from "./lib/tlh-install-git.mjs";
+import {
   createReadinessObserver,
   observeReadinessChunk,
   stripTerminalNoise,
@@ -82,8 +86,7 @@ interface PhaseMeasurementMap {
   [phase: string]: PhaseMeasurement;
 }
 
-export type ReconciliationEvent =
-  import("./lib/tlh-install-git.mjs").GitCheckoutInstrumentationEvent;
+export type ReconciliationEvent = GitCheckoutInstrumentationEvent;
 
 export type ReconciliationAvailability = "available" | "no-summary" | "no-trace";
 
@@ -361,7 +364,6 @@ function excerptOutput(text: string): string {
   return lines.length === 0 ? "(no output captured)" : lines.slice(-12).join("\n");
 }
 
-const RECONCILIATION_EVENT_PREFIX = "TLH_INSTALL_RECONCILIATION_EVENT ";
 const RECONCILIATION_EVENT_TYPES = new Set([
   "pi-reconciliation",
   "tlh-repair",
