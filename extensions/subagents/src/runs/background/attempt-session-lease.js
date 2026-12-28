@@ -70,8 +70,9 @@ export function openAttemptSessionLease(sessionFile, runId, deps = {}) {
             };
         case "held":
             return refuseWith({ kind: "held", runnerPid: acquired.holder.runnerPid });
+        case "ticket-store-changed":
         case "abandoned":
-            return refuseWith({ kind: "abandoned" });
+            return refuseWith({ kind: acquired.status });
         case "retired":
             return refuseWith({ kind: "retired", reason: acquired.reason });
         case "busy":

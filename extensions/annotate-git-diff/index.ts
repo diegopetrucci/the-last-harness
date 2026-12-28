@@ -667,7 +667,7 @@ export function createAnnotateGitDiffController(
       void (async () => {
         try {
           const message = await terminalMessagePromise;
-          if (windows.suppressed(window)) return;
+          if (!windows.current(generation) || windows.suppressed(window)) return;
           if (message == null) return;
           if (message.type === "cancel") {
             ctx.ui.notify("Review cancelled.", "info");
@@ -684,7 +684,7 @@ export function createAnnotateGitDiffController(
             ctx.ui.notify("Review feedback sent to the agent.", "info");
           }
         } catch (error) {
-          if (windows.suppressed(window)) return;
+          if (!windows.current(generation) || windows.suppressed(window)) return;
           const message = error instanceof Error ? error.message : String(error);
           ctx.ui.notify(`Review failed: ${message}`, "error");
         }

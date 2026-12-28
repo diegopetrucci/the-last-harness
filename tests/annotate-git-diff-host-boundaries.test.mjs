@@ -1281,3 +1281,17 @@ test("annotate-git-diff tolerates a window whose close throws after a protocol e
   assert.equal(context.notifications.at(-1)?.message, "Review failed: boom");
   controller.shutdown();
 });
+
+test("shutdown after submit suppresses queued sends and editor writes", async () => {
+  for (const draft of [true, false]) {
+    const { controller, context, window, pi } = createController({
+      composeReviewPrompt: () => "late",
+    });
+    await controller.handler("", context.ctx);
+    window.emit("message", { type: "submit", overallComment: "late", comments: [], draft });
+    controller.shutdown();
+    await flushAsyncWork();
+    assert.deepEqual(pi.sent, []);
+    assert.deepEqual(context.pasted, []);
+  }
+});

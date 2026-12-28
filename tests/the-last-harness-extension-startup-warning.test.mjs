@@ -1023,6 +1023,7 @@ test("stale startup resource completion stays isolated from the replacement sess
     const firstHeader = firstSession.buildHeader();
     assert.ok(firstHeader);
     firstHeader.setExpanded(true);
+    await scheduledTasks[0]();
     const secondSession = await harness.startSession({
       reason: "restore",
       projectTrusted: true,
@@ -1034,7 +1035,6 @@ test("stale startup resource completion stays isolated from the replacement sess
     secondHeader.setExpanded(true);
     assert.equal(scheduledTasks.length, 2, "expected one scheduled collection per UI session");
 
-    await scheduledTasks[0]();
     firstDeferred.resolve(
       startupSnapshot({
         context: [],
@@ -1386,5 +1386,27 @@ test("session_start sends zero Herdr requests even when HERDR_* env is set in th
       await new Promise((resolve) => server.close(resolve));
       rmSync(tmpSocketDir, { recursive: true, force: true });
     }
+  }
+});
+
+test("shutdown before deferred startup prevents stale resource collection", async () => {
+  const tasks = [];
+  let started = 0;
+  const harness = await createExtensionHarness({
+    installState: LATEST_STABLE_INSTALL_STATE,
+    deferredStartupTaskScheduler: (task) => tasks.push(task),
+    startupResourceCollector: async () => {
+      started++;
+      return startupSnapshot({});
+    },
+  });
+  try {
+    const session = await harness.startSession({ reason: "restore", projectTrusted: true });
+    await harness.shutdownSession(session.ctx);
+    assert.equal(tasks.length, 1);
+    tasks[0]();
+    assert.equal(started, 0);
+  } finally {
+    harness.cleanup();
   }
 });
