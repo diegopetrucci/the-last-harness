@@ -901,6 +901,7 @@ describe("subagent run telemetry", () => {
       path.resolve("extensions/shared/thinking-levels.js"),
       path.resolve("extensions/shared/subagent-overrides.js"),
       path.resolve("extensions/shared/settings-json.js"),
+      path.resolve("extensions/shared/session-files.js"),
       path.resolve("extensions/shared/project-agent-worktree.js"),
       path.resolve("extensions/shared/project-agent-provenance.js"),
     ]);
