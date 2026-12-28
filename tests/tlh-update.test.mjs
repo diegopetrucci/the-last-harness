@@ -1,5 +1,6 @@
 import { criticalGitSourceSpec } from "../scripts/lib/tlh-install-package-source.mjs";
 import { DEFAULT_VALID_UPDATE_TRACKS } from "../scripts/lib/tlh-install-paths.mjs";
+import { runtimePiPathForAgent } from "../scripts/lib/tlh-install-runtime.mjs";
 import { DEFAULT_REPO } from "../scripts/lib/tlh-install-utils.mjs";
 import { classifyTlhInstallState } from "../extensions/the-last-harness/install-state.js";
 import assert from "node:assert/strict";
@@ -536,12 +537,18 @@ test("--extensions: protected normal-Pi config path causes non-zero exit with me
   );
 });
 
-test("--extensions --dry-run: shows extension update plan output", (t) => {
-  const { agentDir } = createFixture(t);
-
-  const output = runUpdate(agentDir, ["--extensions", "--dry-run"]);
-
-  assert.match(output, /The Last Harness extension update plan/);
+test("both extension update plans use the profile's private Pi executable", (t) => {
+  const { dir } = createFixture(t);
+  const agentDir = join(dir, "custom profile", "agent");
+  mkdirSync(agentDir, { recursive: true });
+  const piPath = runtimePiPathForAgent(agentDir);
+  assert.equal(piPath, join(dir, "custom profile", "runtime", "bin", "pi"));
+  for (const run of [spawnUpdate, spawnRecovery]) {
+    const result = run(agentDir, ["--extensions", "--dry-run"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /The Last Harness extension update plan/);
+    assert.ok(result.stdout.includes(`'${piPath}' 'update' '--extensions'`), result.stdout);
+  }
 });
 
 test("--extensions holds legacy profile and project selections before invoking fake pi", (t) => {

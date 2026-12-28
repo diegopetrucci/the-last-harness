@@ -833,8 +833,7 @@ function runPackageUpdate(args) {
             : `MCP adapter extension update held: ${detail}`);
     }
     const sanitizedEnv = envWithSanitizedPath(process.env, args.agentDir);
-    // Always use the absolute private TLH runtime pi binary rather than resolving
-    // "pi" by name from PATH — identical logic to tlh-recover-update.mjs.
+    // This standalone launcher mirrors runtimePiPathForAgent without loading support files.
     const piCommand = join(dirname(args.agentDir), "runtime", "bin", "pi");
     if (args.dryRun) {
         printPackageUpdateDryRun(piCommand, args);

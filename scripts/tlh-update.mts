@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import type { JsonValue } from "@earendil-works/pi-ai";
 
 import { parseGitSource } from "./lib/tlh-install-package-source.mjs";
+import { runtimePiPathForAgent } from "./lib/tlh-install-runtime.mjs";
 import {
   acquireProfileOperation,
   type ProfileOperation,
@@ -727,9 +728,7 @@ function runPackageUpdate(args: CliArgs): void {
 function applyPackageUpdate(args: CliArgs, operation: ProfileOperation | undefined): void {
   assertMcpAdapterExtensionUpdateSafe(args.agentDir);
   const sanitizedEnv = envWithSanitizedPath(process.env, args.agentDir);
-  // Always use the absolute private TLH runtime pi binary rather than resolving
-  // "pi" by name from PATH — identical logic to tlh-recover-update.mjs.
-  const piCommand = join(dirname(args.agentDir), "runtime", "bin", "pi");
+  const piCommand = runtimePiPathForAgent(args.agentDir);
   if (args.dryRun) {
     printPackageUpdateDryRun(piCommand, args);
     reportSubagentExtensionConfigMigration(
