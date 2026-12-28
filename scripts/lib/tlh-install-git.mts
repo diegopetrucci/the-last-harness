@@ -62,6 +62,8 @@ export interface GitInstallConfig extends Pick<InstallerPathConfig, "agentDir"> 
   verbose?: boolean;
 }
 
+export const RECONCILIATION_EVENT_PREFIX = "TLH_INSTALL_RECONCILIATION_EVENT ";
+
 /**
  * Safe, path-free lifecycle events for deterministic installer observations.
  * These events are emitted only when a caller supplies an observer; they are

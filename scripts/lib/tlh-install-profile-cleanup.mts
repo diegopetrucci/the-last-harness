@@ -27,6 +27,7 @@ import {
   assertProfilePathWithinAgent,
   assertSafeSettingsTarget,
   isSymlink,
+  RUNTIME_COMPILE_CACHE,
   validateProfileRelativePath,
 } from "./tlh-install-paths.mjs";
 import {
@@ -66,7 +67,6 @@ export interface ProfileCleanupIo {
   runCommand(commandArgs: readonly string[], options: RuntimeCompileCacheCommandOptions): void;
 }
 
-const RUNTIME_COMPILE_CACHE_DIRNAME = "node-compile-cache";
 const RUNTIME_COMPILE_CACHE_KEY_PATTERN = /^v\d+\.\d+\.\d+-[A-Za-z0-9_]+-[0-9a-f]+-\d+$/;
 
 /** Run after the caller has successfully validated the exact TLH runtime prefix. */
@@ -81,7 +81,7 @@ export function pruneAndPrewarmRuntimeCompileCache(
     );
     return;
   }
-  const cacheDir = join(runtimePrefix, RUNTIME_COMPILE_CACHE_DIRNAME);
+  const cacheDir = join(runtimePrefix, RUNTIME_COMPILE_CACHE);
   if (isSymlink(cacheDir)) {
     io.warn(
       `refusing to traverse symlinked runtime compile-cache path: ${cacheDir}; remove the symlink (not its target) and rerun the installer/update`,
@@ -139,19 +139,18 @@ export function pruneAndPrewarmRuntimeCompileCache(
   }
 
   const piCommand = io.absolutePiCmd();
-  const cacheDirForWarm = join(runtimePrefix, RUNTIME_COMPILE_CACHE_DIRNAME);
   io.detailLog(`Pre-warming runtime compile cache with ${piCommand} --version`);
   try {
     io.runCommand([piCommand, "--version"], {
       cwd: config.agentDir,
       env: {
         PI_CODING_AGENT_DIR: config.agentDir,
-        NODE_COMPILE_CACHE: cacheDirForWarm,
+        NODE_COMPILE_CACHE: cacheDir,
       },
       displayArgs: [
         "env",
         `PI_CODING_AGENT_DIR=${config.agentDir}`,
-        `NODE_COMPILE_CACHE=${cacheDirForWarm}`,
+        `NODE_COMPILE_CACHE=${cacheDir}`,
         piCommand,
         "--version",
       ],

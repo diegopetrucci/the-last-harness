@@ -50,6 +50,7 @@ import {
   assertNotInNormalPiConfig,
   assignOptionValue,
   backupPathWithTimestamp,
+  DEFAULT_REPO,
   invalidJsonMessage,
   defaultTlhSettingsPath,
   expandHomePath,
@@ -92,7 +93,7 @@ interface MergeOptions {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-const DEFAULT_PACKAGE_SOURCE = "git:github.com/diegopetrucci/the-last-harness";
+const DEFAULT_PACKAGE_SOURCE = `git:github.com/${DEFAULT_REPO}`;
 const TLH_CHANGELOG_SENTINEL = "9999.0.0";
 const HARNESS_PACKAGE_IDENTITY = packageIdentity(DEFAULT_PACKAGE_SOURCE);
 

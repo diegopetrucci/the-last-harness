@@ -23,8 +23,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import process from "node:process";
 
 import {
+  DEFAULT_GNOSIS_REPO,
+  DEFAULT_GNOSIS_VERSION,
   assignOptionValue,
   downloadHelperAsset,
+  gnosisDefaults,
   sha256File,
   backupPathWithTimestamp,
   fetchHelperAsset,
@@ -40,8 +43,6 @@ import {
 } from "./lib/tlh-settings-cas.mjs";
 
 const VALIDATION_TIMEOUT_MS = 5_000;
-const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
-const DEFAULT_GNOSIS_VERSION = "0.5.5";
 
 interface CliArgs extends Record<string, unknown> {
   agentDir?: string;
@@ -90,8 +91,7 @@ function parseArgs(argv: readonly string[]): CliArgs {
     agentDir: undefined,
     settings: undefined,
     target: undefined,
-    gnosisRepo: process.env.TLH_GNOSIS_REPO || DEFAULT_GNOSIS_REPO,
-    gnosisVersion: process.env.TLH_GNOSIS_VERSION || DEFAULT_GNOSIS_VERSION,
+    ...gnosisDefaults(),
     command: undefined,
     commandArgs: [],
     dryRun: false,

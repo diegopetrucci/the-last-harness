@@ -7,6 +7,7 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildPtyCommand, runProcess, } from "./lib/check-installer-performance-process.mjs";
 import { assertOwnedWorkspacePath, buildChildEnvironment, createBenchmarkWorkspace, removeOwnedWorkspace, seedUpdateCheckStartupState, writeCredentialFreeTrustMetadata, BENCHMARK_ROOT_PREFIX, REPOSITORY, } from "./lib/check-installer-performance-workspace.mjs";
+import { RECONCILIATION_EVENT_PREFIX, } from "./lib/tlh-install-git.mjs";
 import { createReadinessObserver, observeReadinessChunk, stripTerminalNoise, } from "./lib/tlh-startup-readiness.mjs";
 const DEFAULT_MODE = "remote";
 const DEFAULT_REF = "main";
@@ -182,7 +183,6 @@ function excerptOutput(text) {
         .filter((line) => line.length > 0);
     return lines.length === 0 ? "(no output captured)" : lines.slice(-12).join("\n");
 }
-const RECONCILIATION_EVENT_PREFIX = "TLH_INSTALL_RECONCILIATION_EVENT ";
 const RECONCILIATION_EVENT_TYPES = new Set([
     "pi-reconciliation",
     "tlh-repair",

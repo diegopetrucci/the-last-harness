@@ -5,11 +5,9 @@ import { closeSync, constants, existsSync, fchmodSync, lstatSync, mkdirSync, mkd
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
-import { assignOptionValue, downloadHelperAsset, sha256File, backupPathWithTimestamp, fetchHelperAsset, expandHomePath, readJsonFile, resolveTlhAgentDir, } from "./lib/tlh-install-utils.mjs";
+import { DEFAULT_GNOSIS_REPO, DEFAULT_GNOSIS_VERSION, assignOptionValue, downloadHelperAsset, gnosisDefaults, sha256File, backupPathWithTimestamp, fetchHelperAsset, expandHomePath, readJsonFile, resolveTlhAgentDir, } from "./lib/tlh-install-utils.mjs";
 import { commitSettings, SettingsConflictError, settingsSnapshotText, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
 const VALIDATION_TIMEOUT_MS = 5_000;
-const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
-const DEFAULT_GNOSIS_VERSION = "0.5.5";
 function usage() {
     return `Usage: tlh-gnosis.mjs <command>
 
@@ -37,8 +35,7 @@ function parseArgs(argv) {
         agentDir: undefined,
         settings: undefined,
         target: undefined,
-        gnosisRepo: process.env.TLH_GNOSIS_REPO || DEFAULT_GNOSIS_REPO,
-        gnosisVersion: process.env.TLH_GNOSIS_VERSION || DEFAULT_GNOSIS_VERSION,
+        ...gnosisDefaults(),
         command: undefined,
         commandArgs: [],
         dryRun: false,
