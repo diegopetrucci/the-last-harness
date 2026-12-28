@@ -7,6 +7,11 @@ import { parseContextUsageDiagnostics } from "../../shared/context-diagnostics.j
 import { acquireDirectoryLock, checkPidLiveness, LifecycleLockExhaustedError, } from "./lifecycle-state.js";
 import { supportsOwnedProcessGroupCleanup } from "./process-group-cleanup.js";
 export const SESSION_RECORD_SCHEMA_VERSION = 1;
+export function sessionTicketScope(ticketId, cwd, dir) {
+    if (!ticketId)
+        return {};
+    return { ticketStore: dir ? path.resolve(cwd, dir) : null };
+}
 const RECORD_SUFFIX = ".owner.json";
 const RECORD_MODE = 0o600;
 const writeRecordFile = createAtomicJsonWriter({
@@ -92,6 +97,13 @@ function parseRecord(value) {
         if (typeof value.retiredReason !== "string")
             return corrupt("invalid retiredReason");
         record.retiredReason = value.retiredReason;
+    }
+    if (value.ticketStore !== undefined) {
+        if (value.ticketStore !== null &&
+            (typeof value.ticketStore !== "string" || !path.isAbsolute(value.ticketStore))) {
+            return corrupt("invalid ticket store");
+        }
+        record.ticketStore = value.ticketStore;
     }
     if (value.latestRunId !== undefined) {
         if (typeof value.latestRunId !== "string")
@@ -211,7 +223,7 @@ export function createSessionRecord(sessionFile, init = {}, deps = {}) {
     });
     return result;
 }
-export function classifySessionForResume(record, leaseIsStale) {
+export function classifySessionForResume(record, leaseIsStale, scope) {
     if (record.retired) {
         return {
             status: "retired",
@@ -226,6 +238,9 @@ export function classifySessionForResume(record, leaseIsStale) {
     if (record.generation > 0 && record.cleanFinal?.generation !== record.generation) {
         return { status: "abandoned", generation: record.generation };
     }
+    if (scope && record.generation > 0 && record.ticketStore !== scope.ticketStore) {
+        return { status: "ticket-store-changed" };
+    }
     return undefined;
 }
 export function acquireSessionLease(sessionFile, holder, deps = {}) {
@@ -238,13 +253,14 @@ export function acquireSessionLease(sessionFile, holder, deps = {}) {
         if (read.status !== "ok")
             return read;
         const { record } = read;
-        const refusal = classifySessionForResume(record, !record.retired && !!record.lease && isSessionLeaseStale(record.lease, deps));
+        const refusal = classifySessionForResume(record, !record.retired && !!record.lease && isSessionLeaseStale(record.lease, deps), deps);
         if (refusal)
             return refusal;
         const token = randomUUID();
         const next = {
             ...record,
             generation: record.generation + 1,
+            ...(deps.ticketStore !== undefined ? { ticketStore: deps.ticketStore } : {}),
             lease: {
                 token,
                 runnerPid: holder.runnerPid,

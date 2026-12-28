@@ -23,6 +23,7 @@ import {
   type SessionLeaseHandle,
   type SessionRecord,
   type SessionRecordDeps,
+  type SessionTicketScope,
 } from "../shared/session-record.ts";
 import { describeSessionRefusal, type SessionRefusal } from "../shared/session-admission.ts";
 import { supportsOwnedProcessGroupCleanup } from "../shared/process-group-cleanup.ts";
@@ -90,7 +91,7 @@ function groupGone(pgid: number, deps: SessionRecordDeps): boolean {
 export function openAttemptSessionLease(
   sessionFile: string,
   runId: string,
-  deps: SessionRecordDeps = {},
+  deps: SessionRecordDeps & SessionTicketScope = {},
 ): OpenAttemptSessionLeaseResult {
   const refuse = (detail: string): OpenAttemptSessionLeaseResult => ({
     ok: false,
@@ -141,8 +142,9 @@ export function openAttemptSessionLease(
       };
     case "held":
       return refuseWith({ kind: "held", runnerPid: acquired.holder.runnerPid });
+    case "ticket-store-changed":
     case "abandoned":
-      return refuseWith({ kind: "abandoned" });
+      return refuseWith({ kind: acquired.status });
     case "retired":
       return refuseWith({ kind: "retired", reason: acquired.reason });
     case "busy":
