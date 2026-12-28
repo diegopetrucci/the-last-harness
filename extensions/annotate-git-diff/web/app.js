@@ -98,7 +98,7 @@ let singleEditor = null;
 let originalModel = null;
 let modifiedModel = null;
 let singleModel = null;
-let editorMountId = 0;
+let editorMount = null;
 let pendingDiffReveal = null;
 let originalDecorations = [];
 let modifiedDecorations = [];
@@ -437,50 +437,27 @@ function scrollKey(scope, fileId, commitSha = null) {
   return `${scope}:${fileId}`;
 }
 
-function saveCurrentScrollPosition() {
-  if (!diffEditor || !state.activeFileId) return;
-  const originalEditor = diffEditor.getOriginalEditor();
-  const modifiedEditor = diffEditor.getModifiedEditor();
-  state.scrollPositions[scrollKey(state.currentScope, state.activeFileId)] = {
-    originalTop: originalEditor.getScrollTop(),
-    originalLeft: originalEditor.getScrollLeft(),
-    modifiedTop: modifiedEditor.getScrollTop(),
-    modifiedLeft: modifiedEditor.getScrollLeft(),
-  };
-}
-
-function restoreFileScrollPosition() {
-  if (!diffEditor || !state.activeFileId) return;
-  const scrollState = state.scrollPositions[scrollKey(state.currentScope, state.activeFileId)];
-  if (!scrollState) return;
-  const originalEditor = diffEditor.getOriginalEditor();
-  const modifiedEditor = diffEditor.getModifiedEditor();
-  originalEditor.setScrollTop(scrollState.originalTop);
-  originalEditor.setScrollLeft(scrollState.originalLeft);
-  modifiedEditor.setScrollTop(scrollState.modifiedTop);
-  modifiedEditor.setScrollLeft(scrollState.modifiedLeft);
-}
-
 function captureScrollState() {
-  if (!diffEditor) return null;
-  const originalEditor = diffEditor.getOriginalEditor();
-  const modifiedEditor = diffEditor.getModifiedEditor();
+  const offset = (editor) => ({ top: editor.getScrollTop(), left: editor.getScrollLeft() });
+  if (activeFileUsesSingleEditor()) return { single: offset(singleEditor) };
   return {
-    originalTop: originalEditor.getScrollTop(),
-    originalLeft: originalEditor.getScrollLeft(),
-    modifiedTop: modifiedEditor.getScrollTop(),
-    modifiedLeft: modifiedEditor.getScrollLeft(),
+    original: offset(diffEditor.getOriginalEditor()),
+    modified: offset(diffEditor.getModifiedEditor()),
   };
 }
 
-function restoreScrollState(scrollState) {
-  if (!diffEditor || !scrollState) return;
-  const originalEditor = diffEditor.getOriginalEditor();
-  const modifiedEditor = diffEditor.getModifiedEditor();
-  originalEditor.setScrollTop(scrollState.originalTop);
-  originalEditor.setScrollLeft(scrollState.originalLeft);
-  modifiedEditor.setScrollTop(scrollState.modifiedTop);
-  modifiedEditor.setScrollLeft(scrollState.modifiedLeft);
+function saveCurrentScrollPosition() {
+  // A freshly attached model still reports zero until its first scroll restoration.
+  if (!editorMount || editorMount.restoringScroll || !isActiveFileReady()) return;
+  const file = reviewNavigation.activeFile();
+  if (file?.kind !== "text") return;
+  state.scrollPositions[scrollKey(state.currentScope, file.id)] = captureScrollState();
+}
+
+function restoreOffset(editor, offset) {
+  if (!offset) return;
+  editor.setScrollTop(offset.top);
+  editor.setScrollLeft(offset.left);
 }
 
 function getRequestState(fileId, scope = state.currentScope, commitSha = null) {
@@ -1132,11 +1109,12 @@ function revealEditorNow() {
 function mountFile(options = {}) {
   if (!diffEditor || !singleEditor || !monacoApi) return;
   // Loading placeholders and their replacements share a file ID, but not queued frames.
-  const mountId = ++editorMountId;
+  const mount = { restoringScroll: false };
+  editorMount = mount;
   cancelPendingReveal();
   const onFrame = (callback) =>
     requestAnimationFrame(() => {
-      if (mountId === editorMountId) callback();
+      if (mount === editorMount) callback();
     });
   const file = reviewNavigation.activeFile();
   if (!file) {
@@ -1170,8 +1148,6 @@ function mountFile(options = {}) {
 
   ensureFileLoaded(file.id, state.currentScope);
 
-  const preserveScroll = options.preserveScroll === true;
-  const scrollState = preserveScroll ? captureScrollState() : null;
   const language = inferLanguage(getScopeFilePath(file) || file.path);
   const contents = getMountedContents(file, state.currentScope);
 
@@ -1188,6 +1164,12 @@ function mountFile(options = {}) {
   }
 
   hideBinaryPreview();
+  const scrollState = options.preserveScroll
+    ? captureScrollState()
+    : options.restoreFileScroll && isActiveFileReady()
+      ? state.scrollPositions[scrollKey(state.currentScope, file.id)]
+      : null;
+  mount.restoringScroll = scrollState != null;
   if (originalModel) originalModel.dispose();
   if (modifiedModel) modifiedModel.dispose();
   originalModel = null;
@@ -1210,6 +1192,8 @@ function mountFile(options = {}) {
       layoutEditor();
       onFrame(() => {
         layoutEditor();
+        restoreOffset(singleEditor, scrollState?.single);
+        mount.restoringScroll = false;
         revealEditorNow();
       });
     });
@@ -1242,15 +1226,16 @@ function mountFile(options = {}) {
   syncViewZones();
   updateDecorations();
   renderFileComments();
-  onFrame(() => {
+  const layoutDiff = () => {
     layoutEditor();
-    if (options.restoreFileScroll) restoreFileScrollPosition();
-    if (options.preserveScroll) restoreScrollState(scrollState);
+    restoreOffset(diffEditor.getOriginalEditor(), scrollState?.original);
+    restoreOffset(diffEditor.getModifiedEditor(), scrollState?.modified);
+    mount.restoringScroll = false;
+  };
+  onFrame(() => {
+    layoutDiff();
     setTimeout(() => {
-      if (mountId !== editorMountId) return;
-      layoutEditor();
-      if (options.restoreFileScroll) restoreFileScrollPosition();
-      if (options.preserveScroll) restoreScrollState(scrollState);
+      if (mount === editorMount) layoutDiff();
     }, 50);
   });
 }

@@ -206,10 +206,27 @@ function loadEditors(context, byId) {
   const pane = () => ({
     layout() {},
     updateOptions() {},
-    setModel() {},
+    setModel() {
+      this.top = this.left = 0;
+    },
     deltaDecorations: () => [],
-    getScrollTop: () => 0,
-    getScrollLeft: () => 0,
+    top: 0,
+    left: 0,
+    getScrollTop() {
+      return this.top;
+    },
+    getScrollLeft() {
+      return this.left;
+    },
+    setScrollTop(value) {
+      this.top = value;
+    },
+    setScrollLeft(value) {
+      this.left = value;
+    },
+    offset() {
+      return [this.top, this.left];
+    },
   });
   const original = pane();
   const modified = pane();
@@ -223,7 +240,12 @@ function loadEditors(context, byId) {
     clearTimeout: (timer) => timers.delete(timer),
     mockSingle: pane(),
     mockDiff: {
-      ...pane(),
+      layout() {},
+      updateOptions() {},
+      setModel() {
+        original.setModel();
+        modified.setModel();
+      },
       getOriginalEditor: () => original,
       getModifiedEditor: () => modified,
       onDidUpdateDiff(listener) {
@@ -238,6 +260,16 @@ function loadEditors(context, byId) {
     context,
   );
   return {
+    single: context.mockSingle,
+    original,
+    modified,
+    paint() {
+      this.update();
+      this.frame();
+      this.frame();
+      this.fire(40);
+      this.fire(50);
+    },
     update: () => [...listeners].forEach((fn) => fn()),
     frame: () => frames.splice(0).forEach((fn) => fn()),
     fire(delay) {
@@ -286,6 +318,104 @@ test("a pending single editor reveal leaves the next diff covered until its fall
   assert.deepEqual(editor.cover(), { active: true, listeners: 1, fallbacks: 1 });
   editor.fire(600);
   assert.deepEqual(editor.cover(), { active: false, listeners: 0, fallbacks: 0 });
+});
+
+for (const scope of ["Branch", "Commits", "All"]) {
+  test(`${scope} restores the visible panes of added and modified files independently`, () => {
+    const files = [addedFile("a.js"), makeFile("b.js")];
+    const app = openReview(
+      scope === "Commits"
+        ? {
+            files: [],
+            commits: [
+              { sha: "c1", shortSha: "c1", subject: "First", kind: "commit" },
+              { sha: "c2", shortSha: "c2", subject: "Second", kind: "commit" },
+            ],
+          }
+        : { files },
+    );
+    if (scope === "Commits") app.receive({ ...app.sent.at(-1), type: "commit-data", files });
+    if (scope === "All") app.clickButton("scope-all-button");
+    const editor = app.loadEditors();
+    app.clickButton("toggle-wrap-button");
+    app.loaded(app.sent.at(-1));
+    editor.paint();
+    const added = scope === "All" ? editor.modified : editor.single;
+    added.setScrollTop(480);
+    added.setScrollLeft(24);
+
+    app.loaded(app.open("b.js"));
+    editor.paint();
+    assert.deepEqual(editor.modified.offset(), [0, 0]);
+    editor.original.setScrollTop(36);
+    editor.original.setScrollLeft(9);
+    editor.modified.setScrollTop(78);
+    editor.modified.setScrollLeft(3);
+
+    app.open("a.js");
+    editor.paint();
+    assert.deepEqual(added.offset(), [480, 24]);
+    app.open("b.js");
+    editor.paint();
+    assert.deepEqual(editor.original.offset(), [36, 9]);
+    assert.deepEqual(editor.modified.offset(), [78, 3]);
+
+    if (scope === "Commits") {
+      app.selectCommit(1);
+      app.receive({ ...app.sent.at(-1), type: "commit-data", files });
+      app.loaded(app.sent.at(-1));
+      editor.paint();
+      assert.deepEqual(editor.single.offset(), [0, 0]);
+    }
+  });
+}
+
+test("switching again before layout keeps both saved positions", () => {
+  const app = openReview({ files: [addedFile("a.js"), makeFile("b.js")] });
+  const editor = app.loadEditors();
+  app.loaded(app.sent.at(-1));
+  editor.paint();
+  editor.single.setScrollTop(120);
+  app.loaded(app.open("b.js"));
+  editor.paint();
+  editor.modified.setScrollTop(240);
+  app.open("a.js");
+  editor.frame();
+  app.open("b.js");
+  app.open("a.js");
+  editor.paint();
+  assert.equal(editor.single.getScrollTop(), 120);
+  app.open("b.js");
+  editor.paint();
+  assert.equal(editor.modified.getScrollTop(), 240);
+});
+
+test("loading and failed models cannot replace a saved scroll position after refresh", () => {
+  const files = [addedFile("a.js"), makeFile("b.js")];
+  const app = openReview({ files });
+  const editor = app.loadEditors();
+  app.loaded(app.sent.at(-1));
+  editor.paint();
+  editor.single.setScrollTop(320);
+  app.open("b.js");
+  const refresh = () => {
+    app.clickButton("refresh-review-button");
+    app.receive({ ...app.sent.at(-1), type: "review-data", files, commits: [] });
+  };
+  refresh();
+  const loading = app.open("a.js");
+  editor.paint();
+  assert.deepEqual(editor.single.offset(), [0, 0]);
+  app.open("b.js");
+  app.failed(loading);
+  app.open("a.js");
+  editor.paint();
+  assert.deepEqual(editor.single.offset(), [0, 0]);
+  app.open("b.js");
+  refresh();
+  app.loaded(app.open("a.js"));
+  editor.paint();
+  assert.deepEqual(editor.single.offset(), [320, 0]);
 });
 
 test("window close recovers the open overall edit once without submitting it", () => {
