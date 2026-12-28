@@ -965,6 +965,26 @@ test("both update entrypoints reject blank installers and HTTP errors before exe
   }
 });
 
+test("GitHub hash refs survive conversion to Pi install sources without a second decode", async () => {
+  const { parseGitUrl } = await import(pathToFileURL(sdkGitScript).href);
+  const base = "https://github.com/" + DEFAULT_REPO;
+  for (const [hash, ref] of [
+    ["feature%252Fa", "feature%2Fa"],
+    ["feature%2Fa", "feature/a"],
+  ]) {
+    const source = base + "#" + hash;
+    assert.equal(parseGitUrl(source).ref, ref);
+    assert.equal(criticalGitSourceSpec(source).ref, ref);
+    const install = parseGitUrl(gitSourceInstallSource(source));
+    assert.equal(install.ref, ref);
+    assert.equal(install.repo, base);
+  }
+  assert.equal(
+    gitSourceInstallSource("https://git.example.com/acme/tool#feature%2Fa"),
+    "git:https://git.example.com/acme/tool@feature%2Fa",
+  );
+});
+
 test("settings-only update inference follows the installed Pi parser for GitHub refs", async (t) => {
   const { agentDir } = createFixture(t);
   const { parseGitUrl } = await import(pathToFileURL(sdkGitScript).href);
