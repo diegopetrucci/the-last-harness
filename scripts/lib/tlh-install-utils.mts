@@ -23,6 +23,15 @@ import {
 } from "./tlh-install-paths.mjs";
 
 export const DEFAULT_REPO = "diegopetrucci/the-last-harness";
+export const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
+export const DEFAULT_GNOSIS_VERSION = "0.5.5";
+
+export function gnosisDefaults(env: NodeJS.ProcessEnv = process.env) {
+  return {
+    gnosisRepo: env.TLH_GNOSIS_REPO || DEFAULT_GNOSIS_REPO,
+    gnosisVersion: env.TLH_GNOSIS_VERSION || DEFAULT_GNOSIS_VERSION,
+  };
+}
 
 /** Install/update track inference accepts historical ref spellings beyond published vX.Y.Z releases. */
 export function isPinnedTagRef(ref: string): boolean {
