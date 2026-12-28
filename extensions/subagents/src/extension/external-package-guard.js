@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/extension/external-package-guard.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { parseSettingsJson } from "../../../shared/settings-json.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 const EXTERNAL_SUBAGENT_PACKAGE_SOURCES = Object.freeze([
@@ -40,6 +41,9 @@ function gitIdentity(source) {
     let value = source.trim();
     if (value.startsWith("git:") && !/^git:\/\//i.test(value))
         value = value.slice("git:".length).trim();
+    const github = value.match(/^(?:(?:(?:https?|ssh|git):\/\/(?:[^/@]+@)?)?github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+)(?:\/tree\/[^/?#]+\/?|\/)$/i);
+    if (github)
+        return `git:github.com/${stripGitPathRef(github[1]).toLowerCase()}`;
     const scpMatch = value.match(/^git@([^:]+):(.+)$/);
     if (scpMatch) {
         return `git:${scpMatch[1].toLowerCase()}/${stripGitPathRef(scpMatch[2]).toLowerCase()}`;
@@ -71,12 +75,12 @@ export function externalSubagentPackageIdentity(entry) {
 function settingsMatches(settingsPath, scope) {
     let settings;
     try {
-        settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+        settings = parseSettingsJson(fs.readFileSync(settingsPath, "utf8"));
     }
     catch {
         return [];
     }
-    if (!isPlainObject(settings) || !Array.isArray(settings.packages))
+    if (!settings || !Array.isArray(settings.packages))
         return [];
     const matches = [];
     const seen = new Set();

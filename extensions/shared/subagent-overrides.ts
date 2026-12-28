@@ -1,3 +1,4 @@
+import { parseSettingsJson } from "./settings-json.js";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -48,18 +49,17 @@ export function readSubagentSettingsFile(filePath: string): Record<string, unkno
     throw new Error(`Failed to read settings file '${filePath}': ${message}`, { cause: error });
   }
 
-  let parsed: unknown;
+  let parsed: ReturnType<typeof parseSettingsJson>;
   try {
-    const normalizedRaw = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
-    parsed = JSON.parse(normalizedRaw);
+    parsed = parseSettingsJson(raw);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Failed to parse settings file '${filePath}': ${message}`, { cause: error });
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+  if (!parsed) {
     throw new Error(`Settings file '${filePath}' must contain a JSON object.`);
   }
-  return parsed as Record<string, unknown>;
+  return parsed;
 }
 
 /** A project entry replaces the entire user entry for that role, even when empty. */

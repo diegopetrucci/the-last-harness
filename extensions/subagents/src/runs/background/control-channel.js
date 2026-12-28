@@ -257,37 +257,50 @@ function parseChildMessageRequest(raw) {
         ...(typeof input.source === "string" && input.source.trim() ? { source: input.source } : {}),
     };
 }
-function consumeMatchingChildMessageRequestsFromDir(dir, matches, fsImpl = fs) {
+export function* takeChildMessageRequests(dir, fsImpl = fs) {
     if (!fsImpl.existsSync(dir))
-        return [];
+        return;
     const requests = [];
-    for (const entry of fsImpl
-        .readdirSync(dir)
-        .filter((name) => name.endsWith(".json"))
-        .sort()) {
-        const requestPath = path.join(dir, entry);
-        let parsed;
-        try {
-            parsed = parseChildMessageRequest(JSON.parse(fsImpl.readFileSync(requestPath, "utf-8")));
-        }
-        catch {
-            parsed = undefined;
-        }
-        if (parsed && !matches(parsed))
+    for (const entry of fsImpl.readdirSync(dir)) {
+        if (!entry.endsWith(".json"))
             continue;
+        const file = path.join(dir, entry);
+        let raw;
         try {
-            fsImpl.rmSync(requestPath, { recursive: true });
+            raw = fsImpl.readFileSync(file, "utf-8");
         }
         catch {
             continue;
         }
-        if (parsed)
-            requests.push(parsed);
+        let request;
+        try {
+            request = parseChildMessageRequest(JSON.parse(raw));
+        }
+        catch {
+        }
+        if (request)
+            requests.push({ file, request });
+        else {
+            try {
+                fsImpl.rmSync(file);
+            }
+            catch {
+            }
+        }
     }
-    return requests.sort((left, right) => left.ts - right.ts || left.id.localeCompare(right.id));
+    requests.sort(({ request: a }, { request: b }) => a.ts - b.ts || a.id.localeCompare(b.id));
+    for (const { file, request } of requests) {
+        try {
+            fsImpl.rmSync(file);
+        }
+        catch {
+            continue;
+        }
+        yield request;
+    }
 }
 export function consumeChildMessageRequestsFromDir(dir, fsImpl = fs) {
-    return consumeMatchingChildMessageRequestsFromDir(dir, (request) => request.type === "steer" || request.type === "resume", fsImpl);
+    return [...takeChildMessageRequests(dir, fsImpl)];
 }
 export function consumeChildMessageRequests(asyncDir, fsImpl = fs) {
     return consumeChildMessageRequestsFromDir(steerRequestsDir(asyncDir), fsImpl);
@@ -387,7 +400,7 @@ export function watchAsyncControlInbox(asyncDir, opts) {
             const interruptRequest = consumeInterruptRequestPayload(asyncDir, fsImpl);
             if (interruptRequest.claimed)
                 opts.onInterrupt(interruptRequest.request);
-            for (const request of consumeChildMessageRequests(asyncDir, fsImpl)) {
+            for (const request of takeChildMessageRequests(steerRequestsDir(asyncDir), fsImpl)) {
                 if (request.type === "resume")
                     opts.onResume?.(request);
                 else

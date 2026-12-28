@@ -890,6 +890,38 @@ describe("result watcher to native notify", () => {
     assert.equal(fs.existsSync(fixture.resultPath), false);
   });
 
+  it("keeps polling a reserved sibling past the artifact retry limit", async (t) => {
+    const fixture = createPausedFixture("slow-claim", true);
+    const { pi, state, sent } = createHarness();
+    const watcher = createResultWatcher(pi, state, fixture.resultsDir);
+    t.after(() => {
+      watcher.stopResultWatcher();
+      fs.rmSync(fixture.root, { recursive: true, force: true });
+    });
+    const steps = ["a", "b"].map((agent) => ({
+      agent,
+      status: "paused",
+      sessionFile: fixture.sessionPath,
+    }));
+    writePausedLifecycle(fixture, "paused", steps, {
+      generation: 1,
+      continuationsByIndex: { "1": { phase: "reserved", claimToken: "slow" } },
+    });
+    writeResult(fixture.resultsDir, "slow-claim.json", {
+      ...fixture.pausedResult,
+      results: steps.map((step) => ({ ...step, success: false, interrupted: true })),
+    });
+    watcher.primeExistingResults();
+    await new Promise((resolve) => setTimeout(resolve, 4300));
+    assert.equal(sent.length, 0);
+    writePausedLifecycle(fixture, "paused", [steps[0]!, { agent: "b", status: "complete" }], {
+      generation: 2,
+    });
+    await waitUntil(() => sent.length === 1);
+    assert.match(sent[0]!.content, /index: 0/);
+    assert.equal(fs.existsSync(fixture.resultPath), false);
+  });
+
   it("discards stale paused artifacts when resume wins before the watcher decision", async () => {
     const fixture = createPausedFixture("resume-first", true);
     const { pi, state, sent } = createHarness();
