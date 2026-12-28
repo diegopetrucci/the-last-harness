@@ -1,3 +1,4 @@
+import { offlineTkNodeOptions } from "./support/offline-tk.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -100,6 +101,7 @@ test("stage-1 repairs the TLH private Pi runtime to the pinned version when it i
     PATH: safeInstallerPath(fakebin),
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
+    NODE_OPTIONS: offlineTkNodeOptions,
   });
   const result = runInstaller(
     ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
@@ -182,6 +184,7 @@ test("stage-1 repairs the TLH private Pi runtime even when a supported Pi exists
     PATH: [supportedPiDir, safeInstallerPath(fakebin)].join(delimiter),
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
+    NODE_OPTIONS: offlineTkNodeOptions,
   });
   const result = runInstaller(
     ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
@@ -245,6 +248,7 @@ test("stage-1 preserves piInstalledByTlh=true when rerunning with a valid privat
     PATH: safeInstallerPath(fakebin),
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
+    NODE_OPTIONS: offlineTkNodeOptions,
   });
   const result = runInstaller(
     [
@@ -333,6 +337,7 @@ test("stage-1 records piInstalledByTlh=true when installing the private runtime"
       PATH: safeInstallerPath(fakebin),
       TLH_PACKAGE_SOURCE: packageDir,
       TLH_SKIP_GNOSIS_INSTALL: "1",
+      NODE_OPTIONS: offlineTkNodeOptions,
     });
     const result = runInstaller(
       [
@@ -411,6 +416,7 @@ test("stage-1 installPiIfNeeded: broken npm install (wrong pi version) throws", 
     PATH: safeInstallerPath(fakebin),
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
+    NODE_OPTIONS: offlineTkNodeOptions,
   });
   const result = runInstaller(
     [
@@ -518,6 +524,7 @@ test("stage-1 regression (tlht-5php): installer never removes or execs user-owne
     PATH: safeInstallerPath(fakebin),
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
+    NODE_OPTIONS: offlineTkNodeOptions,
   });
   const result = runInstaller(
     [
@@ -874,6 +881,7 @@ test("stage-1 refuses to install into a runtime prefix containing a foreign top-
       PATH: `${fakebin}:${process.env.PATH || ""}`,
       TLH_PACKAGE_SOURCE: packageDir,
       TLH_SKIP_GNOSIS_INSTALL: "1",
+      NODE_OPTIONS: offlineTkNodeOptions,
     });
     const args = ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-wrapper", "--no-settings"];
     if (scenario.dryRun) args.unshift("--dry-run");
@@ -943,6 +951,7 @@ test("stage-1 installs normally when runtime prefix exists but is empty", (t) =>
     PATH: `${fakebin}:${process.env.PATH || ""}`,
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
+    NODE_OPTIONS: offlineTkNodeOptions,
   });
   const result = runInstaller(
     ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-wrapper", "--no-settings"],
@@ -1001,6 +1010,7 @@ function createOwnedRuntimeCompileCacheFixture(t) {
     PATH: safeInstallerPath(fakebin),
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
+    NODE_OPTIONS: offlineTkNodeOptions,
     NODE_COMPILE_CACHE: "",
   });
   return { root, agentDir, binDir, cacheDir, env, piLog, runtimeDir };
@@ -1262,6 +1272,7 @@ test("runtime ownership: fresh checkpoint survives post-swap failure and allows 
     PATH: safeInstallerPath(fakebin),
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
+    NODE_OPTIONS: offlineTkNodeOptions,
   });
   const first = runInstaller(
     ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
@@ -1310,6 +1321,7 @@ function createRuntimeInstallFixture(t, prefix) {
       PATH: safeInstallerPath(fakebin),
       TLH_PACKAGE_SOURCE: packageDir,
       TLH_SKIP_GNOSIS_INSTALL: "1",
+      NODE_OPTIONS: offlineTkNodeOptions,
     }),
   };
 }
@@ -1430,6 +1442,7 @@ test("runtime ownership: malformed, symlinked, and path-mismatched markers are r
       PATH: safeInstallerPath(fakebin),
       TLH_PACKAGE_SOURCE: packageDir,
       TLH_SKIP_GNOSIS_INSTALL: "1",
+      NODE_OPTIONS: offlineTkNodeOptions,
     });
     const result = runInstaller(
       ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
@@ -1488,6 +1501,7 @@ test("runtime ownership: non-empty unmarked prefix without provenance is refused
     PATH: safeInstallerPath(fakebin),
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
+    NODE_OPTIONS: offlineTkNodeOptions,
   });
   const result = runInstaller(
     ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
@@ -1540,6 +1554,7 @@ test("runtime ownership: existing valid marker (path-matched) is accepted on reu
     PATH: safeInstallerPath(fakebin),
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
+    NODE_OPTIONS: offlineTkNodeOptions,
   });
   const result = runInstaller(
     ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
@@ -1598,6 +1613,7 @@ test("runtime ownership: non-empty unmarked prefix with piInstalledByTlh=true is
     PATH: safeInstallerPath(fakebin),
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
+    NODE_OPTIONS: offlineTkNodeOptions,
   });
   const result = runInstaller(
     ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
@@ -1651,6 +1667,7 @@ test("runtime ownership: symlinked runtime prefix is refused", (t) => {
     PATH: safeInstallerPath(fakebin),
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
+    NODE_OPTIONS: offlineTkNodeOptions,
   });
   const result = runInstaller(
     ["--agent-dir", agentDir, "--bin-dir", binDir, "--no-settings", "--no-wrapper"],
