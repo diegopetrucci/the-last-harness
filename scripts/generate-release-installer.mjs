@@ -4,10 +4,10 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = resolve(SCRIPT_DIR, "..");
-const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 const SAFE_REF_PATTERN = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
 const SAFE_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SAFE_RELATIVE_PATH_PATTERN = /^[A-Za-z0-9._/-]+$/;
@@ -282,11 +282,15 @@ export function generateReleaseInstaller({
     fail("Generated release checksum inventory is incomplete or duplicated.");
   }
 
+  // Older tagged checkouts passed with --root set the fallback directly in REPO.
+  const repositoryDefault = /^DEFAULT_REPO=/m.test(installSource)
+    ? (value) => `DEFAULT_REPO="${value}"`
+    : (value) => `REPO="\${TLH_REPO:-${value}}"`;
   let output = installSource;
   output = replaceOnce(
     output,
-    'REPO="${TLH_REPO:-diegopetrucci/the-last-harness}"',
-    `REPO="\${TLH_REPO:-${repo}}"`,
+    repositoryDefault(DEFAULT_REPO),
+    repositoryDefault(repo),
     "the repository default",
   );
   output = replaceOnce(

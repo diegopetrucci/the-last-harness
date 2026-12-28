@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="${TLH_REPO:-diegopetrucci/the-last-harness}"
+DEFAULT_REPO="diegopetrucci/the-last-harness"
+REPO="${TLH_REPO:-${DEFAULT_REPO}}"
 REF="${TLH_REF:-main}"
 # Keep in sync with MIN_NODE_VERSIONS in scripts/lib/tlh-install-utils.mjs and
 # PINNED_PI_VERSION in scripts/tlh-install.mjs.
@@ -69,8 +70,6 @@ Requirements:
   ${TLH_NODE_REQUIREMENT_TEXT} on PATH
   Upstream Pi ${TLH_PINNED_PI_VERSION} (installed into a private TLH runtime at ~/.the-last-harness/runtime;
   a global pi is never used or modified; install or repair failures stop with an actionable error)
-USAGE
-  cat <<'USAGE'
 
 Options:
   --dry-run        Print actions and settings/keybinding changes without writing
@@ -93,21 +92,21 @@ Environment overrides:
   TLH_AGENT_DIR        Isolated Pi agent dir
   TLH_BIN_DIR          Wrapper install dir
   TLH_WRAPPER_NAME     Wrapper command name
-  TLH_REPO             GitHub repo, owner/name (default: diegopetrucci/the-last-harness)
+  TLH_REPO             GitHub repo, owner/name (default: ${DEFAULT_REPO})
   TLH_REF              Raw-file ref and package ref (default: main in source; release assets pin this to their tag)
   TLH_UPDATE_TRACK     Update track for future tlh update
-  TLH_PACKAGE_SOURCE   Package source passed to `pi install`
+  TLH_PACKAGE_SOURCE   Package source passed to \`pi install\`
   TLH_RAW_BASE         Base URL for installer support files
   TLH_GNOSIS_VERSION   Gnosis version to install (default: 0.5.5)
   TLH_GNOSIS_REPO      Gnosis GitHub repo, owner/name (default: skorokithakis/gnosis)
 
 Examples:
-  curl -fsSL https://github.com/diegopetrucci/the-last-harness/releases/latest/download/install.sh | bash -s --
-  curl -fsSL https://github.com/diegopetrucci/the-last-harness/releases/latest/download/install.sh | bash -s -- --dry-run
+  curl -fsSL https://github.com/${DEFAULT_REPO}/releases/latest/download/install.sh | bash -s --
+  curl -fsSL https://github.com/${DEFAULT_REPO}/releases/latest/download/install.sh | bash -s -- --dry-run
   bash install.sh --agent-dir ~/.tlh/agent --bin-dir ~/.local/bin
 
 Test any pushed branch by fetching that branch's installer and matching --ref:
-  curl -fsSL https://raw.githubusercontent.com/diegopetrucci/the-last-harness/subagents/install.sh | bash -s -- --ref subagents --track ref
+  curl -fsSL https://raw.githubusercontent.com/${DEFAULT_REPO}/subagents/install.sh | bash -s -- --ref subagents --track ref
 USAGE
 }
 
