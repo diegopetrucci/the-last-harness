@@ -648,3 +648,32 @@ test("app.js: clicking quickly through a long list builds no sidebar rows", () =
     ["file-20.ts open"],
   );
 });
+
+for (const removed of ["src", "src/index.ts"]) {
+  for (const reverse of [false, true]) {
+    test(`replacing ${removed} keeps both tree entries with the ${reverse ? "child" : "parent"} first`, () => {
+      const pair = ["src", "src/index.ts"].map((path) =>
+        path === removed
+          ? {
+              ...makeFile(path),
+              worktreeStatus: "deleted",
+              gitDiff: { status: "deleted", hasOriginal: true, hasModified: false },
+            }
+          : addedFile(path),
+      );
+      const app = openReview({
+        files: [makeFile("keep.js"), ...(reverse ? pair.reverse() : pair)],
+      });
+      assert.deepEqual(app.sidebar(), ["src", "index.ts", "keep.js open", "src"]);
+      assert.equal(app.open("index.ts").fileId, "src/index.ts");
+      app.rows()[0].dispatch("click");
+      assert.deepEqual(app.sidebar(), ["src", "keep.js", "src"]);
+      app.rows()[2].dispatch("click");
+      assert.equal(app.sent.at(-1).fileId, "src");
+      app.rows()[0].dispatch("click");
+      assert.deepEqual(app.sidebar(), ["src", "index.ts loading", "keep.js", "src open loading"]);
+      app.filter("src");
+      assert.deepEqual(app.sidebar().sort(), ["index.ts loading", "src open loading"]);
+    });
+  }
+}

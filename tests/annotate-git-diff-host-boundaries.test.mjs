@@ -1295,3 +1295,87 @@ test("shutdown after submit suppresses queued sends and editor writes", async ()
     assert.deepEqual(context.pasted, []);
   }
 });
+
+test("clipboard writes report success or failure to the matching review request", async () => {
+  const writes = [];
+  const { controller, context, window } = createController({
+    writeClipboard(text) {
+      if (text === "blocked") throw new Error("clipboard unavailable");
+      writes.push(text);
+    },
+  });
+  await controller.handler("", context.ctx);
+  try {
+    for (const text of ["ok", "blocked"])
+      window.emit("message", { type: "clipboard-write", text, requestId: text + "-id" });
+    assert.deepEqual(writes, ["ok"]);
+    assert.deepEqual(parseSentMessages(window), [
+      { type: "clipboard-data", requestId: "ok-id", written: true },
+      { type: "clipboard-data", requestId: "blocked-id", written: false },
+    ]);
+    assert.match(context.notifications.at(-1).message, /clipboard unavailable/);
+  } finally {
+    controller.shutdown();
+  }
+});
+
+for (const draft of [true, false]) {
+  test(`review ${draft ? "draft" : "submission"} keeps removed paths across refresh without granting file access`, async () => {
+    const initial = createReviewData();
+    const [file] = initial.files;
+    file.gitDiff.displayPath = "old.txt → notes.txt";
+    const refreshed = createReviewData({ files: [] });
+    let current = initial;
+    let loads = 0;
+    const { controller, context, window, pi } = createController({
+      composeReviewPrompt: undefined,
+      getReviewWindowData: async () => current,
+      loadReviewFileContents: async () => {
+        loads++;
+        throw new Error("unexpected file access");
+      },
+    });
+    await controller.handler("", context.ctx);
+    current = refreshed;
+    for (const requestId of ["refresh", "again"]) {
+      window.emit("message", { type: "request-review-data", requestId });
+      await flushAsyncWork();
+      assert.equal(parseSentMessages(window).at(-1).type, "review-data");
+    }
+    for (const scope of ["branch", "all"]) {
+      window.emit("message", { type: "request-file", scope, requestId: scope, fileId: file.id });
+      await flushAsyncWork();
+      assert.equal(parseSentMessages(window).at(-1).message, "Unknown file requested.");
+    }
+    assert.equal(loads, 0);
+    const comment = {
+      fileId: file.id,
+      side: "modified",
+      startLine: 4,
+      endLine: 4,
+      body: "check this",
+      path: "fake.txt",
+    };
+    window.emit("message", {
+      type: "submit",
+      draft,
+      overallComment: "",
+      comments: [
+        { ...comment, id: "a", scope: "branch" },
+        { ...comment, id: "b", scope: "all" },
+        { ...comment, id: "c", scope: "all", fileId: "unseen" },
+        { ...comment, id: "d", scope: "commits", commitSha: "abc1234" },
+      ],
+    });
+    await flushAsyncWork();
+    assert.equal(pi.sent.length, draft ? 0 : 1);
+    assert.equal(context.pasted.length, draft ? 1 : 0);
+    const prompt = draft ? context.pasted[0] : pi.sent[0].message;
+    assert.ok(prompt.includes("[branch diff] old.txt → notes.txt:4 (new) [no longer in review]"));
+    assert.ok(prompt.includes("[all files] old.txt → notes.txt:4 [no longer in review]"));
+    assert.ok(prompt.includes("[all files] (unknown file):4"));
+    assert.ok(prompt.includes("[commit] (unknown file):4 (new)"));
+    assert.ok(!prompt.includes("fake.txt"));
+    controller.shutdown();
+  });
+}

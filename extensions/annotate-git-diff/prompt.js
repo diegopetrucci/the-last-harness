@@ -13,13 +13,10 @@ function formatScopeLabel(comment) {
             return "all files";
     }
 }
-function getCommentFilePath(file) {
-    if (file == null)
-        return "(unknown file)";
+export function reviewDisplayPath(file) {
     return file.gitDiff?.displayPath ?? file.path;
 }
-function formatLocation(comment, file) {
-    const filePath = getCommentFilePath(file);
+function formatLocation(comment, filePath) {
     const scopePrefix = `[${formatScopeLabel(comment)}] `;
     if (comment.side === "file" || comment.startLine == null) {
         return `${scopePrefix}${filePath}`;
@@ -33,7 +30,7 @@ function formatLocation(comment, file) {
     const suffix = comment.side === "original" ? " (old)" : " (new)";
     return `${scopePrefix}${filePath}:${range}${suffix}`;
 }
-export function composeReviewPrompt(files, payload) {
+export function composeReviewPrompt(files, payload, removedPaths) {
     const fileMap = new Map(files.map((file) => [file.id, file]));
     const lines = [];
     lines.push("Please address the following feedback");
@@ -45,7 +42,10 @@ export function composeReviewPrompt(files, payload) {
     }
     payload.comments.forEach((comment, index) => {
         const file = fileMap.get(comment.fileId);
-        lines.push(`${index + 1}. ${formatLocation(comment, file)}`);
+        const removed = !file && comment.scope !== "commits" ? removedPaths?.get(comment.fileId) : undefined;
+        const path = file ? reviewDisplayPath(file) : (removed ?? "(unknown file)");
+        const suffix = removed === undefined ? "" : " [no longer in review]";
+        lines.push(`${index + 1}. ${formatLocation(comment, path)}${suffix}`);
         lines.push(`   ${comment.body.trim()}`);
         lines.push("");
     });

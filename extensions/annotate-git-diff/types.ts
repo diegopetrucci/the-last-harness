@@ -108,6 +108,7 @@ export interface ReviewClipboardReadPayload {
 
 export interface ReviewClipboardWritePayload {
   type: "clipboard-write";
+  requestId: string;
   text: string;
 }
 
@@ -160,12 +161,10 @@ interface ReviewReviewDataErrorMessage {
   message: string;
 }
 
-interface ReviewClipboardDataMessage {
+type ReviewClipboardDataMessage = {
   type: "clipboard-data";
   requestId: string;
-  text: string;
-  message?: string;
-}
+} & ({ text: string; message?: string } | { written: boolean });
 
 interface ReviewWorkingTreeChangedMessage {
   type: "working-tree-changed";

@@ -85,3 +85,15 @@ test("composeReviewPrompt renders overall, branch, commit, working-tree, and all
     ].join("\n"),
   );
 });
+
+test("a current review file takes precedence over a historical label", () => {
+  const prompt = composeReviewPrompt(
+    [{ id: "a", path: "current.txt" }],
+    {
+      overallComment: "",
+      comments: [{ fileId: "a", scope: "all", side: "file", body: "here" }],
+    },
+    new Map([["a", "removed.txt"]]),
+  );
+  assert.ok(prompt.endsWith("1. [all files] current.txt\n   here"));
+});

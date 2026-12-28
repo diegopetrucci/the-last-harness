@@ -6,7 +6,7 @@ import { inlineJson } from "../shared/annotation-html.js";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { readSystemClipboard, writeSystemClipboard } from "./clipboard.js";
 import { getCommitFiles, getReviewWindowData, loadReviewFileContents } from "./git.js";
-import { composeReviewPrompt } from "./prompt.js";
+import { composeReviewPrompt, reviewDisplayPath } from "./prompt.js";
 import {
   openQuietGlimpse,
   AnnotationWindows,
@@ -151,9 +151,10 @@ function parseWindowMessage(data: unknown): ReviewWindowMessage | null {
         requestId: data.requestId,
       };
     case "clipboard-write":
-      if (!isString(data.text)) return null;
+      if (!isString(data.text) || !isString(data.requestId)) return null;
       return {
         type: "clipboard-write",
+        requestId: data.requestId,
         text: data.text,
       };
     default:
@@ -287,6 +288,8 @@ export function createAnnotateGitDiffController(
       };
 
       let snapshot = buildSnapshotState(reviewData);
+      // Historical labels belong only to the prompt, never to file authorization or content caches.
+      const removedPaths = new Map<string, string>();
 
       const advertisedCommitShas = (): Set<string> =>
         new Set(snapshot.reviewData.commits.map((commit) => commit.sha));
@@ -562,7 +565,12 @@ export function createAnnotateGitDiffController(
               const nextReviewData = await loadReviewWindowData(pi, repoRoot);
               if (refreshRequestSequence !== latestRefreshRequestSequence) return;
               reviewData = nextReviewData;
-              snapshot = buildSnapshotState(nextReviewData, snapshot);
+              const nextSnapshot = buildSnapshotState(nextReviewData, snapshot);
+              for (const [id, file] of snapshot.allFiles) {
+                if (!nextSnapshot.allFiles.has(id)) removedPaths.set(id, reviewDisplayPath(file));
+              }
+              for (const id of nextSnapshot.allFiles.keys()) removedPaths.delete(id);
+              snapshot = nextSnapshot;
               sendWindowMessage({
                 type: "review-data",
                 requestId: message.requestId,
@@ -602,12 +610,15 @@ export function createAnnotateGitDiffController(
           };
 
           const handleClipboardWrite = (message: ReviewClipboardWritePayload): void => {
+            let written = false;
             try {
               writeClipboard(message.text);
+              written = true;
             } catch (error) {
               const messageText = error instanceof Error ? error.message : String(error);
               ctx.ui.notify(`Failed to copy from review window: ${messageText}`, "warning");
             }
+            sendWindowMessage({ type: "clipboard-data", requestId: message.requestId, written });
           };
 
           const onMessage = (data: unknown): void => {
@@ -675,7 +686,7 @@ export function createAnnotateGitDiffController(
           }
           if (!hasReviewFeedback(message)) return;
 
-          const prompt = composePrompt(getPromptFiles(), message);
+          const prompt = composePrompt(getPromptFiles(), message, removedPaths);
           if (message.draft === true) {
             appendReviewPrompt(ctx, prompt);
             ctx.ui.notify("Appended review feedback to the editor.", "info");

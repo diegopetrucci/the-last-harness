@@ -235,11 +235,11 @@
     function collapseTreeNode(node, isRoot = false) {
       if (node.kind === "file") return node;
 
-      const collapsedChildren = [...node.children.values()].map((child) => collapseTreeNode(child));
-      let collapsed = {
-        ...node,
-        children: new Map(collapsedChildren.map((child) => [child.name, child])),
-      };
+      const children = new Map();
+      for (const [key, child] of node.children) {
+        children.set(key, collapseTreeNode(child));
+      }
+      let collapsed = { ...node, children };
 
       if (isRoot) return collapsed;
 
@@ -269,8 +269,10 @@
           const part = parts[i];
           const isLeaf = i === parts.length - 1;
           currentPath = currentPath ? `${currentPath}/${part}` : part;
-          if (!node.children.has(part)) {
-            node.children.set(part, {
+          // A diff can delete a file and add a directory at the same path, or vice versa.
+          const key = isLeaf ? part : `${part}/`;
+          if (!node.children.has(key)) {
+            node.children.set(key, {
               name: part,
               path: currentPath,
               kind: isLeaf ? "file" : "dir",
@@ -278,7 +280,7 @@
               file: isLeaf ? file : null,
             });
           }
-          node = node.children.get(part);
+          node = node.children.get(key);
           if (isLeaf) node.file = file;
         }
       }
