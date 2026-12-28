@@ -130,22 +130,20 @@ function readStatusStepAgents(raw) {
         return typeof agent === "string" && agent.trim().length > 0 ? [agent.trim()] : [];
     });
 }
-function readAsyncDirAwaited(asyncDir) {
-    try {
-        const raw = JSON.parse(fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8"));
-        return isRecord(raw) && isAwaitedRecord(raw);
-    }
-    catch {
-        return false;
-    }
+function restoredJobFields(raw) {
+    const agents = readStatusStepAgents(raw);
+    return {
+        ...(agents.length > 0 ? { agents } : {}),
+        ...(isAwaitedRecord(raw) ? { awaited: true } : {}),
+    };
 }
-function readAsyncDirAgentNames(asyncDir) {
+function readRestoredJobFields(asyncDir) {
     try {
         const raw = JSON.parse(fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8"));
-        return isRecord(raw) ? readStatusStepAgents(raw) : [];
+        return isRecord(raw) ? restoredJobFields(raw) : {};
     }
     catch {
-        return [];
+        return {};
     }
 }
 function readRestorableAsyncJob(asyncDir) {
@@ -160,13 +158,11 @@ function readRestorableAsyncJob(asyncDir) {
         return undefined;
     }
     const pid = toValidPid(raw.pid);
-    const agents = readStatusStepAgents(raw);
     return {
         runId: raw.runId,
         sessionId: raw.sessionId,
-        ...(agents.length > 0 ? { agents } : {}),
         ...(pid !== undefined ? { pid } : {}),
-        ...(isAwaitedRecord(raw) ? { awaited: true } : {}),
+        ...restoredJobFields(raw),
     };
 }
 export function createTlhEffectiveActivityTracker(options = {}) {
@@ -659,15 +655,12 @@ export function createTlhEffectiveActivityTracker(options = {}) {
                 if (!runId || !asyncDir || sessionId !== activeSessionId)
                     continue;
                 const pid = toValidPid(candidate.pid);
-                const agents = readAsyncDirAgentNames(asyncDir);
-                const awaited = readAsyncDirAwaited(asyncDir);
                 restoredJobs.push({
                     runId,
                     asyncDir,
                     sessionId,
                     ...(pid !== undefined ? { pid } : {}),
-                    ...(agents.length > 0 ? { agents } : {}),
-                    ...(awaited ? { awaited: true } : {}),
+                    ...readRestoredJobFields(asyncDir),
                     source: "restored",
                 });
             }
