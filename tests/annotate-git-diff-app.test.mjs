@@ -45,7 +45,15 @@ function makeFile(path, inGitDiff = true) {
   };
 }
 
-// The editor never finishes loading here: the sidebar does not wait for it.
+function addedFile(path) {
+  return {
+    ...makeFile(path),
+    worktreeStatus: "added",
+    gitDiff: { status: "added", hasOriginal: false, hasModified: true },
+  };
+}
+
+// Keep editor loading deferred so sidebar tests can exercise the UI before Monaco is ready.
 function openReview({ files, commits = [] }) {
   const elements = new Map();
   const sent = [];
@@ -108,6 +116,7 @@ function openReview({ files, commits = [] }) {
   const app = {
     sent,
     rows,
+    loadEditors: () => loadEditors(context, byId),
     fileTree: byId("file-tree"),
     clickButton: (id) => byId(id).dispatch("click"),
     clickRow: (name) =>
@@ -189,6 +198,95 @@ function openReview({ files, commits = [] }) {
   };
   return app;
 }
+
+function loadEditors(context, byId) {
+  const frames = [];
+  const timers = new Set();
+  const listeners = new Set();
+  const pane = () => ({
+    layout() {},
+    updateOptions() {},
+    setModel() {},
+    deltaDecorations: () => [],
+    getScrollTop: () => 0,
+    getScrollLeft: () => 0,
+  });
+  const original = pane();
+  const modified = pane();
+  Object.assign(context, {
+    requestAnimationFrame: (fn) => frames.push(fn),
+    setTimeout(fn, delay) {
+      const timer = { fn, delay };
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout: (timer) => timers.delete(timer),
+    mockSingle: pane(),
+    mockDiff: {
+      ...pane(),
+      getOriginalEditor: () => original,
+      getModifiedEditor: () => modified,
+      onDidUpdateDiff(listener) {
+        listeners.add(listener);
+        return { dispose: () => listeners.delete(listener) };
+      },
+    },
+    mockApi: { editor: { createModel: () => ({ dispose() {} }) } },
+  });
+  vm.runInContext(
+    "singleEditor = mockSingle; diffEditor = mockDiff; monacoApi = mockApi; mountFile();",
+    context,
+  );
+  return {
+    update: () => [...listeners].forEach((fn) => fn()),
+    frame: () => frames.splice(0).forEach((fn) => fn()),
+    fire(delay) {
+      for (const timer of timers) {
+        if (timer.delay !== delay) continue;
+        timers.delete(timer);
+        timer.fn();
+      }
+    },
+    cover: () => ({
+      active: byId("editor-cover").dataset.active === "true",
+      listeners: listeners.size,
+      fallbacks: [...timers].filter((timer) => timer.delay === 600).length,
+    }),
+  };
+}
+
+for (const frames of [0, 1, 2]) {
+  test(`replacing a loading diff after ${frames} frames keeps its successor covered`, () => {
+    const app = openReview({ files: [makeFile("a.js")] });
+    const editor = app.loadEditors();
+    editor.update();
+    for (let i = 0; i < frames; i++) editor.frame();
+    app.loaded(app.sent.at(-1));
+    editor.frame();
+    editor.frame();
+    editor.fire(40);
+    assert.deepEqual(editor.cover(), { active: true, listeners: 1, fallbacks: 1 });
+
+    editor.update();
+    editor.frame();
+    editor.frame();
+    assert.equal(editor.cover().active, true);
+    editor.fire(40);
+    assert.deepEqual(editor.cover(), { active: false, listeners: 0, fallbacks: 0 });
+  });
+}
+
+test("a pending single editor reveal leaves the next diff covered until its fallback", () => {
+  const app = openReview({ files: [addedFile("a.js"), makeFile("b.js")] });
+  const editor = app.loadEditors();
+  editor.frame();
+  app.open("b.js");
+  editor.frame();
+  editor.frame();
+  assert.deepEqual(editor.cover(), { active: true, listeners: 1, fallbacks: 1 });
+  editor.fire(600);
+  assert.deepEqual(editor.cover(), { active: false, listeners: 0, fallbacks: 0 });
+});
 
 test("window close recovers the open overall edit once without submitting it", () => {
   const app = openReview({ files: [makeFile("a.js")] });

@@ -98,7 +98,8 @@ let singleEditor = null;
 let originalModel = null;
 let modifiedModel = null;
 let singleModel = null;
-let pendingDiffReveal = null; // { dispose: Disposable, timeoutId: number }
+let editorMountId = 0;
+let pendingDiffReveal = null;
 let originalDecorations = [];
 let modifiedDecorations = [];
 let singleDecorations = [];
@@ -1068,11 +1069,12 @@ function updateFileHeaderMeta(file) {
 function cancelPendingReveal() {
   if (!pendingDiffReveal) return;
   try {
-    pendingDiffReveal.dispose?.dispose();
+    pendingDiffReveal.listener?.dispose();
   } catch {
     // Ignore stale Monaco disposables during remounts.
   }
   clearTimeout(pendingDiffReveal.timeoutId);
+  clearTimeout(pendingDiffReveal.paintId);
   pendingDiffReveal = null;
 }
 
@@ -1086,40 +1088,41 @@ function hideEditorForMount() {
   if (editorCoverEl) editorCoverEl.dataset.active = "true";
 }
 
-function armDiffRevealListener(onSettled) {
+function armDiffRevealListener() {
+  const reveal = {};
+  pendingDiffReveal = reveal;
+  const settleOnce = () => {
+    if (pendingDiffReveal !== reveal) return;
+    cancelPendingReveal();
+    revealEditorNow();
+  };
   // Attach listener BEFORE setModel to avoid missing a synchronously-fired
   // onDidUpdateDiff event (Monaco can compute diffs synchronously for small files).
-  cancelPendingReveal();
   if (!diffEditor || typeof diffEditor.onDidUpdateDiff !== "function") {
-    pendingDiffReveal = { dispose: null, timeoutId: setTimeout(onSettled, 0) };
+    reveal.timeoutId = setTimeout(settleOnce, 0);
     return;
   }
-  let fired = false;
-  const settleOnce = () => {
-    if (fired) return;
-    fired = true;
-    onSettled();
-  };
-  const dispose = diffEditor.onDidUpdateDiff(() => {
+  reveal.listener = diffEditor.onDidUpdateDiff(() => {
     // onDidUpdateDiff only signals that diff DATA is ready. Monaco still needs
     // follow-up frames to insert hide-unchanged view zones and repaint the
     // folded geometry. Wait RAF → force layout → RAF → small setTimeout so the
     // paint pipeline is guaranteed to have flushed before we drop the cover.
     requestAnimationFrame(() => {
+      if (pendingDiffReveal !== reveal) return;
       try {
         layoutEditor();
       } catch {
         // Ignore transient layout failures while Monaco settles.
       }
       requestAnimationFrame(() => {
-        setTimeout(settleOnce, 40);
+        if (pendingDiffReveal !== reveal || reveal.paintId != null) return;
+        reveal.paintId = setTimeout(settleOnce, 40);
       });
     });
   });
   // Safety net: force-reveal after 600ms so the UI never stays hidden on edge
   // cases where onDidUpdateDiff doesn't fire (identical models, Monaco quirks).
-  const timeoutId = setTimeout(settleOnce, 600);
-  pendingDiffReveal = { dispose: { dispose: () => dispose.dispose() }, timeoutId };
+  reveal.timeoutId = setTimeout(settleOnce, 600);
 }
 
 function revealEditorNow() {
@@ -1128,6 +1131,13 @@ function revealEditorNow() {
 
 function mountFile(options = {}) {
   if (!diffEditor || !singleEditor || !monacoApi) return;
+  // Loading placeholders and their replacements share a file ID, but not queued frames.
+  const mountId = ++editorMountId;
+  cancelPendingReveal();
+  const onFrame = (callback) =>
+    requestAnimationFrame(() => {
+      if (mountId === editorMountId) callback();
+    });
   const file = reviewNavigation.activeFile();
   if (!file) {
     hideBinaryPreview();
@@ -1150,14 +1160,11 @@ function mountFile(options = {}) {
     // correct hideUnchangedRegions / renderSideBySide / added-only state.
     applyEditorOptions();
     hideEditorForMount();
-    armDiffRevealListener(() => {
-      cancelPendingReveal();
-      revealEditorNow();
-    });
+    armDiffRevealListener();
     diffEditor.setModel({ original: originalModel, modified: modifiedModel });
     updateDecorations();
     renderFileComments();
-    requestAnimationFrame(layoutEditor);
+    onFrame(layoutEditor);
     return;
   }
 
@@ -1173,11 +1180,10 @@ function mountFile(options = {}) {
   updateFileHeaderMeta(file);
 
   if (file.kind !== "text") {
-    cancelPendingReveal();
     revealEditorNow();
     renderBinaryPreview(file, contents);
     renderFileComments();
-    requestAnimationFrame(layoutEditor);
+    onFrame(layoutEditor);
     return;
   }
 
@@ -1188,7 +1194,6 @@ function mountFile(options = {}) {
   modifiedModel = null;
 
   if (activeFileUsesSingleEditor()) {
-    cancelPendingReveal();
     setTextEditorMode("single");
     if (singleModel) {
       singleEditor.setModel(null);
@@ -1201,9 +1206,9 @@ function mountFile(options = {}) {
     syncViewZones();
     updateDecorations();
     renderFileComments();
-    requestAnimationFrame(() => {
+    onFrame(() => {
       layoutEditor();
-      requestAnimationFrame(() => {
+      onFrame(() => {
         layoutEditor();
         revealEditorNow();
       });
@@ -1227,12 +1232,7 @@ function mountFile(options = {}) {
   // once updateOptions runs a frame later — causing a visible layout shift.
   applyEditorOptions();
   hideEditorForMount();
-  // Arm the reveal listener BEFORE setModel so a synchronously-fired
-  // onDidUpdateDiff (possible for small files) can't be missed.
-  armDiffRevealListener(() => {
-    cancelPendingReveal();
-    revealEditorNow();
-  });
+  armDiffRevealListener();
   diffEditor.setModel({ original: originalModel, modified: modifiedModel });
   // Re-apply editor options AFTER setModel: Monaco can derive original-side
   // wrap overrides (`wordWrapOverride1`) from the swapped-in model, leaving the
@@ -1242,11 +1242,12 @@ function mountFile(options = {}) {
   syncViewZones();
   updateDecorations();
   renderFileComments();
-  requestAnimationFrame(() => {
+  onFrame(() => {
     layoutEditor();
     if (options.restoreFileScroll) restoreFileScrollPosition();
     if (options.preserveScroll) restoreScrollState(scrollState);
     setTimeout(() => {
+      if (mountId !== editorMountId) return;
       layoutEditor();
       if (options.restoreFileScroll) restoreFileScrollPosition();
       if (options.preserveScroll) restoreScrollState(scrollState);
