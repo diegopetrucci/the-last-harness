@@ -3,10 +3,59 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { buildCompletionDetails } from "../../src/runs/background/notify.ts";
 import { inspectSubagentStatus } from "../../src/runs/background/run-status.ts";
 import { errno, textContent, ownerState, OWNER_SESSION } from "../support/run-status-fixtures.ts";
 
 describe("async run status inspection", () => {
+  it("uses explicit result states before legacy exit and success hints", (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-result-state-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const sessionFile = path.join(root, "session.jsonl");
+    fs.writeFileSync(sessionFile, "");
+    const id = "mixed-state";
+    for (const [fields, state, notification] of [
+      [{ state: "failed", success: false, exitCode: 0 }, "failed", "failed"],
+      [{ state: "failed", success: true }, "failed", "failed"],
+      [{ state: "complete", success: false }, "complete", "completed"],
+      [{ state: "completed", exitCode: 1 }, "complete", "completed"],
+      [{ state: "continued", exitCode: 0 }, "complete", "completed"],
+      [{ state: "paused", success: true }, "paused", "paused"],
+      [{ state: "cancelled", success: true, exitCode: 0 }, "cancelled", "failed"],
+      [{ state: "pausing", success: false, exitCode: 0 }, "pausing", "failed"],
+      [{ success: false, exitCode: 0 }, "paused", "paused"],
+      [{ success: true, exitCode: 0 }, "complete", "completed"],
+    ] as const) {
+      const result = {
+        id,
+        agent: "worker",
+        sessionId: OWNER_SESSION,
+        sessionFile,
+        summary: "",
+        timestamp: 1,
+        ...fields,
+      };
+      fs.writeFileSync(path.join(root, id + ".json"), JSON.stringify(result));
+      const text = textContent(
+        inspectSubagentStatus(
+          { id },
+          {
+            state: ownerState,
+            asyncDirRoot: path.join(root, "runs"),
+            resultsDir: root,
+          },
+        ),
+      );
+      const details = buildCompletionDetails(result);
+      assert.equal(text.split("\n")[1], "State: " + state);
+      assert.equal(details.status, notification);
+      if (state === "cancelled" || state === "pausing") {
+        assert.doesNotMatch(text, /Revive/);
+        assert.equal(details.resumeTarget, undefined);
+      }
+    }
+  });
+
   it("repairs stale running status and reports diagnosis plus result path", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-run-status-stale-"));
     try {

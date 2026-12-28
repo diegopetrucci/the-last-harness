@@ -11,7 +11,7 @@ import { asyncRunIdError, BUDGET_EXHAUSTION_GUIDANCE, hasExistingSessionFile, is
 import { resolveSubagentRunId } from "./run-id-resolver.js";
 import { reconcileAsyncRun } from "./stale-run-reconciler.js";
 import { formatOwnedProcessGroupCleanup } from "../shared/process-group-cleanup.js";
-import { formatUnreadableStatus, isAsyncStatusReadError } from "./async-status-boundary.js";
+import { canSuggestResultResume, canonicalLifecycleState, formatUnreadableStatus, isAsyncStatusReadError, resolveAsyncResultState, } from "./async-status-boundary.js";
 import { formatSupervisorPauseMessage } from "../../shared/pause-messages.js";
 import { lifecycleContinuationForIndex } from "../shared/lifecycle-state.js";
 import { formatProtectedLifecycleCleanup, isProtectedPausedLifecycle, protectedLifecycleText, } from "../shared/lifecycle-privacy.js";
@@ -234,7 +234,7 @@ function formatDetailedAsyncStatus(status, asyncDir, outputPath, reconciliation,
         lines.push(`Continuation: ${safeTerminalText(continuation?.continuationRunId ?? "unknown")}`);
         lines.push("Resume: unavailable; this paused supervisor run already launched its continuation.");
     }
-    else if (status.state !== "running" && status.state !== "pausing") {
+    else if (canSuggestResultResume(canonicalLifecycleState(status.state))) {
         lines.push(formatResumeGuidance(status.runId, status.steps ?? [], status.sessionFile, isRoleBudgetExhausted(status)));
     }
     if (!privacySafeAwaitingSupervisorLifecycle && fs.existsSync(logPath))
@@ -248,15 +248,7 @@ function inspectAsyncResultFile(resultPath, params, resolvedId) {
         const raw = fs.readFileSync(resultPath, "utf-8");
         const parsed = JSON.parse(raw);
         const data = parsed;
-        const status = data.success
-            ? "complete"
-            : data.state === "cancelled" || data.state === "pausing"
-                ? data.state
-                : data.state === "complete" || data.state === "completed" || data.state === "continued"
-                    ? "complete"
-                    : data.state === "paused" || data.exitCode === 0
-                        ? "paused"
-                        : "failed";
+        const status = resolveAsyncResultState(data);
         const runId = data.runId ?? data.id ?? resolvedId;
         const privacySafeResult = isProtectedPausedLifecycle({
             state: data.state,
@@ -280,7 +272,9 @@ function inspectAsyncResultFile(resultPath, params, resolvedId) {
                     },
                 ]
                 : [];
-        lines.push(formatResumeGuidance(runId, children, data.sessionFile, isRoleBudgetExhausted(data)));
+        if (canSuggestResultResume(status)) {
+            lines.push(formatResumeGuidance(runId, children, data.sessionFile, isRoleBudgetExhausted(data)));
+        }
         if (data.summary)
             lines.push("", privacySafeResult ? "Paused awaiting supervisor." : _safeTerminalDocumentLeaf(data.summary));
         return {

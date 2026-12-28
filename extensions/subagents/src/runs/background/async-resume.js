@@ -1,5 +1,5 @@
 // Generated from extensions/subagents/src/runs/background/async-resume.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { canonicalLifecycleState, ROOT_STATES } from "./async-status-boundary.js";
+import { resolveAsyncResultState } from "./async-status-boundary.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { asyncRunIdError, isPathFreeRunId } from "./resume-evidence.js";
@@ -360,11 +360,6 @@ function ownObjectProperty(value, key) {
 function persistedModelIdentity(input) {
     return (sanitizeSubagentModelIdentity(input.identity) ??
         canonicalSubagentModelIdentity(input.model, parseThinkingLevel(input.thinking)));
-}
-function resultState(result) {
-    if (typeof result.state === "string" && ROOT_STATES.has(result.state))
-        return canonicalLifecycleState(result.state);
-    return result.success ? "complete" : "failed";
 }
 function validateStatusForResume(status, source) {
     if (!status)
@@ -923,7 +918,7 @@ export function resolveAsyncResumeTarget(params, deps = {}, options = {}) {
         result?.id ??
         location.resolvedId ??
         (location.asyncDir ? path.basename(location.asyncDir) : "unknown");
-    const state = status?.state ?? (result ? resultState(result) : undefined);
+    const state = status?.state ?? (result ? resolveAsyncResultState(result) : undefined);
     if (!state)
         throw new Error(`Status file not found for async run '${runId}'.`);
     if (status?.lifecycle?.resumeBlockedReason === "supervisor_lifecycle_failure")

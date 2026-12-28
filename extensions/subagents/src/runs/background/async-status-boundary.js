@@ -65,6 +65,19 @@ export function canonicalLifecycleState(value) {
         ? value
         : "failed";
 }
+export function resolveAsyncResultState(result) {
+    if (typeof result.state === "string" && ROOT_STATES.has(result.state))
+        return canonicalLifecycleState(result.state);
+    if (result.success === true)
+        return typeof result.exitCode === "number" && result.exitCode !== 0 ? "failed" : "complete";
+    if (result.exitCode === 0 ||
+        (typeof result.summary === "string" && result.summary.startsWith("Paused after interrupt.")))
+        return "paused";
+    return "failed";
+}
+export function canSuggestResultResume(state) {
+    return state === "complete" || state === "failed" || state === "paused";
+}
 export function canonicalLifecycleStepState(value) {
     if (isCompletion(value))
         return "complete";

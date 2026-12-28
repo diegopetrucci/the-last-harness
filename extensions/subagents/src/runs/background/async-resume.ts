@@ -1,6 +1,6 @@
 import type { ExecutionTimeoutOwner } from "../../agents/execution-ceiling.ts";
 import type { AsyncRunSelector, AsyncStatusStep, KillFn } from "../../shared/types.ts";
-import { canonicalLifecycleState, ROOT_STATES } from "./async-status-boundary.ts";
+import { resolveAsyncResultState } from "./async-status-boundary.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { asyncRunIdError, isPathFreeRunId } from "./resume-evidence.ts";
@@ -674,12 +674,6 @@ function persistedModelIdentity(input: {
     sanitizeSubagentModelIdentity(input.identity) ??
     canonicalSubagentModelIdentity(input.model, parseThinkingLevel(input.thinking))
   );
-}
-
-function resultState(result: AsyncResultFile): AsyncStatus["state"] {
-  if (typeof result.state === "string" && ROOT_STATES.has(result.state))
-    return canonicalLifecycleState(result.state);
-  return result.success ? "complete" : "failed";
 }
 
 function validateStatusForResume(status: AsyncStatus | null, source: string): void {
@@ -1499,7 +1493,7 @@ export function resolveAsyncResumeTarget(
     result?.id ??
     location.resolvedId ??
     (location.asyncDir ? path.basename(location.asyncDir) : "unknown");
-  const state = status?.state ?? (result ? resultState(result) : undefined);
+  const state = status?.state ?? (result ? resolveAsyncResultState(result) : undefined);
   if (!state) throw new Error(`Status file not found for async run '${runId}'.`);
   if (status?.lifecycle?.resumeBlockedReason === "supervisor_lifecycle_failure")
     throw new Error(ASYNC_SUPERVISOR_LIFECYCLE_ERROR_MESSAGE);
