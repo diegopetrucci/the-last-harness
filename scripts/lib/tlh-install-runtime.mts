@@ -65,6 +65,10 @@ export function runtimePiPath(prefix: string): string {
   return join(prefix, "bin", "pi");
 }
 
+export function runtimePiPathForAgent(agentDir: string): string {
+  return runtimePiPath(runtimeDirForAgent(agentDir));
+}
+
 export type RuntimeMarkerOrigin = "created" | "migrated";
 
 interface RuntimeMarker {

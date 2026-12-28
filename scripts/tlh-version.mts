@@ -10,6 +10,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import process from "node:process";
+import type { DEFAULT_VALID_UPDATE_TRACKS } from "./lib/tlh-install-paths.mjs";
 
 const SCHEMA_VERSION = 1;
 const PI_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
@@ -119,16 +120,16 @@ function readPiVersion(piCmd: string): string | null {
   return null;
 }
 
-const VALID_TRACKS: ReadonlySet<string> = new Set([
+const VALID_TRACKS = [
   "latest-release",
   "pinned-tag",
   "ref",
   "custom",
-]);
+] as const satisfies typeof DEFAULT_VALID_UPDATE_TRACKS;
 
 function validTrack(value: unknown): string | null {
   const track = nonEmptyString(value);
-  return track !== null && VALID_TRACKS.has(track) ? track : null;
+  return VALID_TRACKS.some((value) => value === track) ? track : null;
 }
 
 /**

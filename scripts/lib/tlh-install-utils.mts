@@ -18,7 +18,7 @@ import { join, relative } from "node:path";
 import process from "node:process";
 
 import {
-  DEFAULT_VALID_UPDATE_TRACKS,
+  isValidUpdateTrack,
   pathIsProtectedPiConfig as pathIsInNormalPiConfig,
 } from "./tlh-install-paths.mjs";
 
@@ -59,8 +59,7 @@ export function isPinnedTagRef(ref: string): boolean {
 }
 
 export function validateUpdateTarget(repo: string, track: string, ref: string | undefined): void {
-  if (!DEFAULT_VALID_UPDATE_TRACKS.some((value) => value === track))
-    throw new Error("Unsupported update track: " + track);
+  if (!isValidUpdateTrack(track)) throw new Error("Unsupported update track: " + track);
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo))
     throw new Error("Unsupported GitHub repo value: " + repo);
   if ((track === "ref" || track === "pinned-tag") && !ref?.trim())

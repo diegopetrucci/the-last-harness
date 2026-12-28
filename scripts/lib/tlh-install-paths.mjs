@@ -5,16 +5,18 @@ import { randomUUID } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-const DEFAULT_VALID_UPDATE_TRACKS = Object.freeze([
+export const DEFAULT_VALID_UPDATE_TRACKS = Object.freeze([
     "latest-release",
     "pinned-tag",
     "ref",
     "custom",
 ]);
+export function isValidUpdateTrack(value) {
+    return DEFAULT_VALID_UPDATE_TRACKS.some((track) => track === value);
+}
 function isErrnoException(error) {
     return typeof error === "object" && error !== null && "code" in error;
 }
-export { DEFAULT_VALID_UPDATE_TRACKS };
 export const RUNTIME_COMPILE_CACHE = "node-compile-cache";
 export const DEFAULT_WRAPPER_MARKER = "Managed by The Last Harness installer";
 export function readManagedWrapperFile(path) {
@@ -67,7 +69,7 @@ export function validateInstallerTargets(config, { homeDir = homedir(), validUpd
     if (!config.wrapperName || !/^[A-Za-z0-9._-]+$/.test(config.wrapperName)) {
         throw new Error("--wrapper-name must be a simple command name containing only letters, numbers, dot, underscore, or dash");
     }
-    if (!config.updateTrack || !new Set(validUpdateTracks).has(config.updateTrack)) {
+    if (!config.updateTrack || !validUpdateTracks.includes(config.updateTrack)) {
         throw new Error(`--track must be one of: ${validUpdateTracks.join(", ")}`);
     }
     if (!config.binDir || !config.wrapperPath) {

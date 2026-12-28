@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { runtimePiPathForAgent } from "./lib/tlh-install-runtime.mjs";
 import { buildPtyCommand, runProcess, } from "./lib/check-installer-performance-process.mjs";
 import { assertOwnedWorkspacePath, buildChildEnvironment, createBenchmarkWorkspace, removeOwnedWorkspace, seedUpdateCheckStartupState, writeCredentialFreeTrustMetadata, BENCHMARK_ROOT_PREFIX, REPOSITORY, } from "./lib/check-installer-performance-workspace.mjs";
 import { RECONCILIATION_EVENT_PREFIX, } from "./lib/tlh-install-git.mjs";
@@ -548,7 +549,7 @@ export async function readInstalledPackageRevision(workspace, sourceEnv, cleanup
     return /^[0-9a-f]{40}$/u.test(revision) ? revision : null;
 }
 export async function readPiVersion(workspace, sourceEnv, cleanup, runner = runProcess) {
-    const piPath = join(dirname(workspace.agentDir), "runtime", "bin", "pi");
+    const piPath = runtimePiPathForAgent(workspace.agentDir);
     if (!existsSync(piPath))
         return null;
     const result = await runner(piPath, ["--version"], {
