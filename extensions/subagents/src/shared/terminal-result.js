@@ -20,22 +20,25 @@ export function terminalResultForStatusStep(result, status) {
         facts: { attempts: boundSubagentAttemptFacts(result.terminalResult.facts.attempts) },
     };
 }
-const TERMINAL_STATES = new Set([
-    "completed",
-    "failed",
-    "cancelled",
-    "paused",
-]);
-const WORKSPACE_ATTRIBUTIONS = new Set([
-    "exclusive",
-    "shared",
-    "unknown",
-]);
-const WORKSPACE_UNAVAILABLE_REASONS = new Set([
-    "not_git_repository",
-    "command_failed",
-    "not_captured",
-]);
+const TERMINAL_STATES = {
+    completed: true,
+    failed: true,
+    cancelled: true,
+    paused: true,
+};
+const WORKSPACE_ATTRIBUTIONS = {
+    exclusive: true,
+    shared: true,
+    unknown: true,
+};
+const WORKSPACE_UNAVAILABLE_REASONS = {
+    not_git_repository: true,
+    command_failed: true,
+    not_captured: true,
+};
+function isKeyOf(lookup, value) {
+    return typeof value === "string" && Object.hasOwn(lookup, value);
+}
 function isPlainObject(value) {
     if (typeof value !== "object" || value === null || Array.isArray(value))
         return false;
@@ -113,8 +116,7 @@ function parseWorkspaceSnapshot(value) {
         return undefined;
     if (value.status === "unavailable") {
         return hasExactKeys(value, ["status", "reason"]) &&
-            typeof value.reason === "string" &&
-            WORKSPACE_UNAVAILABLE_REASONS.has(value.reason)
+            isKeyOf(WORKSPACE_UNAVAILABLE_REASONS, value.reason)
             ? { status: "unavailable", reason: value.reason }
             : undefined;
     }
@@ -136,16 +138,9 @@ function parseWorkspace(value) {
     const baseline = parseWorkspaceSnapshot(value.baseline);
     const post = parseWorkspaceSnapshot(value.post);
     const attribution = value.attribution;
-    if (!baseline ||
-        !post ||
-        typeof attribution !== "string" ||
-        !WORKSPACE_ATTRIBUTIONS.has(attribution))
+    if (!baseline || !post || !isKeyOf(WORKSPACE_ATTRIBUTIONS, attribution))
         return undefined;
-    return {
-        baseline,
-        post,
-        attribution: attribution,
-    };
+    return { baseline, post, attribution };
 }
 function boundedEvidence(value) {
     if (Buffer.byteLength(value, "utf-8") <= MAX_SUBAGENT_WORKSPACE_EVIDENCE_BYTES)
@@ -275,8 +270,7 @@ export function parseSubagentTerminalResult(value) {
     try {
         if (!isPlainObject(value) || !hasExactKeys(value, ["state", "facts"]))
             return undefined;
-        if (typeof value.state !== "string" ||
-            !TERMINAL_STATES.has(value.state))
+        if (!isKeyOf(TERMINAL_STATES, value.state))
             return undefined;
         const facts = parseFacts(value.facts);
         if (!facts)

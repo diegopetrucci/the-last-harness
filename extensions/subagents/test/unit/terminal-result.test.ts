@@ -210,6 +210,19 @@ describe("parseSubagentTerminalResult", () => {
     for (const value of cases) assertInvalid(value);
   });
 
+  it("rejects inherited property names and non-string values in result allowlists", () => {
+    for (const key of ["toString", "__proto__"]) {
+      assertInvalid(validTerminalResult({ state: key }));
+      assertInvalid(withAttempt({ workspace: validWorkspace({ attribution: key }) }));
+      assertInvalid(
+        withAttempt({
+          workspace: validWorkspace({ post: { status: "unavailable", reason: key } }),
+        }),
+      );
+    }
+    assertInvalid(validTerminalResult({ state: ["completed"] }));
+  });
+
   it("rejects malformed numeric and tagged fields", () => {
     const cases: unknown[] = [
       validTerminalResult({ state: "complete" }),
