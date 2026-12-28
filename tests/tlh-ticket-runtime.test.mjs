@@ -858,3 +858,59 @@ test("confirmed worktree removal releases the previous ticket store", () => {
   renameSync(join(dir, ".git"), join(dir, "saved-git"));
   assert.equal(activateTlhTicketSessionScope(agent), join(agent, ".tickets"));
 });
+
+test("moving within the cached worktree keeps its store while Git is unavailable", () => {
+  const { dir, agent, external } = tempFixture();
+  runGit(dir, "init");
+  const parent = join(realpathSync(dir), ".tickets");
+  assert.equal(activateTlhTicketSessionScope(agent), parent);
+  withPath(agent, () => {
+    assert.equal(activateTlhTicketSessionScope(external), parent);
+    assert.equal(process.env.TICKETS_DIR, parent);
+    assert.equal(process.env.TLH_TICKETS_DIR_AUTO, parent);
+  });
+
+  runGit(external, "init");
+  withPath(agent, () => assert.equal(activateTlhTicketSessionScope(external), parent));
+  assert.equal(activateTlhTicketSessionScope(external), join(realpathSync(external), ".tickets"));
+});
+
+test("moving into a nested bare repository releases the parent ticket store", () => {
+  const { dir, agent, external } = tempFixture();
+  runGit(dir, "init");
+  runGit(external, "init", "--bare");
+  assert.equal(activateTlhTicketSessionScope(agent), join(realpathSync(dir), ".tickets"));
+  withPath(agent, () =>
+    assert.equal(activateTlhTicketSessionScope(external), join(external, ".tickets")),
+  );
+  assert.equal(activateTlhTicketSessionScope(agent), join(realpathSync(dir), ".tickets"));
+  assert.equal(activateTlhTicketSessionScope(external), join(external, ".tickets"));
+});
+
+test("moving below Git's discovery ceiling releases the parent ticket store", async () => {
+  const { dir, agent, external } = tempFixture();
+  runGit(dir, "init");
+  const nested = join(external, "nested");
+  mkdirSync(nested);
+  await withEnv({ GIT_CEILING_DIRECTORIES: realpathSync(external) }, () => {
+    assert.equal(activateTlhTicketSessionScope(agent), join(realpathSync(dir), ".tickets"));
+    withPath(agent, () =>
+      assert.equal(activateTlhTicketSessionScope(nested), join(nested, ".tickets")),
+    );
+    assert.equal(activateTlhTicketSessionScope(agent), join(realpathSync(dir), ".tickets"));
+    assert.equal(activateTlhTicketSessionScope(nested), join(nested, ".tickets"));
+  });
+});
+
+test("an inferred ticket store is rechecked when Git returns at the same cwd", async () => {
+  const { dir, agent, external } = tempFixture();
+  runGit(dir, "init");
+  const parent = join(realpathSync(dir), ".tickets");
+  const nested = join(external, "nested");
+  mkdirSync(nested);
+  assert.equal(activateTlhTicketSessionScope(agent), parent);
+  withPath(agent, () => assert.equal(activateTlhTicketSessionScope(nested), parent));
+  await withEnv({ GIT_CEILING_DIRECTORIES: realpathSync(external) }, () => {
+    assert.equal(activateTlhTicketSessionScope(nested), join(nested, ".tickets"));
+  });
+});

@@ -94,7 +94,7 @@ function prependProcessPath(dir: string): void {
   process.env.PATH = [dir, ...entries].join(delimiter);
 }
 
-// null means Git confirmed there is no repository. An inconclusive probe returns undefined.
+// null means Git confirmed there is no worktree. An inconclusive probe returns undefined.
 function resolveGitWorktreeRoot(cwd: string): string | null | undefined {
   const result = spawnSync("git", ["rev-parse", "--show-toplevel"], {
     cwd,
@@ -103,7 +103,11 @@ function resolveGitWorktreeRoot(cwd: string): string | null | undefined {
     timeout: TK_VALIDATION_TIMEOUT_MS,
   });
   if (result.error) return undefined;
-  if (result.status === 128 && result.stderr?.startsWith("fatal: not a git repository (or any ")) {
+  if (
+    result.status === 128 &&
+    (result.stderr?.startsWith("fatal: not a git repository (or any ") ||
+      result.stderr?.startsWith("fatal: this operation must be run in a work tree"))
+  ) {
     return null;
   }
   if (result.status !== 0) return undefined;
@@ -112,13 +116,22 @@ function resolveGitWorktreeRoot(cwd: string): string | null | undefined {
 }
 
 // Only reuse a successful Git probe while the closest worktree is unchanged.
-let lastAutoScope: { cwd: string; root: string } | undefined;
+let lastAutoScope: { cwd: string; root: string; needsProbe?: boolean } | undefined;
 function stillInWorktree(cwd: string, root: string): boolean {
   try {
+    const ceilings = process.env.GIT_CEILING_DIRECTORIES?.split(delimiter);
     let dir = realpathSync(cwd);
     while (!existsSync(join(dir, ".git"))) {
       if (dir === root || dirname(dir) === dir) return false;
+      // A bare repository has no .git entry. Don't cross it when Git is unavailable.
+      if (
+        existsSync(join(dir, "HEAD")) &&
+        existsSync(join(dir, "objects")) &&
+        existsSync(join(dir, "refs"))
+      )
+        return false;
       dir = dirname(dir);
+      if (ceilings?.includes(dir)) return false;
     }
     return dir === root;
   } catch {
@@ -136,10 +149,19 @@ export function activateTlhTicketSessionScope(cwd: string): string {
   }
   const resolvedCwd = resolve(cwd);
   const previous = lastAutoScope;
-  const sameScope = previous?.cwd === resolvedCwd && current === join(previous.root, ".tickets");
-  if (sameScope && stillInWorktree(resolvedCwd, previous.root)) return current;
+  const sameStore = previous && current === join(previous.root, ".tickets");
+  const sameCwd = sameStore && previous.cwd === resolvedCwd;
+  if (sameCwd && !previous.needsProbe && stillInWorktree(resolvedCwd, previous.root)) {
+    return current;
+  }
+
+  // Let Git decide repository boundaries on every move. A filesystem fallback is
+  // provisional so the next successful probe can correct it even at the same cwd.
   const root = resolveGitWorktreeRoot(resolvedCwd);
-  if (root === undefined && sameScope) return current;
+  if (root === undefined && sameStore && (sameCwd || stillInWorktree(resolvedCwd, previous.root))) {
+    lastAutoScope = { cwd: resolvedCwd, root: previous.root, needsProbe: true };
+    return current;
+  }
   lastAutoScope = root ? { cwd: resolvedCwd, root } : undefined;
   const scopedDir = join(root ?? resolvedCwd, ".tickets");
   process.env.TICKETS_DIR = scopedDir;
