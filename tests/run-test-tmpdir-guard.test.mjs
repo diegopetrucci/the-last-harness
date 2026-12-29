@@ -964,3 +964,18 @@ test("leak listings ignore unreadable or vanished dirs instead of throwing", () 
   assert.deepEqual(listLeakedPaths(gone), { paths: [], truncated: false });
   assert.equal(formatLeakReport(root, ["pi-gone"], new Map()), "  pi-gone\n    (empty)");
 });
+
+test("release suite jobs execute exactly the same commands as the complete guard", async () => {
+  const full = fakeSpawn([]);
+  await main(["--dot"], { spawn: full });
+  const split = fakeSpawn([]);
+  for (const suite of ["root", "unit", "integration", "e2e"]) {
+    assert.equal(await main(["--dot", `--release-suite=${suite}`], { spawn: split }), 0);
+  }
+  const commands = (spawn) => spawn.calls.map(({ cmd, args }) => [cmd, ...args]);
+  assert.deepEqual(commands(split), commands(full));
+  const invalid = fakeSpawn([]);
+  assert.equal(await main(["--release-suite=typo"], { spawn: invalid }), 2);
+  assert.equal(await main(["--release-suite=root", "--release-suite=e2e"], { spawn: invalid }), 2);
+  assert.equal(invalid.calls.length, 0);
+});

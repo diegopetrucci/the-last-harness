@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { parse } from "yaml";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const workflowPath = join(repoRoot, ".github", "workflows", "release.yml");
@@ -90,16 +91,26 @@ test("release commit ancestry check fails closed when origin/main is unavailable
 });
 
 test("release workflow gates install, validation, packaging, and publication on ancestry", () => {
-  const workflow = readFileSync(workflowPath, "utf8");
-  const ancestry = workflow.indexOf("node scripts/check-release-tag-ancestry.mjs");
-  const install = workflow.indexOf("run: npm ci");
-  const validation = workflow.indexOf("run: npm run validate");
-  const packaging = workflow.indexOf("npm pack --json");
-  const publication = workflow.indexOf("gh release create");
-
-  assert.ok(ancestry >= 0, "release workflow must invoke the ancestry check");
-  assert.ok(install > ancestry, "ancestry check must precede dependency installation");
-  assert.ok(validation > ancestry, "ancestry check must precede validation");
-  assert.ok(packaging > ancestry, "ancestry check must precede packaging");
-  assert.ok(publication > ancestry, "ancestry check must precede publication");
+  const { permissions, jobs } = parse(readFileSync(workflowPath, "utf8"));
+  assert.equal(permissions.contents, "read");
+  const { preflight, validation, tests, "github-release": publish } = jobs;
+  assert.ok(
+    preflight.steps.some((step) => step.run === "node scripts/check-release-tag-ancestry.mjs"),
+  );
+  assert.ok(preflight.steps.some((step) => step.run?.includes("expected_tag=")));
+  for (const job of [validation, tests]) {
+    assert.equal(job.needs, "preflight");
+    assert.ok(job.steps.some((step) => step.run === "npm ci"));
+  }
+  assert.equal(validation.steps.at(-1).run, "node scripts/run-ci-validation.mjs");
+  assert.deepEqual(tests.strategy.matrix.suite, ["root", "unit", "integration", "e2e"]);
+  assert.equal(
+    tests.steps.at(-1).run,
+    "node scripts/run-test-tmpdir-guard.mjs --dot --release-suite=${{ matrix.suite }}",
+  );
+  assert.deepEqual(publish.needs, ["validation", "tests"]);
+  assert.equal(publish.if, undefined);
+  assert.equal(publish.permissions.contents, "write");
+  assert.ok(publish.steps.some((step) => step.run?.includes("npm pack --json")));
+  assert.ok(publish.steps.at(-1).run.includes("gh release create"));
 });
