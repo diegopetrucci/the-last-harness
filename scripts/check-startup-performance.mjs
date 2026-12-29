@@ -120,6 +120,45 @@ def process_group_exists():
     return True
 
 
+def drain_master(timeout_seconds):
+    # Read and discard while waiting: on macOS a child's last PTY close blocks
+    # its exit while output is unread on the master.
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        try:
+            ready, _, _ = select.select([master_fd], [], [], remaining)
+        except OSError:
+            time.sleep(remaining)
+            return
+        if master_fd not in ready:
+            return
+        try:
+            data = os.read(master_fd, 4096)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            data = b""
+        if not data:
+            # Slave side fully closed: the master stays readable, so wait out
+            # the interval instead of letting callers spin.
+            time.sleep(remaining)
+            return
+
+
+def wait_for_child_reap(timeout_seconds=None):
+    deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
+    while True:
+        status = child.poll()
+        if status is not None:
+            return status
+        if deadline is not None and time.monotonic() >= deadline:
+            return None
+        drain_master(POLL_INTERVAL_SECONDS)
+
+
 def wait_for_process_group(timeout_seconds):
     deadline = time.monotonic() + timeout_seconds
     while True:
@@ -127,7 +166,7 @@ def wait_for_process_group(timeout_seconds):
             return True
         if time.monotonic() >= deadline:
             return False
-        time.sleep(POLL_INTERVAL_SECONDS)
+        drain_master(POLL_INTERVAL_SECONDS)
 
 
 def wait_for_child_and_group(timeout_seconds):
@@ -139,7 +178,7 @@ def wait_for_child_and_group(timeout_seconds):
             return status, True
         if time.monotonic() >= deadline:
             return status, group_gone
-        time.sleep(POLL_INTERVAL_SECONDS)
+        drain_master(POLL_INTERVAL_SECONDS)
 
 
 def send_child_signal(signum):
@@ -151,9 +190,7 @@ def send_child_signal(signum):
         except PermissionError as error:
             # macOS can report EPERM for an exiting-only group. Reap the direct
             # child if possible; a live child must still surface the failure.
-            try:
-                child.wait(timeout=KILL_GRACE_SECONDS)
-            except subprocess.TimeoutExpired:
+            if wait_for_child_reap(KILL_GRACE_SECONDS) is None:
                 raise error
         return
     if child.poll() is not None:
@@ -184,7 +221,7 @@ def terminate_child(signum):
             return status
 
     send_child_signal(signal.SIGKILL)
-    status = child.wait() if child.poll() is None else child.returncode
+    status = wait_for_child_reap()
     wait_for_process_group(KILL_GRACE_SECONDS)
     return status
 
