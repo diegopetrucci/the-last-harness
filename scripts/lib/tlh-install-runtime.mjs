@@ -631,6 +631,13 @@ function findNewestPreviousDir(prefix) {
     }
     return newestPath;
 }
+/** True for a TLH-created runtime whose lib is complete but whose bin/pi is absent. */
+function canRecreatePiBin(prefix, shippedLockPath, origin) {
+    return (origin === "created" &&
+        !pathExistsOrIsSymlink(runtimePiPath(prefix)) &&
+        runtimeLockIsIdentical(prefix, shippedLockPath) &&
+        existsSync(join(prefix, "lib", PI_BIN_SYMLINK_TARGET.slice("../lib/".length))));
+}
 // ---------------------------------------------------------------------------
 // Compiled extension (jiti) cache
 // ---------------------------------------------------------------------------
@@ -820,6 +827,21 @@ export function provisionPiRuntime(config, io) {
                 }
             }
         }
+        // ── Missing bin/pi, intact runtime ───────────────────────────────────────
+        // A crash after the lib swap leaves a complete lib without a launcher.
+        // Recreate the link so the reuse check can validate it without npm.
+        let recreatedPiBin;
+        if (canRecreatePiBin(prefix, shippedLockPath, origin)) {
+            if (dryRun) {
+                io.verboseLog(`[dry-run] Would recreate ${piBin} and reuse the runtime, removing stale backups, ` +
+                    `if its version check passes; otherwise reinstall from the lockfile.`);
+                io.printCommand(["ln", "-s", PI_BIN_SYMLINK_TARGET, piBin]);
+                return { installed: false };
+            }
+            mkdirSync(piBinDir, { recursive: true });
+            symlinkSync(PI_BIN_SYMLINK_TARGET, piBin);
+            recreatedPiBin = statCreatedPiLink(piBin);
+        }
         // ── Reuse check ──────────────────────────────────────────────────────────
         if (existsSync(piBin)) {
             let versionOk = false;
@@ -829,6 +851,9 @@ export function provisionPiRuntime(config, io) {
             }
             catch (versionError) {
                 io.verboseLog(`TLH private Pi runtime needs repair: ${versionError instanceof Error ? versionError.message : String(versionError)}`);
+                // Remove only a link created above, then reinstall as if it never existed.
+                if (recreatedPiBin)
+                    rollbackPiBin(piBin, null, recreatedPiBin, true);
             }
             const lockOk = runtimeLockIsIdentical(prefix, shippedLockPath);
             // bin/pi must resolve to the current lib's CLI; an interrupted swap can
