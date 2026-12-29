@@ -45,18 +45,17 @@ Release preparation and final-validation tickets use this full command.
 
 `npm run validate` takes about 5-9 minutes locally (observed December 2026), and `validate:changed` can fall back to it, so set tool timeouts to at least 600 seconds.
 
-Single root test file (diagnostic only; it bypasses the `TMPDIR` leak guard that `npm test` uses, so it is not validation):
+For fast diagnostics, pass exact test paths from the repository root to `npm run test:focus`. In [Linux cloud containers](#linux-cloud-containers) prefix the command with `scripts/cloud-run.sh`.
 
 ```sh
-node --test tests/<name>.test.mjs
+npm run test:focus -- tests/cloud-run.test.mjs tests/decoy-home.test.mjs
+npm run test:focus -- extensions/subagents/test/unit/child-protocol.test.ts --test-name-pattern='accepts consumed event shapes'
+npm run test:focus -- --watch tests/decoy-home.test.mjs
 ```
 
-Single subagents test file from the repo root, optionally narrowed by test name (also diagnostic only):
+You can mix `tests/**/*.test.mjs` files with `.test.ts` files directly under `extensions/subagents/test/{unit,integration,e2e}/`. The runner starts only the selected files, with the usual temp-directory leak guard, isolated profiles and subagent TypeScript loader. Unknown paths, zero matching tests across the selection, failures, skips, cancellations and todos fail the diagnostic.
 
-```sh
-node --experimental-strip-types --import ./extensions/subagents/test/support/register-loader.mjs --test extensions/subagents/test/unit/<name>.test.ts
-node --experimental-strip-types --import ./extensions/subagents/test/support/register-loader.mjs --test --test-name-pattern='<pattern>' extensions/subagents/test/unit/<name>.test.ts
-```
+`--watch` reruns the selection after JavaScript, TypeScript or JSON edits under `tests/`, `extensions/` or `scripts/`. Saves during a run queue a fresh run after cleanup. Stop with Ctrl+C. For tests that read generated code, [build the mirrors](#typescript-scope) first. Always run [final validation](#validating-changes) before handoff.
 
 ## Temp-dir leak attribution
 
@@ -115,14 +114,14 @@ CI jobs, runners, shards, and timeouts are defined in `.github/workflows/ci.yml`
 
 ### Focused diagnostic runs
 
-Use `--test-name-pattern` only for an explicitly labeled focused diagnostic, for example:
+When you know the file, use [the guarded file command](#fast-checks-for-agents). To search an entire subagent suite by test name, use the direct runner.
 
 ```sh
 node scripts/run-subagents-tests.mjs integration --test-name-pattern='processes all items'
 node scripts/run-subagents-tests.mjs integration --test-name-pattern 'processes all items'
 ```
 
-The runner accepts those forms only for this diagnostic mode and rejects other reduced-selection options (`--test-only`, `--test-skip-pattern`, rerun-failures, tag filters, including via `NODE_OPTIONS`). A focused diagnostic is not validation and an isolated pass is not proof of full-suite coverage. Direct focused runs use `spawnSync` without signal handlers, so a SIGTERM sent only to the runner PID can leave the test child and its `tlh-subagents-tests-*` root behind.
+The direct runner accepts those forms only for this diagnostic mode and rejects other reduced-selection options (`--test-only`, `--test-skip-pattern`, rerun-failures, tag filters, including via `NODE_OPTIONS`). It uses `spawnSync` without signal handlers, so a SIGTERM sent only to the direct runner PID can leave the test child and its `tlh-subagents-tests-*` root behind.
 
 For expanded output from the root Node tests, use:
 
@@ -137,6 +136,18 @@ Both `npm test` and `npm run test:verbose` run through `scripts/run-test-tmpdir-
 A root test that leaves a process running on purpose starts it with `createSandbox()` from `tests/support/sandbox.mjs`, which stops the process and proves that it is gone before it removes any folder. That process must also end by itself, because no cleanup runs after a SIGKILL, and it must not write without a limit.
 
 ## TypeScript scope
+
+For repeated edits, run `npm run typecheck:watch` from the worktree root. The first pass checks the root project. Subsequent saves reuse the running compiler. Watch mode writes no generated files.
+
+Runtime projects have their own compiler options and include different files. For runtime edits, also run the matching command in a second terminal.
+
+| Editing | Command |
+| --- | --- |
+| `scripts/**/*.mts` | `npm run typecheck:watch -- --project tsconfig.runtime-scripts.json` |
+| `extensions/subagents/src/**/*.ts` | `npm run typecheck:watch -- --project tsconfig.runtime-subagents.json` |
+| `extensions/**/*.ts` outside `extensions/subagents/` | `npm run typecheck:watch -- --project tsconfig.runtime-extensions.json` |
+
+Earlier results stay visible. Wait for the check triggered by your latest save to finish in each affected project. Stop with Ctrl+C and restart after switching branches or changing dependencies, the lockfile, toolchain or project configuration. Always run [final validation](#validating-changes) with a fresh compiler before handoff.
 
 For runtime TypeScript changes under `scripts/` or `extensions/`, edit the TypeScript sources, not the generated mirrors (see [local-development.md](docs/local-development.md#develop-the-first-party-subagent-runtime)). Use `npm run typecheck:runtime` for the focused typecheck, `npm run check:runtime` to confirm generated outputs are fresh without mutating the worktree, and `npm run build` only to refresh them. `check:runtime` passes `--noCheck` to `tsc`, so it no longer reports type errors (syntax errors still fail it); `typecheck:runtime` owns them, and `build` keeps its full check.
 

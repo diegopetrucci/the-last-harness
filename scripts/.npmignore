@@ -32,6 +32,7 @@ ci-timings.mjs
 ci-timing-reporter.mjs
 run-ci-validation.mjs
 run-test-tmpdir-guard.mjs
+run-focused-tests.mjs
 test-concurrency.mjs
 run-validation.mjs
 validate-changed.mjs
