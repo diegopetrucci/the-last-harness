@@ -1267,8 +1267,19 @@ function createTlhPrimaryAgentRuntime(
     await projectAgentLifecycle.loadSessionResources(ctx, sessionStartOperation);
     if (!isCurrentSessionStartOperation(sessionStartOperation)) return;
     syncPrimaryAgentState(ctx);
-    // On startup, --thinking locks the CLI thinking level over packaged defaults.
-    if (reason === "startup" && parsedLaunchArgs.thinking !== undefined) {
+    // On startup, --thinking (or a --model ":<level>" suffix) locks the CLI
+    // thinking level over packaged defaults. A resolved model id that itself ends
+    // with the suffix means the colon is part of the id, not a thinking level.
+    const modelSuffix = parsedLaunchArgs.model?.match(/:([^:]*)$/)?.[1];
+    const hasModelThinkingSuffix =
+      modelSuffix !== undefined &&
+      isThinkingLevel(modelSuffix) &&
+      ctx.model !== undefined &&
+      !ctx.model.id.endsWith(`:${modelSuffix}`);
+    if (
+      reason === "startup" &&
+      (parsedLaunchArgs.thinking !== undefined || hasModelThinkingSuffix)
+    ) {
       const level: string | undefined = ctx.thinkingLevel;
       if (level !== undefined && isThinkingLevel(level)) {
         recordUserThinkingLevel(level);
