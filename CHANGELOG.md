@@ -4,6 +4,128 @@ All notable changes to The Last Harness will be documented in this file.
 
 ## Unreleased
 
+## [0.55.0] - 2026-12-29
+
+### Changed
+
+- Bumped the pinned Pi runtime 1.11.0 → 1.12.0: ships `semver` 7.8.6 ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)), corrects `bash` tool timing, and adds Claude Opus 5.6 and Sonnet 5.6 on Bedrock, Cloudflare AI Gateway, GitHub Copilot and Radius. It also removes some models from the Bedrock, OpenRouter, Hugging Face, Vercel and OpenCode catalogs; TLH's defaults are unaffected.
+- Raised the Node 24 minimum from 24.22.1 to 24.24.0 in the installer and `engines`; the Node 26 minimum is unchanged.
+- Bumped bundled `pi-web-access` 0.29.6 → 0.29.7: fixes request cancellation, title sanitization, continuation hints and extraction limits, and no longer pulls in the vulnerable `domutils` 3.x ([#1056](https://github.com/diegopetrucci/the-last-harness/pull/1056)).
+- `tlh update` is faster: it reuses support files, the installed package and its dependencies when they have not changed ([#1067](https://github.com/diegopetrucci/the-last-harness/pull/1067)).
+- Install, update and uninstall no longer run over each other on the same profile: a second one is refused, install state is marked ready only after setup succeeds, and pinned installs check the release asset before changing anything ([docs](docs/install.md), [#1088](https://github.com/diegopetrucci/the-last-harness/pull/1088)).
+- Compiled extensions are kept in TLH's private Pi runtime, so launches stay fast after the OS clears the temp folder; the first launch after updating is slow once ([#1035](https://github.com/diegopetrucci/the-last-harness/pull/1035)).
+- The installer and uninstaller start far fewer processes when checking that they stay out of `~/.pi` ([#1007](https://github.com/diegopetrucci/the-last-harness/pull/1007)).
+- Long sessions use less CPU while typing and streaming ([#1010](https://github.com/diegopetrucci/the-last-harness/pull/1010)).
+- Long subagent answers no longer freeze the terminal when they are displayed ([#1015](https://github.com/diegopetrucci/the-last-harness/pull/1015)).
+- In regular TUI mode, a tall live subagent card no longer wipes the scrollback on every spinner tick ([#1018](https://github.com/diegopetrucci/the-last-harness/pull/1018)).
+- Startup, `/new` and `/resume` are faster when many finished subagent runs are on disk ([#1012](https://github.com/diegopetrucci/the-last-harness/pull/1012)).
+- Messages appear sooner after Enter on busy or slow machines: TLH no longer re-checks an unchanged `tk` on every prompt ([#1009](https://github.com/diegopetrucci/the-last-harness/pull/1009)).
+- `/annotate-git-diff` lists files and uncommitted changes faster in large repositories, without adding objects to `.git` in most cases ([#1013](https://github.com/diegopetrucci/the-last-harness/pull/1013), [#1017](https://github.com/diegopetrucci/the-last-harness/pull/1017)).
+- Clicking between files in a long `/annotate-git-diff` sidebar is much faster, and keyboard focus stays on the opened row ([#1011](https://github.com/diegopetrucci/the-last-harness/pull/1011)).
+- On Linux, `npm ci` or deleting `node_modules` no longer freezes TLH while a review window is open ([#1014](https://github.com/diegopetrucci/the-last-harness/pull/1014)).
+- Subagents with long command previews or large output do less work to read and draw it ([#1036](https://github.com/diegopetrucci/the-last-harness/pull/1036), [#1037](https://github.com/diegopetrucci/the-last-harness/pull/1037), [#1041](https://github.com/diegopetrucci/the-last-harness/pull/1041)).
+- Exact model lookup in large catalogs is faster ([#1038](https://github.com/diegopetrucci/the-last-harness/pull/1038)).
+- The launch context estimate is faster with hundreds of skills ([#1040](https://github.com/diegopetrucci/the-last-harness/pull/1040)).
+- The session-limit report uses much less memory on large transcripts ([#1039](https://github.com/diegopetrucci/the-last-harness/pull/1039)).
+- `tlh sessions --mode subagents` does less repeated work on sessions with duplicated telemetry ([#1095](https://github.com/diegopetrucci/the-last-harness/pull/1095)).
+- Footer lines wrap on narrow terminals instead of being cut off with `...` ([#1022](https://github.com/diegopetrucci/the-last-harness/pull/1022)).
+- A subagent session started with a ticket now resumes only against the same ticket directory; ticketed sessions created by an older release need a fresh dispatch ([docs](docs/subagents.md), [#1082](https://github.com/diegopetrucci/the-last-harness/pull/1082)).
+
+### Fixed
+
+- `tlh update` no longer waits forever when a Git download over HTTP(S) goes silent; thanks to [@Lazarus-coder](https://github.com/Lazarus-coder) ([#1149](https://github.com/diegopetrucci/the-last-harness/pull/1149), [#1057](https://github.com/diegopetrucci/the-last-harness/pull/1057)).
+- `--model <model>:<level>` keeps its thinking level at startup ([#1147](https://github.com/diegopetrucci/the-last-harness/pull/1147)).
+- Resetting a saved override for an inactive primary in `/reconcile` no longer changes the active model and effort ([#1147](https://github.com/diegopetrucci/the-last-harness/pull/1147)).
+- Forking a session no longer doubles its tokens and cost in the session-limit report ([#1147](https://github.com/diegopetrucci/the-last-harness/pull/1147)).
+- The session-limit report no longer shows an expired quota snapshot as the current window ([#1147](https://github.com/diegopetrucci/the-last-harness/pull/1147)).
+- A "running" receipt copied into a forked session no longer overrides the completion recorded in the original ([#1147](https://github.com/diegopetrucci/the-last-harness/pull/1147)).
+- Retrying an install that stopped just before linking the Pi launcher restores the link without npm ([#1147](https://github.com/diegopetrucci/the-last-harness/pull/1147)).
+- `tlh doctor` warns about a leftover Git `index.lock` that blocks updates, without deleting it ([#1147](https://github.com/diegopetrucci/the-last-harness/pull/1147)).
+- Tracked files that match an ignore rule stay in the `/annotate-git-diff` branch diff after an unrelated rename ([#1147](https://github.com/diegopetrucci/the-last-harness/pull/1147)).
+- A plain `tlh tickets enable` keeps a custom `tk` path chosen earlier while it still works ([#1148](https://github.com/diegopetrucci/the-last-harness/pull/1148)).
+- An install or update started right after Ctrl+C no longer fails with `ENOTEMPTY` ([#1109](https://github.com/diegopetrucci/the-last-harness/pull/1109)).
+- A failed install no longer deletes the previous `bin/pi` launcher during rollback ([#1047](https://github.com/diegopetrucci/the-last-harness/pull/1047)).
+- A failed version check no longer deletes or overwrites a `lib` directory that was replaced during the install ([#1126](https://github.com/diegopetrucci/the-last-harness/pull/1126)).
+- Install, update and uninstall no longer hang, or act on a swapped file, when a backup source or a Herdr file is a named pipe or other special file ([#1092](https://github.com/diegopetrucci/the-last-harness/pull/1092), [#1093](https://github.com/diegopetrucci/the-last-harness/pull/1093), [#1125](https://github.com/diegopetrucci/the-last-harness/pull/1125), [#1145](https://github.com/diegopetrucci/the-last-harness/pull/1145)).
+- An incomplete MCP settings migration rollback is now reported instead of claiming every copy was removed ([#1091](https://github.com/diegopetrucci/the-last-harness/pull/1091)).
+- MCP settings with a missing JSONC value are rejected before migration writes anything ([#1094](https://github.com/diegopetrucci/the-last-harness/pull/1094)).
+- The Pi agent directory stays protected when it is a symlink pointing outside `~/.pi` ([#1079](https://github.com/diegopetrucci/the-last-harness/pull/1079), [#1100](https://github.com/diegopetrucci/the-last-harness/pull/1100)).
+- npm package specs with surrounding spaces no longer slip past the unsafe MCP migration hold ([#1100](https://github.com/diegopetrucci/the-last-harness/pull/1100)).
+- Installer previews reject invalid Pi ownership values and show the right path for `--bin-dir /` ([#1129](https://github.com/diegopetrucci/the-last-harness/pull/1129)).
+- GitHub package sources written as tree URLs, with trailing slashes, `git://`, mixed-case `.git` or encoded refs keep the selected tag or branch ([#1066](https://github.com/diegopetrucci/the-last-harness/pull/1066), [#1100](https://github.com/diegopetrucci/the-last-harness/pull/1100), [#1138](https://github.com/diegopetrucci/the-last-harness/pull/1138), [#1141](https://github.com/diegopetrucci/the-last-harness/pull/1141)).
+- The bundled subagents extension no longer loads alongside an external `pi-subagents` package written in one of those URL forms ([#1144](https://github.com/diegopetrucci/the-last-harness/pull/1144)).
+- Settings and install state saved with a UTF-8 BOM are read correctly, including the telemetry preference and the external subagent package check ([#1139](https://github.com/diegopetrucci/the-last-harness/pull/1139), [#1142](https://github.com/diegopetrucci/the-last-harness/pull/1142)).
+- Skill discovery no longer fails on a `settings.json` with a UTF-8 BOM ([#1146](https://github.com/diegopetrucci/the-last-harness/pull/1146)).
+- Ticket setup no longer overwrites settings edited while it was running ([#1046](https://github.com/diegopetrucci/the-last-harness/pull/1046)).
+- `tlh doctor --repair` applies Gnosis and ticket repairs to the selected settings file ([#1046](https://github.com/diegopetrucci/the-last-harness/pull/1046)).
+- Edits made while the installer adds default keybindings or subagent settings are no longer overwritten ([#1087](https://github.com/diegopetrucci/the-last-harness/pull/1087)).
+- Two sessions starting together no longer overwrite each other's update-check and model notice state ([#1086](https://github.com/diegopetrucci/the-last-harness/pull/1086)).
+- Subagents no longer fail when they read several large images or make hundreds of reads ([#1034](https://github.com/diegopetrucci/the-last-harness/pull/1034)).
+- Live detail now shows what a subagent's commands printed ([#1089](https://github.com/diegopetrucci/the-last-harness/pull/1089)).
+- A subagent whose output log cannot be written is now reported as failed instead of crashing or being reported as successful ([#1058](https://github.com/diegopetrucci/the-last-harness/pull/1058), [#1061](https://github.com/diegopetrucci/the-last-harness/pull/1061), [#1062](https://github.com/diegopetrucci/the-last-harness/pull/1062), [#1063](https://github.com/diegopetrucci/the-last-harness/pull/1063)).
+- A role-limited subagent that exits after its deadline, before the timer fires, no longer counts as successful with a reusable session.
+- Parallel subagents can no longer overwrite each other's output file: tasks that share an output path are now refused before launch. A file the child changed is no longer replaced by the fallback output.
+- Automatic cleanup no longer deletes subagent runs whose status cannot be read or is not recognized.
+- An access error at startup can no longer delete an existing subagent run directory ([#1048](https://github.com/diegopetrucci/the-last-harness/pull/1048)).
+- A long task for an agent named `task` is no longer mixed up with its system prompt ([#1048](https://github.com/diegopetrucci/the-last-harness/pull/1048)).
+- A malformed `noDeveloper` value is rejected instead of passing the host access check ([#1048](https://github.com/diegopetrucci/the-last-harness/pull/1048)).
+- A late Glimpse window error no longer goes unhandled after shutdown ([#1048](https://github.com/diegopetrucci/the-last-harness/pull/1048)).
+- Project directories whose names start with two dots, such as `..build`, are accepted for subagents ([#1060](https://github.com/diegopetrucci/the-last-harness/pull/1060)).
+- A failed subagent launch no longer leaves a temporary config containing task and ticket text ([#1070](https://github.com/diegopetrucci/the-last-harness/pull/1070)).
+- Concurrent or interrupted subagent launches and resumes no longer reuse run directories or leave a resume blocked or half-recorded ([#1090](https://github.com/diegopetrucci/the-last-harness/pull/1090)).
+- A detached subagent that dies during launch no longer stays listed as running ([#1084](https://github.com/diegopetrucci/the-last-harness/pull/1084)).
+- A finished background subagent no longer shows stale running counts and live activity ([#1084](https://github.com/diegopetrucci/the-last-harness/pull/1084)).
+- Completed background jobs are no longer shown as active ([#1066](https://github.com/diegopetrucci/the-last-harness/pull/1066)).
+- Subagent status, recovery and reports keep `tool_budget_blocked` outcomes and validate run IDs and session evidence consistently ([#1066](https://github.com/diegopetrucci/the-last-harness/pull/1066)).
+- A finished subagent no longer also produces a second, failed result, and no completion is announced before its outcome is saved ([#1064](https://github.com/diegopetrucci/the-last-harness/pull/1064)).
+- A second interrupt cancels a soft-paused subagent ([#1069](https://github.com/diegopetrucci/the-last-harness/pull/1069)).
+- Parallel subagents that pause keep their results and pause notices consistent, including while a resume is pending ([#1069](https://github.com/diegopetrucci/the-last-harness/pull/1069), [#1080](https://github.com/diegopetrucci/the-last-harness/pull/1080)).
+- A parent abort takes priority over a soft interrupt ([#1069](https://github.com/diegopetrucci/the-last-harness/pull/1069)).
+- A live resume that gets no acknowledgement reports an unknown outcome instead of waiting indefinitely; check the child session before retrying ([#1069](https://github.com/diegopetrucci/the-last-harness/pull/1069), [#1080](https://github.com/diegopetrucci/the-last-harness/pull/1080)).
+- One failing control request no longer discards the other queued ones ([#1080](https://github.com/diegopetrucci/the-last-harness/pull/1080)).
+- Subagents stopped by stale-run recovery no longer show live tools or attention warnings ([#1083](https://github.com/diegopetrucci/the-last-harness/pull/1083)).
+- Stale-run recovery restores a child's missing result when the saved evidence is unambiguous ([#1083](https://github.com/diegopetrucci/the-last-harness/pull/1083)).
+- Inconsistent saved times or a clock moving backwards no longer produce wrong subagent status or elapsed time ([#1083](https://github.com/diegopetrucci/the-last-harness/pull/1083)).
+- A late runner can no longer recreate a result that was already consumed ([#1083](https://github.com/diegopetrucci/the-last-harness/pull/1083)).
+- Overlapping background cleanup sweeps no longer run at once ([#1085](https://github.com/diegopetrucci/the-last-harness/pull/1085)).
+- Subagent elapsed times keep explicit durations, including zero ([#1142](https://github.com/diegopetrucci/the-last-harness/pull/1142)).
+- Cancelled and still-running subagents are no longer offered for revival ([#1142](https://github.com/diegopetrucci/the-last-harness/pull/1142)).
+- Suggested Revive commands only use run IDs that resume accepts ([#1142](https://github.com/diegopetrucci/the-last-harness/pull/1142)).
+- Revive picks a failed child first, then paused, then completed, and favors the child waiting on a supervisor ([#1142](https://github.com/diegopetrucci/the-last-harness/pull/1142)).
+- Restored background jobs no longer mix agent names and status from different updates ([#1142](https://github.com/diegopetrucci/the-last-harness/pull/1142)).
+- A newer `run-history.jsonl` no longer makes a subagent report zero tokens or count history as a session ([#1143](https://github.com/diegopetrucci/the-last-harness/pull/1143)).
+- `tlh sessions` and the session-limit report no longer count run history or subagent debug artifacts ([#1140](https://github.com/diegopetrucci/the-last-harness/pull/1140)).
+- `tlh sessions` reports sessions that become unreadable during a rescan and no longer opens unbounded files at once ([#1071](https://github.com/diegopetrucci/the-last-harness/pull/1071), [#1072](https://github.com/diegopetrucci/the-last-harness/pull/1072)).
+- Token and cost totals in usage reports and the footer are more consistent ([#1066](https://github.com/diegopetrucci/the-last-harness/pull/1066)).
+- Subscription usage returns after switching back to the stored credential ([#1081](https://github.com/diegopetrucci/the-last-harness/pull/1081)).
+- A late usage response for a previous credential no longer replaces the current one ([#1081](https://github.com/diegopetrucci/the-last-harness/pull/1081)).
+- The footer no longer shows Git or pull request details from a previous directory ([#1082](https://github.com/diegopetrucci/the-last-harness/pull/1082)).
+- Review feedback and startup tasks that finish late no longer act on a closed or newer session ([#1082](https://github.com/diegopetrucci/the-last-harness/pull/1082)).
+- TLH picks the right ticket directory after a repository is initialized or removed, and keeps it while Git is unavailable ([#1082](https://github.com/diegopetrucci/the-last-harness/pull/1082)).
+- One unreadable file or unborn nested repository no longer empties the uncommitted changes list outside repositories with submodules, and unreadable files say so instead of showing as deleted ([#1013](https://github.com/diegopetrucci/the-last-harness/pull/1013)).
+- Annotation windows no longer break on messages or paths containing template markers such as `__INLINE_JS__` ([#1059](https://github.com/diegopetrucci/the-last-harness/pull/1059)).
+- `/annotate-last-message` resets the Escape discard warning when you edit feedback ([#1133](https://github.com/diegopetrucci/the-last-harness/pull/1133)).
+- Closing a review window keeps open file and overall notes, and Submit in `/annotate-git-diff` asks before sending an unsaved note ([#1133](https://github.com/diegopetrucci/the-last-harness/pull/1133)).
+- Switching files quickly no longer exposes the wrong review editor ([#1133](https://github.com/diegopetrucci/the-last-harness/pull/1133)).
+- Added text files keep their scroll position in `/annotate-git-diff` ([#1133](https://github.com/diegopetrucci/the-last-harness/pull/1133)).
+- Cutting text in `/annotate-git-diff` deletes it only after the clipboard write succeeds ([#1137](https://github.com/diegopetrucci/the-last-harness/pull/1137)).
+- Comments on files removed during a refresh keep their path and are marked `[no longer in review]` ([#1137](https://github.com/diegopetrucci/the-last-harness/pull/1137)).
+- A file that replaces a directory, or the reverse, no longer hides one of them in the sidebar ([#1137](https://github.com/diegopetrucci/the-last-harness/pull/1137)).
+
+### Internal
+
+- Added `npm run validate:changed` for docs-only and test-only diffs, dropped the duplicate type check from `check:runtime`, and made CI faster: macOS jobs run only on pull requests, installer smoke runs in parallel groups and installer tests stay offline ([#1008](https://github.com/diegopetrucci/the-last-harness/pull/1008), [#1024](https://github.com/diegopetrucci/the-last-harness/pull/1024), [#1028](https://github.com/diegopetrucci/the-last-harness/pull/1028), [#1101](https://github.com/diegopetrucci/the-last-harness/pull/1101), [#1103](https://github.com/diegopetrucci/the-last-harness/pull/1103)).
+- Tests now use isolated profiles, processes and fixtures, stop what they start, and fail on writes to the decoy Pi profile; subagent test files run directly no longer inherit `PI_SUBAGENT_*` ([#1050](https://github.com/diegopetrucci/the-last-harness/pull/1050), [#1096](https://github.com/diegopetrucci/the-last-harness/pull/1096), [#1108](https://github.com/diegopetrucci/the-last-harness/pull/1108), [#1127](https://github.com/diegopetrucci/the-last-harness/pull/1127), [#1131](https://github.com/diegopetrucci/the-last-harness/pull/1131), [#1147](https://github.com/diegopetrucci/the-last-harness/pull/1147)).
+- Made flaky tests deterministic ([#1053](https://github.com/diegopetrucci/the-last-harness/pull/1053), [#1055](https://github.com/diegopetrucci/the-last-harness/pull/1055), [#1068](https://github.com/diegopetrucci/the-last-harness/pull/1068)).
+- Shared test fixtures, pruned retired cases and tightened assertions ([#1051](https://github.com/diegopetrucci/the-last-harness/pull/1051), [#1052](https://github.com/diegopetrucci/the-last-harness/pull/1052), [#1054](https://github.com/diegopetrucci/the-last-harness/pull/1054), [#1104](https://github.com/diegopetrucci/the-last-harness/pull/1104), [#1123](https://github.com/diegopetrucci/the-last-harness/pull/1123)).
+- Fixed the startup performance check escalating to SIGKILL on macOS ([#1147](https://github.com/diegopetrucci/the-last-harness/pull/1147)).
+- Source-of-truth checks now cover root and nested `.mjs` files, event names, the primary-agent roster and the context cap ([#1006](https://github.com/diegopetrucci/the-last-harness/pull/1006), [#1042](https://github.com/diegopetrucci/the-last-harness/pull/1042), [#1043](https://github.com/diegopetrucci/the-last-harness/pull/1043), [#1044](https://github.com/diegopetrucci/the-last-harness/pull/1044)).
+- Shared installer, updater, annotation, telemetry and subagent rules that had been copied between modules, and aligned launch telemetry with subagent override selection ([#1065](https://github.com/diegopetrucci/the-last-harness/pull/1065), [#1074](https://github.com/diegopetrucci/the-last-harness/pull/1074), [#1075](https://github.com/diegopetrucci/the-last-harness/pull/1075), [#1076](https://github.com/diegopetrucci/the-last-harness/pull/1076), [#1077](https://github.com/diegopetrucci/the-last-harness/pull/1077), [#1078](https://github.com/diegopetrucci/the-last-harness/pull/1078), [#1128](https://github.com/diegopetrucci/the-last-harness/pull/1128), [#1130](https://github.com/diegopetrucci/the-last-harness/pull/1130), [#1132](https://github.com/diegopetrucci/the-last-harness/pull/1132), [#1136](https://github.com/diegopetrucci/the-last-harness/pull/1136)).
+- Derived and shared types across subagents, extensions, installer and tooling ([#1111](https://github.com/diegopetrucci/the-last-harness/pull/1111), [#1112](https://github.com/diegopetrucci/the-last-harness/pull/1112), [#1113](https://github.com/diegopetrucci/the-last-harness/pull/1113), [#1114](https://github.com/diegopetrucci/the-last-harness/pull/1114), [#1115](https://github.com/diegopetrucci/the-last-harness/pull/1115), [#1116](https://github.com/diegopetrucci/the-last-harness/pull/1116), [#1117](https://github.com/diegopetrucci/the-last-harness/pull/1117), [#1118](https://github.com/diegopetrucci/the-last-harness/pull/1118), [#1119](https://github.com/diegopetrucci/the-last-harness/pull/1119), [#1120](https://github.com/diegopetrucci/the-last-harness/pull/1120), [#1121](https://github.com/diegopetrucci/the-last-harness/pull/1121), [#1122](https://github.com/diegopetrucci/the-last-harness/pull/1122), [#1124](https://github.com/diegopetrucci/the-last-harness/pull/1124)).
+- Added compile-time checks for project-agent trust and persisted terminal results ([#1134](https://github.com/diegopetrucci/the-last-harness/pull/1134), [#1135](https://github.com/diegopetrucci/the-last-harness/pull/1135)).
+- Subagent failures use Pi's native tool result ([#1049](https://github.com/diegopetrucci/the-last-harness/pull/1049)).
+- Noted that the TLH GUI no longer grows the extension cache ([#1045](https://github.com/diegopetrucci/the-last-harness/pull/1045)).
+
 ## [0.54.0] - 2026-12-24
 
 ### Removed
