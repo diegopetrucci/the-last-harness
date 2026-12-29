@@ -11,7 +11,7 @@ const DEFAULT_WINDOW_DURATION_MS = 5 * 60 * 60 * 1000;
  * Resolved session-limit time window.
  *
  * - `source: "snapshot"` — derived from a real subscription usage snapshot.
- * - `source: "fallback"` — no snapshot or unusable resetsAt; trailing 5h ending now.
+ * - `source: "fallback"` — no snapshot, or unusable or expired resetsAt; trailing 5h ending now.
  *   Callers should caveat results when source is "fallback".
  */
 export type SessionLimitWindow = {
@@ -40,14 +40,15 @@ type SessionFileScanResult = {
 /**
  * Resolve the active session-limit window from an optional subscription usage snapshot.
  *
- * Window semantics:
+ * Window semantics (only when resetsAt is strictly later than `nowMs`):
  *   startMs = Date.parse(resetsAt) - durationMs
  *   endMs   = Date.parse(resetsAt)
  *
  * Falls back to a trailing 5-hour window ending at `nowMs` when:
  *   - no snapshot is provided,
  *   - the snapshot has no session window,
- *   - resetsAt is absent or unparseable.
+ *   - resetsAt is absent or unparseable,
+ *   - resetsAt is at or before `nowMs` (the snapshot's window has expired).
  */
 export function resolveSessionLimitWindow(
   snapshot: TlhSubscriptionUsageSnapshot | undefined,
@@ -56,7 +57,7 @@ export function resolveSessionLimitWindow(
   const sessionWindow = snapshot?.windows?.session;
   if (sessionWindow) {
     const resetsAtMs = sessionWindow.resetsAt ? Date.parse(sessionWindow.resetsAt) : NaN;
-    if (Number.isFinite(resetsAtMs)) {
+    if (Number.isFinite(resetsAtMs) && resetsAtMs > nowMs) {
       const durationMs = sessionWindow.durationMs ?? DEFAULT_WINDOW_DURATION_MS;
       return {
         startMs: resetsAtMs - durationMs,

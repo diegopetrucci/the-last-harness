@@ -206,9 +206,9 @@ export type TlhPrimaryAgentRuntime = {
   buildLaunchSystemPrompt(ctx: ExtensionContext, baseSystemPrompt: string): string;
   /**
    * Clear the stored model and effort overrides for a named primary agent (one
-   * settings write) and reapply
-   * the packaged default to the active session, matching /switch-primary-agent
-   * model reset behaviour.
+   * settings write). When that
+   * primary is the active one, also reapply the packaged default to the active
+   * session, matching /switch-primary-agent model reset behaviour.
    *
    * Returns `undefined` when `agentName` is not a recognised primary-agent
    * selection (unrecognised-name refusal semantics: no write, no apply).
@@ -1061,7 +1061,10 @@ function createTlhPrimaryAgentRuntime(
       return undefined;
     }
     const result = clearPrimaryAgentOverridesByName(ctx.cwd, agentName);
-    await applyPrimaryModeChange(ctx);
+    syncPrimaryAgentState(ctx);
+    if (agentName === currentPrimaryAgentSelection()) {
+      await applyPrimaryModeChange(ctx);
+    }
     return result;
   }
 
@@ -1267,8 +1270,19 @@ function createTlhPrimaryAgentRuntime(
     await projectAgentLifecycle.loadSessionResources(ctx, sessionStartOperation);
     if (!isCurrentSessionStartOperation(sessionStartOperation)) return;
     syncPrimaryAgentState(ctx);
-    // On startup, --thinking locks the CLI thinking level over packaged defaults.
-    if (reason === "startup" && parsedLaunchArgs.thinking !== undefined) {
+    // On startup, --thinking (or a --model ":<level>" suffix) locks the CLI
+    // thinking level over packaged defaults. A resolved model id that itself ends
+    // with the suffix means the colon is part of the id, not a thinking level.
+    const modelSuffix = parsedLaunchArgs.model?.match(/:([^:]*)$/)?.[1];
+    const hasModelThinkingSuffix =
+      modelSuffix !== undefined &&
+      isThinkingLevel(modelSuffix) &&
+      ctx.model !== undefined &&
+      !ctx.model.id.endsWith(`:${modelSuffix}`);
+    if (
+      reason === "startup" &&
+      (parsedLaunchArgs.thinking !== undefined || hasModelThinkingSuffix)
+    ) {
       const level: string | undefined = ctx.thinkingLevel;
       if (level !== undefined && isThinkingLevel(level)) {
         recordUserThinkingLevel(level);

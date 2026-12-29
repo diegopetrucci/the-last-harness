@@ -101,18 +101,19 @@ export function createSessionLimitReportCommandHandler(_pi, dependencies = {}) {
     };
 }
 function slimEntry(entry) {
-    const { type, timestamp } = entry;
+    const { type, id, timestamp } = entry;
     if (type === "session" || type === "session_info" || type === "model_change") {
         return entry;
     }
     if (type === "message" && isRecord(entry.message)) {
         const { role, usage, provider, model } = entry.message;
         if (role === "assistant" || (role === "toolResult" && usage != null)) {
-            return { type, timestamp, message: { role, usage, provider, model } };
+            return { type, id, timestamp, message: { role, usage, provider, model } };
         }
     }
     if (type === "usage" || type === "branch_summary" || type === "compaction") {
-        return { type, timestamp, usage: entry.usage, provider: entry.provider, model: entry.model };
+        const { usage, provider, model } = entry;
+        return { type, id, timestamp, usage, provider, model };
     }
     return undefined;
 }
@@ -124,8 +125,9 @@ export function buildSessionLimitReportHtml(window, result, snapshot, nowMs, opt
     const percentUsed = sessionWindow?.percent;
     const resetsAtRaw = sessionWindow?.resetsAt;
     const resetsAtMs = resetsAtRaw ? Date.parse(resetsAtRaw) : NaN;
-    const resetsInDisplay = Number.isFinite(resetsAtMs) ? formatResetsIn(resetsAtMs - nowMs) : "—";
-    const percentDisplay = percentUsed != null ? PERCENT_FORMATTER.format(percentUsed / 100) : "—";
+    const expired = resetsAtMs <= nowMs;
+    const resetsInDisplay = Number.isFinite(resetsAtMs) && !expired ? formatResetsIn(resetsAtMs - nowMs) : "—";
+    const percentDisplay = percentUsed != null && !expired ? PERCENT_FORMATTER.format(percentUsed / 100) : "—";
     const windowStartDisplay = new Date(window.startMs).toISOString();
     const windowEndDisplay = new Date(window.endMs).toISOString();
     const resolutionSourceDisplay = window.source === "snapshot" ? "provider snapshot" : "fallback (5h trailing)";
@@ -135,7 +137,7 @@ export function buildSessionLimitReportHtml(window, result, snapshot, nowMs, opt
         "This report contains no raw transcript text or tool payloads.",
     ];
     if (window.source === "fallback") {
-        requiredCaveats.push("Fallback window: no subscription usage snapshot was available; showing a trailing 5-hour window ending now. Results may not align with your actual provider quota window.");
+        requiredCaveats.push("Fallback window: no subscription usage snapshot with a future session reset time was available; showing a trailing 5-hour window ending now. Results may not align with your actual provider quota window.");
     }
     const allCaveats = [...requiredCaveats, ...result.caveats];
     return [

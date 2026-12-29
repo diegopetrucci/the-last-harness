@@ -82,7 +82,7 @@ In the interactive TUI, `/model` without an exact argument and the default `Ctrl
 - **Ctrl+S** (default `app.models.save` keybinding) selects the model and saves it as the isolated-profile default for future sessions. For an active, overrideable primary, TLH creates or updates `tlh.primaryAgent.modelOverrides.<primary>` when the model differs from its packaged default, or clears that override when the packaged default is selected. OpenRouter selections always create or update the active primary override because OpenRouter has no packaged primary model.
 - **Esc/Ctrl+C** (default `tui.select.cancel` keybinding) cancels the picker without changing the active model or writing settings.
 
-Typed `/model <exact-name>` and model cycling are session-only and never create or edit a TLH per-primary override. To undo a persistent choice, choose the desired model through the picker and press Ctrl+S; for an active primary, `/switch-primary-agent model reset` clears its persisted override and attempts to reapply its packaged default, subject to `tlh.primaryAgent.applyModel`. Explicit `--model` and `--thinking` launch flags are session-only choices for the launch session, winning over persisted primary-agent overrides and packaged defaults; they are cleared on `/new`, `/reload`, or an explicit primary-agent mode change. How TLH observes persisted selections is described in [model selection](models.md#model-selection).
+Typed `/model <exact-name>` and model cycling are session-only and never create or edit a TLH per-primary override. To undo a persistent choice, choose the desired model through the picker and press Ctrl+S; for an active primary, `/switch-primary-agent model reset` clears its persisted override and attempts to reapply its packaged default, subject to `tlh.primaryAgent.applyModel`. Explicit `--model` and `--thinking` launch flags, including a `--model <model>:<level>` thinking suffix (which `--thinking` overrides), are session-only choices for the launch session, winning over persisted primary-agent overrides and packaged defaults; they are cleared on `/new`, `/reload`, or an explicit primary-agent mode change. How TLH observes persisted selections is described in [model selection](models.md#model-selection).
 
 ### `/experimental`
 
@@ -186,7 +186,7 @@ In an interactive TLH session, `/reconcile` opens a picker listing every affecte
 For each role you have two choices:
 
 - **Keep** — acknowledges the new TLH packaged default and preserves your override unchanged. Non-destructive: nothing is written to or cleared from your settings. Keep requires a known session provider; when no provider is identified, TLH declines and asks you to rerun `/reconcile` in a session where a provider is active.
-- **Reset** — clears your stored model and effort overrides (including effort-only primary overrides, which `/reconcile` also lists) in one backed-up write, so the role resolves to TLH packaged defaults on the next dispatch. For primary agents, the packaged default is also applied to the active session immediately (subject to your `tlh.primaryAgent.applyModel` setting). Each reset is an independent write that creates a `settings.json.bak-*` backup; the notification shows the exact backup path.
+- **Reset** — clears your stored model and effort overrides (including effort-only primary overrides, which `/reconcile` also lists) in one backed-up write, so the role resolves to TLH packaged defaults on the next dispatch. When the reset role is the active primary, the packaged default is also applied to the active session immediately (subject to your `tlh.primaryAgent.applyModel` setting). Each reset is an independent write that creates a `settings.json.bak-*` backup; the notification shows the exact backup path.
 
 **Keep is always undoable** because your override is never touched.
 
@@ -228,7 +228,7 @@ The bundled pi-fast extension already publishes status key `fast` with `"fast"` 
 
 `/what-consumed-my-session-limit-and-tokens` takes no flags or subcommands. Run it to generate a local HTML report covering TLH sessions within the current provider session-limit window across all projects under the same session root.
 
-The report is built from sanitized session analysis only. It omits raw transcript text, raw tool arguments, and raw tool-result payloads. It uses the current subscription usage snapshot when available, with a trailing five-hour fallback when TLH cannot resolve an exact provider window.
+The report is built from sanitized session analysis only. It omits raw transcript text, raw tool arguments, and raw tool-result payloads. It uses the current subscription usage snapshot when available, with a trailing five-hour fallback when TLH cannot resolve an exact provider window, including when the snapshot's reset time has passed.
 
 ---
 

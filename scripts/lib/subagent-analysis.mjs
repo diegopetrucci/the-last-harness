@@ -214,6 +214,20 @@ export function analyzeSubagentSessions(scanResults, baseCoverage = aggregateCov
     let currentScanIndex = 0;
     let currentEntryIndex;
     let telemetryArrival = 0;
+    const entryFirstScans = new Map();
+    /** Forking copies entries, id and timestamp included, into another session file. */
+    function isCopiedEntry() {
+        if (currentEntryIndex === undefined)
+            return false;
+        const entry = scanResults[currentScanIndex]?.entries[currentEntryIndex];
+        if (entry?.id === undefined || entry.timestamp === undefined)
+            return false;
+        const key = tupleKey(entry.id, entry.timestamp);
+        const firstScan = entryFirstScans.get(key);
+        if (firstScan === undefined)
+            entryFirstScans.set(key, currentScanIndex);
+        return firstScan !== undefined && firstScan !== currentScanIndex;
+    }
     function addTelemetry(raw, sourceKind) {
         counters.telemetryRecordsObserved++;
         const rawExecution = telemetryExecutionFromRaw(raw);
@@ -237,6 +251,9 @@ export function analyzeSubagentSessions(scanResults, baseCoverage = aggregateCov
         const run = ensureRun(normalized.run.id);
         run.sourceKinds.add(sourceKind);
         run.telemetryRecordCount++;
+        // A copy would take the later file's position and override newer evidence.
+        if (isCopiedEntry())
+            return normalized;
         // Unpositioned snapshots sort after positioned ones within the same pass.
         const order = { scan: currentScanIndex, entry: currentEntryIndex ?? Infinity };
         const entry = { telemetry: normalized, order, arrival: telemetryArrival++ };

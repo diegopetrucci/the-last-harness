@@ -1160,7 +1160,14 @@ function projectMessageEntry(entry, message) {
         customType !== SUBAGENT_NOTIFY_TYPE &&
         customType !== SUBAGENT_CONTROL_TYPE)
         return undefined;
-    return { type: "message", message: projected };
+    const id = projectionString(entry.id, 128);
+    const entryTimestamp = projectionString(entry.timestamp, 128);
+    return {
+        type: "message",
+        message: projected,
+        ...(id !== undefined ? { id } : {}),
+        ...(entryTimestamp !== undefined ? { timestamp: entryTimestamp } : {}),
+    };
 }
 /** Adapt Pi's persisted top-level custom_message envelope to the common projection. */
 function customMessageForEntry(entry) {

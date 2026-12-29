@@ -592,6 +592,39 @@ async function getWorkingTreeSnapshotChanges(
   return parseNameStatus(output ?? statCacheOutput ?? "");
 }
 
+// The snapshot's reset index loses files that are tracked but match an ignore rule, so take their
+// entries from the tracked diff.
+async function restoreIgnoredTrackedChanges(
+  pi: ExtensionAPI,
+  repoRoot: string,
+  snapshotChanges: ChangedPath[],
+  trackedChanges: ChangedPath[],
+): Promise<ChangedPath[]> {
+  const output = await runGitAllowFailure(pi, repoRoot, [
+    "ls-files",
+    "-c",
+    "-i",
+    "--exclude-standard",
+    "-z",
+  ]);
+  const ignoredPaths = new Set(output.split("\0").filter(Boolean));
+  if (ignoredPaths.size === 0) return snapshotChanges;
+  const snapshotPaths = new Set(snapshotChanges.map((change) => change.newPath));
+  const missing = trackedChanges.filter(
+    ({ newPath }) => newPath != null && ignoredPaths.has(newPath) && !snapshotPaths.has(newPath),
+  );
+  // The snapshot saw only the old side of a rename onto an ignored path.
+  const renamedFrom = new Set(
+    missing.filter((change) => change.status === "renamed").map((change) => change.oldPath),
+  );
+  return [
+    ...snapshotChanges.filter(
+      (change) => change.status !== "deleted" || !renamedFrom.has(change.oldPath),
+    ),
+    ...missing,
+  ];
+}
+
 async function getBranchReviewChanges(
   pi: ExtensionAPI,
   repoRoot: string,
@@ -601,7 +634,8 @@ async function getBranchReviewChanges(
   if (!branchComparisonBase) return [];
   const trackedChanges = await getTrackedBranchReviewChanges(pi, repoRoot, branchComparisonBase);
   if (shouldNormalizeBranchChanges(trackedChanges, workingTreeStatus)) {
-    return getWorkingTreeSnapshotChanges(pi, repoRoot, branchComparisonBase);
+    const snapshot = await getWorkingTreeSnapshotChanges(pi, repoRoot, branchComparisonBase);
+    return restoreIgnoredTrackedChanges(pi, repoRoot, snapshot, trackedChanges);
   }
   return mergeChangedPaths(
     trackedChanges,

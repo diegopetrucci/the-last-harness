@@ -51,7 +51,8 @@ export type SessionAggregateResult = {
 /**
  * Usage is counted only from entries in the provided files. Discovered-subagent
  * totals embedded in tokens-analyzer output are not included, which prevents
- * double-counting of child session usage.
+ * double-counting of child session usage. Entries copied into forked sessions
+ * (same id and timestamp) count once, for the session with the earliest header.
  */
 export function aggregateSessionUsage(
   window: AggregationWindow,
@@ -62,12 +63,22 @@ export function aggregateSessionUsage(
   const caveats: string[] = [...scanCaveats];
   const providerTotalsMap = new Map<string, SessionProviderTotals>();
   const grandTotals = createUsageTotals();
-  const rows: SessionAggregateRow[] = [];
+  const seenEntries = new Set<string>();
 
-  for (const file of parsedFiles) {
-    const row = aggregateFile(window, sessionsRoot, file, caveats);
-    rows.push(row);
+  // Visit originals before their forks, but report in the caller's file order.
+  const visited = parsedFiles
+    .map((file, index) => ({ file, index, startedMs: headerStartMs(file) }))
+    .sort((a, b) => (a.startedMs === b.startedMs ? 0 : a.startedMs < b.startedMs ? -1 : 1))
+    .map(({ file, index }) => {
+      const fileCaveats: string[] = [];
+      const row = aggregateFile(window, sessionsRoot, file, fileCaveats, seenEntries);
+      return { index, row, fileCaveats };
+    })
+    .sort((a, b) => a.index - b.index);
+  const rows = visited.map(({ row }) => row);
+  caveats.push(...visited.flatMap(({ fileCaveats }) => fileCaveats));
 
+  for (const row of rows) {
     for (const pt of row.providerTotals) {
       const existing = providerTotalsMap.get(pt.provider);
       if (existing) {
@@ -93,11 +104,28 @@ export function aggregateSessionUsage(
   return { rows, perProviderTotals, grandTotals, caveats };
 }
 
+/** Session header time; missing or invalid sorts last. */
+function headerStartMs(file: ParsedSessionFileInput): number {
+  const timestamp = file.entries.find((entry) => entry.type === "session")?.timestamp;
+  const ms = typeof timestamp === "string" ? Date.parse(timestamp) : NaN;
+  return Number.isFinite(ms) ? ms : Infinity;
+}
+
+/** Records a spend-bearing entry; true when an earlier file or line already had it. */
+function isCopiedEntry(entry: Record<string, unknown>, seenEntries: Set<string>): boolean {
+  if (typeof entry.id !== "string") return false;
+  const key = JSON.stringify([entry.id, entry.timestamp]);
+  if (seenEntries.has(key)) return true;
+  seenEntries.add(key);
+  return false;
+}
+
 function aggregateFile(
   window: AggregationWindow,
   sessionsRoot: string,
   file: ParsedSessionFileInput,
   caveats: string[],
+  seenEntries: Set<string>,
 ): SessionAggregateRow {
   const { filePath, entries, malformedLineCount } = file;
 
@@ -164,6 +192,7 @@ function aggregateFile(
       if (!Number.isFinite(entryTs) || entryTs < window.startMs || entryTs > window.endMs) {
         continue;
       }
+      if (isCopiedEntry(entry, seenEntries)) continue;
       const usage = normalizeUsage(nonTurnSource.usage);
       if (usage) {
         const src = nonTurnSource;
@@ -200,6 +229,7 @@ function aggregateFile(
     if (!Number.isFinite(entryTs) || entryTs < window.startMs || entryTs > window.endMs) {
       continue;
     }
+    if (isCopiedEntry(entry, seenEntries)) continue;
 
     coverage.assistantMessages += 1;
 

@@ -648,6 +648,29 @@ test("buildSessionLimitReportHtml includes fallback caveat when source is 'fallb
   assert.match(html, /fallback \(5h trailing\)/);
 });
 
+test("buildSessionLimitReportHtml does not present an expired snapshot as current", () => {
+  const nowMs = Date.parse("2026-05-01T13:00:00.000Z");
+  const window = { startMs: 1_000, endMs: 6_000, source: "fallback" };
+  const result = {
+    rows: [],
+    perProviderTotals: [],
+    grandTotals: { totalTokens: 0, turns: 0 },
+    caveats: [],
+  };
+  for (const resetsAtMs of [nowMs - 1, nowMs]) {
+    const snapshot = makeSnapshot();
+    snapshot.windows.session.resetsAt = new Date(resetsAtMs).toISOString();
+
+    const html = buildSessionLimitReportHtml(window, result, snapshot, nowMs);
+
+    assert.doesNotMatch(html, /80%/);
+    assert.doesNotMatch(html, />soon</);
+    assert.match(html, /Session usage<\/[^>]+><[^>]+>—</);
+    assert.match(html, /Resets in<\/[^>]+><[^>]+>—</);
+    assert.match(html, /no subscription usage snapshot with a future session reset time/);
+  }
+});
+
 test("buildSessionLimitReportHtml renders sessions table with token breakdown and cost columns", () => {
   const window = { startMs: 0, endMs: Date.now() + 1_000_000, source: "snapshot" };
   const usage = {
@@ -1099,4 +1122,55 @@ test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} reports only the current file when n
 
   assert.deepEqual(parsed, [current]);
   assert.ok(!parsed.includes(unrelated));
+});
+
+test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} keeps entry ids so forked copies count once`, async (t) => {
+  const sessionsRoot = join(makeTempDir("tlh-slr-fork-", t), "sessions");
+  const projPath = join(sessionsRoot, "--Users-foo-my-project--");
+  mkdirSync(projPath, { recursive: true });
+  const nowMs = Date.now();
+  const timestamp = new Date(nowMs - 60_000).toISOString();
+  const usage = { input: 8854, output: 80 };
+  const entries = [
+    {
+      type: "message",
+      id: "entry-1",
+      timestamp,
+      message: { role: "assistant", usage },
+    },
+    { type: "message", id: "entry-2", timestamp, message: { role: "toolResult", usage } },
+    { type: "usage", id: "entry-3", timestamp, usage },
+  ];
+  for (const name of ["original", "fork"]) {
+    const lines = [{ type: "session", id: name, timestamp }, ...entries];
+    writeFileSync(
+      join(projPath, `${name}.jsonl`),
+      lines.map((line) => JSON.stringify(line)).join("\n"),
+    );
+  }
+
+  let openedPath;
+  const handler = createSessionLimitReportCommandHandler(createPiHarness(), {
+    openReport: async (path) => {
+      openedPath = path;
+    },
+    // The files were just written, so the window must cover their real mtime.
+    now: () => new Date(nowMs),
+    getSnapshot: () =>
+      makeSnapshot({
+        windows: {
+          session: {
+            resetsAt: new Date(nowMs + 60 * 60 * 1000).toISOString(),
+            durationMs: 5 * 60 * 60 * 1000,
+          },
+        },
+      }),
+  });
+  const { ctx } = createCommandContext({ sessionDir: projPath, sessionsRoot });
+
+  await handler("", ctx);
+
+  const html = readFileSync(openedPath, "utf8");
+  assert.match(html, /26,802/); // three entries of 8,934 tokens
+  assert.doesNotMatch(html, /53,604/);
 });

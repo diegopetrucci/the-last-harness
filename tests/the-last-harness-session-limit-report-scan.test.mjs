@@ -197,6 +197,18 @@ test("resolveSessionLimitWindow: fallback when snapshot has no session window", 
   assert.equal(window.startMs, NOW_MS - FIVE_HOURS_MS);
 });
 
+test("resolveSessionLimitWindow: fallback when resetsAt is not later than now", () => {
+  for (const resetsAtMs of [NOW_MS - 1, NOW_MS]) {
+    const snapshot = anthropicSnapshot({ resetsAt: new Date(resetsAtMs).toISOString() });
+
+    assert.deepEqual(resolveSessionLimitWindow(snapshot, NOW_MS), {
+      startMs: NOW_MS - FIVE_HOURS_MS,
+      endMs: NOW_MS,
+      source: "fallback",
+    });
+  }
+});
+
 test("resolveSessionLimitWindow: fallback uses Date.now() when nowMs is omitted", () => {
   const before = Date.now();
   const window = resolveSessionLimitWindow(undefined);

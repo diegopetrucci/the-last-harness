@@ -79,6 +79,9 @@ export type {
 export interface SessionMessageProjection {
   type: "message";
   message: Record<string, unknown>;
+  /** Persisted entry identity; forked sessions copy both values unchanged. */
+  id?: string;
+  timestamp?: string;
 }
 
 /** Result of scanning a single session JSONL file. */
@@ -1227,7 +1230,14 @@ function projectMessageEntry(
     customType !== SUBAGENT_CONTROL_TYPE
   )
     return undefined;
-  return { type: "message", message: projected };
+  const id = projectionString(entry.id, 128);
+  const entryTimestamp = projectionString(entry.timestamp, 128);
+  return {
+    type: "message",
+    message: projected,
+    ...(id !== undefined ? { id } : {}),
+    ...(entryTimestamp !== undefined ? { timestamp: entryTimestamp } : {}),
+  };
 }
 
 /** Adapt Pi's persisted top-level custom_message envelope to the common projection. */

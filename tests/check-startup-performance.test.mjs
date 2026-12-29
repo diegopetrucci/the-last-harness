@@ -809,6 +809,65 @@ done
   );
 });
 
+for (const { name, body, expectedCode } of [
+  {
+    // More than the PTY buffer holds, so an unread master blocks the writer.
+    name: "reaps a child that writes while exiting on TERM without SIGKILL",
+    body: `trap 'printf "terminating\\n"; printf "%08192d" 0; exit 7' TERM`,
+    expectedCode: 7,
+  },
+  {
+    name: "kills a TERM-ignoring child that writes on TERM",
+    body: `trap 'printf "terminating\\n"' TERM`,
+    expectedCode: 128 + 9,
+  },
+]) {
+  test(`direct Python PTY bridge ${name}`, async (t) => {
+    if (!hasPython3PtyBridge()) {
+      t.skip("requires python3 PTY bridge coverage");
+      return;
+    }
+
+    const fixture = createDirectBridgeFixture(`
+${body}
+printf '%s\\n' "$$" >"$pid_file"
+printf '%s\\n' "$PPID" >"$bridge_pid_file"
+printf 'ready\\n' >"$ready_file"
+fixture_deadline=$((SECONDS + ${SYNTHETIC_FIXTURE_LIFETIME_SECONDS}))
+while (( SECONDS < fixture_deadline )); do
+  sleep 0.05 || true
+done
+`);
+    const { bridge, getStderr } = spawnDirectPtyBridge(fixture.commandPath);
+    let stdout = "";
+    bridge.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    const observed = { bridgePid: bridge.pid };
+    registerDirectBridgeCleanup(t, fixture, bridge, observed);
+
+    await waitForCondition(
+      () => {
+        captureDirectBridgeIdentity(observed, fixture);
+        return existsSync(fixture.readyFile) && observed.fixturePid;
+      },
+      TEST_PROCESS_CLEANUP_TIMEOUT_MS,
+      "direct bridge fixture readiness",
+    );
+
+    bridge.stdin.end();
+    const exit = await waitForProcessExit(bridge, 10000, "direct bridge exit after stdin EOF");
+    assert.deepEqual(exit, { code: expectedCode, signal: null }, getStderr());
+    assert.equal(getStderr(), "");
+    assert.doesNotMatch(stdout, /terminating/, "output drained during cleanup is discarded");
+    await waitForCondition(
+      () => !processGroupExists(observed.fixturePid),
+      5000,
+      "fixture process group cleanup",
+    );
+  });
+}
+
 test("startup measurement and installation require the same exact wrapper marker", (t) => {
   const { root, wrapperPath, agentDir } = createManagedWrapperFixture();
   t.after(() => rmSync(root, { recursive: true, force: true }));

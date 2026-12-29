@@ -536,7 +536,10 @@ function createTlhPrimaryAgentRuntime(pi, primaryAgents, subagentMetadata, runti
             return undefined;
         }
         const result = clearPrimaryAgentOverridesByName(ctx.cwd, agentName);
-        await applyPrimaryModeChange(ctx);
+        syncPrimaryAgentState(ctx);
+        if (agentName === currentPrimaryAgentSelection()) {
+            await applyPrimaryModeChange(ctx);
+        }
         return result;
     }
     async function cycleSessionPrimaryAgent(ctx) {
@@ -693,7 +696,13 @@ function createTlhPrimaryAgentRuntime(pi, primaryAgents, subagentMetadata, runti
         if (!isCurrentSessionStartOperation(sessionStartOperation))
             return;
         syncPrimaryAgentState(ctx);
-        if (reason === "startup" && parsedLaunchArgs.thinking !== undefined) {
+        const modelSuffix = parsedLaunchArgs.model?.match(/:([^:]*)$/)?.[1];
+        const hasModelThinkingSuffix = modelSuffix !== undefined &&
+            isThinkingLevel(modelSuffix) &&
+            ctx.model !== undefined &&
+            !ctx.model.id.endsWith(`:${modelSuffix}`);
+        if (reason === "startup" &&
+            (parsedLaunchArgs.thinking !== undefined || hasModelThinkingSuffix)) {
             const level = ctx.thinkingLevel;
             if (level !== undefined && isThinkingLevel(level)) {
                 recordUserThinkingLevel(level);

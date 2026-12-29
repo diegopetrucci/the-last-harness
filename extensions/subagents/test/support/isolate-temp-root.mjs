@@ -21,6 +21,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+// A test file run directly from inside a TLH subagent must not inherit its
+// PI_SUBAGENT(S)_* variables (#812). Only test-file processes are scrubbed:
+// helper children load this too and are given those variables on purpose.
+if (process.argv[1]?.endsWith(".test.ts")) {
+  for (const key of Object.keys(process.env)) {
+    if (/^PI_SUBAGENTS?_/.test(key) && key !== "PI_SUBAGENTS_TEMP_ROOT") delete process.env[key];
+  }
+}
+
 if (!process.env.PI_SUBAGENTS_TEMP_ROOT?.trim()) {
   const isolatedRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-test-root-"));
   process.env.PI_SUBAGENTS_TEMP_ROOT = isolatedRoot;

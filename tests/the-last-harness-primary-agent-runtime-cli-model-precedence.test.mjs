@@ -353,3 +353,86 @@ test("--model and --thinking flags together: both are retained on startup", asyn
     assert.equal(pi.thinkingLevel, "xhigh", "--thinking flag should retain the CLI thinking level");
   });
 });
+
+// ---------------------------------------------------------------------------
+// --model <model>:<level> suffix
+// ---------------------------------------------------------------------------
+
+/**
+ * Runs one session_start with `--model <modelArg>`, mimicking the model and
+ * thinking level Pi has already resolved, and returns the resulting level.
+ */
+async function thinkingLevelAfterStart(t, { modelArg, extraArgs = [], modelId, level, reason }) {
+  const fixture = createIsolatedProfileFixture("tlh-cli-suffix-", { cwd: true, test: t });
+
+  return withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
+    const argv = ["node", "tlh", "--model", modelArg, ...extraArgs];
+    const { pi, runtime } = registerCliPrecedenceHarness(argv);
+    assert.ok(runtime);
+
+    const cliModel = { provider: "anthropic", id: modelId };
+    pi.model = cliModel;
+    pi.thinkingLevel = level;
+    const ctx = makeArchitectCtx(fixture, cliModel, level);
+
+    await runtime.applySessionStart(ctx, reason);
+    return pi.thinkingLevel;
+  });
+}
+
+test("--model <model>:<level>: suffix level survives startup", async (t) => {
+  const actual = await thinkingLevelAfterStart(t, {
+    modelArg: "anthropic/claude-sonnet-4-6:high",
+    modelId: "claude-sonnet-4-6",
+    level: "high",
+    reason: "startup",
+  });
+
+  assert.equal(actual, "high");
+});
+
+test("--thinking wins over a --model level suffix on startup", async (t) => {
+  // Pi resolves --thinking into ctx.thinkingLevel, ignoring the suffix
+  const actual = await thinkingLevelAfterStart(t, {
+    modelArg: "anthropic/claude-sonnet-4-6:high",
+    extraArgs: ["--thinking", "medium"],
+    modelId: "claude-sonnet-4-6",
+    level: "medium",
+    reason: "startup",
+  });
+
+  assert.equal(actual, "medium");
+});
+
+test("--model id that itself ends in ':<level>': bundled effort still applies", async (t) => {
+  const actual = await thinkingLevelAfterStart(t, {
+    modelArg: "anthropic/custom-model:high",
+    modelId: "custom-model:high",
+    level: "medium",
+    reason: "startup",
+  });
+
+  assert.equal(actual, "low");
+});
+
+test("--model with a non-level suffix: bundled effort still applies", async (t) => {
+  const actual = await thinkingLevelAfterStart(t, {
+    modelArg: "anthropic/custom-model:free",
+    modelId: "custom-model:free",
+    level: "medium",
+    reason: "startup",
+  });
+
+  assert.equal(actual, "low");
+});
+
+test("--model level suffix on non-startup session_start: bundled effort applies", async (t) => {
+  const actual = await thinkingLevelAfterStart(t, {
+    modelArg: "anthropic/claude-sonnet-4-6:high",
+    modelId: "claude-sonnet-4-6",
+    level: "high",
+    reason: "reload",
+  });
+
+  assert.equal(actual, "low");
+});

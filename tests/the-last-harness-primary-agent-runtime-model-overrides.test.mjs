@@ -520,6 +520,48 @@ test("resetPrimaryAgentModelOverride clears the stored override AND applies the 
   });
 });
 
+test("resetPrimaryAgentModelOverride leaves the active session alone when resetting an inactive primary", async (t) => {
+  const fixture = createIsolatedProfileFixture("tlh-primary-runtime-test-", { cwd: true, test: t });
+  const primaryAgents = new Map([
+    ["architect", rushLikePrimary()],
+    ["rush", rushLikePrimary("rush")],
+  ]);
+  const initialSettings = `${JSON.stringify(
+    { tlh: { primaryAgent: { modelOverrides: { rush: "anthropic/claude-opus-5" } } } },
+    null,
+    2,
+  )}\n`;
+  const sessionModel = { provider: "anthropic", id: "claude-opus-5", reasoning: true };
+  const availableModels = [
+    { provider: "anthropic", id: "claude-sonnet-4-6", reasoning: true },
+    sessionModel,
+  ];
+
+  await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
+    writeFileSync(join(fixture.agent, "settings.json"), initialSettings);
+    const { pi, runtime } = registerRuntimeHarness({ primaryAgents, subagentMetadata: [] });
+    assert.ok(runtime, "runtime should register outside child sessions");
+
+    const ctx = createModelTrackingCtx(fixture, pi, availableModels, sessionModel);
+    await runtime.applySessionStart(ctx);
+
+    // The user's session-only model and effort choices for the active Architect.
+    pi.model = sessionModel;
+    runtime.recordUserThinkingLevel("high");
+    pi.thinkingLevel = "high";
+    const setModelCalls = spyOnSetModel(pi);
+
+    const result = await runtime.resetPrimaryAgentModelOverride(ctx, "rush");
+
+    assert.ok(result, "reset should report a write result for a recognised primary agent");
+    const settings = JSON.parse(readFileSync(join(fixture.agent, "settings.json"), "utf8"));
+    assert.equal(settings.tlh?.primaryAgent?.modelOverrides?.rush, undefined);
+    assert.deepEqual(setModelCalls, [], "resetting an inactive primary must not switch models");
+    assert.deepEqual(pi.model, sessionModel);
+    assert.equal(pi.thinkingLevel, "high");
+  });
+});
+
 test("resetPrimaryAgentModelOverride refuses an unrecognised name: no write, no model change", async (t) => {
   // The refusal semantics are deliberate: an unknown key has no packaged default to
   // reconcile against, so TLH must not rewrite settings it does not understand and
