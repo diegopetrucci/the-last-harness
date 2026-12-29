@@ -37,6 +37,10 @@ function commandDisplay(commandArgs) {
 }
 export function inheritedCommandEnv(config, extraEnv = {}) {
     const env = { ...(config.env || process.env), ...extraEnv };
+    // Bound silent HTTP transfers in both direct fetches and Git started by Pi.
+    // Use Git's smallest positive rate so slow transfers can keep making progress.
+    env.GIT_HTTP_LOW_SPEED_LIMIT ??= "1";
+    env.GIT_HTTP_LOW_SPEED_TIME ??= "30";
     // An alternate index is opt-in for a specific TLH Git operation. Never let
     // an ambient value reach package-manager commands or foreign child tools.
     if (!extraEnv.GIT_INDEX_FILE)
