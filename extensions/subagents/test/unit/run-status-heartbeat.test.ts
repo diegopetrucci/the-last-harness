@@ -89,6 +89,22 @@ function makeFakeTimers() {
 // ---------------------------------------------------------------------------
 
 describe("runner lastUpdate heartbeat", () => {
+  it("skips run history when discovering the step session", () => {
+    const dir = tempDir("tlh-step-session-");
+    try {
+      const { owner } = makeStatusOwner(dir);
+      owner.beginTrackedSessionStep(0, dir);
+      fs.writeFileSync(path.join(dir, "run-history.jsonl"), "{}\n");
+      assert.equal(owner.refreshTrackedSessionFile(0), undefined);
+
+      const session = path.join(dir, "session.jsonl");
+      fs.writeFileSync(session, "{}\n");
+      assert.equal(owner.refreshTrackedSessionFile(0), session);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
   it("exports RUNNER_HEARTBEAT_INTERVAL_MS as ~5 minutes", () => {
     assert.equal(RUNNER_HEARTBEAT_INTERVAL_MS, 5 * 60 * 1000);
   });
