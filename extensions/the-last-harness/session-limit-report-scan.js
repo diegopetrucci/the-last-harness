@@ -7,7 +7,7 @@ export function resolveSessionLimitWindow(snapshot, nowMs = Date.now()) {
     const sessionWindow = snapshot?.windows?.session;
     if (sessionWindow) {
         const resetsAtMs = sessionWindow.resetsAt ? Date.parse(sessionWindow.resetsAt) : NaN;
-        if (Number.isFinite(resetsAtMs)) {
+        if (Number.isFinite(resetsAtMs) && resetsAtMs > nowMs) {
             const durationMs = sessionWindow.durationMs ?? DEFAULT_WINDOW_DURATION_MS;
             return {
                 startMs: resetsAtMs - durationMs,

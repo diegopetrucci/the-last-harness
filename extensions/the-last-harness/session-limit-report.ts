@@ -209,8 +209,11 @@ export function buildSessionLimitReportHtml(
   const resetsAtRaw = sessionWindow?.resetsAt;
   const resetsAtMs = resetsAtRaw ? Date.parse(resetsAtRaw) : NaN;
 
-  const resetsInDisplay = Number.isFinite(resetsAtMs) ? formatResetsIn(resetsAtMs - nowMs) : "—";
-  const percentDisplay = percentUsed != null ? PERCENT_FORMATTER.format(percentUsed / 100) : "—";
+  const expired = resetsAtMs <= nowMs;
+  const resetsInDisplay =
+    Number.isFinite(resetsAtMs) && !expired ? formatResetsIn(resetsAtMs - nowMs) : "—";
+  const percentDisplay =
+    percentUsed != null && !expired ? PERCENT_FORMATTER.format(percentUsed / 100) : "—";
   const windowStartDisplay = new Date(window.startMs).toISOString();
   const windowEndDisplay = new Date(window.endMs).toISOString();
   const resolutionSourceDisplay =
@@ -224,7 +227,7 @@ export function buildSessionLimitReportHtml(
   ];
   if (window.source === "fallback") {
     requiredCaveats.push(
-      "Fallback window: no subscription usage snapshot was available; showing a trailing 5-hour window ending now. Results may not align with your actual provider quota window.",
+      "Fallback window: no subscription usage snapshot with a future session reset time was available; showing a trailing 5-hour window ending now. Results may not align with your actual provider quota window.",
     );
   }
   const allCaveats = [...requiredCaveats, ...result.caveats];

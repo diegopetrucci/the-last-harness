@@ -648,6 +648,29 @@ test("buildSessionLimitReportHtml includes fallback caveat when source is 'fallb
   assert.match(html, /fallback \(5h trailing\)/);
 });
 
+test("buildSessionLimitReportHtml does not present an expired snapshot as current", () => {
+  const nowMs = Date.parse("2026-05-01T13:00:00.000Z");
+  const window = { startMs: 1_000, endMs: 6_000, source: "fallback" };
+  const result = {
+    rows: [],
+    perProviderTotals: [],
+    grandTotals: { totalTokens: 0, turns: 0 },
+    caveats: [],
+  };
+  for (const resetsAtMs of [nowMs - 1, nowMs]) {
+    const snapshot = makeSnapshot();
+    snapshot.windows.session.resetsAt = new Date(resetsAtMs).toISOString();
+
+    const html = buildSessionLimitReportHtml(window, result, snapshot, nowMs);
+
+    assert.doesNotMatch(html, /80%/);
+    assert.doesNotMatch(html, />soon</);
+    assert.match(html, /Session usage<\/[^>]+><[^>]+>—</);
+    assert.match(html, /Resets in<\/[^>]+><[^>]+>—</);
+    assert.match(html, /no subscription usage snapshot with a future session reset time/);
+  }
+});
+
 test("buildSessionLimitReportHtml renders sessions table with token breakdown and cost columns", () => {
   const window = { startMs: 0, endMs: Date.now() + 1_000_000, source: "snapshot" };
   const usage = {
@@ -1105,7 +1128,8 @@ test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} keeps entry ids so forked copies cou
   const sessionsRoot = join(makeTempDir("tlh-slr-fork-", t), "sessions");
   const projPath = join(sessionsRoot, "--Users-foo-my-project--");
   mkdirSync(projPath, { recursive: true });
-  const timestamp = "2026-05-01T12:00:00.000Z";
+  const nowMs = Date.now();
+  const timestamp = new Date(nowMs - 60_000).toISOString();
   const usage = { input: 8854, output: 80 };
   const entries = [
     {
@@ -1131,11 +1155,14 @@ test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} keeps entry ids so forked copies cou
       openedPath = path;
     },
     // The files were just written, so the window must cover their real mtime.
-    now: () => new Date(),
+    now: () => new Date(nowMs),
     getSnapshot: () =>
       makeSnapshot({
         windows: {
-          session: { resetsAt: "2026-05-01T15:00:00.000Z", durationMs: 5 * 60 * 60 * 1000 },
+          session: {
+            resetsAt: new Date(nowMs + 60 * 60 * 1000).toISOString(),
+            durationMs: 5 * 60 * 60 * 1000,
+          },
         },
       }),
   });
