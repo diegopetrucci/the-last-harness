@@ -10,7 +10,10 @@ import {
   RETIRED_TLH_SUBAGENTS_DEFAULT_PACKAGE_SOURCES,
   packageIdentity,
 } from "../scripts/lib/default-extensions.mjs";
-import { externalSubagentPackageIdentity } from "../extensions/subagents/src/extension/external-package-guard.js";
+import {
+  externalSubagentPackageIdentity,
+  findConfiguredExternalSubagentPackages,
+} from "../extensions/subagents/src/extension/external-package-guard.js";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const extensionUrl = pathToFileURL(
@@ -95,6 +98,11 @@ for (const scenario of [
     scope: "project",
     packageEntry: { source: "git:github.com/nicobailon/pi-subagents@v0.31.0" },
   },
+  {
+    name: "a slash before an encoded GitHub ref",
+    scope: "user",
+    packageEntry: "https://github.com/diegopetrucci/pi-subagents.git/@feature%2Fa",
+  },
   ...["user", "project"].map((scope) => ({
     name: scope + " settings with a leading BOM",
     scope,
@@ -144,39 +152,47 @@ for (const scenario of [
   });
 }
 
-test("GitHub tree URLs and trailing slashes retain the retired subagent identity", () => {
-  const identity = "git:github.com/diegopetrucci/pi-subagents";
-  for (const source of [
-    identity + "/",
-    identity + "/tree/release",
-    "https://github.com/diegopetrucci/pi-subagents/tree/v0.31.0",
-  ]) {
-    assert.equal(packageIdentity(source), identity);
-    assert.equal(externalSubagentPackageIdentity(source), identity);
-  }
-});
+const githubRepo = "https://github.com/diegopetrucci/pi-subagents";
+for (const source of [
+  ...RETIRED_TLH_SUBAGENTS_DEFAULT_PACKAGE_SOURCES,
+  "npm:@diegopetrucci/pi-subagents@0.31.14",
+  "npm:pi-subagents@0.29.0",
+  "git:github.com/nicobailon/pi-subagents@v0.31.0",
+  "git:github.com/nicobailon/pi-subagents@fix@2",
+  "git@github.com:diegopetrucci/pi-subagents.git@fix/topic@2",
+  "ssh://git@github.com/diegopetrucci/pi-subagents.git@fix@2",
+  "git:github.com/diegopetrucci/pi-subagents.GIT",
+  "git:github.com/diegopetrucci/pi-subagents.Git@v0.31.0",
+  "https://github.com/diegopetrucci/pi-subagents.GIT#main",
+  "https://github.com/diegopetrucci/pi-subagents.git#main",
+  "git:github.com/diegopetrucci/pi-subagents/",
+  "git:github.com/diegopetrucci/pi-subagents/tree/release",
+  githubRepo + "/tree/v0.31.0",
+  githubRepo + "/tree/feature%2Fa",
+  githubRepo + "/@release",
+  githubRepo + "/#release",
+  githubRepo + ".git/@feature%2Fa",
+]) {
+  test(`coexistence guard matches retired package ${source}`, (t) => {
+    const agentDir = mkdtempSync(join(tmpdir(), "tlh-subagents-coexistence-"));
+    t.after(() => rmSync(agentDir, { recursive: true, force: true }));
+    writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ packages: [{ source }] }));
 
-test("coexistence and retirement package identities normalize consistently", () => {
-  for (const source of [
-    ...RETIRED_TLH_SUBAGENTS_DEFAULT_PACKAGE_SOURCES,
-    "npm:@diegopetrucci/pi-subagents@0.31.14",
-    "npm:pi-subagents@0.29.0",
-    "git:github.com/nicobailon/pi-subagents@v0.31.0",
-    "git:github.com/nicobailon/pi-subagents@fix@2",
-    "git@github.com:diegopetrucci/pi-subagents.git@fix/topic@2",
-    "ssh://git@github.com/diegopetrucci/pi-subagents.git@fix@2",
-    "git:github.com/diegopetrucci/pi-subagents.GIT",
-    "git:github.com/diegopetrucci/pi-subagents.Git@v0.31.0",
-    "https://github.com/diegopetrucci/pi-subagents.GIT#main",
-    "https://github.com/diegopetrucci/pi-subagents.git#main",
-  ]) {
-    assert.equal(
-      externalSubagentPackageIdentity(source),
-      packageIdentity(source),
-      `identity parity for ${source}`,
+    const matches = findConfiguredExternalSubagentPackages({
+      agentDir,
+      cwd: agentDir,
+      configDirName: ".pi",
+    });
+    assert.deepEqual(
+      matches.map((match) => match.identity),
+      [packageIdentity(source)],
+      `Expected the retired identity from scripts/lib/default-extensions.mts for ${source}`,
     );
+  });
+}
+
+test("coexistence guard excludes local package identities", () => {
+  for (const source of ["local:../pi-subagents", "../pi-subagents", "file:///tmp/pi-subagents"]) {
+    assert.equal(externalSubagentPackageIdentity(source), undefined);
   }
-  // Local/path packages do not carry the retired-source ownership evidence this
-  // migration relies on, so they intentionally remain outside the guard allowlist.
-  assert.equal(externalSubagentPackageIdentity("local:../pi-subagents"), undefined);
 });
