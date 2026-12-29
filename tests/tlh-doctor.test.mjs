@@ -1783,29 +1783,33 @@ function summaryLine(output) {
   return output.match(/^Summary: .*$/m)?.[0];
 }
 
-test("tlh doctor reports a leftover package checkout index.lock and never removes it", (t) => {
+const gitLockNames = ["index.lock", "config.lock", "HEAD.lock"];
+
+test("tlh doctor reports each leftover package checkout git lock and never removes it", (t) => {
   const fixture = configureHealthyFixture(t);
   const packageRoot = createFakeDoctorPackageRoot(fixture.agentDir);
-  const lockPath = join(packageRoot, ".git", "index.lock");
-  mkdirSync(dirname(lockPath), { recursive: true });
-  writeFileSync(lockPath, "", "utf8");
+  const lockPaths = gitLockNames.map((name) => join(packageRoot, ".git", name));
+  mkdirSync(join(packageRoot, ".git"), { recursive: true });
+  for (const lockPath of lockPaths) writeFileSync(lockPath, "", "utf8");
 
   for (const repair of [false, true]) {
     const { result, output } = runFixtureDoctor(fixture, { packageRoot, repair });
 
     assert.equal(result.status, 0, output);
-    const warnings = output.split("\n").filter((line) => line.includes(lockPath));
-    assert.equal(warnings.length, 1, output);
-    assert.match(warnings[0], /^WARN package checkout git lock: /);
-    assert.match(
-      warnings[0],
-      /make sure no other git command or `tlh update` is running there, delete the file, then run `tlh update`/,
-    );
-    assert.equal(existsSync(lockPath), true, "doctor must leave the lock in place");
+    for (const lockPath of lockPaths) {
+      const warnings = output.split("\n").filter((line) => line.includes(lockPath));
+      assert.equal(warnings.length, 1, output);
+      assert.match(warnings[0], /^WARN package checkout git lock: /);
+      assert.match(
+        warnings[0],
+        /run `tlh update` to remove it\. If updates still fail, make sure no git command is running there, delete the file, then rerun$/,
+      );
+      assert.equal(existsSync(lockPath), true, "doctor must leave the lock in place");
+    }
   }
 });
 
-test("tlh doctor output is unchanged without a reportable package checkout index.lock", (t) => {
+test("tlh doctor output is unchanged without a reportable package checkout git lock", (t) => {
   const fixture = configureHealthyFixture(t);
   const inside = createFakeDoctorPackageRoot(fixture.agentDir);
   const baseline = runFixtureDoctor(fixture, { packageRoot: inside });
@@ -1821,7 +1825,7 @@ test("tlh doctor output is unchanged without a reportable package checkout index
 
   rmSync(gitPath);
   mkdirSync(gitPath);
-  writeFileSync(join(gitPath, "index.lock"), "", "utf8");
+  for (const name of gitLockNames) writeFileSync(join(gitPath, name), "", "utf8");
   chmodSync(gitPath, 0o000);
   try {
     // Root ignores directory permissions, so the lock stays readable there.
@@ -1837,7 +1841,7 @@ test("tlh doctor output is unchanged without a reportable package checkout index
   const outside = createFakeDoctorPackageRoot(fixture.root);
   const outsideBaseline = runFixtureDoctor(fixture, { packageRoot: outside });
   mkdirSync(join(outside, ".git"));
-  writeFileSync(join(outside, ".git", "index.lock"), "", "utf8");
+  for (const name of gitLockNames) writeFileSync(join(outside, ".git", name), "", "utf8");
   const locked = runFixtureDoctor(fixture, { packageRoot: outside });
   assert.equal(locked.output, outsideBaseline.output);
   assert.equal(summaryLine(locked.output), summaryLine(baseline.output));
