@@ -23,6 +23,8 @@ Use the lightest tier that answers the question you have:
 
 `tests/evals/trace-policy/trace-policy-evals.test.mjs` replays curated transcript fixtures against deterministic policy assertions. Use it when changing agent prompts, workflow rules, transcript interpretation, or policy-sensitive docs. The routing and test-runner policy it asserts are owned by `agents/` and the fixtures themselves.
 
+For Developer and test-runner fixtures, set `metadata.verifiedInjectedTicket` to `true` only after verifying that the initial child prompt contained the valid assigned ticket body. Keep that body out of the fixture. A ticket ID alone is insufficient. Without this evidence, the checker requires a successful `tk show <id>`. A failed reread still requires the child to stop.
+
 For test-runner fixtures, `metadata.assignedValidationSteps` records the exact ordered validation scope. Use `{ kind: "shell", command: "..." }` for a complete shell command. Generic MCP input is exact adapter-shaped gateway input with only the fields required by the selected operation; `server`, `tool`, and `args` are optional, with `args` encoded as a JSON string for tool calls. Status is `{ kind: "mcp", input: {} }`, discovery is `{ kind: "mcp", input: { server: "..." } }`, search is `{ kind: "mcp", input: { search: "..." } }`, connect is `{ kind: "mcp", input: { connect: "..." } }`, and a tool call can be `{ kind: "mcp", input: { tool: "...", args: "{\"scope\":\"working-tree\"}" } }`. Discovery, status, search, and connect calls do not need both `server` and `tool`. The legacy string-array `assignedValidationCommands` metadata remains supported for shell-only fixtures.
 
 ### Incident-to-fixture loop

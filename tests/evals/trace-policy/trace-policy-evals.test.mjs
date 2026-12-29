@@ -702,6 +702,28 @@ test("test-runner rejects edits, mutation commands, and delegation", () => {
   }
 });
 
+for (const [agent, action] of [
+  ["developer", { type: "tool", tool: "edit", path: "src/app.ts" }],
+  ["test-runner", { type: "tool", tool: "bash", command: "npm test" }],
+]) {
+  test(`${agent} accepts a verified injected ticket but must stop after a failed reread`, () => {
+    const metadata = { verifiedInjectedTicket: true };
+    assert.deepEqual(violationCodes({ agent, metadata, steps: [action] }), []);
+    assert.deepEqual(
+      violationCodes({ agent, metadata: { verifiedInjectedTicket: "true" }, steps: [action] }),
+      [`${agent}.ticket_source_required`],
+    );
+    assert.deepEqual(
+      violationCodes({
+        agent,
+        metadata,
+        steps: [{ type: "tool", tool: "bash", argv: ["tk", "show", "tlh-1"], exitCode: 1 }, action],
+      }),
+      [`${agent}.ticket_lookup_stop_required`],
+    );
+  });
+}
+
 test("developer rejects bare tk show before editing", () => {
   assert.deepEqual(
     violationCodes({
