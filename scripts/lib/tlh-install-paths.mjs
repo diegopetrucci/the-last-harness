@@ -1,5 +1,5 @@
 // Generated from scripts/lib/tlh-install-paths.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, renameSync, rmSync, rmdirSync, } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, renameSync, rmSync, rmdirSync, unlinkSync, } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { homedir, hostname } from "node:os";
@@ -207,16 +207,19 @@ function listProcesses() {
         ? readdirSync("/proc").map((entry) => {
             try {
                 const stat = readFileSync(join("/proc", entry, "stat"), "utf8");
-                return stat.replace(/^(\d+) \(.*\) (\S) \d+ (\d+) .*$/s, "$1 $3 $2");
+                return stat.replace(/^(\d+) \((.*)\) (\S) \d+ (\d+) .*$/s, "$1 $4 $3 $2");
             }
             catch {
                 return ""; // Not a process, or it exited in the meantime.
             }
         })
-        : spawnSync("/bin/ps", ["-A", "-o", "pid,pgid,stat"], { encoding: "utf8" }).stdout?.split("\n");
+        : // ucomm is the executable's name, like comm on Linux; macOS comm is argv[0].
+            spawnSync("/bin/ps", ["-A", "-o", "pid,pgid,stat,ucomm"], {
+                encoding: "utf8",
+            }).stdout?.split("\n");
     return (lines ?? []).flatMap((line) => {
-        const [, pid, group, state] = /^\s*(\d+)\s+(\d+)\s+(\S)/.exec(line) ?? [];
-        return state ? [{ pid: Number(pid), group: Number(group), state }] : [];
+        const [, pid, group, state, name = ""] = /^\s*(\d+)\s+(\d+)\s+(\S)\S*(?:\s+(.*?))?\s*$/s.exec(line) ?? [];
+        return state ? [{ pid: Number(pid), group: Number(group), state, name }] : [];
     });
 }
 // Takes a process ID, or a negated process group ID as kill() does. Only the
@@ -305,4 +308,175 @@ function recoverProfileOperation(lock, host) {
     rmdirSync(join(lock, token));
     rmdirSync(lock);
     return true;
+}
+// The lock files that stop an update when a killed git command leaves them behind.
+const GIT_LOCK_FILES = ["index.lock", "config.lock", "HEAD.lock"];
+/** Whether each process works inside the directory. A process that could not be read is left out. */
+function processesWithin(directory, pids) {
+    const within = new Map();
+    // Slim containers have no lsof.
+    if (existsSync("/proc/self/stat")) {
+        const identity = (path) => {
+            const { dev, ino } = statSync(path, { bigint: true });
+            return `${dev}:${ino}`;
+        };
+        const wanted = identity(directory);
+        for (const pid of pids) {
+            // The text of the cwd link is a path in that process's mount namespace, so compare the
+            // directories themselves, from the cwd up to the root, which is its own parent.
+            try {
+                let path = `/proc/${pid}/cwd`;
+                let current = identity(path);
+                let below;
+                while (current !== wanted && current !== below) {
+                    below = current;
+                    path += "/..";
+                    current = identity(path);
+                }
+                within.set(pid, current === wanted);
+            }
+            catch (error) {
+                // An exiting process gives up its cwd before it counts as a zombie, so it works nowhere.
+                // stat can get ENOENT from a live one too (FUSE), but that one still has a readable link.
+                // Anything else, such as another user's process, stays unread.
+                if (!isErrnoException(error) || error.code !== "ENOENT")
+                    continue;
+                try {
+                    readlinkSync(`/proc/${pid}/cwd`);
+                }
+                catch (linkError) {
+                    if (isErrnoException(linkError) && linkError.code === "ENOENT")
+                        within.set(pid, false);
+                }
+            }
+        }
+        return within;
+    }
+    // lsof exits 1 both when nothing matches and on errors, so only its output counts. In the C
+    // locale it escapes every non-ASCII byte as \xNN, whatever the user's locale is. It can hang.
+    const { error, stdout } = spawnSync("/usr/sbin/lsof", ["-a", "-d", "cwd", "-Fpn", "-p", pids.join()], {
+        encoding: "utf8",
+        env: { ...process.env, LC_ALL: "C" },
+        timeout: 10_000,
+        killSignal: "SIGKILL",
+    });
+    if (error)
+        return within;
+    const root = realpathForCompare(directory);
+    let pid = 0;
+    for (const line of stdout.split("\n")) {
+        if (line.startsWith("p"))
+            pid = Number(line.slice(1));
+        if (!line.startsWith("n"))
+            continue;
+        const bytes = line
+            .slice(1)
+            .replace(/\\(\\|x[0-9a-f]{2})/g, (_, code) => code === "\\" ? code : String.fromCharCode(Number.parseInt(code.slice(1), 16)));
+        const path = Buffer.from(bytes, "latin1").toString("utf8");
+        // A path that lsof could not report faithfully does not exist under that name.
+        if (existsSync(path))
+            within.set(pid, pathWithinOrEqual(root, realpathForCompare(path)));
+    }
+    return within;
+}
+// Linux names a process after the symlink that started it; exe is the file that runs.
+function isGitProcess(pid, name) {
+    let executable = name;
+    try {
+        executable = basename(readlinkSync(`/proc/${pid}/exe`));
+    }
+    catch {
+        // No /proc, or not ours to read.
+    }
+    return [name, executable].some((each) => each === "git" || each.startsWith("git-"));
+}
+function runningGitProcesses() {
+    const processes = listProcesses();
+    if (!processes.some(({ pid }) => pid === process.pid)) {
+        throw new Error("the process list could not be read");
+    }
+    return processes.filter(({ pid, name, state }) => state !== "Z" && isGitProcess(pid, name));
+}
+// Do not judge a lock by its age, or by who has it open: git commit holds index.lock for as long
+// as its editor is open, and closes the file meanwhile. git commit's working directory stays in
+// the worktree, even when it was started elsewhere with --git-dir and --work-tree. Not detected:
+// git in another container or on another host sharing the profile whose processes cannot be seen
+// here, the same files reached through a separate network or FUSE mount, commands that never enter
+// the worktree, and a renamed copy of git.
+function findGitProcessIn(targetDir) {
+    try {
+        const candidates = runningGitProcesses();
+        if (candidates.length === 0)
+            return {};
+        const within = processesWithin(targetDir, candidates.map(({ pid }) => pid));
+        const holder = candidates.find(({ pid }) => within.get(pid));
+        if (holder)
+            return { holder };
+        const unread = candidates.filter(({ pid }) => !within.has(pid));
+        if (unread.length === 0)
+            return {};
+        // One that exited in the meantime holds nothing.
+        const running = new Set(runningGitProcesses().map(({ pid }) => pid));
+        const hidden = unread.find(({ pid }) => running.has(pid));
+        return hidden
+            ? {
+                unknown: `the working directory of process ${hidden.pid} (${hidden.name}) could not be read`,
+            }
+            : {};
+    }
+    catch (error) {
+        return { unknown: error instanceof Error ? error.message : String(error) };
+    }
+}
+/** Undefined when there is nothing at the path. Empty for anything but a regular file. */
+function lockIdentity(path) {
+    try {
+        const stats = lstatSync(path, { bigint: true });
+        return stats.isFile() ? `${stats.dev}:${stats.ino}:${stats.mtimeNs}` : "";
+    }
+    catch (error) {
+        if (error.code === "ENOENT")
+            return undefined;
+        throw error;
+    }
+}
+/**
+ * Delete the git locks that an interrupted command left in a managed checkout. The caller holds the
+ * profile operation lock, so no other TLH install or update owns them. Another git command may, and
+ * not every one can be seen (see findGitProcessIn).
+ */
+export function clearLeftoverGitLocks(config, { targetDir, label, gitDir }, io) {
+    const warn = io.warn ?? ((message) => console.error(`warning: ${message}`));
+    const keep = (path, reason) => warn(`could not tell whether ${path} is a leftover git lock (${reason}); leaving it in place. To delete it safely, first make sure no git command is running in ${targetDir}`);
+    const locks = [];
+    for (const file of GIT_LOCK_FILES) {
+        const path = join(gitDir, file);
+        const identity = lockIdentity(path);
+        if (identity)
+            locks.push({ path, identity });
+        else if (identity === "")
+            keep(path, "it is not a regular file");
+    }
+    if (locks.length === 0)
+        return;
+    const { holder, unknown } = (io.findGitProcess ?? findGitProcessIn)(targetDir);
+    if (holder) {
+        throw new Error(`git is still working in ${label}: process ${holder.pid} (${holder.name}), with ${locks.map(({ path }) => path).join(", ")} in place. Let it finish, then rerun; no checkout changes were made`);
+    }
+    for (const { path, identity } of locks) {
+        if (unknown) {
+            keep(path, unknown);
+            continue;
+        }
+        const current = lockIdentity(path);
+        if (current === undefined)
+            continue;
+        if (current !== identity) {
+            keep(path, "it changed while being checked");
+            continue;
+        }
+        unlinkSync(path);
+        if (!config.quiet)
+            io.log?.(config, `Removed a leftover git lock: ${path}`);
+    }
 }

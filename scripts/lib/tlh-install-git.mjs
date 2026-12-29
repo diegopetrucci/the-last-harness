@@ -5,7 +5,7 @@ import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, renameSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { criticalGitSourceSpec, piUpdateMarkerPath } from "./tlh-install-package-source.mjs";
-import { assertProfilePathWithinAgent, isSymlink, pathWithinOrEqual, realpathForCompare, } from "./tlh-install-paths.mjs";
+import { assertProfilePathWithinAgent, clearLeftoverGitLocks, isSymlink, pathWithinOrEqual, realpathForCompare, } from "./tlh-install-paths.mjs";
 import { directoryDigest, normalizedCommitSha, readRegularFileForBackup, } from "./tlh-install-utils.mjs";
 export { isOfficialMainRef, readConfiguredNpmCommand } from "./tlh-install-utils.mjs";
 export const COMMAND_MAX_BUFFER = 20 * 1024 * 1024;
@@ -757,6 +757,7 @@ export function prepareGitCheckout(config, options, io = {}) {
     catch {
         return malformedCheckoutPreparation(config, targetDir, label, io);
     }
+    clearLeftoverGitLocks(config, { ...options, gitDir }, io); // Before any write or index read.
     // Capture the real index before status or any other checkout preparation
     // command can inspect it. Pi and package-manager children never receive
     // this path; it is restored byte-for-byte after their work.

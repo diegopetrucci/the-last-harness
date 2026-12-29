@@ -19,6 +19,8 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { criticalGitSourceSpec, piUpdateMarkerPath } from "./tlh-install-package-source.mjs";
 import {
   assertProfilePathWithinAgent,
+  clearLeftoverGitLocks,
+  type GitLockIo,
   isSymlink,
   pathWithinOrEqual,
   realpathForCompare,
@@ -87,7 +89,7 @@ export type GitCheckoutInstrumentationEvent =
       tlhPackageManagerInstalls: number;
     };
 
-interface GitIo {
+interface GitIo extends GitLockIo<GitInstallConfig> {
   runCommand?: (
     config: GitInstallConfig,
     commandArgs: string[],
@@ -1133,6 +1135,7 @@ export function prepareGitCheckout(
   } catch {
     return malformedCheckoutPreparation(config, targetDir, label, io);
   }
+  clearLeftoverGitLocks(config, { ...options, gitDir }, io); // Before any write or index read.
   // Capture the real index before status or any other checkout preparation
   // command can inspect it. Pi and package-manager children never receive
   // this path; it is restored byte-for-byte after their work.

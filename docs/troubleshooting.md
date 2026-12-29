@@ -258,9 +258,24 @@ Treat `--package-source`, `--repo`, `--ref`, and `--track` as one set for custom
 
 **Fix:** unset `PI_OFFLINE` for that update and rerun `tlh update`. See [Update checks](install.md#update-checks-and-opt-outs).
 
-### Leftover git index lock
+### Leftover git locks
 
-If `tlh update` was force-killed and later updates fail, `tlh doctor` warns about a leftover `.git/index.lock` in TLH's package checkout: make sure no other git command or `tlh update` is running there, delete the file it names, then run `tlh update`.
+#### Symptom
+
+`tlh doctor` warns about a leftover `.git/index.lock`, `.git/config.lock`, or `.git/HEAD.lock` in TLH's package checkout, usually after `tlh update` or a git command there was force-killed.
+
+#### Fix
+
+Do not update while git is using the checkout from another container or computer.
+
+Run plain `tlh update` (not `--extensions`). With the default package source, it removes these files when it finds no git command working in that checkout, and prints `Removed a leftover git lock: <path>` unless run quietly.
+
+With a custom package source, nothing is removed automatically: make sure no git command is running in the checkout, delete the file that `tlh doctor` names, then rerun `tlh update`.
+
+With the default source, the update can also report:
+
+- **`git is still working in ...: process <pid> (<name>)`:** the update stopped without changing the checkout. Let that process finish, then rerun `tlh update`.
+- **`could not tell whether <path> is a leftover git lock (...); leaving it in place`:** the update warns and continues, so an update to a new version can still fail in git until the file is deleted. Make sure no git command is running in the checkout the warning names, delete the named file, then rerun `tlh update`.
 
 ## Uninstall edge cases
 
