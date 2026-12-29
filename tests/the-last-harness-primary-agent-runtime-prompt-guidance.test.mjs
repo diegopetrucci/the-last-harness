@@ -134,6 +134,12 @@ test("prompt variants preserve normal parity and isolate ticket-free protocols",
     ticketFree,
     /Do not directly edit source files\. Implementation belongs to `developer`\./,
   );
+  for (const prompt of [normal, ticketFree]) {
+    const entry = prompt.split("\n").find((line) => line.startsWith("- test-runner:"));
+    assert.ok(entry);
+    assert.match(entry, /shell and MCP validation/);
+    assert.doesNotMatch(entry, /ticket/i);
+  }
   assert.doesNotMatch(ticketFree, /tk show/);
   assert.doesNotMatch(ticketFree, /tlh:prompt-variant/);
   assert.match(
