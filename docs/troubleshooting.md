@@ -258,6 +258,10 @@ Treat `--package-source`, `--repo`, `--ref`, and `--track` as one set for custom
 
 **Fix:** unset `PI_OFFLINE` for that update and rerun `tlh update`. See [Update checks](install.md#update-checks-and-opt-outs).
 
+### Leftover git index lock
+
+If `tlh update` was force-killed and later updates fail, `tlh doctor` warns about a leftover `.git/index.lock` in TLH's package checkout: make sure no other git command or `tlh update` is running there, delete the file it names, then run `tlh update`.
+
 ## Uninstall edge cases
 
 - **Main-track install not removed:** the uninstaller does not detect `main` installs. Pass `--wrapper-name tlh-main --agent-dir ~/.the-last-harness-main/agent`, preview with `--dry-run` first. See [Uninstall](install.md#uninstall).

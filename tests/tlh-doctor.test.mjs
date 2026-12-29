@@ -1778,3 +1778,67 @@ process.exit(1);
   assert.ok(output.includes(`(${lockPath})`), output);
   assert.doesNotMatch(output, /sk-SECRET123-sentinel/);
 });
+
+function summaryLine(output) {
+  return output.match(/^Summary: .*$/m)?.[0];
+}
+
+test("tlh doctor reports a leftover package checkout index.lock and never removes it", (t) => {
+  const fixture = configureHealthyFixture(t);
+  const packageRoot = createFakeDoctorPackageRoot(fixture.agentDir);
+  const lockPath = join(packageRoot, ".git", "index.lock");
+  mkdirSync(dirname(lockPath), { recursive: true });
+  writeFileSync(lockPath, "", "utf8");
+
+  for (const repair of [false, true]) {
+    const { result, output } = runFixtureDoctor(fixture, { packageRoot, repair });
+
+    assert.equal(result.status, 0, output);
+    const warnings = output.split("\n").filter((line) => line.includes(lockPath));
+    assert.equal(warnings.length, 1, output);
+    assert.match(warnings[0], /^WARN package checkout git lock: /);
+    assert.match(
+      warnings[0],
+      /make sure no other git command or `tlh update` is running there, delete the file, then run `tlh update`/,
+    );
+    assert.equal(existsSync(lockPath), true, "doctor must leave the lock in place");
+  }
+});
+
+test("tlh doctor output is unchanged without a reportable package checkout index.lock", (t) => {
+  const fixture = configureHealthyFixture(t);
+  const inside = createFakeDoctorPackageRoot(fixture.agentDir);
+  const baseline = runFixtureDoctor(fixture, { packageRoot: inside });
+  assert.equal(baseline.result.status, 0, baseline.output);
+
+  const gitPath = join(inside, ".git");
+  mkdirSync(gitPath);
+  assert.equal(runFixtureDoctor(fixture, { packageRoot: inside }).output, baseline.output);
+
+  rmSync(gitPath, { recursive: true });
+  writeFileSync(gitPath, "gitdir: elsewhere\n", "utf8");
+  assert.equal(runFixtureDoctor(fixture, { packageRoot: inside }).output, baseline.output);
+
+  rmSync(gitPath);
+  mkdirSync(gitPath);
+  writeFileSync(join(gitPath, "index.lock"), "", "utf8");
+  chmodSync(gitPath, 0o000);
+  try {
+    // Root ignores directory permissions, so the lock stays readable there.
+    if (process.getuid?.() !== 0) {
+      const unreadable = runFixtureDoctor(fixture, { packageRoot: inside });
+      assert.equal(unreadable.result.status, 0, unreadable.output);
+      assert.equal(unreadable.output, baseline.output);
+    }
+  } finally {
+    chmodSync(gitPath, 0o755);
+  }
+
+  const outside = createFakeDoctorPackageRoot(fixture.root);
+  const outsideBaseline = runFixtureDoctor(fixture, { packageRoot: outside });
+  mkdirSync(join(outside, ".git"));
+  writeFileSync(join(outside, ".git", "index.lock"), "", "utf8");
+  const locked = runFixtureDoctor(fixture, { packageRoot: outside });
+  assert.equal(locked.output, outsideBaseline.output);
+  assert.equal(summaryLine(locked.output), summaryLine(baseline.output));
+});
