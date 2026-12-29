@@ -1309,3 +1309,50 @@ exec '${realGit}' "$@"
     }
   },
 );
+
+const ignoredNames = ["plain.txt", "sp ace.txt", "new\nline.txt", "glob*[1]?.txt"];
+
+test(
+  "ignored but tracked files stay in the branch view after an unrelated rename",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const repo = createSnapshotRepo(t, {
+      ".gitignore": "ignored/\n",
+      "old-name.txt": "rename me\n",
+      "moved.txt": "move me into the ignored folder\n",
+    });
+    // The base already tracks ignored files too, so they can be modified or deleted on the branch.
+    for (const name of ["modified.txt", "deleted.txt"]) repo.write(`ignored/${name}`, `${name}\n`);
+    repo.git("add", "-f", "ignored");
+    repo.git("commit", "-qm", "ignored base");
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD");
+    repo.git("checkout", "-qb", "feature");
+    for (const name of ignoredNames) repo.write(`ignored/${name}`, `added ${name}\n`);
+    repo.git("add", "-f", "ignored");
+    repo.git("mv", "moved.txt", "ignored/moved.txt");
+    repo.git("commit", "-qm", "branch");
+    repo.edit("ignored/modified.txt", "changed\n");
+    rmSync(repo.path("ignored/deleted.txt"));
+    // Ignored and untracked: must stay hidden.
+    repo.write("ignored/untracked.txt", "secret\n");
+    renameSync(repo.path("old-name.txt"), repo.path("new-name.txt"));
+    const indexBefore = readFileSync(repo.path(".git/index"));
+
+    for (const forceFullSnapshot of [false, true]) {
+      const api = createSnapshotApi(t, { forceFullSnapshot });
+      const { files } = await getReviewWindowData(api, repo.root);
+      assert.deepEqual(
+        describeChanges(files).sort(),
+        [
+          ...ignoredNames.map((name) => `added ignored/${name}`),
+          "deleted ignored/deleted.txt",
+          "modified ignored/modified.txt",
+          "renamed moved.txt -> ignored/moved.txt",
+          "renamed old-name.txt -> new-name.txt",
+        ].sort(),
+      );
+      assert.equal(api.snapshotRuns, forceFullSnapshot ? 2 : 1);
+      assert.deepEqual(readFileSync(repo.path(".git/index")), indexBefore);
+    }
+  },
+);
