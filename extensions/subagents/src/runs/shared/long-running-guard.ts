@@ -11,8 +11,12 @@ export function resolveCurrentPath(
   if (toolName === "bash") {
     const command = typeof args.command === "string" ? args.command : undefined;
     if (!command) return undefined;
-    const redirect = command.match(/(?:>|>>|tee\s+)(\S+)/);
-    if (redirect?.[1]) return redirect[1];
+    // This is a progress label. Only infer a simple, final destination.
+    if (command.includes("#")) return undefined;
+    const redirect = command.match(
+      /(?:(?<![>\\])>>?[ \t]*|(?:^|\|)[ \t]*tee[ \t]+(?:-a[ \t]+)?(?!-))([\p{L}\p{N}._/@%+,-]+)[ \t]*$/u,
+    );
+    return redirect?.[1];
   }
   return undefined;
 }

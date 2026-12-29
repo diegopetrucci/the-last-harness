@@ -14,7 +14,34 @@ describe("resolveCurrentPath", () => {
   it("finds bash redirect and tee targets without classifying the command", () => {
     assert.equal(resolveCurrentPath("bash", { command: "printf hi >./out.txt" }), "./out.txt");
     assert.equal(resolveCurrentPath("bash", { command: "tee ./out.txt" }), "./out.txt");
+    assert.equal(resolveCurrentPath("bash", { command: "tee -a logs/é.txt" }), "logs/é.txt");
     assert.equal(resolveCurrentPath("bash", { command: "echo 'a > b'" }), undefined);
+  });
+
+  it("shows a plain output path for both Bash write operators with or without spaces", () => {
+    for (const operator of [">", ">>", "> ", ">> ", ">>\t"]) {
+      const command = "printf hi " + operator + "./out.txt";
+      assert.equal(resolveCurrentPath("bash", { command }), "./out.txt", command);
+      assert.equal(resolveCurrentPath("bash", { command, path: "explicit" }), "explicit");
+    }
+    assert.equal(resolveCurrentPath("bash", { command: "printf 'hi' | tee out" }), "out");
+  });
+
+  it("declines ambiguous Bash destinations", () => {
+    for (const command of [
+      "echo 'a>b'",
+      'echo "a >> b"',
+      "printf hi 2>&1",
+      "printf hi >>",
+      "printf hi > 'two words'",
+      "printf hi >$file",
+      "echo \\> out",
+      "echo tee out",
+      "echo a # > ignored",
+      "tee -a",
+    ]) {
+      assert.equal(resolveCurrentPath("bash", { command }), undefined, command);
+    }
   });
 
   it("returns no path for missing or non-string arguments", () => {
