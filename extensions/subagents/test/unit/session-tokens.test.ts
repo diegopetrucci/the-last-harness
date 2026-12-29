@@ -32,6 +32,26 @@ afterEach(() => {
 });
 
 describe("session tool-call facts", () => {
+  it("keeps the newest session's tokens when run history is newer", () => {
+    const directory = tempDir();
+    const session = path.join(directory, "session.jsonl");
+    fs.writeFileSync(session, message([], { input: 5, output: 2 }));
+    fs.utimesSync(session, 1, 1);
+    fs.writeFileSync(path.join(directory, "run-history.jsonl"), "{}\n");
+
+    assert.deepEqual(parseSessionTokens(directory), { input: 5, output: 2, total: 7 });
+  });
+
+  it("does not count run history as an attempt session", () => {
+    const directory = tempDir();
+    const history = path.join(directory, "run-history.jsonl");
+    fs.writeFileSync(history, "{}\n");
+
+    assert.equal(parseSessionFacts(directory).hasSession, false);
+    assert.equal(parseSessionFacts(history).hasSession, false);
+    assert.equal(snapshotSessionFiles(directory).size, 0);
+  });
+
   it("counts requested edit/write/bash calls once by id and skips malformed lines", () => {
     const directory = tempDir();
     const file = path.join(directory, "session.jsonl");
