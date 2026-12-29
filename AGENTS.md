@@ -11,6 +11,7 @@ TLH packages The Last Harness as an isolated profile for upstream Pi, installed 
 
 ## Workflow
 
+- For a test file or named case, use [guarded focused diagnostics](VALIDATING.md#fast-checks-for-agents) while iterating.
 - Run `npm run validate:changed` before calling changes ready ([VALIDATING.md](VALIDATING.md#validating-changes)). In Linux containers with a non-reaping PID 1, use the [cloud runner](VALIDATING.md#linux-cloud-containers). `npm ci` is always allowed.
 - For repeated TypeScript edits, use [watch mode](VALIDATING.md#typescript-scope) for fast feedback. For any `.ts`/`.mts` with a generated `.js`/`.mjs` twin, edit the source and run `npm run build`. Never hand-edit the twin.
 - State each fact once in its owning doc and link elsewhere ([CONTRIBUTING.md](CONTRIBUTING.md#documentation-ownership)). Consider whether `README.md` needs an update after notable behavior changes.

@@ -427,6 +427,33 @@ export async function runWithTmpdirGuard({
     return 2;
   }
 
+  const commands = [];
+  // An explicit empty list runs none: bare `node --test` would discover everything.
+  if (testFiles?.length !== 0) {
+    commands.push([
+      process.execPath,
+      ...decoyHomeArgs,
+      "--test",
+      ...(dot ? ["--test-reporter=dot"] : []),
+      ...concurrencyArgs,
+      ...(testFiles ?? [testGlob]),
+    ]);
+  }
+  if (!skipSubagentSuites) {
+    for (const suite of ["unit", "integration", "e2e"]) {
+      commands.push([npmCommand, "run", `test:subagents:${suite}`]);
+    }
+  }
+  const { exitCode } = await runGuardedCommands(commands, { env, spawn });
+  return exitCode;
+}
+
+/**
+ * Run each command in its own owned process group, sharing one isolated TMPDIR.
+ * Stop on the first failure, signal or incomplete cleanup.
+ * @param {string[][]} commands
+ */
+export async function runGuardedCommands(commands, { env = process.env, spawn = nodeSpawn } = {}) {
   const root = mkdtempSync(join(tmpdir(), "tlh-test-run-"));
   // Pin HERDR_APP_HOME inside the per-run root so no test can reach the real
   // ~/.config/herdr-app through an inherited environment.
@@ -492,7 +519,7 @@ export async function runWithTmpdirGuard({
         stdio: "inherit",
         ...(supportsOwnedProcessGroups ? { detached: true } : {}),
         // npm.cmd on Windows is a CMD batch script and requires shell:true.
-        ...(process.platform === "win32" ? { shell: true } : {}),
+        ...(process.platform === "win32" && command === npmCommand ? { shell: true } : {}),
       });
     } catch (error) {
       process.stderr.write(
@@ -533,26 +560,9 @@ export async function runWithTmpdirGuard({
 
   let exitCode = 0;
   try {
-    // 1. Root Node tests. An explicit empty list runs none: bare `node --test`
-    // would discover everything.
-    if (!pendingSignal && testFiles?.length !== 0) {
-      const reporterArgs = dot ? ["--test-reporter=dot"] : [];
-      const result = await runChild(process.execPath, [
-        ...decoyHomeArgs,
-        "--test",
-        ...reporterArgs,
-        ...concurrencyArgs,
-        ...(testFiles ?? [testGlob]),
-      ]);
-      exitCode = result.signal != null ? signalExitCode(result.signal) : result.code;
-    }
-
-    // 2. Imported subagent suites.  Spawn each npm script separately instead
-    // of nesting an npm compound shell, preserving ordering and fail-fast
-    // semantics while keeping each suite in its own owned process group.
-    for (const suite of skipSubagentSuites ? [] : ["unit", "integration", "e2e"]) {
+    for (const [command, ...args] of commands) {
       if (exitCode !== 0 || pendingSignal || !treeCleanupComplete) break;
-      const result = await runChild(npmCommand, ["run", `test:subagents:${suite}`]);
+      const result = await runChild(command, args);
       exitCode = result.signal != null ? signalExitCode(result.signal) : result.code;
     }
   } catch (error) {
@@ -601,8 +611,10 @@ export async function runWithTmpdirGuard({
   }
 
   // After cleanup, honour any recorded signal with the conventional exit code.
-  if (pendingSignal !== null) return signalExitCode(pendingSignal);
-  return exitCode;
+  return {
+    exitCode: pendingSignal !== null ? signalExitCode(pendingSignal) : exitCode,
+    treeCleanupComplete,
+  };
 }
 
 /**
