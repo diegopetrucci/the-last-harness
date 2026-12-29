@@ -45,7 +45,24 @@ Release preparation and final-validation tickets use this full command.
 
 `npm run validate` takes about 5-9 minutes locally (observed December 2026), and `validate:changed` can fall back to it, so set tool timeouts to at least 600 seconds.
 
-For fast diagnostics, pass exact test paths from the repository root to `npm run test:focus`. In [Linux cloud containers](#linux-cloud-containers) prefix the command with `scripts/cloud-run.sh`.
+For diagnostics in [Linux cloud containers](#linux-cloud-containers), prefix the commands below with `scripts/cloud-run.sh`.
+
+### Choose tests from the diff
+
+```sh
+npm run test:changed -- --print
+npm run test:changed
+```
+
+Preview first. `--print` shows a chain from a changed file to each selected test or the reason for delegating to validation. It runs no checks. Without `--print`, the command runs the plan using the focused runner below or the full `npm run validate` sequence. Runtime edits run `npm run check:runtime` before focused tests so stale generated code fails early.
+
+The planner uses the [same Git diff](#validating-changes) as final validation. It follows literal paths and filenames through imports, Jiti, spawned scripts, helpers and generated twins. It adds known directory scans for root tests, packaged extensions, primary sources and wrapper scripts. An empty diff, Git errors, deletes, shared loaders, config, product Markdown, unsupported paths or a file with no traceable test trigger full validation. Docs-only changes delegate to `npm run validate:changed`. Mixed diffs include root tests from its docs selector.
+
+This is a diagnostic estimate. Computed paths and new discovery mechanisms can hide consumers, and a shared filename can select extra tests. Always run [final validation](#validating-changes) before handoff.
+
+### Choose exact files
+
+Pass exact test paths from the repository root to `npm run test:focus`.
 
 ```sh
 npm run test:focus -- tests/cloud-run.test.mjs tests/decoy-home.test.mjs
@@ -55,7 +72,7 @@ npm run test:focus -- --watch tests/decoy-home.test.mjs
 
 You can mix `tests/**/*.test.mjs` files with `.test.ts` files directly under `extensions/subagents/test/{unit,integration,e2e}/`. The runner starts only the selected files, with the usual temp-directory leak guard, isolated profiles and subagent TypeScript loader. Unknown paths, zero matching tests across the selection, failures, skips, cancellations and todos fail the diagnostic.
 
-`--watch` reruns the selection after JavaScript, TypeScript or JSON edits under `tests/`, `extensions/` or `scripts/`. Saves during a run queue a fresh run after cleanup. Stop with Ctrl+C. For tests that read generated code, [build the mirrors](#typescript-scope) first. Always run [final validation](#validating-changes) before handoff.
+`--watch` reruns the selection after JavaScript, TypeScript or JSON edits under `tests/`, `extensions/` or `scripts/`. Saves during a run queue a fresh run after cleanup. Stop with Ctrl+C. For tests that read generated code, [build the mirrors](#typescript-scope) first.
 
 ## Temp-dir leak attribution
 

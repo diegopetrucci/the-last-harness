@@ -48,6 +48,7 @@
     "lint:sh": "git ls-files '*.sh' | xargs shellcheck",
     "test": "node scripts/run-test-tmpdir-guard.mjs --dot",
     "test:focus": "node scripts/run-focused-tests.mjs",
+    "test:changed": "node scripts/run-changed-tests.mjs",
     "test:verbose": "node scripts/run-test-tmpdir-guard.mjs",
     "test:subagents": "npm run test:subagents:unit && npm run test:subagents:integration && npm run test:subagents:e2e",
     "test:subagents:unit": "node scripts/run-subagents-tests.mjs unit",
