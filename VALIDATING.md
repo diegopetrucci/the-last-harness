@@ -17,6 +17,18 @@ It lists the files changed since the merge-base with `origin/main`, plus staged,
 
 Test selection reads source text under `tests/`: a relative import, or a mention of the file name. It misses names built at runtime and tests that scan a directory instead of naming the file; CI runs the full suite on every PR.
 
+## Linux cloud containers
+
+When PID 1 leaves orphaned processes as zombies (for example, a container started with `tail`), process-cleanup tests can time out even after the children exit. Put [Tini](https://github.com/krallin/tini) on `PATH` and prefix the usual command with the cloud runner. In the TLH cloud image, add the directory containing the provisioned `tini` binary under `/workspace/.tlh-cloud/` to `PATH` for the session.
+
+```sh
+scripts/cloud-run.sh npm run validate:changed
+```
+
+The runner checks that Node reports a named pass and an intentional failure with the expected exit status, then executes the requested command under Tini in subreaper mode. Test selection, concurrency, leak checks and exit status still belong to the original command. If the check reports `EPERM` or incomplete results, check child-process permissions and inherited Node filters before trusting test output. Tini cannot grant permissions.
+
+For a read-only home, set `XDG_CACHE_HOME` to a writable private directory outside the checkout when running `gn`. Check that `git merge-base HEAD origin/main` works if you expect reduced validation.
+
 ## Standard full validation
 
 ```sh
