@@ -257,19 +257,21 @@ function addBundledSubagentCheck(results, packageRoot, agentDir) {
     }
     recordCheck(results, "FAIL", "bundled subagent resources", `restoration needed for ${restoreNeeded.length} prompt(s): ${summarizeItems(restoreNeeded)}`);
 }
-// Read-only in every mode: the lock may belong to a live git process, so never remove it.
+// Read-only in every mode: a lock may belong to a live git process.
 function addPackageCheckoutLockCheck(results, packageRoot, agentDir) {
-    const lockPath = join(packageRoot, ".git", "index.lock");
-    try {
-        if (!pathWithinOrEqual(realpathForCompare(agentDir), realpathForCompare(packageRoot)))
-            return;
-        lstatSync(lockPath);
+    for (const file of ["index.lock", "config.lock", "HEAD.lock"]) {
+        const lockPath = join(packageRoot, ".git", file);
+        try {
+            if (!pathWithinOrEqual(realpathForCompare(agentDir), realpathForCompare(packageRoot)))
+                return;
+            lstatSync(lockPath);
+        }
+        catch {
+            // No lock, `.git` is a file, or the path is unreadable.
+            continue;
+        }
+        recordCheck(results, "WARN", "package checkout git lock", `leftover ${lockPath} can block updates; run \`tlh update\` to remove it. If updates still fail, make sure no git command is running there, delete the file, then rerun`);
     }
-    catch {
-        // No lock, `.git` is a file, or the path is unreadable.
-        return;
-    }
-    recordCheck(results, "WARN", "package checkout git lock", `leftover ${lockPath} can block updates; make sure no other git command or \`tlh update\` is running there, delete the file, then run \`tlh update\``);
 }
 function runtimeMarkerHint(runtimeDir) {
     const marker = readRuntimeMarker(runtimeDir);
