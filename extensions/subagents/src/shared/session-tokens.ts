@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { isSessionFileName } from "../../../shared/session-files.ts";
 import { usageTokens } from "../../../shared/usage.ts";
 import type { TokenUsage, SubagentAttemptFacts } from "./types.ts";
 
@@ -42,7 +43,7 @@ function findLatestSessionFile(sessionDir: string): string | null {
   try {
     const files = fs
       .readdirSync(sessionDir)
-      .filter((f) => f.endsWith(".jsonl"))
+      .filter(isSessionFileName)
       .map((f) => path.join(sessionDir, f))
       .map((filePath) => {
         try {
@@ -71,12 +72,12 @@ function listSessionFiles(sessionPathOrDir: string): { paths: string[]; truncate
       return { paths: [], truncated: false };
     }
     if (stat.isFile())
-      return { paths: resolved.endsWith(".jsonl") ? [resolved] : [], truncated: false };
+      return {
+        paths: isSessionFileName(path.basename(resolved)) ? [resolved] : [],
+        truncated: false,
+      };
     if (!stat.isDirectory()) return { paths: [], truncated: false };
-    const names = fs
-      .readdirSync(resolved)
-      .filter((name) => name.endsWith(".jsonl"))
-      .sort();
+    const names = fs.readdirSync(resolved).filter(isSessionFileName).sort();
     return {
       paths: names.slice(0, MAX_SESSION_FILES).map((name) => path.join(resolved, name)),
       truncated: names.length > MAX_SESSION_FILES,

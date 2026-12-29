@@ -2,6 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { isSessionFileName } from "../../../shared/session-files.js";
 import { usageTokens } from "../../../shared/usage.js";
 const baselineToolCallIds = new WeakMap();
 const MAX_SESSION_SCAN_BYTES = 4 * 1024 * 1024;
@@ -13,7 +14,7 @@ function findLatestSessionFile(sessionDir) {
     try {
         const files = fs
             .readdirSync(sessionDir)
-            .filter((f) => f.endsWith(".jsonl"))
+            .filter(isSessionFileName)
             .map((f) => path.join(sessionDir, f))
             .map((filePath) => {
             try {
@@ -44,13 +45,13 @@ function listSessionFiles(sessionPathOrDir) {
             return { paths: [], truncated: false };
         }
         if (stat.isFile())
-            return { paths: resolved.endsWith(".jsonl") ? [resolved] : [], truncated: false };
+            return {
+                paths: isSessionFileName(path.basename(resolved)) ? [resolved] : [],
+                truncated: false,
+            };
         if (!stat.isDirectory())
             return { paths: [], truncated: false };
-        const names = fs
-            .readdirSync(resolved)
-            .filter((name) => name.endsWith(".jsonl"))
-            .sort();
+        const names = fs.readdirSync(resolved).filter(isSessionFileName).sort();
         return {
             paths: names.slice(0, MAX_SESSION_FILES).map((name) => path.join(resolved, name)),
             truncated: names.length > MAX_SESSION_FILES,
