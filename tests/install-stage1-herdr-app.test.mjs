@@ -394,50 +394,75 @@ test("herdr: a non-directory TLH icon path is skipped with a warning", (t) => {
   assert.equal(readFileSync(join(fixture.appHomePath, "tlh"), "utf8"), "not a directory");
 });
 
+function runHerdrWithFsHook({ env, agentDir }, target, hook) {
+  // A blocking open cannot be interrupted by a timer in the reader's own process.
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import fs from "node:fs";
+       import { syncBuiltinESMExports } from "node:module";
+       import { configureHerdrPrograms } from "./scripts/lib/tlh-install-herdr-app.mjs";
+       const [target, iconSourcePath, settingsPath] = process.argv.slice(1);
+       ${hook}
+       syncBuiltinESMExports();
+       configureHerdrPrograms({
+         env: process.env, homeDir: process.env.HOME, settingsPath, iconSourcePath,
+         noWrapper: true, wrapperPath: "", dryRun: false, ref: "main",
+       }, { log() {}, detail() {}, warn: (message) => fs.writeSync(2, message) });`,
+      target,
+      ICON_SOURCE,
+      join(agentDir, "settings.json"),
+    ],
+    {
+      cwd: repoRoot,
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5000,
+      killSignal: "SIGKILL",
+    },
+  );
+  assert.ifError(result.error);
+  assertInstalled(result);
+  return result;
+}
+
+function makeFifo(t, path) {
+  const made = spawnSync("mkfifo", [path], { stdio: ["ignore", "pipe", "pipe"] });
+  if (made.error?.code === "ENOENT") {
+    t.skip("mkfifo unavailable");
+    return false;
+  }
+  assert.ifError(made.error);
+  assert.equal(made.status, 0, made.stderr?.toString());
+  return true;
+}
+
+const SWAP_BEFORE_READ = `
+  for (const method of ["openSync", "readFileSync"]) {
+    const original = fs[method];
+    fs[method] = (path, ...args) => {
+      if (path === target && fs.existsSync(target + ".swap")) fs.renameSync(target + ".swap", target);
+      return original(path, ...args);
+    };
+  }`;
+
 for (const swap of [false, true]) {
   test(`herdr: skips a ${swap ? "swapped" : "static"} icon FIFO without a writer`, (t) => {
     const programsJson = '{"programs":{}}';
-    const { env, appHomePath, agentDir } = setupHerdrInstall(t, { programsJson });
+    const fixture = setupHerdrInstall(t, { programsJson });
+    const { appHomePath } = fixture;
     const dir = join(realpathSync(appHomePath), "tlh");
     mkdirSync(dir);
     const icon = join(dir, "tlh.svg");
     if (swap) writeFileSync(icon, "old icon");
-    const pipe = swap ? icon + ".pipe" : icon;
-    const made = spawnSync("mkfifo", [pipe]);
-    if (made.error?.code === "ENOENT") return t.skip("mkfifo unavailable");
-    assert.equal(made.status, 0, made.stderr?.toString());
+    const pipe = swap ? icon + ".swap" : icon;
+    if (!makeFifo(t, pipe)) return;
     const inode = lstatSync(pipe).ino;
 
-    // A blocking open cannot be interrupted by a timer in the reader's own process.
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        `import fs from "node:fs";
-         import { syncBuiltinESMExports } from "node:module";
-         import { configureHerdrPrograms } from "./scripts/lib/tlh-install-herdr-app.mjs";
-         const [icon, iconSourcePath, settingsPath] = process.argv.slice(1);
-         for (const method of ["openSync", "readFileSync"]) {
-           const original = fs[method];
-           fs[method] = (path, ...args) => {
-             if (path === icon && fs.existsSync(icon + ".pipe")) fs.renameSync(icon + ".pipe", icon);
-             return original(path, ...args);
-           };
-         }
-         syncBuiltinESMExports();
-         configureHerdrPrograms({
-           env: process.env, homeDir: process.env.HOME, settingsPath, iconSourcePath,
-           noWrapper: true, wrapperPath: "", dryRun: false, ref: "main",
-         }, { log() {}, detail() {}, warn: console.warn });`,
-        icon,
-        ICON_SOURCE,
-        join(agentDir, "settings.json"),
-      ],
-      { cwd: repoRoot, env, encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" },
-    );
-    assert.ifError(result.error);
-    assertInstalled(result);
+    const result = runHerdrWithFsHook(fixture, icon, SWAP_BEFORE_READ);
     assert.match(result.stderr, /Herdr.*tlh\.svg/);
     assert.equal(lstatSync(icon).isFIFO(), true);
     assert.equal(lstatSync(icon).ino, inode);
@@ -445,6 +470,81 @@ for (const swap of [false, true]) {
     assert.deepEqual(herdrBackupFiles(appHomePath), []);
   });
 }
+
+for (const replacement of ["FIFO", "regular file"]) {
+  test(`herdr: programs.json snapshot rejects a swapped ${replacement}`, (t) => {
+    const fixture = setupHerdrInstall(t, { programsJson: "{}" });
+    const programs = join(realpathSync(fixture.appHomePath), "programs.json");
+    const swap = programs + ".swap";
+    const edited = '{"shells":["new"]}';
+    if (replacement === "FIFO") {
+      if (!makeFifo(t, swap)) return;
+    } else {
+      writeFileSync(swap, edited);
+    }
+    const inode = lstatSync(swap).ino;
+
+    const result = runHerdrWithFsHook(fixture, programs, SWAP_BEFORE_READ);
+    assert.deepEqual(herdrBackupFiles(fixture.appHomePath), []);
+    assert.equal(lstatSync(programs).ino, inode);
+    if (replacement === "FIFO") assert.equal(lstatSync(programs).isFIFO(), true);
+    else assert.equal(readFileSync(programs, "utf8"), edited);
+    assert.match(result.stderr, /programs\.json.*unreadable/);
+    assert.equal(existsSync(join(fixture.appHomePath, "tlh")), false);
+  });
+}
+
+test("herdr: programs.json snapshot supplies the backup without reopening the source", (t) => {
+  const original = '\uFEFF{"shells":["old"]}\n';
+  const fixture = setupHerdrInstall(t, { programsJson: original });
+  const programs = join(realpathSync(fixture.appHomePath), "programs.json");
+  chmodSync(programs, 0o660);
+  const edited = '{"shells":["new"]}';
+  writeFileSync(programs + ".swap", edited, { mode: 0o600 });
+
+  // Replace the source as the pre-backup recheck returns its verified bytes.
+  const result = runHerdrWithFsHook(
+    fixture,
+    programs,
+    `
+    const { readFileSync } = fs;
+    const inode = fs.statSync(target).ino;
+    let reads = 0;
+    fs.readFileSync = (path, ...args) => {
+      const bytes = readFileSync(path, ...args);
+      const source = path === target || (typeof path === "number" && fs.fstatSync(path).ino === inode);
+      if (source && ++reads === 2) fs.renameSync(target + ".swap", target);
+      return bytes;
+    };`,
+  );
+  const backups = herdrBackupFiles(fixture.appHomePath);
+  assert.equal(backups.length, 1);
+  const backup = join(fixture.appHomePath, backups[0]);
+  assert.equal(readFileSync(backup, "utf8"), original);
+  assert.equal(fileMode(backup), 0o660);
+  assert.equal(readFileSync(programs, "utf8"), edited);
+  assert.match(result.stderr, /programs\.json changed/);
+  assert.deepEqual(herdrTempFiles(fixture.appHomePath), []);
+});
+
+test("herdr: a failed backup leaves no partial file and prevents the merge", (t) => {
+  const fixture = setupHerdrInstall(t, { programsJson: "{}" });
+  const programs = join(realpathSync(fixture.appHomePath), "programs.json");
+  const result = runHerdrWithFsHook(
+    fixture,
+    programs,
+    `
+    const { writeFileSync } = fs;
+    fs.writeFileSync = (path, data, ...args) => {
+      if (typeof path !== "number") return writeFileSync(path, data, ...args);
+      writeFileSync(path, data.subarray(0, 1));
+      throw new Error("backup write failed");
+    };`,
+  );
+  assert.match(result.stderr, /backup write failed/);
+  assert.deepEqual(herdrBackupFiles(fixture.appHomePath), []);
+  assert.equal(readFileSync(programs, "utf8"), "{}");
+});
 
 test("herdr: the packaged icon copy matches the brand source mark", () => {
   // assets/brand is excluded from the npm package, so config/herdr/ carries the
@@ -573,11 +673,11 @@ test("herdr: backups are exclusive and never overwrite an existing file", (t) =>
   const dir = makeTempDir("herdr-backup-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const programs = join(dir, "programs.json");
-  writeFileSync(programs, "current");
+  const snapshot = { content: Buffer.from("current"), mode: 0o600 };
   const date = new Date("2030-01-02T03:04:05.678Z");
-  const first = backupHerdrPrograms(programs, date);
+  const first = backupHerdrPrograms(programs, snapshot, date);
   writeFileSync(first, "precious");
-  const second = backupHerdrPrograms(programs, date);
+  const second = backupHerdrPrograms(programs, snapshot, date);
   assert.notEqual(second, first);
   assert.equal(readFileSync(first, "utf8"), "precious");
   assert.equal(readFileSync(second, "utf8"), "current");
