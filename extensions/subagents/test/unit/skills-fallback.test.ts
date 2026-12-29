@@ -391,6 +391,36 @@ describe("skills filesystem fallback", () => {
     );
   });
 
+  for (const scope of ["project", "user"] as const) {
+    it(`resolves direct and package skills identically with a BOM in ${scope} settings`, () => {
+      const base = scope === "project" ? path.join(tempDir, ".pi") : isolatedAgentDir;
+      const packageRoot = path.join(base, "local-pkg");
+      makePackageSkill(packageRoot, "packaged", "Package skill.");
+      const directPath = path.join(base, "direct.md");
+      fs.writeFileSync(directPath, "Direct skill.");
+      const settings = JSON.stringify({ skills: ["./direct.md"], packages: ["./local-pkg"] });
+
+      function resolveWithSettings(text: string) {
+        fs.writeFileSync(path.join(base, "settings.json"), text);
+        clearSkillCache();
+        const { resolved, missing } = resolveSkills(["direct", "packaged"], tempDir);
+        assert.deepEqual(missing, []);
+        return resolved.map(({ name, path, source }) => ({ name, path, source }));
+      }
+
+      const plain = resolveWithSettings(settings);
+      assert.deepEqual(plain, [
+        { name: "direct", path: directPath, source: `${scope}-settings` },
+        {
+          name: "packaged",
+          path: path.join(packageRoot, "skills", "packaged", "SKILL.md"),
+          source: `${scope}-package`,
+        },
+      ]);
+      assert.deepEqual(resolveWithSettings(`\uFEFF${settings}`), plain);
+    });
+  }
+
   it("discovers skills from project settings packages", () => {
     const packageRoot = path.join(tempDir, ".pi", "packages", "local-skill-pkg");
     makePackageSkill(packageRoot, "settings-package-skill", "Settings package skill.");
@@ -542,14 +572,27 @@ describe("skills filesystem fallback", () => {
     });
   });
 
-  it("surfaces malformed project settings files instead of silently ignoring them", () => {
+  it("reports the same malformed project settings error with or without a BOM", () => {
     fs.mkdirSync(path.join(tempDir, ".pi"), { recursive: true });
-    fs.writeFileSync(path.join(tempDir, ".pi", "settings.json"), "{bad-json", "utf-8");
-
-    assert.throws(
-      () => resolveSkills(["missing-skill"], tempDir),
-      /Failed to read skills settings file .+\.pi[\\/]settings\.json/,
-    );
+    const file = path.join(tempDir, ".pi", "settings.json");
+    let plainMessage: string | undefined;
+    for (const prefix of ["", "\uFEFF"]) {
+      fs.writeFileSync(file, `${prefix}{bad-json`);
+      clearSkillCache();
+      assert.throws(
+        () => resolveSkills(["missing-skill"], tempDir),
+        (error: unknown) => {
+          assert.ok(error instanceof Error && error.cause instanceof SyntaxError);
+          assert.equal(
+            error.message,
+            `Failed to read skills settings file '${file}': ${error.cause.message}`,
+          );
+          plainMessage ??= error.message;
+          assert.equal(error.message, plainMessage);
+          return true;
+        },
+      );
+    }
   });
 
   it("surfaces malformed explicit settings package manifests instead of silently ignoring them", () => {
