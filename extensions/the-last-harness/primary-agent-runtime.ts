@@ -206,9 +206,9 @@ export type TlhPrimaryAgentRuntime = {
   buildLaunchSystemPrompt(ctx: ExtensionContext, baseSystemPrompt: string): string;
   /**
    * Clear the stored model and effort overrides for a named primary agent (one
-   * settings write) and reapply
-   * the packaged default to the active session, matching /switch-primary-agent
-   * model reset behaviour.
+   * settings write). When that
+   * primary is the active one, also reapply the packaged default to the active
+   * session, matching /switch-primary-agent model reset behaviour.
    *
    * Returns `undefined` when `agentName` is not a recognised primary-agent
    * selection (unrecognised-name refusal semantics: no write, no apply).
@@ -1061,7 +1061,10 @@ function createTlhPrimaryAgentRuntime(
       return undefined;
     }
     const result = clearPrimaryAgentOverridesByName(ctx.cwd, agentName);
-    await applyPrimaryModeChange(ctx);
+    syncPrimaryAgentState(ctx);
+    if (agentName === currentPrimaryAgentSelection()) {
+      await applyPrimaryModeChange(ctx);
+    }
     return result;
   }
 

@@ -165,9 +165,9 @@ async function clearOverride(
   if (entry.role === "subagent") {
     return { status: "cleared", result: resetSubagentOverride(ctx.cwd, entry.name) };
   }
-  // Route primary-agent Reset through the runtime so the packaged default is
-  // reapplied to the active session, matching /switch-primary-agent model reset
-  // behaviour. Fall back to settings-only clear when runtime is unavailable.
+  // Route primary-agent Reset through the runtime so that, for the active
+  // primary, the packaged default is reapplied to the session, matching
+  // /switch-primary-agent model reset behaviour. Fall back to settings-only clear when runtime is unavailable.
   if (runtime) {
     const result = await runtime.resetPrimaryAgentModelOverride(ctx, entry.name);
     return result ? { status: "cleared", result } : { status: "unrecognized" };

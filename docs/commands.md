@@ -186,7 +186,7 @@ In an interactive TLH session, `/reconcile` opens a picker listing every affecte
 For each role you have two choices:
 
 - **Keep** — acknowledges the new TLH packaged default and preserves your override unchanged. Non-destructive: nothing is written to or cleared from your settings. Keep requires a known session provider; when no provider is identified, TLH declines and asks you to rerun `/reconcile` in a session where a provider is active.
-- **Reset** — clears your stored model and effort overrides (including effort-only primary overrides, which `/reconcile` also lists) in one backed-up write, so the role resolves to TLH packaged defaults on the next dispatch. For primary agents, the packaged default is also applied to the active session immediately (subject to your `tlh.primaryAgent.applyModel` setting). Each reset is an independent write that creates a `settings.json.bak-*` backup; the notification shows the exact backup path.
+- **Reset** — clears your stored model and effort overrides (including effort-only primary overrides, which `/reconcile` also lists) in one backed-up write, so the role resolves to TLH packaged defaults on the next dispatch. When the reset role is the active primary, the packaged default is also applied to the active session immediately (subject to your `tlh.primaryAgent.applyModel` setting). Each reset is an independent write that creates a `settings.json.bak-*` backup; the notification shows the exact backup path.
 
 **Keep is always undoable** because your override is never touched.
 

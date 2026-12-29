@@ -536,7 +536,10 @@ function createTlhPrimaryAgentRuntime(pi, primaryAgents, subagentMetadata, runti
             return undefined;
         }
         const result = clearPrimaryAgentOverridesByName(ctx.cwd, agentName);
-        await applyPrimaryModeChange(ctx);
+        syncPrimaryAgentState(ctx);
+        if (agentName === currentPrimaryAgentSelection()) {
+            await applyPrimaryModeChange(ctx);
+        }
         return result;
     }
     async function cycleSessionPrimaryAgent(ctx) {
