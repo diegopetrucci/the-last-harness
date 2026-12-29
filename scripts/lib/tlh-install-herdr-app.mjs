@@ -1,10 +1,10 @@
 // Generated from scripts/lib/tlh-install-herdr-app.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isSymlink, pathIsProtectedPiConfig, pathWithinOrEqual, realpathForCompare, } from "./tlh-install-paths.mjs";
-import { backupPathWithTimestamp, expandHomePath } from "./tlh-install-utils.mjs";
+import { backupPathWithTimestamp, expandHomePath, readRegularFileForBackup, } from "./tlh-install-utils.mjs";
 function errorText(error) {
     return error instanceof Error ? error.message : String(error);
 }
@@ -62,12 +62,15 @@ function writeFileAtomically(targetPath, content, beforeRename) {
     }
 }
 function readProgramsSnapshot(programsPath) {
-    const stat = lstatSync(programsPath, { throwIfNoEntry: false });
-    if (!stat)
-        return undefined;
-    if (!stat.isFile())
-        throw new Error(`expected a regular file: ${programsPath}`);
-    return { bytes: readFileSync(programsPath), mode: stat.mode & 0o777 };
+    try {
+        return readRegularFileForBackup(programsPath, "Herdr.app programs.json");
+    }
+    catch (error) {
+        const cause = error;
+        if (cause.code === "ENOENT" && cause.syscall === "lstat")
+            return undefined;
+        throw error;
+    }
 }
 function readHerdrProgramsFile(programsPath) {
     let snapshot;
@@ -77,7 +80,7 @@ function readHerdrProgramsFile(programsPath) {
     catch (error) {
         return { ok: false, reason: `unreadable (${errorText(error)})` };
     }
-    const raw = snapshot?.bytes.toString("utf8").replace(/^\uFEFF/, "");
+    const raw = snapshot?.content.toString("utf8").replace(/^\uFEFF/, "");
     if (!raw?.trim())
         return { ok: true, document: {}, snapshot };
     let parsed;
@@ -121,22 +124,36 @@ function readHerdrIcon(path) {
         closeSync(fd);
     }
 }
-// Exclusive backup: COPYFILE_EXCL never overwrites (or follows a symlink at) an
-// existing path, so a name taken after we looked is retried with the next suffix.
-export function backupHerdrPrograms(programsPath, date = new Date()) {
+// The path is only for naming. Back up the exact bytes used to plan the merge.
+export function backupHerdrPrograms(programsPath, snapshot, date = new Date()) {
     const base = backupPathWithTimestamp(programsPath, {
         marker: HERDR_PROGRAMS_BACKUP_MARKER,
         date,
     });
     for (let suffix = 0; suffix < 100; suffix += 1) {
         const candidate = suffix === 0 ? base : `${base}-${suffix}`;
+        let fd;
         try {
-            copyFileSync(programsPath, candidate, constants.COPYFILE_EXCL);
+            fd = openSync(candidate, "wx", snapshot.mode);
+        }
+        catch (error) {
+            if (error.code === "EEXIST")
+                continue;
+            throw error;
+        }
+        try {
+            try {
+                writeFileSync(fd, snapshot.content);
+                fchmodSync(fd, snapshot.mode);
+            }
+            finally {
+                closeSync(fd);
+            }
             return candidate;
         }
         catch (error) {
-            if (error.code !== "EEXIST")
-                throw error;
+            rmSync(candidate, { force: true });
+            throw error;
         }
     }
     throw new Error(`could not find a free backup name for ${programsPath}`);
@@ -296,7 +313,7 @@ function mergeHerdrProgramEntry(config, io) {
     };
     assertProgramsUnchanged();
     if (programsFile.snapshot) {
-        const backupPath = backupHerdrPrograms(programsPath);
+        const backupPath = backupHerdrPrograms(programsPath, programsFile.snapshot);
         io.detail(`Backed up Herdr.app programs.json to: ${backupPath}`);
     }
     const nextDocument = {
