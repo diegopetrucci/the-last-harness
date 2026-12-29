@@ -43,7 +43,7 @@ Run the aggregate validation script. What it covers, the Oxlint configuration, t
 npm run validate
 ```
 
-For runtime TypeScript changes, the focused commands and generated-mirror rules are in [VALIDATING.md](../VALIDATING.md#typescript-scope).
+See [TypeScript checks](../VALIDATING.md#typescript-scope) for watch mode, focused runtime checks and generated-mirror rules.
 
 ## Develop the first-party subagent runtime
 

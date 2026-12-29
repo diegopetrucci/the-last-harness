@@ -53,6 +53,7 @@
     "test:subagents:integration": "node scripts/run-subagents-tests.mjs integration",
     "test:subagents:e2e": "node scripts/run-subagents-tests.mjs e2e",
     "typecheck": "tsc --noEmit",
+    "typecheck:watch": "tsc --noEmit --watch --preserveWatchOutput",
     "typecheck:subagents-test": "tsc --noEmit --project tsconfig.subagents-test.json",
     "typecheck:runtime": "node scripts/runtime-typescript.mjs typecheck",
     "validate": "node scripts/run-validation.mjs",

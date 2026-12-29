@@ -138,6 +138,18 @@ A root test that leaves a process running on purpose starts it with `createSandb
 
 ## TypeScript scope
 
+For repeated edits, run `npm run typecheck:watch` from the worktree root. The first pass checks the root project. Subsequent saves reuse the running compiler. Watch mode writes no generated files.
+
+Runtime projects have their own compiler options and include different files. For runtime edits, also run the matching command in a second terminal.
+
+| Editing | Command |
+| --- | --- |
+| `scripts/**/*.mts` | `npm run typecheck:watch -- --project tsconfig.runtime-scripts.json` |
+| `extensions/subagents/src/**/*.ts` | `npm run typecheck:watch -- --project tsconfig.runtime-subagents.json` |
+| `extensions/**/*.ts` outside `extensions/subagents/` | `npm run typecheck:watch -- --project tsconfig.runtime-extensions.json` |
+
+Earlier results stay visible. Wait for the check triggered by your latest save to finish in each affected project. Stop with Ctrl+C and restart after switching branches or changing dependencies, the lockfile, toolchain or project configuration. Always run [final validation](#validating-changes) with a fresh compiler before handoff.
+
 For runtime TypeScript changes under `scripts/` or `extensions/`, edit the TypeScript sources, not the generated mirrors (see [local-development.md](docs/local-development.md#develop-the-first-party-subagent-runtime)). Use `npm run typecheck:runtime` for the focused typecheck, `npm run check:runtime` to confirm generated outputs are fresh without mutating the worktree, and `npm run build` only to refresh them. `check:runtime` passes `--noCheck` to `tsc`, so it no longer reports type errors (syntax errors still fail it); `typecheck:runtime` owns them, and `build` keeps its full check.
 
 `npm run check:lazy-import-boundaries` (in `npm run validate`) exists because Pi's extension loader injects the `@earendil-works/pi-coding-agent` alias only inside the jiti-loaded graph, so a dynamic `import()` into native ESM fails with `ERR_MODULE_NOT_FOUND`. Before adding a `SHARED_MODULE_ALLOWLIST` entry, verify the module is stateless: modules with mutable singleton state must not be shared across the two graphs.
