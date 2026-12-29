@@ -47,6 +47,8 @@ jobs:
           mkdir -p "${HOME}"
           node scripts/run-ci-validation.mjs --lanes=lint
 
+  # Hosted arm64 capacity frequently leaves macOS jobs unassigned (#1020).
+  # Revisit both matrices before macOS 15 Intel deprecation in August 2027.
   validation:
     name: Non-test validation (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -54,7 +56,7 @@ jobs:
       fail-fast: false
       matrix:
         # PRs already test macOS on the same code; unavailable macOS runners kept main red.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","macos-15-intel"]' || '["ubuntu-latest"]') }}
 
     steps:
       - name: Check out repository
@@ -95,7 +97,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","macos-15-intel"]' || '["ubuntu-latest"]') }}
         shard:
           - 1
           - 2
