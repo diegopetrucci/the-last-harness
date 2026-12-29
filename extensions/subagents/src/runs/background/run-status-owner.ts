@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { isSessionFileName } from "../../../../shared/session-files.ts";
 import { getArtifactPaths } from "../../shared/artifacts.ts";
 import type {
   AsyncStatus,
@@ -425,7 +426,7 @@ export function createBackgroundRunStatusOwner(
     try {
       return fs
         .readdirSync(dir)
-        .filter((name) => name.endsWith(".jsonl"))
+        .filter(isSessionFileName)
         .map((name) => path.resolve(dir, name));
     } catch {
       return [];

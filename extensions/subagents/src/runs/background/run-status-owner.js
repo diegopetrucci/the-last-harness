@@ -1,6 +1,7 @@
 // Generated from extensions/subagents/src/runs/background/run-status-owner.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { isSessionFileName } from "../../../../shared/session-files.js";
 import { getArtifactPaths } from "../../shared/artifacts.js";
 import { readStatus, resolveChildCwd } from "../../shared/utils.js";
 import { boundChildError, claimChildTerminalReason, formatProtocolOutputLimit, } from "../shared/child-protocol.js";
@@ -172,7 +173,7 @@ export function createBackgroundRunStatusOwner(input) {
         try {
             return fs
                 .readdirSync(dir)
-                .filter((name) => name.endsWith(".jsonl"))
+                .filter(isSessionFileName)
                 .map((name) => path.resolve(dir, name));
         }
         catch {
