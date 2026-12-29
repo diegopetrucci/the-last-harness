@@ -75,6 +75,7 @@ import {
   type SubagentParamsLike,
 } from "./subagent-executor.ts";
 import { createAsyncJobTracker } from "../runs/background/async-job-tracker.ts";
+import { asyncRunIdError } from "../runs/background/resume-evidence.ts";
 import { createResultWatcher } from "../runs/background/result-watcher.ts";
 import { disposeAwaitedRuns } from "../runs/background/awaited-run-registry.ts";
 import { registerSlashCommands } from "../slash/slash-commands.ts";
@@ -403,20 +404,6 @@ function parseSubagentNotifyContent(content: string): ParsedSubagentNotifyConten
   };
 }
 
-function isSafeNotifyAsyncId(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.trim().length > 0 &&
-    value.length <= 200 &&
-    !/[\\/]/.test(value) &&
-    !value.includes("..") &&
-    ![...value].some((character) => {
-      const code = character.codePointAt(0) ?? 0;
-      return code <= 0x1f || code === 0x7f || code === 0x2028 || code === 0x2029;
-    })
-  );
-}
-
 function structuredNotifyReferenceLines(details: SubagentNotifyDetails): string[] {
   const lines: string[] = [];
   if (Array.isArray(details.artifactPaths)) {
@@ -435,8 +422,8 @@ function structuredNotifyReferenceLines(details: SubagentNotifyDetails): string[
         lines.push(`Session: ${boundedReference(value)}`);
     }
   }
-  const asyncId = isSafeNotifyAsyncId(details.asyncId) ? details.asyncId : undefined;
-  if (!asyncId) return lines;
+  const asyncId = details.asyncId;
+  if (!asyncId || asyncRunIdError(asyncId)) return lines;
   lines.push(`Async id: ${asyncId}`);
   const target = details.resumeTarget as
     | { sessionPath?: unknown; index?: unknown; childCount?: unknown }

@@ -1,4 +1,5 @@
 /** Shared checks for artifact IDs and recovery hints. Resume admission also checks ownership and persisted budgets. */
+import type { SubagentResultStatus } from "../../shared/types.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -56,4 +57,42 @@ export function normalizeSessionPath(value: unknown): string | undefined {
 export function hasExistingSessionFile(value: unknown): value is string {
   const sessionPath = normalizeSessionPath(value);
   return sessionPath !== undefined && fs.existsSync(sessionPath);
+}
+
+export function isValidChildIndex(value: unknown, childCount: number): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value < childCount
+  );
+}
+
+/** Prefer failed work, then paused work, then completed work. Keep the watcher’s requester-first order for supervisor pauses. */
+export function selectResumeChild(
+  children: readonly {
+    index?: number;
+    status: SubagentResultStatus;
+    sessionPath?: unknown;
+    timedOut?: unknown;
+    timeoutOwner?: unknown;
+    terminationReason?: unknown;
+  }[],
+  childCount: number,
+  tieBreak: "index" | "watcher" = "index",
+): { index: number; sessionPath: string; childCount: number } | undefined {
+  for (const status of ["failed", "paused", "completed"] as const) {
+    let selected: { index: number; sessionPath: string; childCount: number } | undefined;
+    for (const child of children) {
+      if (child.status !== status || isRoleBudgetExhausted(child)) continue;
+      const { index, sessionPath } = child;
+      if (!isValidChildIndex(index, childCount) || (selected && selected.index <= index)) continue;
+      if (!hasExistingSessionFile(sessionPath)) continue;
+      selected = { index, sessionPath, childCount };
+      if (tieBreak === "watcher") return selected;
+    }
+    if (selected) return selected;
+  }
+  return undefined;
 }

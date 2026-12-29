@@ -12,6 +12,7 @@ import {
   listAsyncRuns,
 } from "./async-status.ts";
 import { formatDuration, formatModelThinking } from "../../shared/formatters.ts";
+import { resolveResultFileChildStatus } from "../../shared/result-formatting.ts";
 import { formatActivityLabel } from "../../shared/status-format.ts";
 import {
   ASYNC_DIR,
@@ -32,11 +33,18 @@ import {
   BUDGET_EXHAUSTION_GUIDANCE,
   hasExistingSessionFile,
   isRoleBudgetExhausted,
+  selectResumeChild,
 } from "./resume-evidence.ts";
 import { resolveSubagentRunId } from "./run-id-resolver.ts";
 import { reconcileAsyncRun } from "./stale-run-reconciler.ts";
 import { formatOwnedProcessGroupCleanup } from "../shared/process-group-cleanup.ts";
-import { formatUnreadableStatus, isAsyncStatusReadError } from "./async-status-boundary.ts";
+import {
+  canSuggestResultResume,
+  canonicalLifecycleState,
+  formatUnreadableStatus,
+  isAsyncStatusReadError,
+  resolveAsyncResultState,
+} from "./async-status-boundary.ts";
 import { formatSupervisorPauseMessage } from "../../shared/pause-messages.ts";
 import { lifecycleContinuationForIndex } from "../shared/lifecycle-state.ts";
 import {
@@ -82,6 +90,7 @@ type AsyncResultStatusData = {
     state?: string;
     success?: boolean;
     exitCode?: number | null;
+    interrupted?: boolean;
     timedOut?: boolean;
     timeoutOwner?: ExecutionTimeoutOwner;
     terminationReason?: string;
@@ -97,6 +106,7 @@ function formatResumeGuidance(
   runId: string | undefined,
   children: Array<{
     agent?: unknown;
+    status?: AsyncStatusStep["status"];
     sessionFile?: unknown;
     timedOut?: unknown;
     timeoutOwner?: unknown;
@@ -108,7 +118,12 @@ function formatResumeGuidance(
   const exhaustedChildren = children.filter(isRoleBudgetExhausted);
   const knownChildren = children
     .map((child, index) => ({ child, index }))
-    .filter(({ child }) => typeof child.agent === "string" && !isRoleBudgetExhausted(child));
+    .filter(
+      ({ child }) =>
+        typeof child.agent === "string" &&
+        child.status !== "cancelled" &&
+        !isRoleBudgetExhausted(child),
+    );
   const exhausted = runExhausted || exhaustedChildren.length > 0;
   if (!runId || knownChildren.length === 0)
     return exhausted
@@ -125,8 +140,13 @@ function formatResumeGuidance(
     if (runExhausted) return `Resume: unavailable; ${BUDGET_EXHAUSTION_GUIDANCE}`;
     return `Revive: subagent({ action: "resume", id: ${idLiteral}, message: "..." })`;
   }
-  const childWithSession = knownChildren.find(({ child }) =>
-    hasExistingSessionFile(child.sessionFile),
+  const childWithSession = selectResumeChild(
+    knownChildren.map(({ child, index }) => ({
+      index,
+      sessionPath: child.sessionFile,
+      status: child.status === "failed" || child.status === "paused" ? child.status : "completed",
+    })),
+    children.length,
   );
   if (childWithSession) {
     return `Revive child: subagent({ action: "resume", id: ${idLiteral}, index: ${childWithSession.index}, message: "..." })`;
@@ -393,7 +413,7 @@ function formatDetailedAsyncStatus(
     lines.push(
       "Resume: unavailable; this paused supervisor run already launched its continuation.",
     );
-  } else if (status.state !== "running" && status.state !== "pausing") {
+  } else if (canSuggestResultResume(canonicalLifecycleState(status.state))) {
     lines.push(
       formatResumeGuidance(
         status.runId,
@@ -420,15 +440,7 @@ function inspectAsyncResultFile(
     const raw = fs.readFileSync(resultPath, "utf-8");
     const parsed: unknown = JSON.parse(raw);
     const data = parsed as AsyncResultStatusData;
-    const status = data.success
-      ? "complete"
-      : data.state === "cancelled" || data.state === "pausing"
-        ? data.state
-        : data.state === "complete" || data.state === "completed" || data.state === "continued"
-          ? "complete"
-          : data.state === "paused" || data.exitCode === 0
-            ? "paused"
-            : "failed";
+    const status = resolveAsyncResultState(data);
     const runId = data.runId ?? data.id ?? resolvedId;
     const privacySafeResult = isProtectedPausedLifecycle({
       state: data.state,
@@ -440,7 +452,10 @@ function inspectAsyncResultFile(
       ...(privacySafeResult ? [] : [`Result: ${safeTerminalText(resultPath)}`]),
     ];
     const children = Array.isArray(data.results)
-      ? data.results
+      ? data.results.map((child) => ({
+          ...child,
+          status: resolveResultFileChildStatus(child, data.state),
+        }))
       : data.agent
         ? [
             {
@@ -452,9 +467,11 @@ function inspectAsyncResultFile(
             },
           ]
         : [];
-    lines.push(
-      formatResumeGuidance(runId, children, data.sessionFile, isRoleBudgetExhausted(data)),
-    );
+    if (canSuggestResultResume(status)) {
+      lines.push(
+        formatResumeGuidance(runId, children, data.sessionFile, isRoleBudgetExhausted(data)),
+      );
+    }
     if (data.summary)
       lines.push(
         "",

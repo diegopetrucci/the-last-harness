@@ -16,6 +16,20 @@ export function resolveSubagentResultStatus(input) {
         return input.exitCode === 0 ? "completed" : "failed";
     return "failed";
 }
+export function resolveResultFileChildStatus(result, parentState) {
+    const hasChildStatusMetadata = typeof result.success === "boolean" || typeof result.exitCode === "number";
+    const interrupted = result.interrupted === true ||
+        (result.interrupted === undefined &&
+            parentState === "paused" &&
+            result.success === false &&
+            result.exitCode === 0);
+    return resolveSubagentResultStatus({
+        interrupted,
+        success: result.success,
+        exitCode: result.exitCode ?? undefined,
+        state: !hasChildStatusMetadata && parentState !== "paused" ? parentState : undefined,
+    });
+}
 function countStatuses(children) {
     const counts = {
         completed: 0,

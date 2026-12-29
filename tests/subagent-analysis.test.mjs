@@ -27,6 +27,47 @@ function freezeDeep(value) {
 // Subagent analysis tests
 // ---------------------------------------------------------------------------
 
+test("subagent analysis merges step timings before deriving durations", async (t) => {
+  for (const explicit of [undefined, 0, 77]) {
+    const runId = "timing";
+    const entries = [sessionHeader("partial-step-timing")];
+    const snapshots = [
+      {
+        startedAt: 1000,
+        activeRuntimeMs: 30,
+        ...(explicit !== undefined ? { durationMs: explicit } : {}),
+      },
+      { endedAt: 1050 },
+      { endedAt: 1100 },
+    ];
+    for (const [index, timing] of snapshots.entries()) {
+      const telemetry = telemetryEnvelope(runId, "async");
+      telemetry.steps[0].timing = timing;
+      telemetry.timing = timing;
+      const timestamp = new Date(1000 + index).toISOString();
+      if (index === 0) {
+        entries.push(
+          assistantMessageLine(timestamp, [{ toolCallId: runId, toolName: "subagent" }]),
+          toolResultLine(timestamp, runId, "subagent", { details: { runId, telemetry } }),
+        );
+      } else {
+        entries.push(
+          messageEntry({
+            role: "custom",
+            customType: "subagent-notify",
+            timestamp,
+            details: { status: "completed", asyncId: runId, telemetry },
+          }),
+        );
+      }
+    }
+    const report = analyzeSubagentSessions([await scanSessionFile(writeFixture(t, entries))]);
+    const expected = { durationMs: explicit ?? 100, activeRuntimeMs: 30 };
+    assert.deepEqual(report.runs[0].runtime, expected);
+    assert.deepEqual(report.runs[0].steps[0].runtime, expected);
+  }
+});
+
 test("subagent analysis: deduplicates telemetry and attributes only the immediate wakeup turn", async (t) => {
   const foregroundTelemetry = telemetryEnvelope("run-foreground", "foreground", {
     agent: "code-agent",

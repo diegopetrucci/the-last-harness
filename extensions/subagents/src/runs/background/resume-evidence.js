@@ -40,3 +40,30 @@ export function hasExistingSessionFile(value) {
     const sessionPath = normalizeSessionPath(value);
     return sessionPath !== undefined && fs.existsSync(sessionPath);
 }
+export function isValidChildIndex(value, childCount) {
+    return (typeof value === "number" &&
+        Number.isFinite(value) &&
+        Number.isInteger(value) &&
+        value >= 0 &&
+        value < childCount);
+}
+export function selectResumeChild(children, childCount, tieBreak = "index") {
+    for (const status of ["failed", "paused", "completed"]) {
+        let selected;
+        for (const child of children) {
+            if (child.status !== status || isRoleBudgetExhausted(child))
+                continue;
+            const { index, sessionPath } = child;
+            if (!isValidChildIndex(index, childCount) || (selected && selected.index <= index))
+                continue;
+            if (!hasExistingSessionFile(sessionPath))
+                continue;
+            selected = { index, sessionPath, childCount };
+            if (tieBreak === "watcher")
+                return selected;
+        }
+        if (selected)
+            return selected;
+    }
+    return undefined;
+}

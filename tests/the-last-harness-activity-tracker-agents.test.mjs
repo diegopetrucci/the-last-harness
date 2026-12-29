@@ -4,7 +4,8 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJiti } from "jiti";
@@ -96,6 +97,43 @@ test("restored-event jobs read agent names from asyncDir status.json", () => {
     });
     assert.deepEqual(tracker.getSnapshot().activeAsyncJobAgents, { r9: ["scout", "reviewer"] });
     tracker.dispose();
+  });
+});
+
+test("restored agent names and awaited status come from the same file version", async () => {
+  // Native ESM imports see the simulated file change through syncBuiltinESMExports.
+  const runtime = await import("../extensions/the-last-harness/activity-tracker.js");
+  withTemp((dir) => {
+    const tracker = runtime.createTlhEffectiveActivityTracker({
+      asyncDir: dir,
+      checkPidLiveness: () => "alive",
+    });
+    tracker.beginSession(ctx);
+    const job = { runId: "r1", sessionId: "s1", pid: 123, asyncDir: join(dir, "r1") };
+    const status = { ...job, state: "running", steps: [{ agent: "before" }], awaited: false };
+    writeStatus(dir, "r1", status);
+    const read = fs.readFileSync;
+    let changed = false;
+    try {
+      fs.readFileSync = (file, ...args) => {
+        const contents = read(file, ...args);
+        if (!changed && file === join(job.asyncDir, "status.json")) {
+          changed = true;
+          writeStatus(dir, "r1", { ...status, steps: [{ agent: "after" }], awaited: true });
+        }
+        return contents;
+      };
+      syncBuiltinESMExports();
+      tracker.handleAsyncRestored({ sessionId: "s1", jobs: [job] });
+      const snapshot = tracker.getSnapshot();
+      assert.ok(changed);
+      assert.deepEqual(snapshot.activeAsyncJobAgents, { r1: ["before"] });
+      assert.equal(snapshot.awaitedAsyncJobIds, undefined);
+    } finally {
+      fs.readFileSync = read;
+      syncBuiltinESMExports();
+      tracker.dispose();
+    }
   });
 });
 

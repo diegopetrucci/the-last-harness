@@ -11,6 +11,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { parseSettingsJson } from "../shared/settings-json.js";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -100,8 +101,7 @@ export function readTlhInstallState(): TlhInstallState {
     return {};
   }
   try {
-    const parsed: unknown = JSON.parse(content);
-    return isRecord(parsed) ? parsed : {};
+    return parseSettingsJson(content) ?? {};
   } catch {
     return {};
   }

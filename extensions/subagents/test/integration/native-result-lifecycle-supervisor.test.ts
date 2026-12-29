@@ -804,7 +804,7 @@ describe("durable supervisor pause, continuation, and cancellation", () => {
       makeMinimalCtx(tempDir),
     );
     assert.match(status.content[0]?.text ?? "", /cancelled/);
-    assert.match(status.content[0]?.text ?? "", /Revive: subagent\(\{ action: "resume"/);
+    assert.doesNotMatch(status.content[0]?.text ?? "", /Revive(?: child)?:/);
   });
 
   it("fails closed without leaking raw status paths when paused-cancel status is corrupt", async () => {

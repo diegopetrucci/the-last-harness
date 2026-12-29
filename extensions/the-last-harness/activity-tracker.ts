@@ -318,23 +318,21 @@ function readStatusStepAgents(raw: Record<string, unknown>): string[] {
   });
 }
 
-/** Best-effort awaited-marker read for restored jobs; any failure means detached. */
-function readAsyncDirAwaited(asyncDir: string): boolean {
-  try {
-    const raw = JSON.parse(fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8")) as unknown;
-    return isRecord(raw) && isAwaitedRecord(raw);
-  } catch {
-    return false;
-  }
+function restoredJobFields(raw: Record<string, unknown>): Pick<SessionJob, "agents" | "awaited"> {
+  const agents = readStatusStepAgents(raw);
+  return {
+    ...(agents.length > 0 ? { agents } : {}),
+    ...(isAwaitedRecord(raw) ? { awaited: true as const } : {}),
+  };
 }
 
-/** Best-effort agent-name read for restored jobs; any failure yields no names. */
-function readAsyncDirAgentNames(asyncDir: string): string[] {
+/** A restored event can outlive its status file. Read both display fields from one snapshot. */
+function readRestoredJobFields(asyncDir: string): Pick<SessionJob, "agents" | "awaited"> {
   try {
-    const raw = JSON.parse(fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8")) as unknown;
-    return isRecord(raw) ? readStatusStepAgents(raw) : [];
+    const raw: unknown = JSON.parse(fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8"));
+    return isRecord(raw) ? restoredJobFields(raw) : {};
   } catch {
-    return [];
+    return {};
   }
 }
 
@@ -354,13 +352,11 @@ function readRestorableAsyncJob(
     return undefined;
   }
   const pid = toValidPid(raw.pid);
-  const agents = readStatusStepAgents(raw);
   return {
     runId: raw.runId,
     sessionId: raw.sessionId,
-    ...(agents.length > 0 ? { agents } : {}),
     ...(pid !== undefined ? { pid } : {}),
-    ...(isAwaitedRecord(raw) ? { awaited: true as const } : {}),
+    ...restoredJobFields(raw),
   };
 }
 
@@ -978,15 +974,12 @@ export function createTlhEffectiveActivityTracker(
         const sessionId = readNonEmptyStringField(candidate, "sessionId");
         if (!runId || !asyncDir || sessionId !== activeSessionId) continue;
         const pid = toValidPid(candidate.pid);
-        const agents = readAsyncDirAgentNames(asyncDir);
-        const awaited = readAsyncDirAwaited(asyncDir);
         restoredJobs.push({
           runId,
           asyncDir,
           sessionId,
           ...(pid !== undefined ? { pid } : {}),
-          ...(agents.length > 0 ? { agents } : {}),
-          ...(awaited ? { awaited: true as const } : {}),
+          ...readRestoredJobFields(asyncDir),
           source: "restored",
         });
       }

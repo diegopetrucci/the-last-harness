@@ -20,13 +20,19 @@
  */
 
 import type { SubagentResultChild, SubagentResultStatus } from "../../shared/types.ts";
+import {
+  canSuggestResultResume,
+  resolveAsyncResultState,
+  type CanonicalLifecycleState,
+} from "./async-status-boundary.ts";
 import type { ExecutionTimeoutOwner } from "../../agents/execution-ceiling.ts";
 import {
   asyncRunIdError,
   BUDGET_EXHAUSTION_GUIDANCE,
   hasExistingSessionFile,
   isRoleBudgetExhausted,
-  normalizeSessionPath,
+  isValidChildIndex,
+  selectResumeChild,
 } from "./resume-evidence.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -104,7 +110,7 @@ interface SubagentResult {
   id: string | null;
   runId?: string | null;
   agent: string | null;
-  success: boolean;
+  success?: boolean;
   summary: string;
   exitCode?: number;
   state?: string;
@@ -239,16 +245,6 @@ export function formatPausedActionLines(details: SubagentNotifyDetails): string[
   ];
 }
 
-function isValidChildIndex(value: unknown, childCount: number): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isFinite(value) &&
-    Number.isInteger(value) &&
-    value >= 0 &&
-    value < childCount
-  );
-}
-
 function resolveAsyncIdentifier(result: SubagentResult): string | undefined {
   return normalizeAsyncIdentifier(result.id) ?? normalizeAsyncIdentifier(result.runId);
 }
@@ -259,32 +255,17 @@ function resolveChildStatus(
   return child.status ?? (child.success === false ? "failed" : "completed");
 }
 
-function resolveOuterStatus(result: SubagentResult): SubagentNotifyDetails["status"] {
-  const summary = typeof result.summary === "string" ? result.summary : "";
-  const paused =
-    result.state === "paused" ||
-    (result.state !== "failed" &&
-      !result.success &&
-      (result.exitCode === 0 || summary.startsWith("Paused after interrupt.")));
-  if (paused) return "paused";
-  if (
-    !result.success ||
-    result.state === "failed" ||
-    (typeof result.exitCode === "number" && result.exitCode !== 0)
-  )
-    return "failed";
-  return "completed";
-}
-
-function resolveCompletionStatus(result: SubagentResult): SubagentNotifyDetails["status"] {
-  const children = Array.isArray(result.results) ? result.results : [];
-  if (children.length > 0) {
-    const statuses = children.map(resolveChildStatus);
-    if (statuses.includes("failed") || resolveOuterStatus(result) === "failed") return "failed";
-    if (statuses.includes("paused") || resolveOuterStatus(result) === "paused") return "paused";
-    return "completed";
-  }
-  return resolveOuterStatus(result);
+function resolveCompletionStatus(
+  result: SubagentResult,
+  state: CanonicalLifecycleState,
+): SubagentNotifyDetails["status"] {
+  // Notifications have a three-state vocabulary. Cancellation is a failure, never a pause.
+  const outer = state === "complete" ? "completed" : state === "paused" ? "paused" : "failed";
+  if (result.state || !Array.isArray(result.results)) return outer;
+  const statuses = result.results.map(resolveChildStatus);
+  if (statuses.includes("failed") || outer === "failed") return "failed";
+  if (statuses.includes("paused")) return "paused";
+  return outer;
 }
 
 function formatTerminalFactsBody(result: SubagentTerminalResult | undefined): string | undefined {
@@ -371,30 +352,11 @@ function resolveResumeTarget(
     const sessionPath = children[0].sessionPath ?? result.sessionFile;
     return hasExistingSessionFile(sessionPath) ? { sessionPath } : undefined;
   }
-  const statusPriority: Array<NonNullable<SubagentChildResult["status"]>> = [
-    "failed",
-    "paused",
-    "completed",
-  ];
-  const resumableChild = statusPriority
-    .map((status) =>
-      children.find(
-        (child) =>
-          !isRoleBudgetExhausted(child) &&
-          resolveChildStatus(child) === status &&
-          isValidChildIndex(child.index, childCount) &&
-          hasExistingSessionFile(child.sessionPath),
-      ),
-    )
-    .find((child) => child !== undefined);
-  const sessionPath = normalizeSessionPath(resumableChild?.sessionPath);
-  if (
-    !resumableChild ||
-    sessionPath === undefined ||
-    !isValidChildIndex(resumableChild.index, childCount)
-  )
-    return undefined;
-  return { sessionPath, index: resumableChild.index, childCount };
+  return selectResumeChild(
+    children.map((child) => ({ ...child, status: resolveChildStatus(child) })),
+    childCount,
+    result.pausedChildCount === undefined ? "index" : "watcher",
+  );
 }
 
 function collectArtifactPaths(
@@ -534,7 +496,8 @@ function sendCompletion(
 export function buildCompletionDetails(result: SubagentResult): SubagentNotifyDetails {
   const children = Array.isArray(result.results) ? result.results : [];
   const agent = boundedLabel(result.agent ?? "unknown");
-  const status = resolveCompletionStatus(result);
+  const state = resolveAsyncResultState(result);
+  const status = resolveCompletionStatus(result, state);
   const taskInfo =
     typeof result.taskIndex === "number" &&
     Number.isInteger(result.taskIndex) &&
@@ -559,7 +522,9 @@ export function buildCompletionDetails(result: SubagentResult): SubagentNotifyDe
           ? { label: "Session file", value: result.sessionFile }
           : undefined;
   const asyncId = resolveAsyncIdentifier(result);
-  const resumeTarget = resolveResumeTarget(result, asyncId);
+  const resumeTarget = canSuggestResultResume(state)
+    ? resolveResumeTarget(result, asyncId)
+    : undefined;
   const artifactPaths = collectArtifactPaths(result, children);
   const sessionPaths = collectSessionPaths(result, children);
   const factsPreview = privacySafe ? undefined : buildFacts(children);

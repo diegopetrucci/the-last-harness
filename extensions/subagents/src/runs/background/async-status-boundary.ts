@@ -109,6 +109,30 @@ export function canonicalLifecycleState(value: unknown): CanonicalLifecycleState
     : "failed";
 }
 
+/** A persisted lifecycle state outranks legacy success, exit and interrupt hints. */
+export function resolveAsyncResultState(result: {
+  state?: string;
+  success?: boolean;
+  exitCode?: number;
+  summary?: string;
+}): CanonicalLifecycleState {
+  if (typeof result.state === "string" && ROOT_STATES.has(result.state))
+    return canonicalLifecycleState(result.state);
+  if (result.success === true)
+    return typeof result.exitCode === "number" && result.exitCode !== 0 ? "failed" : "complete";
+  // Older interrupted runs persisted an unsuccessful result with a clean exit.
+  if (
+    result.exitCode === 0 ||
+    (typeof result.summary === "string" && result.summary.startsWith("Paused after interrupt."))
+  )
+    return "paused";
+  return "failed";
+}
+
+export function canSuggestResultResume(state: CanonicalLifecycleState): boolean {
+  return state === "complete" || state === "failed" || state === "paused";
+}
+
 export function canonicalLifecycleStepState(value: unknown): CanonicalLifecycleStepState {
   if (isCompletion(value)) return "complete";
   return typeof value === "string" && STEP_STATES.has(value)

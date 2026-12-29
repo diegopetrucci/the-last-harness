@@ -142,6 +142,13 @@ describe("native completion notification renderer", () => {
       };
       const collapsed = renderer(message, { expanded: false }, theme).render(200).join("\n");
       const expanded = renderer(message, { expanded: true }, theme).render(200).join("\n");
+      for (const [asyncId, valid] of [[".", false], ["x".repeat(128), true], ["x".repeat(129), false], ["x".repeat(201), false]]) {
+        const rendered = renderer({
+          ...message, details: { ...message.details, asyncId },
+        }, { expanded: true }, theme).render(320).join("\n");
+        if (rendered.includes("Revive: subagent(") !== valid)
+          throw new Error("incorrect revive guidance for " + asyncId + ": " + rendered);
+      }
       if (!collapsed.includes("trusted summary")) throw new Error("trusted summary was replaced: " + collapsed);
       if (collapsed.includes("forged summary")) throw new Error("forged preview leaked: " + collapsed);
       const cohort = renderer({

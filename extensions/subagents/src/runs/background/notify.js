@@ -1,5 +1,6 @@
 // Generated from extensions/subagents/src/runs/background/notify.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { asyncRunIdError, BUDGET_EXHAUSTION_GUIDANCE, hasExistingSessionFile, isRoleBudgetExhausted, normalizeSessionPath, } from "./resume-evidence.js";
+import { canSuggestResultResume, resolveAsyncResultState, } from "./async-status-boundary.js";
+import { asyncRunIdError, BUDGET_EXHAUSTION_GUIDANCE, hasExistingSessionFile, isRoleBudgetExhausted, isValidChildIndex, selectResumeChild, } from "./resume-evidence.js";
 import { SUBAGENT_ASYNC_COMPLETE_EVENT, } from "../../shared/types.js";
 import { isProtectedPausedLifecycle } from "../shared/lifecycle-privacy.js";
 import { normalizeSubagentRunTelemetry, } from "../../shared/telemetry.js";
@@ -96,44 +97,22 @@ export function formatPausedActionLines(details) {
         `Cancel: subagent({ action: "interrupt", ${args} })`,
     ];
 }
-function isValidChildIndex(value, childCount) {
-    return (typeof value === "number" &&
-        Number.isFinite(value) &&
-        Number.isInteger(value) &&
-        value >= 0 &&
-        value < childCount);
-}
 function resolveAsyncIdentifier(result) {
     return normalizeAsyncIdentifier(result.id) ?? normalizeAsyncIdentifier(result.runId);
 }
 function resolveChildStatus(child) {
     return child.status ?? (child.success === false ? "failed" : "completed");
 }
-function resolveOuterStatus(result) {
-    const summary = typeof result.summary === "string" ? result.summary : "";
-    const paused = result.state === "paused" ||
-        (result.state !== "failed" &&
-            !result.success &&
-            (result.exitCode === 0 || summary.startsWith("Paused after interrupt.")));
-    if (paused)
-        return "paused";
-    if (!result.success ||
-        result.state === "failed" ||
-        (typeof result.exitCode === "number" && result.exitCode !== 0))
+function resolveCompletionStatus(result, state) {
+    const outer = state === "complete" ? "completed" : state === "paused" ? "paused" : "failed";
+    if (result.state || !Array.isArray(result.results))
+        return outer;
+    const statuses = result.results.map(resolveChildStatus);
+    if (statuses.includes("failed") || outer === "failed")
         return "failed";
-    return "completed";
-}
-function resolveCompletionStatus(result) {
-    const children = Array.isArray(result.results) ? result.results : [];
-    if (children.length > 0) {
-        const statuses = children.map(resolveChildStatus);
-        if (statuses.includes("failed") || resolveOuterStatus(result) === "failed")
-            return "failed";
-        if (statuses.includes("paused") || resolveOuterStatus(result) === "paused")
-            return "paused";
-        return "completed";
-    }
-    return resolveOuterStatus(result);
+    if (statuses.includes("paused"))
+        return "paused";
+    return outer;
 }
 function formatTerminalFactsBody(result) {
     const attempts = result?.facts.attempts;
@@ -214,23 +193,7 @@ function resolveResumeTarget(result, asyncId) {
         const sessionPath = children[0].sessionPath ?? result.sessionFile;
         return hasExistingSessionFile(sessionPath) ? { sessionPath } : undefined;
     }
-    const statusPriority = [
-        "failed",
-        "paused",
-        "completed",
-    ];
-    const resumableChild = statusPriority
-        .map((status) => children.find((child) => !isRoleBudgetExhausted(child) &&
-        resolveChildStatus(child) === status &&
-        isValidChildIndex(child.index, childCount) &&
-        hasExistingSessionFile(child.sessionPath)))
-        .find((child) => child !== undefined);
-    const sessionPath = normalizeSessionPath(resumableChild?.sessionPath);
-    if (!resumableChild ||
-        sessionPath === undefined ||
-        !isValidChildIndex(resumableChild.index, childCount))
-        return undefined;
-    return { sessionPath, index: resumableChild.index, childCount };
+    return selectResumeChild(children.map((child) => ({ ...child, status: resolveChildStatus(child) })), childCount, result.pausedChildCount === undefined ? "index" : "watcher");
 }
 function collectArtifactPaths(result, children) {
     if (isProtectedPausedLifecycle(result))
@@ -348,7 +311,8 @@ function sendCompletion(pi, details, options = { triggerTurn: true }) {
 export function buildCompletionDetails(result) {
     const children = Array.isArray(result.results) ? result.results : [];
     const agent = boundedLabel(result.agent ?? "unknown");
-    const status = resolveCompletionStatus(result);
+    const state = resolveAsyncResultState(result);
+    const status = resolveCompletionStatus(result, state);
     const taskInfo = typeof result.taskIndex === "number" &&
         Number.isInteger(result.taskIndex) &&
         typeof result.totalTasks === "number" &&
@@ -369,7 +333,9 @@ export function buildCompletionDetails(result) {
                     ? { label: "Session file", value: result.sessionFile }
                     : undefined;
     const asyncId = resolveAsyncIdentifier(result);
-    const resumeTarget = resolveResumeTarget(result, asyncId);
+    const resumeTarget = canSuggestResultResume(state)
+        ? resolveResumeTarget(result, asyncId)
+        : undefined;
     const artifactPaths = collectArtifactPaths(result, children);
     const sessionPaths = collectSessionPaths(result, children);
     const factsPreview = privacySafe ? undefined : buildFacts(children);
