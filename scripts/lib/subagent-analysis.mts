@@ -283,6 +283,18 @@ export function analyzeSubagentSessions(
   let currentEntryIndex: number | undefined;
 
   let telemetryArrival = 0;
+  const entryFirstScans = new Map<string, number>();
+
+  /** Forking copies entries, id and timestamp included, into another session file. */
+  function isCopiedEntry(): boolean {
+    if (currentEntryIndex === undefined) return false;
+    const entry = scanResults[currentScanIndex]?.entries[currentEntryIndex];
+    if (entry?.id === undefined || entry.timestamp === undefined) return false;
+    const key = tupleKey(entry.id, entry.timestamp);
+    const firstScan = entryFirstScans.get(key);
+    if (firstScan === undefined) entryFirstScans.set(key, currentScanIndex);
+    return firstScan !== undefined && firstScan !== currentScanIndex;
+  }
 
   function addTelemetry(raw: unknown, sourceKind: string): NormalizedTelemetry | undefined {
     counters.telemetryRecordsObserved++;
@@ -307,6 +319,8 @@ export function analyzeSubagentSessions(
     const run = ensureRun(normalized.run.id);
     run.sourceKinds.add(sourceKind);
     run.telemetryRecordCount++;
+    // A copy would take the later file's position and override newer evidence.
+    if (isCopiedEntry()) return normalized;
     // Unpositioned snapshots sort after positioned ones within the same pass.
     const order = { scan: currentScanIndex, entry: currentEntryIndex ?? Infinity };
     const entry = { telemetry: normalized, order, arrival: telemetryArrival++ };
