@@ -3,6 +3,7 @@ import { execSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { parseSettingsJson } from "../../../shared/settings-json.js";
 import { getLegacyGlobalAgentsDir, hasCustomPiAgentDir, isGlobalAgentsDir, } from "../shared/profile.js";
 import { getAgentDir, getProjectConfigDir } from "../shared/utils.js";
 const skillCache = new Map();
@@ -31,27 +32,29 @@ function isJsonValue(value) {
         return false;
     return Object.values(value).every(isJsonValue);
 }
-function readOptionalJsonFile(filePath, label) {
+function readOptionalJsonFile(filePath, label, parse) {
     try {
-        const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8"));
-        return isJsonValue(parsed) ? parsed : null;
+        return parse(fs.readFileSync(filePath, "utf-8"));
     }
     catch (error) {
         const code = typeof error === "object" && error !== null && "code" in error
             ? error.code
             : undefined;
         if (code === "ENOENT")
-            return null;
+            return undefined;
         const message = error instanceof Error ? error.message : String(error);
         throw new Error(`Failed to read ${label} '${filePath}': ${message}`, {
             cause: error,
         });
     }
 }
-function readJsonFileBestEffort(filePath) {
+function parsePackageManifest(text) {
+    const parsed = JSON.parse(text);
+    return isJsonValue(parsed) ? parsed : null;
+}
+function readPackageManifestBestEffort(filePath) {
     try {
-        const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8"));
-        return isJsonValue(parsed) ? parsed : null;
+        return parsePackageManifest(fs.readFileSync(filePath, "utf-8"));
     }
     catch {
         return null;
@@ -60,8 +63,8 @@ function readJsonFileBestEffort(filePath) {
 function extractSkillPathsFromPackageRoot(packageRoot, source, bestEffort = false) {
     const packageJsonPath = path.join(packageRoot, "package.json");
     const pkg = bestEffort
-        ? readJsonFileBestEffort(packageJsonPath)
-        : readOptionalJsonFile(packageJsonPath, "package manifest");
+        ? readPackageManifestBestEffort(packageJsonPath)
+        : readOptionalJsonFile(packageJsonPath, "package manifest", parsePackageManifest);
     if (!pkg || typeof pkg !== "object" || Array.isArray(pkg))
         return [];
     const pi = pkg.pi;
@@ -138,26 +141,13 @@ function collectInstalledPackageSkillPaths(cwd, agentDir) {
     }
     return results;
 }
-function collectSettingsSkillPaths(cwd, agentDir) {
+function readSkillSettings(base, scope) {
+    const settings = readOptionalJsonFile(path.join(base, "settings.json"), "skills settings file", parseSettingsJson);
+    return { base, scope, skills: settings?.skills, packages: settings?.packages };
+}
+function collectSettingsSkillPaths(settings) {
     const results = [];
-    const projectConfigDir = getProjectConfigDir(cwd);
-    const settingsFiles = [
-        {
-            file: path.join(projectConfigDir, "settings.json"),
-            base: projectConfigDir,
-            source: "project-settings",
-        },
-        {
-            file: path.join(agentDir, "settings.json"),
-            base: agentDir,
-            source: "user-settings",
-        },
-    ];
-    for (const { file, base, source } of settingsFiles) {
-        const settings = readOptionalJsonFile(file, "skills settings file");
-        if (!settings || typeof settings !== "object" || Array.isArray(settings))
-            continue;
-        const skills = settings.skills;
+    for (const { base, scope, skills } of settings) {
         if (!Array.isArray(skills))
             continue;
         for (const entry of skills) {
@@ -170,7 +160,7 @@ function collectSettingsSkillPaths(cwd, agentDir) {
             else if (!path.isAbsolute(resolved)) {
                 resolved = path.resolve(base, resolved);
             }
-            results.push({ path: resolved, source });
+            results.push({ path: resolved, source: `${scope}-settings` });
         }
     }
     return results;
@@ -260,22 +250,9 @@ function resolveSettingsPackageRoot(source, baseDir) {
     }
     return undefined;
 }
-function collectSettingsPackageSkillPaths(cwd, agentDir) {
-    const projectConfigDir = getProjectConfigDir(cwd);
-    const settingsFiles = [
-        {
-            file: path.join(projectConfigDir, "settings.json"),
-            base: projectConfigDir,
-            source: "project-package",
-        },
-        { file: path.join(agentDir, "settings.json"), base: agentDir, source: "user-package" },
-    ];
+function collectSettingsPackageSkillPaths(settings) {
     const results = [];
-    for (const { file, base, source } of settingsFiles) {
-        const settings = readOptionalJsonFile(file, "skills settings file");
-        if (!settings || typeof settings !== "object" || Array.isArray(settings))
-            continue;
-        const packages = settings.packages;
+    for (const { base, scope, packages } of settings) {
         if (!Array.isArray(packages))
             continue;
         for (const entry of packages) {
@@ -291,7 +268,7 @@ function collectSettingsPackageSkillPaths(cwd, agentDir) {
             const packageRoot = resolveSettingsPackageRoot(packageSource, base);
             if (!packageRoot)
                 continue;
-            results.push(...extractSkillPathsFromPackageRoot(packageRoot, source));
+            results.push(...extractSkillPathsFromPackageRoot(packageRoot, `${scope}-package`));
         }
     }
     return results;
@@ -300,6 +277,10 @@ function buildSkillPaths(cwd, agentDir) {
     const projectConfigDir = getProjectConfigDir(cwd);
     const legacyGlobalAgentsDir = getLegacyGlobalAgentsDir();
     const projectLegacyAgentsDir = path.join(cwd, ".agents");
+    const settings = [
+        readSkillSettings(projectConfigDir, "project"),
+        readSkillSettings(agentDir, "user"),
+    ];
     const skillPaths = [
         { path: path.join(projectConfigDir, "skills"), source: "project" },
         ...(hasCustomPiAgentDir() && isGlobalAgentsDir(projectLegacyAgentsDir)
@@ -310,9 +291,9 @@ function buildSkillPaths(cwd, agentDir) {
             ? [{ path: path.join(legacyGlobalAgentsDir, "skills"), source: "user" }]
             : []),
         ...collectInstalledPackageSkillPaths(cwd, agentDir),
-        ...collectSettingsPackageSkillPaths(cwd, agentDir),
+        ...collectSettingsPackageSkillPaths(settings),
         ...extractSkillPathsFromPackageRoot(cwd, "project-package"),
-        ...collectSettingsSkillPaths(cwd, agentDir),
+        ...collectSettingsSkillPaths(settings),
         { path: path.join(cwd, ".claude", "skills"), source: "project-claude" },
         { path: path.join(os.homedir(), ".claude", "skills"), source: "user-claude" },
     ];
