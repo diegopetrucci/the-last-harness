@@ -38,3 +38,5 @@ validate-changed.mjs
 runtime-typescript.mjs
 validation-checks.mjs
 check-changelog-release-only.mjs
+check-cloud-runner.mjs
+cloud-run.sh

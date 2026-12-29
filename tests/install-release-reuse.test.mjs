@@ -10,6 +10,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -302,7 +303,13 @@ const DOUBTS = {
   },
   "a changed mode of node_modules itself": {
     ref: "v1.1.0",
-    prepare: ({ targetDir }) => chmodSync(join(targetDir, "node_modules"), 0o700),
+    prepare({ targetDir }) {
+      const dir = join(targetDir, "node_modules");
+      const before = statSync(dir).mode & 0o777;
+      // With umask 0077 the fixture already starts at 0700.
+      chmodSync(dir, before === 0o700 ? 0o750 : 0o700);
+      assert.notEqual(statSync(dir).mode & 0o777, before);
+    },
   },
   "a node_modules that is a link": {
     ref: "v1.1.0",
