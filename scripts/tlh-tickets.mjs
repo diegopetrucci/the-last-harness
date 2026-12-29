@@ -1133,7 +1133,12 @@ function commandEnable(args, plan, initial, agentDir) {
         throw new Error("Refusing to enable tk integration because no valid tk command was found");
     }
     const requested = args.installPath || args.commandArgs[0];
-    const userChosen = Boolean(requested) && !samePathForCompare(validPath, managedTkTargetPath(args, agentDir));
+    const configured = configuredInstallPath(initial.settings);
+    const keepsUserChoice = initial.settings.tlh?.tickets?.installPathSource === "user" &&
+        configured !== undefined &&
+        samePathForCompare(validPath, configured);
+    const userChosen = (Boolean(requested) || keepsUserChoice) &&
+        !samePathForCompare(validPath, managedTkTargetPath(args, agentDir));
     setTicketsEnabled(args, plan, initial, validPath, undefined, userChosen);
     log(args, `${args.dryRun ? "Would enable" : "Enabled"} tk integration for the tlh profile.`);
 }

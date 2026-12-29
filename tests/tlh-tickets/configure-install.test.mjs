@@ -535,7 +535,7 @@ function userTkFixture(settingsTickets, { validUser = true } = {}) {
   return { fixture, settings, userTk, fetchSentinel, run, checksum: archive.checksum };
 }
 
-test("enable --install-path records user source; enable without path clears it", () => {
+test("enable --install-path records user source; enable without path keeps it", () => {
   const fixture = tempFixture();
   const settings = join(fixture.agent, "settings.json");
   const userTk = join(fixture.external, "tk");
@@ -549,12 +549,57 @@ test("enable --install-path records user source; enable without path clears it",
   assert.equal(written.tlh.tickets.installPath, userTk);
   assert.equal(written.tlh.tickets.installPathSource, "user");
 
-  const cleared = runTickets(["--settings", settings, "--agent-dir", fixture.agent, "enable"], {
+  const repeated = runTickets(["--settings", settings, "--agent-dir", fixture.agent, "enable"], {
     env: { HOME: fixture.home, PATH: "" },
   });
-  assert.equal(cleared.status, 0, cleared.stderr);
+  assert.equal(repeated.status, 0, repeated.stderr);
   written = JSON.parse(readFileSync(settings, "utf8"));
+  assert.equal(written.tlh.tickets.installPath, userTk);
+  assert.equal(written.tlh.tickets.installPathSource, "user");
+});
+
+function enableWithManagedCopy(userTkOptions, extraArgs = () => []) {
+  const context = userTkFixture({ installPathSource: "user" }, userTkOptions);
+  const { fixture, settings } = context;
+  const target = join(fixture.agent, "bin", "tk");
+  mkdirSync(dirname(target), { recursive: true });
+  writeValidTkLikeCommand(target);
+  const result = runTickets(
+    ["--settings", settings, "--agent-dir", fixture.agent, ...extraArgs(target), "enable"],
+    { env: { HOME: fixture.home, PATH: "" } },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const written = JSON.parse(readFileSync(settings, "utf8"));
+  return { target, written };
+}
+
+test("enable without path drops user source when the saved custom tk is invalid", () => {
+  const { target, written } = enableWithManagedCopy({ validUser: false });
+  assert.equal(written.tlh.tickets.installPath, target);
   assert.equal(written.tlh.tickets.installPathSource, undefined);
+});
+
+test("enable --install-path with the managed target drops user source", () => {
+  const { target, written } = enableWithManagedCopy({}, (managed) => ["--install-path", managed]);
+  assert.equal(written.tlh.tickets.installPath, target);
+  assert.equal(written.tlh.tickets.installPathSource, undefined);
+});
+
+test("configure-install after a repeated enable keeps the custom tk", () => {
+  const { fixture, settings, userTk, fetchSentinel, run } = userTkFixture({
+    installPathSource: "user",
+  });
+  const enabled = runTickets(["--settings", settings, "--agent-dir", fixture.agent, "enable"], {
+    env: { HOME: fixture.home, PATH: "" },
+  });
+  assert.equal(enabled.status, 0, enabled.stderr);
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(fetchSentinel), false);
+  assert.equal(existsSync(join(fixture.agent, "bin", "tk")), false);
+  const written = JSON.parse(readFileSync(settings, "utf8"));
+  assert.equal(written.tlh.tickets.installPath, userTk);
+  assert.equal(written.tlh.tickets.installPathSource, "user");
 });
 
 test("configure-install keeps a valid user-chosen tk without installing", () => {
