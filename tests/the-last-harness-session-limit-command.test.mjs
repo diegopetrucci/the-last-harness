@@ -1100,3 +1100,50 @@ test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} reports only the current file when n
   assert.deepEqual(parsed, [current]);
   assert.ok(!parsed.includes(unrelated));
 });
+
+test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} keeps entry ids so forked copies count once`, async (t) => {
+  const sessionsRoot = join(makeTempDir("tlh-slr-fork-", t), "sessions");
+  const projPath = join(sessionsRoot, "--Users-foo-my-project--");
+  mkdirSync(projPath, { recursive: true });
+  const timestamp = "2026-05-01T12:00:00.000Z";
+  const usage = { input: 8854, output: 80 };
+  const entries = [
+    {
+      type: "message",
+      id: "entry-1",
+      timestamp,
+      message: { role: "assistant", usage },
+    },
+    { type: "message", id: "entry-2", timestamp, message: { role: "toolResult", usage } },
+    { type: "usage", id: "entry-3", timestamp, usage },
+  ];
+  for (const name of ["original", "fork"]) {
+    const lines = [{ type: "session", id: name, timestamp }, ...entries];
+    writeFileSync(
+      join(projPath, `${name}.jsonl`),
+      lines.map((line) => JSON.stringify(line)).join("\n"),
+    );
+  }
+
+  let openedPath;
+  const handler = createSessionLimitReportCommandHandler(createPiHarness(), {
+    openReport: async (path) => {
+      openedPath = path;
+    },
+    // The files were just written, so the window must cover their real mtime.
+    now: () => new Date(),
+    getSnapshot: () =>
+      makeSnapshot({
+        windows: {
+          session: { resetsAt: "2026-05-01T15:00:00.000Z", durationMs: 5 * 60 * 60 * 1000 },
+        },
+      }),
+  });
+  const { ctx } = createCommandContext({ sessionDir: projPath, sessionsRoot });
+
+  await handler("", ctx);
+
+  const html = readFileSync(openedPath, "utf8");
+  assert.match(html, /26,802/); // three entries of 8,934 tokens
+  assert.doesNotMatch(html, /53,604/);
+});

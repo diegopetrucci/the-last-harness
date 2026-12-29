@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createJiti } from "jiti";
+
+import { makeTempDir } from "./test-fixture-helpers.mjs";
 
 const jiti = createJiti(import.meta.url);
 const { aggregateSessionUsage, decodeProjectDirName } = await jiti.import(
   "../extensions/the-last-harness/session-limit-report-aggregator.ts",
+);
+const { discoverSessionFiles, parseSessionJsonl } = await jiti.import(
+  "../extensions/the-last-harness/session-limit-report-scan.ts",
 );
 
 // ---------------------------------------------------------------------------
@@ -786,4 +794,145 @@ test("aggregateSessionUsage: toolResult usage counts as non-turn spend", () => {
   assert.equal(row.windowTotals.totalTokens, 400);
   assert.equal(row.windowTotals.turns, 1);
   assert.equal(row.windowTotals.assistantMessages, 1);
+});
+
+// ---------------------------------------------------------------------------
+// aggregateSessionUsage — forked sessions
+// ---------------------------------------------------------------------------
+
+const FORK_FILE = `${PROJECT_PATH}/20260501_fork.jsonl`;
+
+function withId(id, entry) {
+  return { ...entry, id };
+}
+
+function sessionFileInput(filePath, headerTs, entries) {
+  return {
+    filePath,
+    entries: [{ type: "session", id: filePath, timestamp: headerTs }, ...entries],
+    malformedLineCount: 0,
+  };
+}
+
+test("aggregateSessionUsage: copied entries count once and belong to the original session", () => {
+  const spend = { input: 10, output: 0, costTotal: 1 };
+  const usage = { input: 10, output: 0, cost: { total: 1 } };
+  const shared = [
+    modelChange("anthropic", "claude-test"),
+    withId("a1", assistantMsg(TS_INSIDE, spend)),
+    withId("a2", assistantMsgNoUsage(TS_INSIDE)),
+    withId("t1", {
+      type: "message",
+      timestamp: TS_INSIDE,
+      message: { role: "toolResult", usage },
+    }),
+    withId("u1", { type: "usage", timestamp: TS_INSIDE, usage }),
+  ];
+  const original = sessionFileInput(PRIMARY_FILE, "2026-05-01T10:00:00.000Z", shared);
+  const fork = sessionFileInput(FORK_FILE, "2026-05-01T11:00:00.000Z", [
+    ...shared,
+    withId("a3", assistantMsg(TS_INSIDE, spend)),
+  ]);
+
+  for (const files of [
+    [original, fork],
+    [fork, original],
+  ]) {
+    const result = aggregateSessionUsage(WINDOW, SESSIONS_ROOT, files);
+    const rowOf = (file) => result.rows.find((row) => row.filePath === file.filePath);
+    assert.equal(result.grandTotals.totalTokens, 40);
+    assert.equal(result.grandTotals.costUsd, 4);
+    assert.equal(result.grandTotals.turns, 3);
+    assert.equal(rowOf(original).windowTotals.totalTokens, 30);
+    assert.deepEqual(rowOf(original).coverage, {
+      assistantMessages: 2,
+      withUsage: 1,
+      withoutUsage: 1,
+    });
+    assert.equal(rowOf(fork).windowTotals.totalTokens, 10);
+    assert.equal(rowOf(fork).windowTotals.turns, 1);
+    assert.deepEqual(rowOf(fork).coverage, {
+      assistantMessages: 1,
+      withUsage: 1,
+      withoutUsage: 0,
+    });
+    // model_change in the copied prefix still attributes the fork's new response.
+    assert.deepEqual(
+      rowOf(fork).providerTotals.map((totals) => totals.provider),
+      ["anthropic"],
+    );
+    assert.equal(result.caveats.length, 1);
+  }
+});
+
+test("aggregateSessionUsage: files without a valid header timestamp are visited last", () => {
+  const entries = [withId("a1", assistantMsg(TS_INSIDE))];
+  for (const headerTs of [undefined, "not-a-date"]) {
+    const result = aggregateSessionUsage(WINDOW, SESSIONS_ROOT, [
+      sessionFileInput(FORK_FILE, headerTs, entries),
+      sessionFileInput(PRIMARY_FILE, "2026-05-01T10:00:00.000Z", entries),
+    ]);
+    assert.equal(result.rows[0].filePath, PRIMARY_FILE);
+    assert.equal(result.grandTotals.totalTokens, 150);
+  }
+});
+
+test("aggregateSessionUsage: sharing only an id or only a timestamp is not a copy", () => {
+  const result = aggregateSessionUsage(WINDOW, SESSIONS_ROOT, [
+    sessionFileInput(PRIMARY_FILE, TS_AT_START, [
+      withId("a1", assistantMsg(TS_INSIDE)),
+      assistantMsg(TS_INSIDE),
+    ]),
+    sessionFileInput(FORK_FILE, TS_AT_START, [
+      withId("a1", assistantMsg(TS_AT_END)),
+      withId("a2", assistantMsg(TS_INSIDE)),
+      assistantMsg(TS_INSIDE),
+    ]),
+  ]);
+  assert.equal(result.grandTotals.totalTokens, 750);
+  assert.equal(result.grandTotals.turns, 5);
+});
+
+test("aggregateSessionUsage: a real createBranchedSession fork does not double spend", async (t) => {
+  const root = makeTempDir("tlh-slr-fork-", t);
+  const sessionsRoot = join(root, "sessions");
+  const projectDir = join(sessionsRoot, "project");
+  mkdirSync(projectDir, { recursive: true });
+  const manager = SessionManager.create(root, projectDir);
+  const now = Date.now();
+  const window = { startMs: now - 1000, endMs: now + 60_000 };
+  const respond = () =>
+    manager.appendMessage({
+      role: "assistant",
+      content: [{ type: "text", text: "answer" }],
+      api: "anthropic-messages",
+      provider: "anthropic",
+      model: "test",
+      usage: {
+        input: 100,
+        output: 10,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 110,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 1 },
+      },
+      stopReason: "stop",
+      timestamp: Date.now(),
+    });
+  const totalTokens = async () => {
+    const { files } = discoverSessionFiles(sessionsRoot, window.startMs);
+    const parsed = await Promise.all(
+      files.map(async (filePath) => ({ filePath, ...(await parseSessionJsonl(filePath)) })),
+    );
+    return aggregateSessionUsage(window, sessionsRoot, parsed).grandTotals.totalTokens;
+  };
+
+  manager.appendMessage({ role: "user", content: "prompt", timestamp: now });
+  respond();
+  manager.createBranchedSession(manager.getLeafId());
+  assert.equal(discoverSessionFiles(sessionsRoot, window.startMs).files.length, 2);
+  assert.equal(await totalTokens(), 110);
+
+  respond();
+  assert.equal(await totalTokens(), 220);
 });

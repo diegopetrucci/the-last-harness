@@ -171,7 +171,7 @@ export function createSessionLimitReportCommandHandler(
 
 /** Keep only session metadata and usage attribution, never transcript or summary text. */
 function slimEntry(entry: RawSessionEntry): RawSessionEntry | undefined {
-  const { type, timestamp } = entry;
+  const { type, id, timestamp } = entry;
   if (type === "session" || type === "session_info" || type === "model_change") {
     return entry;
   }
@@ -179,11 +179,12 @@ function slimEntry(entry: RawSessionEntry): RawSessionEntry | undefined {
     const { role, usage, provider, model } = entry.message;
     // Keep assistants without usage for coverage, but tools only contribute spend.
     if (role === "assistant" || (role === "toolResult" && usage != null)) {
-      return { type, timestamp, message: { role, usage, provider, model } };
+      return { type, id, timestamp, message: { role, usage, provider, model } };
     }
   }
   if (type === "usage" || type === "branch_summary" || type === "compaction") {
-    return { type, timestamp, usage: entry.usage, provider: entry.provider, model: entry.model };
+    const { usage, provider, model } = entry;
+    return { type, id, timestamp, usage, provider, model };
   }
   return undefined;
 }

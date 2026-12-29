@@ -6,10 +6,19 @@ export function aggregateSessionUsage(window, sessionsRoot, parsedFiles, scanCav
     const caveats = [...scanCaveats];
     const providerTotalsMap = new Map();
     const grandTotals = createUsageTotals();
-    const rows = [];
-    for (const file of parsedFiles) {
-        const row = aggregateFile(window, sessionsRoot, file, caveats);
-        rows.push(row);
+    const seenEntries = new Set();
+    const visited = parsedFiles
+        .map((file, index) => ({ file, index, startedMs: headerStartMs(file) }))
+        .sort((a, b) => (a.startedMs === b.startedMs ? 0 : a.startedMs < b.startedMs ? -1 : 1))
+        .map(({ file, index }) => {
+        const fileCaveats = [];
+        const row = aggregateFile(window, sessionsRoot, file, fileCaveats, seenEntries);
+        return { index, row, fileCaveats };
+    })
+        .sort((a, b) => a.index - b.index);
+    const rows = visited.map(({ row }) => row);
+    caveats.push(...visited.flatMap(({ fileCaveats }) => fileCaveats));
+    for (const row of rows) {
         for (const pt of row.providerTotals) {
             const existing = providerTotalsMap.get(pt.provider);
             if (existing) {
@@ -29,7 +38,21 @@ export function aggregateSessionUsage(window, sessionsRoot, parsedFiles, scanCav
     const perProviderTotals = [...providerTotalsMap.values()].sort((a, b) => b.usage.totalTokens - a.usage.totalTokens);
     return { rows, perProviderTotals, grandTotals, caveats };
 }
-function aggregateFile(window, sessionsRoot, file, caveats) {
+function headerStartMs(file) {
+    const timestamp = file.entries.find((entry) => entry.type === "session")?.timestamp;
+    const ms = typeof timestamp === "string" ? Date.parse(timestamp) : NaN;
+    return Number.isFinite(ms) ? ms : Infinity;
+}
+function isCopiedEntry(entry, seenEntries) {
+    if (typeof entry.id !== "string")
+        return false;
+    const key = JSON.stringify([entry.id, entry.timestamp]);
+    if (seenEntries.has(key))
+        return true;
+    seenEntries.add(key);
+    return false;
+}
+function aggregateFile(window, sessionsRoot, file, caveats, seenEntries) {
     const { filePath, entries, malformedLineCount } = file;
     const fileKind = classifyFileKind(filePath, sessionsRoot);
     let sessionId;
@@ -84,6 +107,8 @@ function aggregateFile(window, sessionsRoot, file, caveats) {
             if (!Number.isFinite(entryTs) || entryTs < window.startMs || entryTs > window.endMs) {
                 continue;
             }
+            if (isCopiedEntry(entry, seenEntries))
+                continue;
             const usage = normalizeUsage(nonTurnSource.usage);
             if (usage) {
                 const src = nonTurnSource;
@@ -116,6 +141,8 @@ function aggregateFile(window, sessionsRoot, file, caveats) {
         if (!Number.isFinite(entryTs) || entryTs < window.startMs || entryTs > window.endMs) {
             continue;
         }
+        if (isCopiedEntry(entry, seenEntries))
+            continue;
         coverage.assistantMessages += 1;
         const usage = normalizeUsage(message.usage);
         if (usage) {

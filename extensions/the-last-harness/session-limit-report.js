@@ -101,18 +101,19 @@ export function createSessionLimitReportCommandHandler(_pi, dependencies = {}) {
     };
 }
 function slimEntry(entry) {
-    const { type, timestamp } = entry;
+    const { type, id, timestamp } = entry;
     if (type === "session" || type === "session_info" || type === "model_change") {
         return entry;
     }
     if (type === "message" && isRecord(entry.message)) {
         const { role, usage, provider, model } = entry.message;
         if (role === "assistant" || (role === "toolResult" && usage != null)) {
-            return { type, timestamp, message: { role, usage, provider, model } };
+            return { type, id, timestamp, message: { role, usage, provider, model } };
         }
     }
     if (type === "usage" || type === "branch_summary" || type === "compaction") {
-        return { type, timestamp, usage: entry.usage, provider: entry.provider, model: entry.model };
+        const { usage, provider, model } = entry;
+        return { type, id, timestamp, usage, provider, model };
     }
     return undefined;
 }
