@@ -95,6 +95,20 @@ function applyProject(value, project = value.project) {
   ]);
 }
 
+// Use real settings and config files for the data matrix. Keep the CLI for
+// option handling, output redaction, project selection and repeated invocations.
+function applyMigration(value, projectDirs = [], hooks) {
+  return runMcpAdapterMigration({
+    settingsPath: value.settings,
+    defaultExtensionsPath: defaultExtensions,
+    projectDirs,
+    apply: true,
+    acknowledgeUnverifiedMcpConfigs: true,
+    homeDir: value.home,
+    hooks,
+  });
+}
+
 function writeLegacy(
   path,
   body = '{\n  // legacy JSONC\n  "mcpServers": {\n    "docs": { "command": "node", "args": ["server.js"] }\n  }\n}\n',
@@ -203,9 +217,9 @@ test("v3 and unknown pins remain manual and never activate the legacy file", () 
     const value = fixture();
     writeLegacySettings(value.settings, source);
     writeLegacy(value.globalLegacy);
-    const result = runDefaults(value, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-    assert.notEqual(result.status, 0, source);
-    assert.match(result.stdout, /MANUAL/);
+    const result = applyMigration(value);
+    assert.equal(result.exitCode, 1, source);
+    assert.match(result.output, /MANUAL/);
     assert.equal(existsSync(value.globalNative), false);
     const escapedSource = source.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     assert.match(readFileSync(value.settings, "utf8"), new RegExp(escapedSource));
@@ -232,9 +246,9 @@ test("native-only fields, malformed JSONC, and nonidentical targets refuse the w
     const value = fixture();
     writeLegacySettings(value.settings);
     writeLegacy(value.globalLegacy, item.body);
-    const result = runDefaults(value, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-    assert.notEqual(result.status, 0);
-    assert.match(result.stdout, item.reason);
+    const result = applyMigration(value);
+    assert.equal(result.exitCode, 1);
+    assert.match(result.output, item.reason);
     assert.equal(existsSync(value.globalNative), false);
     assert.match(readFileSync(value.settings, "utf8"), /2\.36\.0/);
   }
@@ -243,9 +257,9 @@ test("native-only fields, malformed JSONC, and nonidentical targets refuse the w
   writeLegacySettings(value.settings);
   writeLegacy(value.globalLegacy);
   writeFileSync(value.globalNative, '{"different":true}\n');
-  const result = runDefaults(value, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /target-nonidentical/);
+  const result = applyMigration(value);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /target-nonidentical/);
   assert.equal(readFileSync(value.globalNative, "utf8"), '{"different":true}\n');
   assert.match(readFileSync(value.settings, "utf8"), /2\.36\.0/);
 });
@@ -661,8 +675,8 @@ test("JSONC URLs, escaped quotes, comments, and trailing commas are copied byte-
   const body =
     '{\n  // URL comments are data, not JSONC comments\n  "mcpServers": {\n    "docs": { "url": "https://example.invalid/path//part?q=\\"ok\\"", },\n  },\n}\n';
   writeLegacy(value.globalLegacy, body);
-  const result = runDefaults(value, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-  assert.equal(result.status, 0, result.stderr);
+  const result = applyMigration(value);
+  assert.equal(result.exitCode, 0, result.output);
   assert.equal(readFileSync(value.globalNative, "utf8"), body);
 });
 
@@ -700,8 +714,8 @@ test("JSONC permits a trailing comma after string values with delimiter text", (
   writeLegacySettings(value.settings);
   const body = '{"mcpServers":{"docs":{"command":"node","args":["[,]", "{,}", /* ok */ ]}}}';
   writeLegacy(value.globalLegacy, body);
-  const result = runDefaults(value, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-  assert.equal(result.status, 0, result.stderr);
+  const result = applyMigration(value);
+  assert.equal(result.exitCode, 0, result.output);
   assert.equal(readFileSync(value.globalNative, "utf8"), body);
   assert.match(readFileSync(value.settings, "utf8"), bundledMcporterVersionRe);
 });
@@ -782,9 +796,9 @@ test("hardlinked sources, symlinked project profiles, dangling targets, and unsa
   writeLegacySettings(hardlinked.settings);
   writeLegacy(hardlinked.globalLegacy);
   linkSync(hardlinked.globalLegacy, join(hardlinked.directory, "source-alias.json"));
-  let result = runDefaults(hardlinked, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /source-aliased/);
+  let result = applyMigration(hardlinked);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /source-aliased/);
   assert.equal(existsSync(hardlinked.globalNative), false);
 
   const symlinkedPi = fixture();
@@ -794,18 +808,18 @@ test("hardlinked sources, symlinked project profiles, dangling targets, and unsa
   writeLegacy(join(outsidePi, "mcp.json"));
   rmSync(symlinkedPi.projectPi, { recursive: true, force: true });
   symlinkSync(outsidePi, symlinkedPi.projectPi);
-  result = applyProject(symlinkedPi);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /unsafe-path|unsafe-access/);
+  result = applyMigration(symlinkedPi, [symlinkedPi.project]);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /unsafe-path|unsafe-access/);
   assert.equal(existsSync(symlinkedPi.projectNative), false);
 
   const danglingTarget = fixture();
   writeLegacySettings(danglingTarget.settings);
   writeLegacy(danglingTarget.globalLegacy);
   symlinkSync(join(danglingTarget.directory, "missing-target"), danglingTarget.globalNative);
-  result = runDefaults(danglingTarget, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /unsafe-path|target-unsafe/);
+  result = applyMigration(danglingTarget);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /unsafe-path|target-unsafe/);
   assert.equal(lstatSync(danglingTarget.globalNative).isSymbolicLink(), true);
 });
 
@@ -816,27 +830,27 @@ test("unsafe identical targets and group-writable sources or directories are ref
   const body = readFileSync(identical.globalLegacy);
   writeFileSync(identical.globalNative, body);
   chmodSync(identical.globalNative, 0o666);
-  let result = runDefaults(identical, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /unsafe-access/);
+  let result = applyMigration(identical);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /unsafe-access/);
   assert.match(readFileSync(identical.settings, "utf8"), /2\.36\.0/);
 
   const source = fixture();
   writeLegacySettings(source.settings);
   writeLegacy(source.globalLegacy);
   chmodSync(source.globalLegacy, 0o660);
-  result = runDefaults(source, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /unsafe-access/);
+  result = applyMigration(source);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /unsafe-access/);
   assert.equal(existsSync(source.globalNative), false);
 
   const directory = fixture();
   writeLegacySettings(directory.settings);
   writeLegacy(directory.globalLegacy);
   chmodSync(directory.agent, 0o777);
-  result = runDefaults(directory, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /unsafe-access/);
+  result = applyMigration(directory);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /unsafe-access/);
   assert.equal(existsSync(directory.globalNative), false);
 });
 
@@ -845,9 +859,9 @@ test("global and project source aliases block all writes", () => {
   writeLegacySettings(value.settings);
   writeLegacy(value.globalLegacy);
   linkSync(value.globalLegacy, value.projectLegacy);
-  const result = applyProject(value);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /source-aliased/);
+  const result = applyMigration(value, [value.project]);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /source-aliased/);
   assert.equal(existsSync(value.globalNative), false);
   assert.equal(existsSync(value.projectNative), false);
 });
@@ -908,9 +922,9 @@ test("disabled, custom, ambiguous, and native-intent selections refuse for the i
     writeFileSync(value.settings, `${JSON.stringify(variant.settings)}\n`);
     const beforeSettings = readFileSync(value.settings);
     writeLegacy(value.globalLegacy);
-    const result = runDefaults(value, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-    assert.notEqual(result.status, 0, JSON.stringify(variant.settings));
-    assert.match(result.stdout, variant.reason);
+    const result = applyMigration(value);
+    assert.equal(result.exitCode, 1, JSON.stringify(variant.settings));
+    assert.match(result.output, variant.reason);
     assert.equal(existsSync(value.globalNative), false);
     assert.deepEqual(readFileSync(value.settings), beforeSettings);
   }
@@ -932,9 +946,9 @@ test("installed native metadata conflicts and unsafe profile layers block migrat
     join(metadataDir, "package.json"),
     JSON.stringify({ name: "@diegopetrucci/pi-mcp-adapter", version: "5.0.0" }),
   );
-  let result = runDefaults(conflict, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /installed-metadata-conflict/);
+  let result = applyMigration(conflict);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /installed-metadata-conflict/);
   assert.equal(existsSync(conflict.globalNative), false);
 
   const profile = fixture();
@@ -943,9 +957,9 @@ test("installed native metadata conflicts and unsafe profile layers block migrat
     JSON.stringify({ packages: ["npm:@diegopetrucci/pi-mcp-adapter@5.0.0"] }) + "\n",
   );
   writeLegacy(profile.projectLegacy);
-  result = applyProject(profile);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /unmanaged-adapter-selection/);
+  result = applyMigration(profile, [profile.project]);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /unmanaged-adapter-selection/);
   assert.equal(existsSync(profile.projectNative), false);
 });
 
@@ -965,8 +979,8 @@ test("managed provenance and object fields survive while unmarked builtin exclus
     })}\n`,
   );
   writeLegacy(value.globalLegacy);
-  const result = runDefaults(value, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-  assert.equal(result.status, 0, result.stderr);
+  const result = applyMigration(value);
+  assert.equal(result.exitCode, 0, result.output);
   const settings = JSON.parse(readFileSync(value.settings, "utf8"));
   assert.equal(settings.packages[0].source, bundledMcporterSource);
   assert.deepEqual(settings.packages[0].customField, { keep: true });
@@ -987,9 +1001,9 @@ test("distinct profile and project adapter identities, and blocked projects, pre
     JSON.stringify({ packages: ["npm:pi-mcp-adapter@2.36.0"] }) + "\n",
   );
   writeLegacy(distinct.projectLegacy);
-  let result = applyProject(distinct);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /adapter-selection-ambiguous/);
+  let result = applyMigration(distinct, [distinct.project]);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /adapter-selection-ambiguous/);
   assert.equal(existsSync(distinct.globalNative), false);
   assert.equal(existsSync(distinct.projectNative), false);
 
@@ -997,9 +1011,9 @@ test("distinct profile and project adapter identities, and blocked projects, pre
   writeLegacySettings(blocked.settings);
   writeLegacy(blocked.globalLegacy);
   writeLegacy(blocked.projectLegacy, '{"mcpServers":{"docs":{"enabled":true}}}');
-  result = applyProject(blocked);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /config-native-field/);
+  result = applyMigration(blocked, [blocked.project]);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /config-native-field/);
   assert.equal(existsSync(blocked.globalNative), false);
   assert.equal(existsSync(blocked.projectNative), false);
   assert.match(readFileSync(blocked.settings, "utf8"), /2\.36\.0/);
@@ -1018,9 +1032,9 @@ test("custom adapter sources cannot coexist with an eligible selection, while un
     `${JSON.stringify({ packages: [canonical, custom], tlh: provenance })}\n`,
   );
   writeLegacy(profile.globalLegacy);
-  let result = runDefaults(profile, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /adapter-selection-ambiguous/);
+  let result = applyMigration(profile);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /adapter-selection-ambiguous/);
   assert.equal(existsSync(profile.globalNative), false);
 
   const project = fixture();
@@ -1032,9 +1046,9 @@ test("custom adapter sources cannot coexist with an eligible selection, while un
   );
   writeLegacy(project.globalLegacy);
   writeLegacy(project.projectLegacy);
-  result = applyProject(project);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /adapter-selection-ambiguous/);
+  result = applyMigration(project, [project.project]);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /adapter-selection-ambiguous/);
   assert.equal(existsSync(project.globalNative), false);
   assert.equal(existsSync(project.projectNative), false);
 
@@ -1044,8 +1058,8 @@ test("custom adapter sources cannot coexist with an eligible selection, while un
     `${JSON.stringify({ packages: [canonical, "npm:some-mcp-tool@1.0.0"], tlh: provenance })}\n`,
   );
   writeLegacy(unrelated.globalLegacy);
-  result = runDefaults(unrelated, ["--apply", "--acknowledge-unverified-mcp-configs"]);
-  assert.equal(result.status, 0, result.stderr);
+  result = applyMigration(unrelated);
+  assert.equal(result.exitCode, 0, result.output);
   assert.equal(existsSync(unrelated.globalNative), true);
 });
 
@@ -1437,15 +1451,7 @@ function twoSettingsFixture() {
 }
 
 function applyTwoSettings(value, hooks) {
-  return runMcpAdapterMigration({
-    settingsPath: value.settings,
-    defaultExtensionsPath: defaultExtensions,
-    projectDirs: [value.project],
-    apply: true,
-    acknowledgeUnverifiedMcpConfigs: true,
-    homeDir: value.home,
-    hooks,
-  });
+  return applyMigration(value, [value.project], hooks);
 }
 
 test("CAS conflict on the agent settings commit aborts, removes copies and keeps the concurrent edit", () => {

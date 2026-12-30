@@ -57,33 +57,18 @@ function fileMode(path) {
   return statSync(path).mode & 0o777;
 }
 
-/**
- * Build one isolated install fixture with a temporary HOME and a temporary
- * Herdr.app home. scrubInstallerEnv() removes HERDR_APP_HOME from the inherited
- * environment, so these tests can never reach a developer's real
- * ~/.config/herdr-app. `run()` may be called repeatedly against the same
- * directories to exercise rerun/idempotency behavior.
- */
-function setupHerdrInstall(
+// Keep file and path cases on the real Herdr step. Only CLI cases need Pi,
+// npm, ticket tooling, and a package source.
+function setupHerdrHome(
   t,
   { appHome = "env", createAppHome = false, programsJson, appHomeRelativeToHome } = {},
 ) {
   const root = makeTempDir("tlh-install-herdr-app-test-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const homeDir = join(root, "home");
   const agentDir = join(root, "agent");
   const binDir = join(root, "bin");
-  const fakebin = join(root, "fakebin");
-  const packageDir = join(root, "package-source");
-  const templateDir = join(root, "pi-template");
-  const piLog = join(root, "pi.log");
-  const npmLog = join(root, "npm.log");
-  for (const dir of [homeDir, packageDir, templateDir]) mkdirSync(dir, { recursive: true });
-  writeFakeTk(fakebin);
-  writeLoggingPi(fakebin, piLog);
-  writeLoggingPi(templateDir, piLog, TLH_PINNED_PI_VERSION);
-  writeFakeNpmCiInstaller(fakebin, { npmLog, templatePiPath: join(templateDir, "pi") });
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
+  mkdirSync(homeDir);
   const appHomePath =
     appHomeRelativeToHome !== undefined
       ? join(homeDir, appHomeRelativeToHome)
@@ -98,13 +83,53 @@ function setupHerdrInstall(
 
   const env = scrubInstallerEnv({
     HOME: homeDir,
+    HERDR_APP_HOME:
+      appHome === "default" && appHomeRelativeToHome === undefined ? undefined : appHomePath,
+  });
+
+  function configure({ appHome = env.HERDR_APP_HOME, detail = () => {} } = {}) {
+    const isolated = scrubInstallerEnv({ HERDR_APP_HOME: appHome }, env);
+    const warnings = [];
+    configureHerdrPrograms(
+      {
+        env: isolated,
+        homeDir,
+        noWrapper: true,
+        wrapperPath: join(binDir, "tlh"),
+        settingsPath: join(agentDir, "settings.json"),
+        dryRun: false,
+        ref: "main",
+        iconSourcePath: ICON_SOURCE,
+      },
+      { log() {}, detail, warn: (message) => warnings.push(message) },
+    );
+    return warnings.join("\n");
+  }
+
+  return { configure, root, homeDir, agentDir, binDir, appHomePath, env };
+}
+
+function setupHerdrInstall(t, options) {
+  const fixture = setupHerdrHome(t, options);
+  const { root, agentDir, binDir } = fixture;
+  const fakebin = join(root, "fakebin");
+  const packageDir = join(root, "package-source");
+  const templateDir = join(root, "pi-template");
+  const piLog = join(root, "pi.log");
+  const npmLog = join(root, "npm.log");
+  mkdirSync(packageDir);
+  mkdirSync(templateDir);
+  writeFakeTk(fakebin);
+  writeLoggingPi(fakebin, piLog);
+  writeLoggingPi(templateDir, piLog, TLH_PINNED_PI_VERSION);
+  writeFakeNpmCiInstaller(fakebin, { npmLog, templatePiPath: join(templateDir, "pi") });
+  const env = {
+    ...fixture.env,
     PATH: `${fakebin}:${process.env.PATH || ""}`,
     TLH_PACKAGE_SOURCE: packageDir,
     TLH_SKIP_GNOSIS_INSTALL: "1",
     NODE_OPTIONS: offlineTkNodeOptions,
-    HERDR_APP_HOME:
-      appHome === "default" && appHomeRelativeToHome === undefined ? undefined : appHomePath,
-  });
+  };
 
   const run = ({ cliArgs = [], wrapper = false } = {}) => {
     // Repeated installer runs within the same second collide on the installer's
@@ -120,7 +145,7 @@ function setupHerdrInstall(
     return runInstaller(args, env);
   };
 
-  return { run, root, homeDir, agentDir, binDir, appHomePath, env };
+  return { ...fixture, run, env };
 }
 
 function assertInstalled(result) {
@@ -159,8 +184,8 @@ test("herdr: preserves other entries and top-level keys and backs up before the 
     null,
     2,
   )}\n`;
-  const fixture = setupHerdrInstall(t, { createAppHome: true, programsJson: seeded });
-  assertInstalled(fixture.run());
+  const fixture = setupHerdrHome(t, { createAppHome: true, programsJson: seeded });
+  assert.equal(fixture.configure(), "");
 
   const document = readJson(join(fixture.appHomePath, "programs.json"));
   assert.deepEqual(document.programs.lazygit, { name: "Git", tile: "#f05032" });
@@ -180,32 +205,17 @@ for (const [phase, original] of [
   ["backup", '{"programs":{"editor":{"name":"Old"}}}'],
 ]) {
   test(`herdr: preserves a concurrent ${original ? "edit" : "creation"} during ${phase}`, (t) => {
-    const fixture = setupHerdrInstall(t, { createAppHome: true, programsJson: original });
+    const fixture = setupHerdrHome(t, { createAppHome: true, programsJson: original });
     const programsPath = join(fixture.appHomePath, "programs.json");
     const edited = '{"programs":{"editor":{"name":"New"}}}';
-    const warnings = [];
-    configureHerdrPrograms(
-      {
-        env: fixture.env,
-        homeDir: fixture.homeDir,
-        noWrapper: true,
-        wrapperPath: join(fixture.binDir, "tlh"),
-        settingsPath: join(fixture.agentDir, "settings.json"),
-        dryRun: false,
-        ref: "main",
-        iconSourcePath: ICON_SOURCE,
+    const warnings = fixture.configure({
+      detail(message) {
+        const trigger = phase === "icon copy" ? "Copied the TLH icon" : "Backed up Herdr.app";
+        if (message.startsWith(trigger)) writeFileSync(programsPath, edited, { mode: 0o600 });
       },
-      {
-        log() {},
-        detail(message) {
-          const trigger = phase === "icon copy" ? "Copied the TLH icon" : "Backed up Herdr.app";
-          if (message.startsWith(trigger)) writeFileSync(programsPath, edited, { mode: 0o600 });
-        },
-        warn: (message) => warnings.push(message),
-      },
-    );
+    });
     assert.equal(readFileSync(programsPath, "utf8"), edited);
-    assert.match(warnings.join("\n"), /programs\.json changed/);
+    assert.match(warnings, /programs\.json changed/);
     const backups = herdrBackupFiles(fixture.appHomePath);
     assert.equal(backups.length, phase === "backup" ? 1 : 0);
     if (backups.length)
@@ -216,11 +226,11 @@ for (const [phase, original] of [
 
 test("herdr: reordering the TLH entry's keys does not trigger a rewrite or backup", (t) => {
   const programsJson = '{"programs":{"tlh":{"tint":false,"icon":"tlh/tlh.svg","name":"TLH"}}}';
-  const fixture = setupHerdrInstall(t, { programsJson });
+  const fixture = setupHerdrHome(t, { programsJson });
   mkdirSync(join(fixture.appHomePath, "tlh"));
   writeFileSync(join(fixture.appHomePath, "tlh", "tlh.svg"), readFileSync(ICON_SOURCE));
 
-  assertInstalled(fixture.run());
+  assert.equal(fixture.configure(), "");
   assert.equal(readFileSync(join(fixture.appHomePath, "programs.json"), "utf8"), programsJson);
   assert.deepEqual(herdrBackupFiles(fixture.appHomePath), []);
 });
@@ -230,6 +240,7 @@ test("herdr: rerun is a no-op and a user-edited or deleted programs.tlh is resto
   assertInstalled(fixture.run());
   const programsPath = join(fixture.appHomePath, "programs.json");
   const afterFirst = readFileSync(programsPath, "utf8");
+  assert.deepEqual(readJson(programsPath).programs.tlh, EXPECTED_ENTRY);
 
   // Second run: already current, so no rewrite and no backup.
   assertInstalled(fixture.run());
@@ -261,13 +272,21 @@ test("herdr: rerun is a no-op and a user-edited or deleted programs.tlh is resto
   assert.equal(readFileSync(programsPath, "utf8"), afterRestore);
 });
 
+test("herdr: malformed programs.json warns on stderr without failing installation", (t) => {
+  const fixture = setupHerdrInstall(t, { programsJson: "{" });
+  const result = fixture.run();
+  assertInstalled(result);
+  assert.match(result.stderr, /skipping Herdr\.app program entry:/);
+  assert.equal(readFileSync(join(fixture.appHomePath, "programs.json"), "utf8"), "{");
+  assert.deepEqual(herdrBackupFiles(fixture.appHomePath), []);
+});
+
 test("herdr: invalid JSON or a non-object root is reported and left untouched", (t) => {
   for (const seeded of ['{ "programs": { "tlh": ', "[]", '"text"', "null"]) {
-    const fixture = setupHerdrInstall(t, { createAppHome: true, programsJson: seeded });
-    const result = fixture.run();
-    assertInstalled(result);
+    const fixture = setupHerdrHome(t, { createAppHome: true, programsJson: seeded });
+    const warnings = fixture.configure();
     assert.match(
-      result.stderr,
+      warnings,
       /skipping Herdr\.app program entry:/,
       `expected a skip warning for seeded content: ${seeded}`,
     );
@@ -279,10 +298,9 @@ test("herdr: invalid JSON or a non-object root is reported and left untouched", 
 
 test("herdr: a non-object programs value is reported and left untouched", (t) => {
   const seeded = '{ "programs": [] }\n';
-  const fixture = setupHerdrInstall(t, { createAppHome: true, programsJson: seeded });
-  const result = fixture.run();
-  assertInstalled(result);
-  assert.match(result.stderr, /"programs" is not an object/);
+  const fixture = setupHerdrHome(t, { createAppHome: true, programsJson: seeded });
+  const warnings = fixture.configure();
+  assert.match(warnings, /"programs" is not an object/);
   assert.equal(readFileSync(join(fixture.appHomePath, "programs.json"), "utf8"), seeded);
 });
 
@@ -328,8 +346,9 @@ test("herdr: --dry-run reports the skip when the app home is absent", (t) => {
 
 test("herdr: --no-wrapper omits run and --no-settings still merges the entry", (t) => {
   const fixture = setupHerdrInstall(t, { createAppHome: true });
-  const result = fixture.run();
+  const result = fixture.run({ cliArgs: ["--no-settings"] });
   assertInstalled(result);
+  assert.match(result.stdout, /Skipping settings\/keybinding merge \(--no-settings\)/);
   assert.deepEqual(
     readJson(join(fixture.appHomePath, "programs.json")).programs.tlh,
     EXPECTED_ENTRY,
@@ -338,14 +357,14 @@ test("herdr: --no-wrapper omits run and --no-settings still merges the entry", (
 
 test("herdr: rewrites programs.json atomically, preserving its mode", (t) => {
   const seeded = `${JSON.stringify({ programs: { tool: { name: "Tool" } } }, null, 2)}\n`;
-  const fixture = setupHerdrInstall(t, { createAppHome: true, programsJson: seeded });
+  const fixture = setupHerdrHome(t, { createAppHome: true, programsJson: seeded });
   const programsPath = join(fixture.appHomePath, "programs.json");
   // 0o660 makes the assertion umask-sensitive: a plain writeFileSync would apply
   // the process umask (typically 0o022) and drop group write.
   chmodSync(programsPath, 0o660);
   assert.equal(fileMode(programsPath), 0o660);
 
-  assertInstalled(fixture.run());
+  assert.equal(fixture.configure(), "");
 
   // The entry was merged by a temp-file + rename, so the seeded mode carries over
   // and no staging file survives in either directory TLH writes to.
@@ -356,18 +375,13 @@ test("herdr: rewrites programs.json atomically, preserving its mode", (t) => {
 });
 
 test("herdr: a symlinked TLH icon directory is refused and nothing is written outside the app home", (t) => {
-  const fixture = setupHerdrInstall(t, { createAppHome: true });
+  const fixture = setupHerdrHome(t, { createAppHome: true });
   const outsideDir = join(fixture.root, "outside");
   mkdirSync(outsideDir, { recursive: true });
   symlinkSync(outsideDir, join(fixture.appHomePath, "tlh"));
 
-  const result = fixture.run();
-
-  assertInstalled(result);
-  assert.match(
-    result.stderr,
-    /skipping Herdr\.app program entry: refusing to write through a symlink/,
-  );
+  const warnings = fixture.configure();
+  assert.match(warnings, /skipping Herdr\.app program entry: refusing to write through a symlink/);
   // The whole Herdr step is skipped, so programs.json is not created either.
   assert.equal(existsSync(join(fixture.appHomePath, "programs.json")), false);
   // Nothing escaped through the symlink into the target directory, and the
@@ -378,17 +392,12 @@ test("herdr: a symlinked TLH icon directory is refused and nothing is written ou
 });
 
 test("herdr: a non-directory TLH icon path is skipped with a warning", (t) => {
-  const fixture = setupHerdrInstall(t, { createAppHome: true });
+  const fixture = setupHerdrHome(t, { createAppHome: true });
   // A regular file where TLH needs its icon folder.
   writeFileSync(join(fixture.appHomePath, "tlh"), "not a directory");
 
-  const result = fixture.run();
-
-  assertInstalled(result);
-  assert.match(
-    result.stderr,
-    /skipping Herdr\.app program entry: .*tlh exists and is not a directory/,
-  );
+  const warnings = fixture.configure();
+  assert.match(warnings, /skipping Herdr\.app program entry: .*tlh exists and is not a directory/);
   assert.equal(existsSync(join(fixture.appHomePath, "programs.json")), false);
   assert.deepEqual(herdrTempFiles(fixture.appHomePath), []);
   assert.equal(readFileSync(join(fixture.appHomePath, "tlh"), "utf8"), "not a directory");
@@ -452,7 +461,7 @@ const SWAP_BEFORE_READ = `
 for (const swap of [false, true]) {
   test(`herdr: skips a ${swap ? "swapped" : "static"} icon FIFO without a writer`, (t) => {
     const programsJson = '{"programs":{}}';
-    const fixture = setupHerdrInstall(t, { programsJson });
+    const fixture = setupHerdrHome(t, { programsJson });
     const { appHomePath } = fixture;
     const dir = join(realpathSync(appHomePath), "tlh");
     mkdirSync(dir);
@@ -473,7 +482,7 @@ for (const swap of [false, true]) {
 
 for (const replacement of ["FIFO", "regular file"]) {
   test(`herdr: programs.json snapshot rejects a swapped ${replacement}`, (t) => {
-    const fixture = setupHerdrInstall(t, { programsJson: "{}" });
+    const fixture = setupHerdrHome(t, { programsJson: "{}" });
     const programs = join(realpathSync(fixture.appHomePath), "programs.json");
     const swap = programs + ".swap";
     const edited = '{"shells":["new"]}';
@@ -496,7 +505,7 @@ for (const replacement of ["FIFO", "regular file"]) {
 
 test("herdr: programs.json snapshot supplies the backup without reopening the source", (t) => {
   const original = '\uFEFF{"shells":["old"]}\n';
-  const fixture = setupHerdrInstall(t, { programsJson: original });
+  const fixture = setupHerdrHome(t, { programsJson: original });
   const programs = join(realpathSync(fixture.appHomePath), "programs.json");
   chmodSync(programs, 0o660);
   const edited = '{"shells":["new"]}';
@@ -528,7 +537,7 @@ test("herdr: programs.json snapshot supplies the backup without reopening the so
 });
 
 test("herdr: a failed backup leaves no partial file and prevents the merge", (t) => {
-  const fixture = setupHerdrInstall(t, { programsJson: "{}" });
+  const fixture = setupHerdrHome(t, { programsJson: "{}" });
   const programs = join(realpathSync(fixture.appHomePath), "programs.json");
   const result = runHerdrWithFsHook(
     fixture,
@@ -576,35 +585,33 @@ test("herdr: tlh.herdrApp.enabled=false in isolated settings skips and never rem
 });
 
 test("herdr: a symlinked programs.json is refused", (t) => {
-  const fixture = setupHerdrInstall(t, { createAppHome: true });
+  const fixture = setupHerdrHome(t, { createAppHome: true });
   const target = join(fixture.root, "real-programs.json");
   writeFileSync(target, "{}\n");
   symlinkSync(target, join(fixture.appHomePath, "programs.json"));
-  const result = fixture.run();
-  assertInstalled(result);
-  assert.match(result.stderr, /refusing to write through a symlink/);
+  const warnings = fixture.configure();
+  assert.match(warnings, /refusing to write through a symlink/);
   assert.equal(readFileSync(target, "utf8"), "{}\n");
 });
 
 test("herdr: empty file, BOM-prefixed file, and non-directory app home", (t) => {
-  const empty = setupHerdrInstall(t, { createAppHome: true, programsJson: "" });
-  assertInstalled(empty.run());
+  const empty = setupHerdrHome(t, { createAppHome: true, programsJson: "" });
+  assert.equal(empty.configure(), "");
   assert.deepEqual(readJson(join(empty.appHomePath, "programs.json")).programs.tlh, EXPECTED_ENTRY);
 
-  const bom = setupHerdrInstall(t, {
+  const bom = setupHerdrHome(t, {
     createAppHome: true,
     programsJson: `\uFEFF${JSON.stringify({ shells: ["x"] })}`,
   });
-  assertInstalled(bom.run());
+  assert.equal(bom.configure(), "");
   const doc = readJson(join(bom.appHomePath, "programs.json"));
   assert.deepEqual(doc.shells, ["x"]);
   assert.deepEqual(doc.programs.tlh, EXPECTED_ENTRY);
 
-  const file = setupHerdrInstall(t);
+  const file = setupHerdrHome(t);
   writeFileSync(file.appHomePath, "not a dir");
-  const result = file.run();
-  assertInstalled(result);
-  assert.match(result.stderr, /app home is not a directory/);
+  const warnings = file.configure();
+  assert.match(warnings, /app home is not a directory/);
   assert.equal(readFileSync(file.appHomePath, "utf8"), "not a dir");
 });
 
@@ -684,10 +691,9 @@ test("herdr: backups are exclusive and never overwrite an existing file", (t) =>
 });
 
 test("herdr: an app home removed before the write is not recreated", (t) => {
-  const fixture = setupHerdrInstall(t, { createAppHome: true });
+  const fixture = setupHerdrHome(t, { createAppHome: true });
   rmSync(fixture.appHomePath, { recursive: true, force: true });
-  const result = fixture.run();
-  assertInstalled(result);
+  assert.equal(fixture.configure(), "");
   assert.equal(existsSync(fixture.appHomePath), false);
 });
 
@@ -696,11 +702,10 @@ for (const [label, relative] of [
   ["equal to $HOME", ""],
 ]) {
   test(`herdr: a protected app home (${label}) is skipped with a warning and nothing is written`, (t) => {
-    const fixture = setupHerdrInstall(t, { appHomeRelativeToHome: relative, createAppHome: true });
+    const fixture = setupHerdrHome(t, { appHomeRelativeToHome: relative, createAppHome: true });
     writeFileSync(join(fixture.appHomePath, "programs.json"), '{"programs":{}}');
-    const result = fixture.run();
-    assertInstalled(result);
-    assert.match(result.stderr, /skipping Herdr\.app program entry: app home .* is protected/);
+    const warnings = fixture.configure();
+    assert.match(warnings, /skipping Herdr\.app program entry: app home .* is protected/);
     assert.equal(
       readFileSync(join(fixture.appHomePath, "programs.json"), "utf8"),
       '{"programs":{}}',
@@ -739,48 +744,36 @@ test("herdr: an app home reached through a symlink into ~/.pi is skipped", (t) =
 
 for (const viaLink of [true, false]) {
   test(`herdr: a symlinked ~/.pi/agent pointing outside ~/.pi is protected (${viaLink ? "via link" : "resolved target"})`, (t) => {
-    const fixture = setupHerdrInstall(t, { createAppHome: false });
+    const fixture = setupHerdrHome(t, { createAppHome: false });
     const outside = join(fixture.root, "outside-agent");
     const child = join(outside, "child");
     mkdirSync(child, { recursive: true });
     mkdirSync(join(fixture.homeDir, ".pi"), { recursive: true });
     symlinkSync(outside, join(fixture.homeDir, ".pi", "agent"));
     const appHome = viaLink ? join(fixture.homeDir, ".pi", "agent", "child") : child;
-    const result = runInstaller(
-      ["--agent-dir", fixture.agentDir, "--bin-dir", fixture.binDir, "--no-wrapper"],
-      { ...fixture.env, HERDR_APP_HOME: appHome },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stderr, /is protected/);
+    const warnings = fixture.configure({ appHome });
+    assert.match(warnings, /is protected/);
     assert.equal(existsSync(join(child, "programs.json")), false);
     assert.equal(existsSync(join(child, "tlh")), false);
   });
 }
 
 test("herdr: a symlinked app home is resolved and the entry and icon land in its target", (t) => {
-  const fixture = setupHerdrInstall(t, { createAppHome: true });
+  const fixture = setupHerdrHome(t, { createAppHome: true });
   const link = join(fixture.root, "app-home-link");
   symlinkSync(fixture.appHomePath, link);
-  const result = runInstaller(
-    ["--agent-dir", fixture.agentDir, "--bin-dir", fixture.binDir, "--no-wrapper"],
-    { ...fixture.env, HERDR_APP_HOME: link },
-  );
-  assertInstalled(result);
-  assert.doesNotMatch(result.stderr, /no longer a directory|app home/i);
+  const warnings = fixture.configure({ appHome: link });
+  assert.equal(warnings, "");
   assert.equal(readJson(join(fixture.appHomePath, "programs.json")).programs.tlh.name, "TLH");
   assert.equal(existsSync(join(fixture.appHomePath, "tlh", "tlh.svg")), true);
   assert.equal(lstatSync(link).isSymbolicLink(), true);
 });
 
 test("herdr: a symlinked app home whose target is inside ~/.pi is refused", (t) => {
-  const fixture = setupHerdrInstall(t, { appHomeRelativeToHome: ".pi/herdr", createAppHome: true });
+  const fixture = setupHerdrHome(t, { appHomeRelativeToHome: ".pi/herdr", createAppHome: true });
   const link = join(fixture.root, "app-home-link");
   symlinkSync(fixture.appHomePath, link);
-  const result = runInstaller(
-    ["--agent-dir", fixture.agentDir, "--bin-dir", fixture.binDir, "--no-wrapper"],
-    { ...fixture.env, HERDR_APP_HOME: link },
-  );
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /is protected/);
+  const warnings = fixture.configure({ appHome: link });
+  assert.match(warnings, /is protected/);
   assert.equal(existsSync(join(fixture.appHomePath, "tlh")), false);
 });
