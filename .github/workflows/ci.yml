@@ -88,19 +88,16 @@ jobs:
           mkdir -p "${HOME}"
           node scripts/run-ci-validation.mjs --exclude=lint
 
-  tests:
-    name: Tests (${{ matrix.os }}, shard ${{ matrix.shard }}/2)
-    runs-on: ${{ matrix.os }}
+  ubuntu-tests:
+    name: Ubuntu tests (shard ${{ matrix.shard }}/8)
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
-        shard:
-          - 1
-          - 2
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
 
-    steps:
+    steps: &test-steps
       - name: Check out repository
         uses: actions/checkout@v7
 
@@ -127,4 +124,30 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "${HOME}"
-          node scripts/run-ci-test-shard.mjs ${{ matrix.shard }}/2
+          node scripts/run-ci-test-shard.mjs ${{ matrix.shard }}/${{ strategy.job-total }}
+
+  # Both contexts are required by the main ruleset. Fail closed even when
+  # the matrix is skipped or cancelled. macOS availability must not block them.
+  test-status:
+    name: Tests (ubuntu-latest, shard ${{ matrix.shard }}/2)
+    needs: ubuntu-tests
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Require all Ubuntu shards
+        run: test "${{ needs.ubuntu-tests.result }}" = success
+
+  macos-tests:
+    if: github.event_name == 'pull_request'
+    name: Tests (macos-latest, shard ${{ matrix.shard }}/2)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps: *test-steps
