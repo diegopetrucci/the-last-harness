@@ -22,6 +22,7 @@ import {
   mcpAdapterStartupGuardNotice,
 } from "../scripts/lib/mcp-adapter-cutover.mjs";
 import { packageSourcePiSource } from "../scripts/lib/tlh-install-package-source.mjs";
+import { mcpAdapterStartupHoldMessage } from "../scripts/lib/mcp-adapter-repair.mjs";
 import { runMcpAdapterMigration } from "../scripts/lib/mcp-adapter-migration.mjs";
 import {
   TLH_PINNED_PI_VERSION,
@@ -306,6 +307,11 @@ test("acknowledged migration selects v5, while rollback re-holds the old source 
 const stalePin = "npm:@diegopetrucci/pi-mcp-adapter@5.0.2";
 
 function seedInstalledAdapter(agentDir, version) {
+  mkdirSync(join(agentDir, "npm"), { recursive: true });
+  writeFileSync(
+    join(agentDir, "npm", "package.json"),
+    JSON.stringify({ dependencies: { "@diegopetrucci/pi-mcp-adapter": `^${version}` } }),
+  );
   const dir = join(agentDir, "npm", "node_modules", "@diegopetrucci", "pi-mcp-adapter");
   mkdirSync(dir, { recursive: true });
   writeFileSync(
@@ -323,15 +329,23 @@ function flowPiBody(mode) {
     'if [[ "${1:-}" == "install" && "${2:-}" == npm:@diegopetrucci/pi-mcp-adapter@* ]]; then',
     `  grep -q "pi-mcp-adapter@${nativeVersion}" "\${PI_CODING_AGENT_DIR}/settings.json" && printf merged >>"\${PI_LOG}.merged"`,
     '  v="${2##*@}"; d="${PI_CODING_AGENT_DIR}/npm/node_modules/@diegopetrucci/pi-mcp-adapter"',
+    mode === "fail" ? "  exit 1" : "",
     mode === "stale"
       ? "  :"
       : '  mkdir -p "$d"; printf \'{"name":"@diegopetrucci/pi-mcp-adapter","version":"%s"}\' "$v" >"$d/package.json"',
+    // Like real npm: installing anything else into the root restores a listed, missing dependency.
+    'elif [[ "${1:-}" == "install" && "${2:-}" == npm:* ]]; then',
+    '  r="${PI_CODING_AGENT_DIR}/npm"; d="$r/node_modules/@diegopetrucci/pi-mcp-adapter"',
+    `  if grep -qs "pi-mcp-adapter" "$r/package.json" && [[ ! -e "$d" ]]; then mkdir -p "$d"; printf '{"name":"@diegopetrucci/pi-mcp-adapter","version":"${nativeVersion}"}' >"$d/package.json"; fi`,
     "fi",
     "exit 0",
   ].join("\n");
 }
 
-function setupFlow(t, { pin, installed, mode = "materialize" }) {
+function setupFlow(
+  t,
+  { pin, installed, mode = "materialize", wrapper = false, managed = true, env: extraEnv = {} },
+) {
   const root = makeTempDir("tlh-mcp-repair-flow-");
   const homeDir = join(root, "home");
   const agentDir = join(root, "agent");
@@ -353,7 +367,11 @@ function setupFlow(t, { pin, installed, mode = "materialize" }) {
     join(agentDir, "settings.json"),
     JSON.stringify({
       packages: [pin, "npm:unpinned"],
-      tlh: { defaultExtensionProvenance: { managedPackageIdentities: [canonicalIdentity] } },
+      tlh: {
+        defaultExtensionProvenance: {
+          managedPackageIdentities: managed ? [canonicalIdentity] : [],
+        },
+      },
     }),
   );
   seedInstalledAdapter(agentDir, installed);
@@ -365,16 +383,23 @@ function setupFlow(t, { pin, installed, mode = "materialize" }) {
     NODE_OPTIONS: offlineTkNodeOptions,
     PI_LOG: piLog,
     PI_FAKE_VERSION: TLH_PINNED_PI_VERSION,
+    ...extraEnv,
   });
-  const run = () => {
+  const installerArgs = ["--agent-dir", agentDir, "--bin-dir", binDir];
+  if (!wrapper) installerArgs.push("--no-wrapper");
+  // Backup names have one-second resolution, so back-to-back runs would collide.
+  const clearBackups = () => {
     for (const name of readdirSync(agentDir)) {
       if (name.startsWith("settings.json.backup-")) rmSync(join(agentDir, name), { force: true });
     }
-    return runInstaller(["--agent-dir", agentDir, "--bin-dir", binDir, "--no-wrapper"], env);
+  };
+  const run = (args = []) => {
+    clearBackups();
+    return runInstaller([...installerArgs, ...args], env);
   };
   const commands = () => readPiLogRecords(piLog).map((record) => record.command);
   const adapterInstalls = () => commands().filter((c) => c === `install ${nativeSource}`).length;
-  return { run, agentDir, commands, adapterInstalls, piLog };
+  return { run, clearBackups, root, env, agentDir, binDir, commands, adapterInstalls, piLog };
 }
 
 function startupNoticeFor(agentDir, homeDir = agentDir) {
@@ -424,6 +449,25 @@ for (const [label, pin, installed] of [
   });
 }
 
+for (const [pinned, installed, reinstalls] of [
+  ["5.5.0", nativeVersion, 0],
+  ["5.5.0", "5.0.0", 1],
+  ["5.0.0", "5.5.0", 1],
+]) {
+  test(`installer flow repairs an older 5.x pin ${pinned} with ${installed} installed (gh-1106)`, (t) => {
+    const flow = setupFlow(t, { pin: `${canonicalIdentity}@${pinned}`, installed });
+    const homeDir = join(flow.agentDir, "..", "home");
+    assert.match(startupNoticeFor(flow.agentDir, homeDir) ?? "", /launch held/u);
+
+    const result = flow.run();
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const settings = JSON.parse(readFileSync(join(flow.agentDir, "settings.json"), "utf8"));
+    assert.equal(settings.packages.includes(nativeSource), true);
+    assert.equal(startupNoticeFor(flow.agentDir, homeDir), undefined);
+    assert.equal(flow.adapterInstalls(), reinstalls);
+  });
+}
+
 test("installer flow warns and keeps startup held when pi install leaves metadata stale", (t) => {
   const flow = setupFlow(t, { pin: stalePin, installed: "5.0.2", mode: "stale" });
   const result = flow.run();
@@ -435,4 +479,237 @@ test("installer flow warns and keeps startup held when pi install leaves metadat
     startupNoticeFor(flow.agentDir, join(flow.agentDir, "..", "home")) ?? "",
     /launch held/u,
   );
+});
+
+// gh-1106: a finished install that the wrapper's startup guard would refuse fails.
+const readyPattern = /The Last Harness is ready/u;
+const lockPath = (flow) => join(flow.root, ".tlh-profile-operation.lock");
+const settingsOf = (flow) => join(flow.agentDir, "settings.json");
+
+function assertHeld(flow, result) {
+  const output = `${result.stdout}\n${result.stderr}`;
+  assert.equal(result.status, 1, output);
+  assert.doesNotMatch(output, readyPattern);
+  assert.match(result.stderr, /error: The install finished, but TLH won't start/u);
+  assert.ok(result.stderr.includes(settingsOf(flow)), output);
+  const state = JSON.parse(readFileSync(join(flow.agentDir, "tlh", "install-state.json"), "utf8"));
+  assert.equal(state.installPhase, "ready");
+  assert.equal(existsSync(lockPath(flow)), false);
+}
+
+// Run `tlh update` against this checkout's installer instead of a download.
+function runUpdate(flow) {
+  const fetchPreload = join(flow.root, "stub-update-fetch.mjs");
+  const installer = `#!/usr/bin/env bash\nexec "${process.execPath}" "${join(repoRoot, "scripts", "tlh-install.mjs")}" "$@"\n`;
+  writeFileSync(
+    fetchPreload,
+    `globalThis.fetch = async () => ({ ok: true, status: 200, statusText: "OK", text: async () => ${JSON.stringify(installer)} });\n`,
+  );
+  flow.clearBackups();
+  return spawnSync(
+    process.execPath,
+    [
+      "--import",
+      fetchPreload,
+      join(repoRoot, "scripts", "tlh-update.mjs"),
+      "--agent-dir",
+      flow.agentDir,
+      "--bin-dir",
+      flow.binDir,
+      "--track",
+      "ref",
+      "--ref",
+      "main",
+      "--package-source",
+      flow.env.TLH_PACKAGE_SOURCE,
+    ],
+    { cwd: flow.root, env: flow.env, encoding: "utf8" },
+  );
+}
+
+for (const [label, pinned, installed, managed] of [
+  ["a pin newer than the release", "99.0.0", nativeVersion, true],
+  ["an unmanaged older pin", "5.5.0", nativeVersion, false],
+]) {
+  test(`tlh update fails on ${label} and the printed fix works (gh-1106)`, (t) => {
+    const pin = `${canonicalIdentity}@${pinned}`;
+    const flow = setupFlow(t, { pin, installed, managed, wrapper: true });
+    assert.equal(flow.run().status, 1);
+
+    const result = runUpdate(flow);
+    assertHeld(flow, result);
+    assert.doesNotMatch(result.stderr, /--verbose/u);
+    assert.ok(
+      result.stderr.includes(
+        `${settingsOf(flow)} selects pi-mcp-adapter ${pinned}, but the installed version is ${installed}. Set the pi-mcp-adapter version in ${settingsOf(flow)} to ${installed}.`,
+      ),
+      result.stderr,
+    );
+
+    const settings = readFileSync(settingsOf(flow), "utf8");
+    writeFileSync(settingsOf(flow), settings.replace(pin, `${canonicalIdentity}@${installed}`));
+    const homeDir = join(flow.root, "home");
+    assert.equal(startupNoticeFor(flow.agentDir, homeDir), undefined);
+    const fixed = runUpdate(flow);
+    assert.equal(fixed.status, 0, `${fixed.stdout}\n${fixed.stderr}`);
+    assert.match(fixed.stdout, readyPattern);
+  });
+}
+
+for (const [label, options, projectLayer, advice] of [
+  [
+    "a failed reinstall",
+    { mode: "fail" },
+    false,
+    "Resolve the adapter reinstall problem reported above, then run `tlh update` again.",
+  ],
+  [
+    "PI_OFFLINE",
+    { env: { PI_OFFLINE: "1" } },
+    false,
+    "PI_OFFLINE is set, so the adapter was not reinstalled; run `tlh update` online, without PI_OFFLINE.",
+  ],
+  ["a held profile project layer", {}, true, undefined],
+]) {
+  test(`installer advises a rerun after ${label} (gh-1106)`, (t) => {
+    const flow = setupFlow(t, { pin: stalePin, installed: "5.0.2", wrapper: true, ...options });
+    const layer = join(flow.agentDir, ".pi", "settings.json");
+    if (projectLayer) {
+      mkdirSync(join(flow.agentDir, ".pi"));
+      writeFileSync(layer, JSON.stringify({ packages: [legacySource] }));
+    }
+    const result = flow.run();
+    assertHeld(flow, result);
+    const expected =
+      advice ??
+      `The adapter reinstall is skipped while ${layer} is unreadable or selects an older or unverified pi-mcp-adapter, so fix that file first, then run \`tlh update\`.`;
+    assert.ok(
+      result.stderr.includes(
+        `selects pi-mcp-adapter ${nativeVersion}, but the installed version is 5.0.2. ${expected}`,
+      ),
+      result.stderr,
+    );
+  });
+}
+
+for (const [label, options] of [
+  ["a repairable profile", { pin: `${canonicalIdentity}@5.5.0`, installed: nativeVersion }],
+  ["a healthy profile", { pin: nativeSource, installed: nativeVersion }],
+  ["a deliberate 2.36.0 pin", { pin: legacySource, installed: "2.36.0", managed: false }],
+  [
+    "a filtered-out adapter the guard accepts",
+    { pin: { source: nativeSource, extensions: [] }, installed: nativeVersion },
+  ],
+]) {
+  test(`installer with a wrapper still succeeds for ${label} (gh-1106)`, (t) => {
+    const flow = setupFlow(t, { ...options, wrapper: true });
+    const result = flow.run();
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, readyPattern);
+    assert.doesNotMatch(result.stderr, /won't start/u);
+  });
+}
+
+for (const flag of ["--dry-run", "--no-wrapper", "--no-settings"]) {
+  test(`installer skips the startup check with ${flag} (gh-1106)`, (t) => {
+    const flow = setupFlow(t, {
+      pin: `${canonicalIdentity}@99.0.0`,
+      installed: nativeVersion,
+      wrapper: true,
+    });
+    const result = flow.run([flag]);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, readyPattern);
+    assert.doesNotMatch(result.stderr, /won't start/u);
+  });
+}
+
+const adapterDir = (flow) =>
+  join(flow.agentDir, "npm", "node_modules", "@diegopetrucci", "pi-mcp-adapter");
+const homeOf = (flow) => join(flow.root, "home");
+
+function assertAccepted(flow, result) {
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, readyPattern);
+  assert.equal(startupNoticeFor(flow.agentDir, homeOf(flow)), undefined);
+  // The real flow's npm install restores the deleted package.
+  const restored = JSON.parse(readFileSync(join(adapterDir(flow), "package.json"), "utf8"));
+  assert.equal(restored.version, nativeVersion);
+}
+
+for (const pinned of [nativeVersion, "5.5.0"]) {
+  test(`unreadable adapter under a ${pinned} pin: deleting the folder works (gh-1106)`, (t) => {
+    const pin = `${canonicalIdentity}@${pinned}`;
+    const flow = setupFlow(t, { pin, installed: nativeVersion, wrapper: true });
+    writeFileSync(join(adapterDir(flow), "package.json"), "");
+
+    const result = flow.run();
+    assertHeld(flow, result);
+    // The managed older pin has already moved to the release's version.
+    assert.ok(
+      result.stderr.includes(
+        `${settingsOf(flow)} selects pi-mcp-adapter ${nativeVersion}, and the installed copy in ${adapterDir(flow)} can't be read. Delete that folder, then run \`tlh update\`.`,
+      ),
+      result.stderr,
+    );
+    rmSync(adapterDir(flow), { recursive: true });
+    assertAccepted(flow, flow.run());
+  });
+}
+
+test("unreadable adapter under a prerelease pin: the printed fix works (gh-1106)", (t) => {
+  const beta = `${nativeVersion}-beta.1`;
+  const pin = `${canonicalIdentity}@${beta}`;
+  const flow = setupFlow(t, { pin, installed: beta, wrapper: true });
+
+  const result = flow.run();
+  assertHeld(flow, result);
+  assert.ok(
+    result.stderr.includes(
+      `selects no exact release version of pi-mcp-adapter, and the installed copy in ${adapterDir(flow)} can't be read. Set the pi-mcp-adapter entry to ${nativeSource}, delete that folder, then run \`tlh update\`.`,
+    ),
+    result.stderr,
+  );
+  const settings = readFileSync(settingsOf(flow), "utf8");
+  writeFileSync(settingsOf(flow), settings.replace(pin, nativeSource));
+  rmSync(adapterDir(flow), { recursive: true });
+  assertAccepted(flow, flow.run());
+});
+
+test("an unverifiable range entry: the general advice works (gh-1106)", (t) => {
+  const pin = `${canonicalIdentity}@^5.0.0`;
+  const flow = setupFlow(t, { pin, installed: nativeVersion, managed: false, wrapper: true });
+  rmSync(join(flow.agentDir, "npm"), { recursive: true });
+
+  const result = flow.run();
+  assertHeld(flow, result);
+  assert.ok(
+    result.stderr.includes(
+      `could not be verified against the installed package. Keep one adapter entry with an exact version (this release uses ${nativeSource}), then run \`tlh update\`.`,
+    ),
+    result.stderr,
+  );
+  const settings = readFileSync(settingsOf(flow), "utf8");
+  writeFileSync(settingsOf(flow), settings.replace(pin, nativeSource));
+  const fixed = flow.run();
+  assert.equal(fixed.status, 0, `${fixed.stdout}\n${fixed.stderr}`);
+  assert.equal(startupNoticeFor(flow.agentDir, homeOf(flow)), undefined);
+});
+
+test("startup hold check ignores its own errors but not unreadable settings (gh-1106)", (t) => {
+  const root = makeTempDir("tlh-mcp-hold-check-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const config = {
+    agentDir: root,
+    homeDir: root,
+    env: {},
+    settingsPath: join(root, "settings.json"),
+    supportFilePaths: { DEFAULT_EXTENSIONS_FILE: join(root, "missing.json") },
+  };
+  writeFileSync(config.settingsPath, "{}");
+  assert.equal(mcpAdapterStartupHoldMessage(config), undefined);
+  writeFileSync(config.settingsPath, '{ "secret": nope');
+  const message = mcpAdapterStartupHoldMessage(config);
+  assert.match(message, /won't start.*could not verify profile settings/u);
+  assert.doesNotMatch(message, /secret/u);
 });
