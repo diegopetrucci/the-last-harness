@@ -12,8 +12,8 @@ All notable changes to The Last Harness will be documented in this file.
 
 ### Fixed
 
-- A force-killed update no longer blocks later ones: `tlh update` removes leftover Git lock files, and stops without changing the checkout if Git is still working there ([docs](docs/troubleshooting.md), [#1152](https://github.com/diegopetrucci/the-last-harness/pull/1152)).
-- `tlh update` gets TLH starting again after an older `settings.json` is restored ([docs](docs/mcp.md), [#1156](https://github.com/diegopetrucci/the-last-harness/pull/1156)).
+- A force-killed update no longer blocks later ones: `tlh update` removes leftover Git lock files, and stops without changing the checkout if it can see Git still working there ([docs](docs/troubleshooting.md), [#1152](https://github.com/diegopetrucci/the-last-harness/pull/1152)).
+- `tlh update` gets TLH starting again after an older `settings.json` is restored, or says what to change ([docs](docs/mcp.md), [#1156](https://github.com/diegopetrucci/the-last-harness/pull/1156)).
 - The session-limit report opens and counts earlier usage when the provider sends an invalid window length ([#1161](https://github.com/diegopetrucci/the-last-harness/pull/1161)).
 
 ### Internal
