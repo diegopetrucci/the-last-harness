@@ -264,6 +264,41 @@ test("treats an API-key-only credential as not_configured without a request", as
   assert.equal(calls.length, 0);
 });
 
+test("never reports a ChatGPT OAuth openai credential as Codex usage", async (t) => {
+  const { agentDir } = makeAgentFixture(t);
+  const openai = oauthCredential("synthetic-openai-access-token", {
+    accountId: "synthetic-openai-account",
+  });
+  writeAuthFile(agentDir, { openai });
+  const { fetchImpl, calls } = createFetchMock({
+    [CODEX_URL]: () => jsonResponse(codexUsageBody()),
+  });
+
+  const unfiltered = await buildUsageReport({ agentDir, fetch: fetchImpl, nowMs: NOW_MS });
+  assert.deepEqual(unfiltered.accounts, []);
+  const codexOnly = await buildUsageReport({
+    agentDir,
+    providers: ["openai-codex"],
+    fetch: fetchImpl,
+    nowMs: NOW_MS,
+  });
+  assert.equal(codexOnly.accounts[0].status, "not_configured");
+  assert.equal(codexOnly.accounts[0].accountKey, null);
+  assert.equal(calls.length, 0);
+
+  const codex = codexCredential();
+  writeAuthFile(agentDir, { openai, "openai-codex": codex });
+  const both = await buildUsageReport({ agentDir, fetch: fetchImpl, nowMs: NOW_MS });
+  assert.deepEqual(
+    both.accounts.map((account) => account.provider),
+    ["openai-codex"],
+  );
+  assert.deepEqual(
+    calls.map((call) => call.init.headers.Authorization),
+    [`Bearer ${codex.access}`],
+  );
+});
+
 test("reports expired credentials without any network call", async (t) => {
   const { agentDir } = makeAgentFixture(t);
   writeAuthFile(agentDir, {

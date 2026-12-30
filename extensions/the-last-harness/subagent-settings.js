@@ -4,6 +4,7 @@ import { THINKING_LEVELS } from "./constants.js";
 import { applyThinkingSuffix, findAvailableProviderModel, formatProviderModelReference, formatResolvedProviderModelReference, formatUnavailableStoredModelWarning, parseProviderModelReference, resolveProviderAwareSubagentResolution, } from "./model-defaults.js";
 import { getUnfilteredAvailableModels } from "./model-visibility.js";
 import { loadSubagentMetadata } from "./prompts.js";
+import { isUsingSubscriptionLogin } from "./subscription-auth.js";
 import { hasMeaningfulSubagentOverride, recordOverrideBaseline } from "./model-effort-reconcile.js";
 import { getTlhSubagentOverrides, parseTlhSettingsContent, } from "./primary-agent-runtime-settings.js";
 import { withLockedTlhSettingsWrite } from "./profile-state.js";
@@ -31,6 +32,9 @@ function availableModels(ctx) {
     catch {
         return [];
     }
+}
+function resolveForContext(agent, models, ctx, override) {
+    return resolveProviderAwareSubagentResolution(agent, models, ctx.model?.provider, currentModelReference(ctx), override, isUsingSubscriptionLogin(ctx.modelRegistry, "openai"));
 }
 function fixedModelWarning(agentName, override) {
     return typeof override?.model === "string" && INDEPENDENCE_SENSITIVE_AGENTS.has(agentName)
@@ -224,8 +228,8 @@ function formatStoredOverrideValue(override, field) {
 }
 function formatStatusForAgent(agent, override, ctx) {
     const models = availableModels(ctx);
-    const baseResolution = resolveProviderAwareSubagentResolution(agent, models, ctx.model?.provider, currentModelReference(ctx));
-    const overrideResolution = resolveProviderAwareSubagentResolution(agent, models, ctx.model?.provider, currentModelReference(ctx), override);
+    const baseResolution = resolveForContext(agent, models, ctx);
+    const overrideResolution = resolveForContext(agent, models, ctx, override);
     const overrideModel = formatStoredOverrideValue(override, "model");
     const overrideThinking = formatStoredOverrideValue(override, "thinking");
     const warnings = [
@@ -316,7 +320,7 @@ async function confirmFixedModelOverride(ctx, agentName, model) {
 }
 function subagentPickerOption(agent, override, ctx) {
     const models = availableModels(ctx);
-    const effective = resolveProviderAwareSubagentResolution(agent, models, ctx.model?.provider, currentModelReference(ctx), override);
+    const effective = resolveForContext(agent, models, ctx, override);
     const effectiveLabel = formatEffectiveModelAndThinking(effective.unavailableModel ?? effective.model, effective.thinking);
     const hasOverride = Boolean(override && (Object.hasOwn(override, "model") || Object.hasOwn(override, "thinking")));
     const overrideMarker = hasOverride ? "●" : "○";
@@ -386,7 +390,7 @@ async function runInteractivePicker(ctx, subagents, subagentMap) {
         }
         const models = availableModels(ctx);
         if (action === "set model") {
-            const bundledDefault = resolveProviderAwareSubagentResolution(agent, models, ctx.model?.provider, currentModelReference(ctx)).model;
+            const bundledDefault = resolveForContext(agent, models, ctx).model;
             const optionToModel = new Map(models.map((model) => [
                 modelPickerOption(model, typeof override?.model === "string" ? override.model : undefined, bundledDefault ? formatProviderModelReference(bundledDefault) : undefined),
                 formatProviderModelReference(model),

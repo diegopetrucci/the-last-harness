@@ -134,6 +134,7 @@ extensions/the-last-harness/session-name.js linguist-generated=true
 extensions/the-last-harness/shell-parser.js linguist-generated=true
 extensions/the-last-harness/startup-tip.js linguist-generated=true
 extensions/the-last-harness/subagent-settings.js linguist-generated=true
+extensions/the-last-harness/subscription-auth.js linguist-generated=true
 extensions/the-last-harness/subscription-usage-facade.js linguist-generated=true
 extensions/the-last-harness/subscription-usage.js linguist-generated=true
 extensions/the-last-harness/thinking.js linguist-generated=true
