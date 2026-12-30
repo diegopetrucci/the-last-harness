@@ -72,7 +72,7 @@ npm run test:focus -- --watch tests/decoy-home.test.mjs
 
 You can mix `tests/**/*.test.mjs` files with `.test.ts` files directly under `extensions/subagents/test/{unit,integration,e2e}/`. The runner starts only the selected files, with the usual temp-directory leak guard, isolated profiles and subagent TypeScript loader. Unknown paths, zero matching tests across the selection, failures, skips, cancellations and todos fail the diagnostic.
 
-`--watch` reruns the selection after JavaScript, TypeScript or JSON edits under `tests/`, `extensions/` or `scripts/`. Saves during a run queue a fresh run after cleanup. Stop with Ctrl+C. For tests that read generated code, [build the mirrors](#typescript-scope) first.
+`--watch` reruns the selection after JavaScript, TypeScript or JSON edits under `tests/`, `extensions/` or `scripts/`. Saves during a run queue a fresh run after cleanup. Stop with Ctrl+C. For tests that read generated code, [build the mirrors](#runtime-builds) first.
 
 ## Temp-dir leak attribution
 
@@ -166,7 +166,19 @@ Runtime projects have their own compiler options and include different files. Fo
 
 Earlier results stay visible. Wait for the check triggered by your latest save to finish in each affected project. Stop with Ctrl+C and restart after switching branches or changing dependencies, the lockfile, toolchain or project configuration. Always run [final validation](#validating-changes) with a fresh compiler before handoff.
 
-For runtime TypeScript changes under `scripts/` or `extensions/`, edit the TypeScript sources, not the generated mirrors (see [local-development.md](docs/local-development.md#develop-the-first-party-subagent-runtime)). Use `npm run typecheck:runtime` for the focused typecheck, `npm run check:runtime` to confirm generated outputs are fresh without mutating the worktree, and `npm run build` only to refresh them. `check:runtime` passes `--noCheck` to `tsc`, so it no longer reports type errors (syntax errors still fail it); `typecheck:runtime` owns them, and `build` keeps its full check.
+### Runtime builds
+
+Edit the TypeScript source of each [generated mirror](docs/local-development.md#develop-the-first-party-subagent-runtime). Before running tests that load generated JavaScript, refresh the mirrors and inspect both sides of the diff.
+
+```sh
+npm run build:changed
+```
+
+This development command uses the [same Git diff](#validating-changes) as validation. It builds the projects owning changed runtime sources or mirrors and asks TypeScript which other projects import the changed files, including transitive and type-only imports. Each selected project gets its usual full compiler check. The command prints its selection and keeps the timestamps of byte-identical outputs.
+
+Missing outputs, registry drift, deletions, unrecognized inputs (including configuration changes), an unavailable diff or no changed runtime files trigger a full build. Leave `TLH_RUNTIME_TYPESCRIPT_TARGETS` unset. After switching branches or changing installed dependencies or toolchains, use `npm run build` to rebuild all three projects.
+
+`npm run typecheck:runtime` checks all runtime projects. `npm run check:runtime` verifies generated outputs, registry and lint/format exclusions without writing files. Its `--noCheck` compiler pass still catches syntax errors. Both commands remain part of [final validation](#validating-changes).
 
 `npm run check:lazy-import-boundaries` (in `npm run validate`) exists because Pi's extension loader injects the `@earendil-works/pi-coding-agent` alias only inside the jiti-loaded graph, so a dynamic `import()` into native ESM fails with `ERR_MODULE_NOT_FOUND`. Before adding a `SHARED_MODULE_ALLOWLIST` entry, verify the module is stateless: modules with mutable singleton state must not be shared across the two graphs.
 
