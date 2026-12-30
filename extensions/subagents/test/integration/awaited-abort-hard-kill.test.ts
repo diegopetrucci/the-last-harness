@@ -9,9 +9,9 @@ import {
   createMockPi,
   createTempDir,
   makeAgent,
-  makeExtensionAPI,
   removeTempDir,
 } from "../support/helpers.ts";
+import { makeExtensionAPI } from "../support/sdk-fixtures.ts";
 import type { MockPi } from "../support/helpers.ts";
 import {
   waitForMockPiCall,

@@ -7,7 +7,8 @@ import { buildAsyncRunnerPlan } from "../../src/runs/background/async-execution.
 import { SUBAGENT_PROJECT_AGENT_GUIDANCE_ENV } from "../../src/runs/shared/pi-args.ts";
 import type { SubagentRunConfig } from "../../src/runs/shared/parallel-utils.ts";
 import { DEFAULT_ARTIFACT_CONFIG } from "../../src/shared/types.ts";
-import { makeAgent, makeExtensionAPI } from "../support/helpers.ts";
+import { makeAgent } from "../support/helpers.ts";
+import { makeExtensionAPI } from "../support/sdk-fixtures.ts";
 
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
 const originalGuidanceMarker = process.env[SUBAGENT_PROJECT_AGENT_GUIDANCE_ENV];

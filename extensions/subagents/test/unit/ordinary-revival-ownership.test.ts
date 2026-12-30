@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { createSubagentExecutor } from "../../src/extension/subagent-executor.ts";
 import { ASYNC_DIR, RESULTS_DIR } from "../../src/shared/types.ts";
 import { writeAsyncArtifactJson as writeJson } from "../support/async-artifact-fixtures.ts";
-import { makeAgent, makeMinimalCtx, makeSubagentState } from "../support/helpers.ts";
+import { makeAgent, makeSubagentState } from "../support/helpers.ts";
+import { makeMinimalCtx } from "../support/sdk-fixtures.ts";
 
 // The ownership key is the parent session FILE (gnosis mgzmfy), never the UUID.
 const PARENT_FILE = "/sessions/parent-a.jsonl";

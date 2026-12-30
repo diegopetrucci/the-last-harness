@@ -11,9 +11,9 @@ import {
   createTempDir,
   events,
   makeAgent,
-  makeMinimalCtx,
   removeTempDir,
 } from "../support/helpers.ts";
+import { makeMinimalCtx } from "../support/sdk-fixtures.ts";
 import type { MockPi } from "../support/helpers.ts";
 import {
   SUBAGENT_CHILD_AGENT_ENV,

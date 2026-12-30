@@ -20,7 +20,8 @@ import {
 } from "../../../the-last-harness/project-agent-access.mjs";
 import { ASYNC_DIR, RESULTS_DIR, type SubagentState } from "../../src/shared/types.ts";
 import { writeAsyncArtifactJson as writeJson } from "../support/async-artifact-fixtures.ts";
-import { makeAgent, makeMinimalCtx, makeSubagentState } from "../support/helpers.ts";
+import { makeAgent, makeSubagentState } from "../support/helpers.ts";
+import { makeMinimalCtx } from "../support/sdk-fixtures.ts";
 
 const OWNER = "OWNER-A";
 const NON_OWNER = "NONOWNER-B";
