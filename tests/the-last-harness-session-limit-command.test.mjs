@@ -282,6 +282,32 @@ test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} happy path: report generated with wi
   }
 });
 
+for (const durationMs of [0, Number.MAX_SAFE_INTEGER]) {
+  test(`session-limit report uses five hours before reset for invalid duration ${durationMs}`, async (t) => {
+    const sessionDir = makeTempDir("tlh-slr-duration-", t);
+    const { sessionsRoot, WIN_START, WIN_END } = createSessionsFixture(sessionDir);
+    const { ctx, notifications } = createCommandContext({ sessionDir, sessionsRoot });
+    const snapshot = makeSnapshot();
+    snapshot.windows.session.resetsAt = WIN_END;
+    snapshot.windows.session.durationMs = durationMs;
+    let html;
+    const handler = createSessionLimitReportCommandHandler(createPiHarness(), {
+      now: () => new Date("2026-05-01T13:00:00Z"),
+      getSnapshot: () => snapshot,
+      openReport: async (path) => {
+        html = readFileSync(path, "utf8");
+      },
+    });
+
+    await handler("", ctx);
+
+    assert.ok(html, notifications[0]?.message);
+    assert.ok(html.includes(WIN_START));
+    assert.ok(html.includes(WIN_END));
+    assert.match(html, /8,934/);
+  });
+}
+
 test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} fallback window: caveat present when no snapshot`, async (t) => {
   const baseDir = makeTempDir("tlh-slr-fallback-", t);
   const { sessionsRoot } = createSessionsFixture(baseDir);
