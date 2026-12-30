@@ -16,6 +16,7 @@ import { shouldAppendGnosisPrompt } from "./gnosis.js";
 import { getRexSessionContext } from "./rex-context.js";
 import { followsOpenrouterSession, formatProviderModelReference, listAgentModelDefaultReferences, resolveProviderThinking, selectProviderAwareAgentDefaults, } from "./model-defaults.js";
 import { getUnfilteredAvailableModels } from "./model-visibility.js";
+import { isUsingSubscriptionLogin } from "./subscription-auth.js";
 import { beginTlhModelSelectionPersistenceSession, claimTlhModelSelectionDefaults, endTlhModelSelectionPersistenceSession, installTlhModelSelectionPersistenceOverride, isTlhPersistedModelSelection, updateTlhModelSelectionPersistenceContext, } from "./model-selection-scope.js";
 import { getAvailableThinkingLevels, isThinkingLevel, setExtensionThinkingLevel, } from "./thinking.js";
 import { blockForcedSystemPrompt, setStructuredChildPromptRuntime, } from "../shared/subagent-child-boundary.js";
@@ -460,7 +461,7 @@ function createTlhPrimaryAgentRuntime(pi, primaryAgents, subagentMetadata, runti
         const shouldApplyModel = resolvePrimaryAutoApplySetting(primaryConfig, primary, "applyModel");
         const shouldApplyThinking = resolvePrimaryAutoApplySetting(primaryConfig, primary, "applyThinking");
         const availableModels = getUnfilteredAvailableModels(ctx.modelRegistry);
-        const primaryDefaults = selectProviderAwareAgentDefaults(primary, availableModels, ctx.model?.provider, ctx.model);
+        const primaryDefaults = selectProviderAwareAgentDefaults(primary, availableModels, ctx.model?.provider, ctx.model, isUsingSubscriptionLogin(ctx.modelRegistry, "openai"));
         const preservesSessionOnlyModel = sessionOnlyModel !== undefined &&
             ctx.model?.provider === sessionOnlyModel.provider &&
             ctx.model?.id === sessionOnlyModel.id;
@@ -511,7 +512,7 @@ function createTlhPrimaryAgentRuntime(pi, primaryAgents, subagentMetadata, runti
             return;
         }
         const chosenKey = `${model.provider}/${model.id}`;
-        const primaryDefaults = selectProviderAwareAgentDefaults(primary, getUnfilteredAvailableModels(ctx.modelRegistry), model.provider, model);
+        const primaryDefaults = selectProviderAwareAgentDefaults(primary, getUnfilteredAvailableModels(ctx.modelRegistry), model.provider, model, isUsingSubscriptionLogin(ctx.modelRegistry, "openai"));
         const bundledKey = !followsOpenrouterSession(primary, model.provider) && primaryDefaults.model
             ? `${primaryDefaults.model.provider}/${primaryDefaults.model.id}`
             : undefined;
@@ -834,6 +835,7 @@ function createTlhPrimaryAgentRuntime(pi, primaryAgents, subagentMetadata, runti
             const subagentOverrides = getTlhSubagentOverrides(ctx.cwd);
             applyProviderAwareModelsToNonProjectTargets(event.input, subagentsByName, getUnfilteredAvailableModels(ctx.modelRegistry), ctx.model?.provider, ctx.model, {
                 agentOverrides: subagentOverrides,
+                openaiSubscription: isUsingSubscriptionLogin(ctx.modelRegistry, "openai"),
                 onWarning: ({ agent, message }) => {
                     warnOnce(ctx, `subagent-override-warning-${agent}-${message}`, message);
                 },

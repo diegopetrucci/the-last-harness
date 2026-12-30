@@ -220,7 +220,7 @@ The report is built from sanitized session analysis only. It omits raw transcrip
 
 `/usage` shows or changes the subscription usage-limit footer preferences, including `/usage weekly`.
 
-When TLH runs in RPC mode, it publishes the same usage segment as the TUI footer (for example `5h session 12% used, resets in 2h3m · weekly 40% used, resets in 3d 2h`) through the extension UI status key `tlh-usage`, as `ctx.ui.setStatus("tlh-usage", <text>)`. Hosts such as tlh-gui can render it as-is. The status is published at session start, after a usage refresh that changes it, on model selection, and after `/usage weekly` changes; `undefined` clears it. It applies only to Anthropic and OpenAI Codex OAuth subscription models. The reset countdown is not republished on a timer, so it can be stale while the session is idle.
+When TLH runs in RPC mode, it publishes the same usage segment as the TUI footer (for example `5h session 12% used, resets in 2h3m · weekly 40% used, resets in 3d 2h`) through the extension UI status key `tlh-usage`, as `ctx.ui.setStatus("tlh-usage", <text>)`. Hosts such as tlh-gui can render it as-is. The status is published at session start, after a usage refresh that changes it, on model selection, and after `/usage weekly` changes; `undefined` clears it. It applies only to Anthropic and OpenAI Codex OAuth subscription models. A [ChatGPT subscription login on `openai`](models.md#chatgpt-subscription-defaults) is not supported for usage limits, in the footer, RPC status, or [`tlh usage`](#tlh-usage): TLH shows no quota or dollar cost for it, and never substitutes `openai-codex` usage. The reset countdown is not republished on a timer, so it can be stale while the session is idle.
 
 The bundled pi-fast extension already publishes status key `fast` with `"fast"` while fast mode is on and `undefined` otherwise.
 
@@ -400,7 +400,7 @@ These are `tlh` command-line subcommands, distinct from the `/slash commands` us
 
 ### `tlh usage`
 
-`tlh usage` reports the subscription usage stored in the isolated profile (Anthropic Claude and OpenAI Codex/ChatGPT OAuth) without a running session. It is read-only: it reads `<agent-dir>/auth.json` without refreshing or rewriting credentials, makes no model calls, and never prints token material. Run `tlh usage` for a short human summary, `tlh usage --json` for JSON on stdout, or `tlh usage --provider <anthropic|openai-codex>` to report one issuer. The wrapper dispatches it before the MCP adapter startup guard and the runtime, and it exits 2 for argument errors (nothing on stdout) and 1 when the wrapper cannot run the helper (missing or corrupt support files, or no `node`).
+`tlh usage` reports the subscription usage stored in the isolated profile (Anthropic Claude and OpenAI Codex OAuth; see [`/usage`](#usage-and-rpc-status-for-hosts) for what is not covered) without a running session. It is read-only: it reads `<agent-dir>/auth.json` without refreshing or rewriting credentials, makes no model calls, and never prints token material. Run `tlh usage` for a short human summary, `tlh usage --json` for JSON on stdout, or `tlh usage --provider <anthropic|openai-codex>` to report one issuer. The wrapper dispatches it before the MCP adapter startup guard and the runtime, and it exits 2 for argument errors (nothing on stdout) and 1 when the wrapper cannot run the helper (missing or corrupt support files, or no `node`).
 
 ```json
 {

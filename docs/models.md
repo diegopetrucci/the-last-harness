@@ -29,9 +29,13 @@ For compatibility with older installed or user-edited agent files, TLH falls bac
 
 TLH treats Anthropic, OpenAI Codex, and xAI as first-class direct providers and uses provider ID `xai` for its bundled Grok defaults. Pi owns direct-provider authentication and transport. For xAI subscription access, use `/login xai` when available; this is the recommended subscription path over `XAI_API_KEY`.
 
-OpenAI defaults intentionally use `openai-codex` for the Codex subscription provider. Anthropic and xAI subscription and API-key authentication share the provider IDs `anthropic` and `xai`, so Pi's stored `/login` credential takes precedence over the corresponding environment key (`ANTHROPIC_API_KEY` or `XAI_API_KEY`). TLH cannot select among multiple simultaneous credentials, does not implement new auth storage, and does not mutate user credentials.
+Bundled OpenAI defaults are declared for `openai-codex`, and also apply to `openai` while it uses a [ChatGPT subscription login](#chatgpt-subscription-defaults). Anthropic and xAI subscription and API-key authentication share the provider IDs `anthropic` and `xai`, so Pi's stored `/login` credential takes precedence over the corresponding environment key (`ANTHROPIC_API_KEY` or `XAI_API_KEY`). TLH cannot select among multiple simultaneous credentials, does not implement new auth storage, and does not mutate user credentials.
 
 Pi owns prompt-cache warming (warm refreshes are real provider requests whose usage is reported separately from assistant turns). TLH's default value, notices, and the shared parent/child profile scope are documented in [prompt-cache warming](subagents.md#prompt-cache-warming). Pi also preserves the prompt cache when changing the thinking level mid-session for OpenAI GPT-6 models authenticated with an API key; that cache benefit does not apply to the OpenAI Codex subscription provider.
+
+### ChatGPT subscription defaults
+
+While `openai` uses a stored ChatGPT subscription login, each bundled `openai-codex` default also resolves to the same model ID and effort on `openai`, when that model is available, including models [hidden from browsing](#hidden-model-defaults-in-the-tlh-profile). The active subscription wins in an `openai` or `openai-codex` session; otherwise `openai-codex` keeps precedence. An API key (stored, environment, or runtime override) or unknown auth never enables this. Saved model overrides, custom project agents, legacy or `openai`-declaring agent files, and [`/reconcile`](commands.md#reconcile) packaged defaults keep their provider references as written. To opt a role out, save an explicit model override.
 
 ### OpenRouter sessions
 
@@ -55,7 +59,7 @@ When TLH ships an update that changes the packaged model or effort default for a
 
 ### Review independence for code-reviewer, oracle, and contrarian
 
-For review independence, `code-reviewer`, `oracle`, and `contrarian` (`preferOppositeProvider`) intentionally prefer an available opposite provider. Direct Anthropic and xAI sessions cross-route to the OpenAI Codex provider only, never plain OpenAI API; direct Anthropic sessions try OpenAI Codex, then xAI, while direct xAI sessions try Anthropic, then OpenAI Codex. Direct OpenAI/OpenAI-Codex sessions try Anthropic, then xAI. OpenRouter sessions use the vendor-aware three-family selection described in [OpenRouter sessions](#openrouter-sessions). When TLH injects an opposite-provider model, it also supplies a current/session-provider fallback for retryable model failures; if that fallback is used, the subagent output includes a notice that review independence is reduced. If no direct candidate is available, TLH does not force these roles onto an unavailable default. All other bundled subagents follow the active primary session provider when TLH injects model defaults.
+For review independence, `code-reviewer`, `oracle`, and `contrarian` (`preferOppositeProvider`) intentionally prefer an available opposite provider. Direct Anthropic and xAI sessions cross-route to an OpenAI subscription only (OpenAI Codex, or [ChatGPT](#chatgpt-subscription-defaults)), never a plain OpenAI API default. Where this section says OpenAI Codex, that ChatGPT fallback is included: direct Anthropic sessions try OpenAI Codex, then xAI, while direct xAI sessions try Anthropic, then OpenAI Codex. Direct OpenAI/OpenAI-Codex sessions try Anthropic, then xAI. OpenRouter sessions use the vendor-aware three-family selection described in [OpenRouter sessions](#openrouter-sessions). When TLH injects an opposite-provider model, it also supplies a current/session-provider fallback for retryable model failures; if that fallback is used, the subagent output includes a notice that review independence is reduced. If no direct candidate is available, TLH does not force these roles onto an unavailable default. All other bundled subagents follow the active primary session provider when TLH injects model defaults.
 
 ## Minor-agent model and effort overrides
 
@@ -73,7 +77,11 @@ To undo a persisted override, use the matching `/subagent-settings reset` comman
 
 ## Hidden model defaults in the TLH profile
 
-TLH also ships with a bundled hidden-model filter for a selected set of Anthropic and OpenAI Codex models. Those bundled defaults are built into TLH itself (currently in `extensions/the-last-harness/model-visibility.ts`); they are not written into `settings.json` as default JSON. Any `tlh.modelVisibility` entries you add under the TLH isolated profile at `~/.the-last-harness/agent/settings.json` are user overrides/additional customization only. TLH does not modify your normal `~/.pi/agent/settings.json` for this, and it does not delete auth or model definitions.
+TLH also ships with a bundled hidden-model filter for a selected set of Anthropic, OpenAI Codex, and OpenAI ChatGPT-subscription models. Those bundled defaults are built into TLH itself (currently in `extensions/the-last-harness/model-visibility.ts`); they are not written into `settings.json` as default JSON. Any `tlh.modelVisibility` entries you add under the TLH isolated profile at `~/.the-last-harness/agent/settings.json` are user overrides/additional customization only. TLH does not modify your normal `~/.pi/agent/settings.json` for this, and it does not delete auth or model definitions.
+
+The `openai` entries apply only while that provider is actually using a ChatGPT subscription login. With an API key (stored, environment, or runtime override), or when the auth method is unknown, TLH hides none of them. The other bundled entries do not depend on the auth method.
+
+With the pinned catalog, the bundled filter leaves `claude-fable-5-2`, `claude-opus-5-5` (kept deliberately alongside 5.6), and `claude-opus-5-6` on `anthropic`, and `gpt-6.2-sol` and `gpt-6.3-astra` on `openai-codex` and subscription `openai`. The bundled entries are exact hides, not an allowlist, so models added by later releases and your custom models stay visible.
 
 For example, you can add an extra hidden pattern of your own and explicitly unhide one model that TLH normally hides by default:
 
