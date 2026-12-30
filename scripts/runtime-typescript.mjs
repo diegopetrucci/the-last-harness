@@ -15,7 +15,9 @@ import { tmpdir as systemTmpDir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VALID_MODES = new Set(["build", "check", "typecheck"]);
+import { listChangedFiles } from "./validate-changed.mjs";
+
+const VALID_MODES = new Set(["build", "build-changed", "check", "typecheck"]);
 const VALID_TARGET_IDS = new Set(["scripts", "extensions", "subagents"]);
 
 const require = createRequire(import.meta.url);
@@ -291,7 +293,7 @@ function loadConfig() {
 }
 
 function usage() {
-  console.error("Usage: node scripts/runtime-typescript.mjs <build|check|typecheck>");
+  console.error("Usage: node scripts/runtime-typescript.mjs <build|build-changed|check|typecheck>");
 }
 
 function pathWithinOrEqual(parentPath, childPath) {
@@ -537,11 +539,12 @@ function buildRuntimeOutputs(config, target, sources) {
         missingGeneratedOutputs.push(relativeOutputPath);
         continue;
       }
-      mkdirSync(dirname(outputPath), { recursive: true });
-      writeFileSync(
-        outputPath,
+      const output = Buffer.from(
         readGeneratedRuntimeOutput(config, sourcePath, generatedOutputPath),
       );
+      if (existsSync(outputPath) && readFileSync(outputPath).equals(output)) continue;
+      mkdirSync(dirname(outputPath), { recursive: true });
+      writeFileSync(outputPath, output);
     }
 
     if (missingGeneratedOutputs.length > 0) {
@@ -678,6 +681,77 @@ function checkFreshRuntimeOutputs(config, target, sources) {
   }
 }
 
+// Let TypeScript resolve the entire input graph, including transitive type
+// imports and .js/.mjs specifiers that resolve to .ts/.mts sources.
+function includesChange(target, changed) {
+  const ts = require("typescript");
+  const parsed = ts.getParsedCommandLineOfConfigFile(
+    target.tsconfigPath,
+    {},
+    {
+      ...ts.sys,
+      onUnRecoverableConfigFileDiagnostic(error) {
+        throw new Error(ts.flattenDiagnosticMessageText(error.messageText, "\n"));
+      },
+    },
+  );
+  if (parsed.errors.length || parsed.projectReferences?.length)
+    throw new Error(`cannot resolve ${target.id} project`);
+  const program = ts.createProgram(parsed.fileNames, parsed.options);
+  return [...changed].some((path) => program.getSourceFile(path));
+}
+
+function changedBuildTargets(config, projects) {
+  const full = (reason) => {
+    console.log(`[build:changed] Building all targets (${reason}).`);
+    return projects;
+  };
+  try {
+    const paths = listChangedFiles({ cwd: config.repoRoot });
+    const owners = new Map();
+    for (const project of projects) {
+      const { target, sources } = project;
+      const registry = inspectGeneratedOutputRegistry(config, target, sources);
+      if (
+        registry.unregisteredOutputs.length ||
+        registry.shippingOrphanOutputs.length ||
+        registry.staleRegistryEntries.length
+      )
+        return full("registry drift");
+      for (const source of sources) {
+        const output = runtimeOutputPathForSource(
+          source,
+          target.sourceExtension,
+          target.outputExtension,
+        );
+        if (!existsSync(output)) return full("missing generated output");
+        owners.set(source, project);
+        owners.set(output, project);
+      }
+    }
+
+    const changed = new Set();
+    const selected = new Set();
+    for (const path of paths) {
+      const absolute = join(config.repoRoot, path);
+      if (!existsSync(absolute)) return full(`deleted file: ${path}`);
+      const owner = owners.get(absolute);
+      if (owner) selected.add(owner);
+      else if (!/^(?:tests|extensions\/subagents\/test)\/.*\.[cm]?[jt]s$/u.test(path))
+        return full(`unrecognised input: ${path}`);
+      changed.add(absolute);
+    }
+    if (!selected.size) return full("no changed runtime files");
+    const affected = projects.filter(
+      (project) => selected.has(project) || includesChange(project.target, changed),
+    );
+    console.log(`[build:changed] Building ${affected.map(({ target }) => target.id).join(", ")}.`);
+    return affected;
+  } catch (error) {
+    return full(error.message);
+  }
+}
+
 function main() {
   const mode = process.argv[2];
   if (!VALID_MODES.has(mode)) {
@@ -685,6 +759,10 @@ function main() {
     return 1;
   }
 
+  if (mode === "build-changed" && process.env.TLH_RUNTIME_TYPESCRIPT_TARGETS !== undefined) {
+    console.error("Unset TLH_RUNTIME_TYPESCRIPT_TARGETS before using build:changed.");
+    return 1;
+  }
   const config = loadConfig();
   const targetsWithSources = config.targets
     .map((target) => ({
@@ -712,8 +790,10 @@ function main() {
     return 0;
   }
 
-  if (mode === "build") {
-    for (const { target, sources } of targetsWithSources) {
+  if (mode === "build" || mode === "build-changed") {
+    const projects =
+      mode === "build" ? targetsWithSources : changedBuildTargets(config, targetsWithSources);
+    for (const { target, sources } of projects) {
       const status = buildRuntimeOutputs(config, target, sources);
       if (status !== 0) {
         return status;
