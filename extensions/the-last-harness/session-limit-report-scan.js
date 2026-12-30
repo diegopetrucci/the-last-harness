@@ -8,9 +8,12 @@ export function resolveSessionLimitWindow(snapshot, nowMs = Date.now()) {
     if (sessionWindow) {
         const resetsAtMs = sessionWindow.resetsAt ? Date.parse(sessionWindow.resetsAt) : NaN;
         if (Number.isFinite(resetsAtMs) && resetsAtMs > nowMs) {
-            const durationMs = sessionWindow.durationMs ?? DEFAULT_WINDOW_DURATION_MS;
+            const { durationMs } = sessionWindow;
+            const startMs = durationMs !== undefined && durationMs > 0
+                ? new Date(resetsAtMs - durationMs).getTime()
+                : NaN;
             return {
-                startMs: resetsAtMs - durationMs,
+                startMs: Number.isFinite(startMs) ? startMs : resetsAtMs - DEFAULT_WINDOW_DURATION_MS,
                 endMs: resetsAtMs,
                 source: "snapshot",
             };
