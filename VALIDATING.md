@@ -45,18 +45,34 @@ Release preparation and final-validation tickets use this full command.
 
 `npm run validate` takes about 5-9 minutes locally (observed December 2026), and `validate:changed` can fall back to it, so set tool timeouts to at least 600 seconds.
 
-Single root test file (diagnostic only; it bypasses the `TMPDIR` leak guard that `npm test` uses, so it is not validation):
+For diagnostics in [Linux cloud containers](#linux-cloud-containers), prefix the commands below with `scripts/cloud-run.sh`.
+
+### Choose tests from the diff
 
 ```sh
-node --test tests/<name>.test.mjs
+npm run test:changed -- --print
+npm run test:changed
 ```
 
-Single subagents test file from the repo root, optionally narrowed by test name (also diagnostic only):
+Preview first. `--print` shows a chain from a changed file to each selected test or the reason for delegating to validation. It runs no checks. Without `--print`, the command runs the plan using the focused runner below or the full `npm run validate` sequence. Runtime edits run `npm run check:runtime` before focused tests so stale generated code fails early.
+
+The planner uses the [same Git diff](#validating-changes) as final validation. It follows literal paths and filenames through imports, Jiti, spawned scripts, helpers and generated twins. It adds known directory scans for root tests, packaged extensions, primary sources and wrapper scripts. An empty diff, Git errors, deletes, shared loaders, config, product Markdown, unsupported paths or a file with no traceable test trigger full validation. Docs-only changes delegate to `npm run validate:changed`. Mixed diffs include root tests from its docs selector.
+
+This is a diagnostic estimate. Computed paths and new discovery mechanisms can hide consumers, and a shared filename can select extra tests. Always run [final validation](#validating-changes) before handoff.
+
+### Choose exact files
+
+Pass exact test paths from the repository root to `npm run test:focus`.
 
 ```sh
-node --experimental-strip-types --import ./extensions/subagents/test/support/register-loader.mjs --test extensions/subagents/test/unit/<name>.test.ts
-node --experimental-strip-types --import ./extensions/subagents/test/support/register-loader.mjs --test --test-name-pattern='<pattern>' extensions/subagents/test/unit/<name>.test.ts
+npm run test:focus -- tests/cloud-run.test.mjs tests/decoy-home.test.mjs
+npm run test:focus -- extensions/subagents/test/unit/child-protocol.test.ts --test-name-pattern='accepts consumed event shapes'
+npm run test:focus -- --watch tests/decoy-home.test.mjs
 ```
+
+You can mix `tests/**/*.test.mjs` files with `.test.ts` files directly under `extensions/subagents/test/{unit,integration,e2e}/`. The runner starts only the selected files, with the usual temp-directory leak guard, isolated profiles and subagent TypeScript loader. Unknown paths, zero matching tests across the selection, failures, skips, cancellations and todos fail the diagnostic.
+
+`--watch` reruns the selection after JavaScript, TypeScript or JSON edits under `tests/`, `extensions/` or `scripts/`. Saves during a run queue a fresh run after cleanup. Stop with Ctrl+C. For tests that read generated code, [build the mirrors](#runtime-builds) first.
 
 ## Temp-dir leak attribution
 
@@ -115,14 +131,14 @@ CI jobs, runners, shards, and timeouts are defined in `.github/workflows/ci.yml`
 
 ### Focused diagnostic runs
 
-Use `--test-name-pattern` only for an explicitly labeled focused diagnostic, for example:
+When you know the file, use [the guarded file command](#fast-checks-for-agents). To search an entire subagent suite by test name, use the direct runner.
 
 ```sh
 node scripts/run-subagents-tests.mjs integration --test-name-pattern='processes all items'
 node scripts/run-subagents-tests.mjs integration --test-name-pattern 'processes all items'
 ```
 
-The runner accepts those forms only for this diagnostic mode and rejects other reduced-selection options (`--test-only`, `--test-skip-pattern`, rerun-failures, tag filters, including via `NODE_OPTIONS`). A focused diagnostic is not validation and an isolated pass is not proof of full-suite coverage. Direct focused runs use `spawnSync` without signal handlers, so a SIGTERM sent only to the runner PID can leave the test child and its `tlh-subagents-tests-*` root behind.
+The direct runner accepts those forms only for this diagnostic mode and rejects other reduced-selection options (`--test-only`, `--test-skip-pattern`, rerun-failures, tag filters, including via `NODE_OPTIONS`). It uses `spawnSync` without signal handlers, so a SIGTERM sent only to the direct runner PID can leave the test child and its `tlh-subagents-tests-*` root behind.
 
 For expanded output from the root Node tests, use:
 
@@ -138,7 +154,31 @@ A root test that leaves a process running on purpose starts it with `createSandb
 
 ## TypeScript scope
 
-For runtime TypeScript changes under `scripts/` or `extensions/`, edit the TypeScript sources, not the generated mirrors (see [local-development.md](docs/local-development.md#develop-the-first-party-subagent-runtime)). Use `npm run typecheck:runtime` for the focused typecheck, `npm run check:runtime` to confirm generated outputs are fresh without mutating the worktree, and `npm run build` only to refresh them. `check:runtime` passes `--noCheck` to `tsc`, so it no longer reports type errors (syntax errors still fail it); `typecheck:runtime` owns them, and `build` keeps its full check.
+For repeated edits, run `npm run typecheck:watch` from the worktree root. The first pass checks the root project. Subsequent saves reuse the running compiler. Watch mode writes no generated files.
+
+Runtime projects have their own compiler options and include different files. For runtime edits, also run the matching command in a second terminal.
+
+| Editing | Command |
+| --- | --- |
+| `scripts/**/*.mts` | `npm run typecheck:watch -- --project tsconfig.runtime-scripts.json` |
+| `extensions/subagents/src/**/*.ts` | `npm run typecheck:watch -- --project tsconfig.runtime-subagents.json` |
+| `extensions/**/*.ts` outside `extensions/subagents/` | `npm run typecheck:watch -- --project tsconfig.runtime-extensions.json` |
+
+Earlier results stay visible. Wait for the check triggered by your latest save to finish in each affected project. Stop with Ctrl+C and restart after switching branches or changing dependencies, the lockfile, toolchain or project configuration. Always run [final validation](#validating-changes) with a fresh compiler before handoff.
+
+### Runtime builds
+
+Edit the TypeScript source of each [generated mirror](docs/local-development.md#develop-the-first-party-subagent-runtime). Before running tests that load generated JavaScript, refresh the mirrors and inspect both sides of the diff.
+
+```sh
+npm run build:changed
+```
+
+This development command uses the [same Git diff](#validating-changes) as validation. It builds the projects owning changed runtime sources or mirrors and asks TypeScript which other projects import the changed files, including transitive and type-only imports. Each selected project gets its usual full compiler check. The command prints its selection and keeps the timestamps of byte-identical outputs.
+
+Missing outputs, registry drift, deletions, unrecognized inputs (including configuration changes), an unavailable diff or no changed runtime files trigger a full build. Leave `TLH_RUNTIME_TYPESCRIPT_TARGETS` unset. After switching branches or changing installed dependencies or toolchains, use `npm run build` to rebuild all three projects.
+
+`npm run typecheck:runtime` checks all runtime projects. `npm run check:runtime` verifies generated outputs, registry and lint/format exclusions without writing files. Its `--noCheck` compiler pass still catches syntax errors. Both commands remain part of [final validation](#validating-changes).
 
 `npm run check:lazy-import-boundaries` (in `npm run validate`) exists because Pi's extension loader injects the `@earendil-works/pi-coding-agent` alias only inside the jiti-loaded graph, so a dynamic `import()` into native ESM fails with `ERR_MODULE_NOT_FOUND`. Before adding a `SHARED_MODULE_ALLOWLIST` entry, verify the module is stateless: modules with mutable singleton state must not be shared across the two graphs.
 

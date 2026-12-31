@@ -1,9 +1,9 @@
 // Generated from scripts/lib/mcp-adapter-cutover.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { MCPORTER_EXTENSION_ID, defaultExtensionPackageIdentities, npmPackageReference, packageIdentity, packageSourceOf, readDefaultExtensions, } from "./default-extensions.mjs";
+import { MCPORTER_EXTENSION_ID, defaultExtensionPackageFilterDisables, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, npmPackageReference, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, } from "./default-extensions.mjs";
 import { criticalGitSourceSpec, parseGitSource, packageSourceInstallDir, } from "./tlh-install-package-source.mjs";
 export const MCP_ADAPTER_CUTOVER_EXTENSION_ID = MCPORTER_EXTENSION_ID;
 export const MCP_ADAPTER_NATIVE_MAJOR = 5;
@@ -215,6 +215,13 @@ export function mcpAdapterNativePinStaleness(source, options) {
     if (compareVersions(metadata.version, declared) >= 0)
         return undefined;
     return { declared: formatVersion(declared), installed: formatVersion(metadata.version) };
+}
+/** Folder an npm source's installed metadata is read from (inside <agentDir>/npm). */
+export function mcpAdapterInstalledPackageDir(source, options) {
+    if (!packageIdentity(source)?.startsWith("npm:"))
+        return undefined;
+    const location = metadataPath(source, options);
+    return location && dirname(location.path);
 }
 /** Validated, profile-contained installed version of an npm source, if readable. */
 export function mcpAdapterInstalledExactVersion(source, options) {
@@ -732,6 +739,44 @@ export function mcpAdapterLegacyFloorSource(extension, decision, settings) {
         to: `${manifestIdentity}@${MCP_ADAPTER_LEGACY_PIN_FLOOR}`,
         identity: manifestIdentity,
     };
+}
+/**
+ * True when a metadata-conflict hold is only an older TLH-managed v5+ pin or
+ * install that install and full update can bring to the manifest version
+ * (gh-1106). Never crosses from pre-v5 to v5 and never downgrades past the
+ * manifest.
+ */
+export function mcpAdapterOlderPinRepairable(extension, decision, settings) {
+    if (!isMcpAdapterExtension(extension))
+        return false;
+    if (decision?.action !== "hold" || decision.reason !== "installed-metadata-conflict") {
+        return false;
+    }
+    const [selection, ...others] = decision.selected;
+    const target = decision.targetVersion;
+    const manifestIdentity = packageIdentity(extension.source);
+    if (!selection || others.length > 0 || !target)
+        return false;
+    if (!manifestIdentity?.startsWith("npm:") || selection.identity !== manifestIdentity) {
+        return false;
+    }
+    if (selection.versionSource !== "declared")
+        return false;
+    const installed = selection.metadata.kind === "found" ? selection.metadata.version : undefined;
+    const repairable = (version) => version !== undefined && isNative(version) && compareVersions(version, target) <= 0;
+    if (!repairable(selection.version) || !repairable(installed))
+        return false;
+    // Object entries with any other key carry user filters or options.
+    const entry = selectedPackages(settings)?.[selection.index];
+    if (typeof entry !== "string") {
+        if (!isPlainObject(entry) || Object.keys(entry).join() !== "source")
+            return false;
+    }
+    if (disabledDefaultExtensionIds(settings, [extension]).has(extension.id) ||
+        defaultExtensionPackageFilterDisables(settings, extension)) {
+        return false;
+    }
+    return readDefaultExtensionProvenance(settings).managedPackageIdentities.has(manifestIdentity);
 }
 export const MCP_CONFIG_NAME = "mcp.json";
 export const MCP_ADAPTER_CONFIG_NAME = "mcp-adapter.json";

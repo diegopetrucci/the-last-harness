@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
@@ -7,7 +7,9 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -557,4 +559,104 @@ test("runtime TypeScript check supports directory globs in mirror configs withou
   } finally {
     fixture.cleanup();
   }
+});
+
+test("build-changed follows the compiler graph and falls back on deletions and config changes", (t) => {
+  const fixture = createScriptsFixture('export const label = "old";\n');
+  t.after(() => fixture.cleanup());
+  const cwd = fixture.fixtureRoot;
+  const write = (path, body) => {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), body);
+  };
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { cwd, stdio: "ignore" },
+    );
+  const commit = () => {
+    git("add", "-A");
+    git("commit", "-qm", "snapshot");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+  };
+  const build = (mode = "build-changed", status = 0) => {
+    const env = {
+      ...process.env,
+      TLH_RUNTIME_TYPESCRIPT_REPO_ROOT: cwd,
+      TLH_RUNTIME_TYPESCRIPT_TMPDIR: fixture.tempDir,
+    };
+    delete env.TLH_RUNTIME_TYPESCRIPT_TARGETS;
+    const result = spawnSync(process.execPath, [runtimeTypescriptScript, mode], {
+      cwd,
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, status, result.stderr + result.stdout);
+    assertNoTemporaryCheckOutputs(fixture.tempDir);
+    return result.stdout + result.stderr;
+  };
+  const config = JSON.parse(readFileSync(fixture.tsconfigPath, "utf8"));
+  config.compilerOptions.lib = ["ES2024"];
+  for (const [id, pattern] of Object.entries({
+    scripts: "scripts/**/*.mts",
+    extensions: "extensions/*.ts",
+    subagents: "extensions/subagents/src/**/*.ts",
+  })) {
+    write(`tsconfig.runtime-${id}.json`, JSON.stringify({ ...config, include: [pattern] }));
+  }
+  write("scripts/leaf.mts", "export const value = 1;");
+  write("extensions/reexport.ts", 'export { label } from "../scripts/lib/fixture.mjs";');
+  write(
+    "extensions/subagents/src/user.ts",
+    'import { label } from "../../reexport.js"; export const copy: string = label;',
+  );
+  const outputs = [
+    "scripts/lib/fixture.mjs",
+    "scripts/leaf.mjs",
+    "extensions/reexport.js",
+    "extensions/subagents/src/user.js",
+  ];
+  write(".gitattributes", outputs.map((path) => path + " linguist-generated=true\n").join(""));
+  git("init", "-q", "-b", "main");
+  assert.match(build(), /Building all targets/);
+  commit();
+
+  write("scripts/leaf.mts", "#!/usr/bin/env node\nexport const value = 2;");
+  assert.match(build(), /Building scripts\./);
+  const leaf = join(cwd, "scripts/leaf.mjs");
+  const content = readFileSync(leaf, "utf8");
+  assert.ok(content.startsWith("#!/usr/bin/env node\n// Generated from scripts/leaf.mts "));
+  assert.match(content, /value = 2/);
+  const bytes = () => outputs.map((path) => readFileSync(join(cwd, path)));
+  const scoped = bytes();
+  // Backdate all mirrors to catch rewrites even on coarse filesystems.
+  for (const path of outputs) utimesSync(join(cwd, path), 1, 1);
+  const mtimes = () => outputs.map((path) => statSync(join(cwd, path)).mtimeMs);
+  const previous = mtimes();
+  build("build");
+  assert.deepEqual(bytes(), scoped);
+  assert.deepEqual(mtimes(), previous);
+  commit();
+
+  write("scripts/lib/fixture.mts", "export const label = 42;");
+  const failure = build("build-changed", 2);
+  assert.match(failure, /Building scripts, extensions, subagents\./);
+  assert.match(failure, /user\.ts.*TS2322/);
+  write("scripts/lib/fixture.mts", 'export const label = "fixed";');
+  write("package.json", '{"type":"module","private":true}');
+  assert.match(build(), /Building all targets.*package\.json/);
+  commit();
+
+  rmSync(join(cwd, "scripts/leaf.mts"));
+  assert.match(build(), /Building all targets.*registry drift/);
+  assert.equal(existsSync(join(cwd, "scripts/leaf.mjs")), false);
 });

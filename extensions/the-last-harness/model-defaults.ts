@@ -51,6 +51,8 @@ type ProviderAwareSubagentResolution<T extends ProviderModelReference = Provider
 };
 
 type ApplyProviderAwareSubagentModelOptions = {
+  /** `openai` currently uses a ChatGPT subscription login. */
+  openaiSubscription?: boolean;
   agentOverrides?: ReadonlyMap<string, TlhSubagentOverride>;
   onWarning?: (warning: { agent: string; message: string; source?: "stored" }) => void;
 };
@@ -101,6 +103,41 @@ export function listAgentModelDefaultReferences(
     }
   }
   return references;
+}
+
+type BundledModelReference = ProviderModelReference & { subscriptionAlias?: true };
+
+/**
+ * Offer each bundled `openai-codex` default on the ChatGPT subscription too, with
+ * the same model ID and effort. The alias goes first only while `openai` is the
+ * active provider, so Codex otherwise keeps precedence. Legacy files and agents
+ * that declare `openai` themselves stay literal.
+ */
+function withOpenaiSubscriptionDefaults<A extends AgentModelDefaults>(
+  agent: A | undefined,
+  currentProvider: string | undefined,
+  openaiSubscription: boolean | undefined,
+): A | undefined {
+  if (
+    !openaiSubscription ||
+    agent?.tlhModelDefaultsSource !== "frontmatter" ||
+    agent.tlhModelDefaults.some((entry) => entry.provider === "openai")
+  ) {
+    return agent;
+  }
+  const tlhModelDefaults = agent.tlhModelDefaults.flatMap((entry) => {
+    if (entry.provider !== "openai-codex") {
+      return [entry];
+    }
+    const models = entry.models?.map(({ id }): BundledModelReference => ({
+      provider: "openai",
+      id,
+      subscriptionAlias: true,
+    }));
+    const alias = { ...entry, provider: "openai", models };
+    return currentProvider === "openai" ? [alias, entry] : [entry, alias];
+  });
+  return { ...agent, tlhModelDefaults };
 }
 
 function agentModelsForProvider(
@@ -253,15 +290,15 @@ function availableOpenaiCandidate<T extends ProviderModelReference>(
   return findAvailableProviderModel(availableModels, candidate);
 }
 
-function availableCodexCandidate<T extends ProviderModelReference>(
+/** Cross-provider routing uses subscriptions only, never a plain OpenAI API default. */
+function availableOpenaiSubscriptionCandidate<T extends ProviderModelReference>(
   availableModels: readonly T[],
-  candidate: string | undefined,
+  candidate: BundledModelReference,
 ): T | undefined {
-  const parsed = parseProviderModelReference(candidate);
-  if (!parsed || parsed.provider !== "openai-codex") {
+  if (candidate.provider !== "openai-codex" && !candidate.subscriptionAlias) {
     return undefined;
   }
-  return findAvailableProviderModel(availableModels, candidate);
+  return findAvailableProviderModel(availableModels, formatProviderModelReference(candidate));
 }
 
 function availableAnthropicCandidate<T extends ProviderModelReference>(
@@ -410,7 +447,7 @@ function selectOppositeProviderPreferredAgentModel<T extends ProviderModelRefere
       for (const candidate of agentModelsForFamily(agent, family)) {
         const model =
           family === "openai"
-            ? availableCodexCandidate(availableModels, formatProviderModelReference(candidate))
+            ? availableOpenaiSubscriptionCandidate(availableModels, candidate)
             : availableXaiCandidate(availableModels, formatProviderModelReference(candidate));
         if (model) {
           return model;
@@ -441,7 +478,7 @@ function selectOppositeProviderPreferredAgentModel<T extends ProviderModelRefere
         const model =
           family === "anthropic"
             ? availableAnthropicCandidate(availableModels, formatProviderModelReference(candidate))
-            : availableCodexCandidate(availableModels, formatProviderModelReference(candidate));
+            : availableOpenaiSubscriptionCandidate(availableModels, candidate);
         if (model) {
           return model;
         }
@@ -626,11 +663,13 @@ function resolveThinkingForProvider(
 }
 
 export function selectProviderAwareAgentDefaults<T extends ProviderModelReference>(
-  agent: AgentModelDefaults | undefined,
+  bundledAgent: AgentModelDefaults | undefined,
   availableModels: readonly T[],
   currentProvider?: string,
   currentModel?: ProviderModelReference,
+  openaiSubscription?: boolean,
 ): ProviderAwareAgentDefaults<T> {
+  const agent = withOpenaiSubscriptionDefaults(bundledAgent, currentProvider, openaiSubscription);
   // OpenRouter follow rule: non-opposite-role agents follow the session model.
   const openrouterFollow = resolveOpenrouterFollowDefaults(
     agent,
@@ -803,12 +842,14 @@ export function formatUnavailableStoredModelWarning(
  * Pi validates the resulting model argument.
  */
 export function resolveProviderAwareSubagentResolution<T extends ReasoningProviderModelReference>(
-  agent: AgentModelDefaults | undefined,
+  bundledAgent: AgentModelDefaults | undefined,
   availableModels: readonly T[],
   currentProvider?: string,
   currentModel?: ProviderModelReference,
   override?: TlhSubagentOverride,
+  openaiSubscription?: boolean,
 ): ProviderAwareSubagentResolution<T> {
+  const agent = withOpenaiSubscriptionDefaults(bundledAgent, currentProvider, openaiSubscription);
   // 1. Stored model pin — available in the registry
   const overrideModel = findAvailableProviderModel(availableModels, override?.model);
   if (overrideModel) {
@@ -1123,7 +1164,11 @@ function applyModelToRunnableTarget(
   if (isEmbeddedSubagentTarget(agentName)) {
     return 0;
   }
-  const agent = agentName ? agents.get(agentName) : undefined;
+  const agent = withOpenaiSubscriptionDefaults(
+    agentName ? agents.get(agentName) : undefined,
+    currentProvider,
+    options.openaiSubscription,
+  );
   const explicitModel = hasExplicitModel(target);
   const persistedOverride = agentName ? options.agentOverrides?.get(agentName) : undefined;
 

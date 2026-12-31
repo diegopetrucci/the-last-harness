@@ -47,7 +47,8 @@ export default async function* timingReporter(source) {
   const dataLimit = MAX_EVENT_BYTES - markerBytes;
 
   for await (const event of source) {
-    if (event.type !== "test:summary") continue;
+    // Keep draining the test runner after the final truncation marker.
+    if (truncated || event.type !== "test:summary") continue;
     const data = event.data;
     if (!data) continue;
     const file = relativeFile(data.file);
@@ -68,7 +69,7 @@ export default async function* timingReporter(source) {
     if (bytes + lineBytes <= dataLimit) {
       bytes += lineBytes;
       yield line;
-    } else if (!truncated) {
+    } else {
       truncated = true;
       yield marker;
     }

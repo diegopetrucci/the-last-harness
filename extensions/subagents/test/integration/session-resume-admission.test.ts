@@ -13,13 +13,8 @@ import { supportsOwnedProcessGroupCleanup } from "../../src/runs/shared/process-
 import { ASYNC_DIR, RESULTS_DIR } from "../../src/shared/types.ts";
 import { waitForAsyncResultFile, waitForMarker } from "../support/async-execution-helpers.ts";
 import type { MockPi } from "../support/helpers.ts";
-import {
-  createMockPi,
-  createTempDir,
-  makeAgent,
-  makeMinimalCtx,
-  removeTempDir,
-} from "../support/helpers.ts";
+import { createMockPi, createTempDir, makeAgent, removeTempDir } from "../support/helpers.ts";
+import { makeMinimalCtx } from "../support/sdk-fixtures.ts";
 import {
   makeNativeResultLifecycleExecutor,
   startedMockPiPids,

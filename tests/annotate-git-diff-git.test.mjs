@@ -1310,6 +1310,35 @@ exec '${realGit}' "$@"
   },
 );
 
+for (const forceFullSnapshot of [false, true]) {
+  const snapshot = forceFullSnapshot ? "full" : "stat-cache";
+  test(
+    `a tracked rename to an ignored path leaves the copy as an addition (${snapshot} snapshot)`,
+    { skip: process.platform === "win32" },
+    async (t) => {
+      const repo = createSnapshotRepo(t, {
+        ".gitignore": "ignored/\n",
+        "source.txt": "same contents\n",
+      });
+      mkdirSync(repo.path("ignored"));
+      renameSync(repo.path("source.txt"), repo.path("ignored/dest.txt"));
+      repo.git("add", "-f", "source.txt", "ignored/dest.txt");
+      repo.write("copy.txt", "same contents\n");
+      const indexBefore = readFileSync(repo.path(".git/index"));
+
+      const api = createSnapshotApi(t, { forceFullSnapshot });
+      const { files } = await getReviewWindowData(api, repo.root);
+      assert.deepEqual(describeChanges(files), [
+        "added copy.txt",
+        "renamed source.txt -> ignored/dest.txt",
+      ]);
+      assert.equal(files.find((file) => file.path === "copy.txt").gitDiff.oldPath, null);
+      assert.equal(api.snapshotRuns, forceFullSnapshot ? 2 : 1);
+      assert.deepEqual(readFileSync(repo.path(".git/index")), indexBefore);
+    },
+  );
+}
+
 const ignoredNames = ["plain.txt", "sp ace.txt", "new\nline.txt", "glob*[1]?.txt"];
 
 test(

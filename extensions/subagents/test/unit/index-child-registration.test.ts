@@ -18,7 +18,7 @@ describe("subagent extension child mode", () => {
       import assert from "node:assert/strict";
       import path from "node:path";
       import registerSubagentExtension from "./src/extension/index.ts";
-      import { makeExtensionAPI, makeMinimalCtx } from "./test/support/helpers.ts";
+      import { makeExtensionAPI, makeMinimalCtx } from "./test/support/sdk-fixtures.ts";
       import { setTlhProjectAgentAccessProvider } from "../the-last-harness/project-agent-access.mjs";
 
       const root = process.env.PI_SUBAGENTS_TEMP_ROOT;

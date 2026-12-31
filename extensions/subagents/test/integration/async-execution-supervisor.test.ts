@@ -14,8 +14,8 @@ import {
   createTempDir,
   events,
   makeAgent,
-  makeMinimalCtx,
 } from "../support/helpers.ts";
+import { makeMinimalCtx } from "../support/sdk-fixtures.ts";
 import type { MockPi } from "../support/helpers.ts";
 import { discoverAgents } from "../../src/agents/agents.ts";
 import { type ScaledMs, scaleTestTimeout } from "../support/scale-timeout.ts";

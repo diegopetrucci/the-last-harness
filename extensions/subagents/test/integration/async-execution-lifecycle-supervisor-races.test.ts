@@ -16,11 +16,10 @@ import {
   createTempDir,
   events,
   makeAgent,
-  makeExtensionAPI,
-  makeMinimalCtx,
   makeSubagentState,
   removeTempDir,
 } from "../support/helpers.ts";
+import { makeExtensionAPI, makeMinimalCtx } from "../support/sdk-fixtures.ts";
 import type { MockPi } from "../support/helpers.ts";
 import { reconcileAsyncRun } from "../../src/runs/background/stale-run-reconciler.ts";
 import { createResultWatcher } from "../../src/runs/background/result-watcher.ts";

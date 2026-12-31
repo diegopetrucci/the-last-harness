@@ -13,14 +13,16 @@ import {
   createTempDir,
   events,
   makeAgent,
-  makeExtensionAPI,
-  makeMinimalCtx,
   makeModel,
-  makeModelRegistryContext,
   makeSubagentState,
   removeTempDir,
   tryImport,
 } from "../support/helpers.ts";
+import {
+  makeExtensionAPI,
+  makeMinimalCtx,
+  makeModelRegistryContext,
+} from "../support/sdk-fixtures.ts";
 import {
   getProviderAwareFallbackModels,
   PROVIDER_AWARE_FALLBACK_MODELS,
