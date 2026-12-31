@@ -17,7 +17,13 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
-import { gitCheckoutIo, listBackupRefs, runCommand } from "./install-git-test-helpers.mjs";
+import {
+  addPackageJsonToCheckout,
+  createManagedGitCheckout,
+  gitCheckoutIo,
+  listBackupRefs,
+  runGit,
+} from "./install-git-test-helpers.mjs";
 
 import {
   criticalGitSourceSpec,
@@ -44,33 +50,6 @@ function tempFixture(t, prefix = "tlh-install-lib-test-") {
   return dir;
 }
 
-function runGit(args, options = {}) {
-  return runCommand("git", args, options);
-}
-
-function createManagedGitCheckout(t) {
-  const root = tempFixture(t, "tlh-install-git-test-");
-  const agentDir = join(root, "agent");
-  const seedDir = join(root, "seed");
-  const originDir = join(root, "origin.git");
-  const targetDir = join(agentDir, "git", "github.com", "owner", "repo");
-
-  mkdirSync(seedDir, { recursive: true });
-  runGit(["init", seedDir]);
-  runGit(["-C", seedDir, "checkout", "-b", "main"]);
-  runGit(["-C", seedDir, "config", "user.email", "tests@example.com"]);
-  runGit(["-C", seedDir, "config", "user.name", "TLH Tests"]);
-  writeFileSync(join(seedDir, ".gitignore"), "build/\n");
-  writeFileSync(join(seedDir, "tracked.txt"), "tracked v1\n");
-  runGit(["-C", seedDir, "add", "."]);
-  runGit(["-C", seedDir, "commit", "-m", "initial"]);
-  runGit(["clone", "--bare", seedDir, originDir]);
-  mkdirSync(join(agentDir, "git", "github.com", "owner"), { recursive: true });
-  runGit(["clone", originDir, targetDir]);
-
-  return { root, agentDir, originDir, targetDir };
-}
-
 function npmInstallMarkerPath(targetDir) {
   return join(
     runGit(["-C", targetDir, "rev-parse", "--absolute-git-dir"]),
@@ -80,34 +59,12 @@ function npmInstallMarkerPath(targetDir) {
 
 function trackingCheckoutIo(warnings, npmInstallCalls, { onNpmInstall } = {}) {
   return {
-    runCommand(_config, commandArgs, options = {}) {
-      const [command, ...args] = commandArgs;
-      runCommand(command, args, {
-        cwd: options.cwd,
-        env: options.env ? { ...process.env, ...options.env } : process.env,
-      });
-    },
+    ...gitCheckoutIo(warnings),
     runInDir(_config, dir, commandArgs) {
       npmInstallCalls.push([...commandArgs]);
       if (onNpmInstall) onNpmInstall(dir);
     },
-    warn(message) {
-      warnings.push(message);
-    },
   };
-}
-
-function addPackageJsonToCheckout(targetDir, originDir) {
-  runGit(["-C", targetDir, "config", "user.email", "tests@example.com"]);
-  runGit(["-C", targetDir, "config", "user.name", "TLH Tests"]);
-  writeFileSync(join(targetDir, ".gitignore"), "build/\nnode_modules/\n");
-  writeFileSync(
-    join(targetDir, "package.json"),
-    JSON.stringify({ name: "test-pkg", version: "1.0.0" }) + "\n",
-  );
-  runGit(["-C", targetDir, "add", ".gitignore", "package.json"]);
-  runGit(["-C", targetDir, "commit", "-m", "add package.json"]);
-  runGit(["-C", targetDir, "push", originDir, "HEAD:main"]);
 }
 
 test("package-source parsing resolves git, hash-pinned, and local package sources", (t) => {
@@ -1026,17 +983,10 @@ test("refreshGitCheckout forces npm install when a direct dependency directory i
   const npmInstallCalls = [];
 
   // Add a package.json with a direct production dependency.
-  runGit(["-C", targetDir, "config", "user.email", "tests@example.com"]);
-  runGit(["-C", targetDir, "config", "user.name", "TLH Tests"]);
-  writeFileSync(join(targetDir, ".gitignore"), "build/\nnode_modules/\n");
-  writeFileSync(
-    join(targetDir, "package.json"),
-    JSON.stringify({ name: "test-pkg", version: "1.0.0", dependencies: { "some-dep": "^1.0.0" } }) +
-      "\n",
-  );
-  runGit(["-C", targetDir, "add", ".gitignore", "package.json"]);
-  runGit(["-C", targetDir, "commit", "-m", "add package.json with dep"]);
-  runGit(["-C", targetDir, "push", originDir, "HEAD:main"]);
+  addPackageJsonToCheckout(targetDir, originDir, {
+    fields: { dependencies: { "some-dep": "^1.0.0" } },
+    message: "add package.json with dep",
+  });
 
   const io = trackingCheckoutIo(warnings, npmInstallCalls, {
     onNpmInstall(dir) {
@@ -1086,20 +1036,10 @@ test("refreshGitCheckout forces npm install when a scoped direct dependency dire
   const { agentDir, originDir, targetDir } = createManagedGitCheckout(t);
   const npmInstallCalls = [];
 
-  runGit(["-C", targetDir, "config", "user.email", "tests@example.com"]);
-  runGit(["-C", targetDir, "config", "user.name", "TLH Tests"]);
-  writeFileSync(join(targetDir, ".gitignore"), "build/\nnode_modules/\n");
-  writeFileSync(
-    join(targetDir, "package.json"),
-    JSON.stringify({
-      name: "test-pkg",
-      version: "1.0.0",
-      dependencies: { "@scope/scoped-dep": "^2.0.0" },
-    }) + "\n",
-  );
-  runGit(["-C", targetDir, "add", ".gitignore", "package.json"]);
-  runGit(["-C", targetDir, "commit", "-m", "add package.json with scoped dep"]);
-  runGit(["-C", targetDir, "push", originDir, "HEAD:main"]);
+  addPackageJsonToCheckout(targetDir, originDir, {
+    fields: { dependencies: { "@scope/scoped-dep": "^2.0.0" } },
+    message: "add package.json with scoped dep",
+  });
 
   const io = trackingCheckoutIo([], npmInstallCalls, {
     onNpmInstall(dir) {
@@ -1134,22 +1074,14 @@ test("refreshGitCheckout reuses npm install when all direct dependencies are pre
   const { agentDir, originDir, targetDir } = createManagedGitCheckout(t);
   const npmInstallCalls = [];
 
-  runGit(["-C", targetDir, "config", "user.email", "tests@example.com"]);
-  runGit(["-C", targetDir, "config", "user.name", "TLH Tests"]);
-  writeFileSync(join(targetDir, ".gitignore"), "build/\nnode_modules/\n");
-  writeFileSync(
-    join(targetDir, "package.json"),
-    JSON.stringify({
-      name: "test-pkg",
-      version: "1.0.0",
+  addPackageJsonToCheckout(targetDir, originDir, {
+    fields: {
       dependencies: { "dep-a": "^1.0.0", "dep-b": "^2.0.0" },
       devDependencies: { "dev-only": "^3.0.0" },
       optionalDependencies: { "opt-dep": "^4.0.0" },
-    }) + "\n",
-  );
-  runGit(["-C", targetDir, "add", ".gitignore", "package.json"]);
-  runGit(["-C", targetDir, "commit", "-m", "add package.json with multiple deps"]);
-  runGit(["-C", targetDir, "push", originDir, "HEAD:main"]);
+    },
+    message: "add package.json with multiple deps",
+  });
 
   const io = trackingCheckoutIo([], npmInstallCalls, {
     onNpmInstall(dir) {
@@ -1183,17 +1115,7 @@ test("refreshGitCheckout forces npm install when checkout package.json is malfor
   const npmInstallCalls = [];
   const markerPath = npmInstallMarkerPath(targetDir);
 
-  runGit(["-C", targetDir, "config", "user.email", "tests@example.com"]);
-  runGit(["-C", targetDir, "config", "user.name", "TLH Tests"]);
-  writeFileSync(join(targetDir, ".gitignore"), "build/\nnode_modules/\n");
-  // Start with a valid package.json that has no dependencies.
-  writeFileSync(
-    join(targetDir, "package.json"),
-    JSON.stringify({ name: "test-pkg", version: "1.0.0" }) + "\n",
-  );
-  runGit(["-C", targetDir, "add", ".gitignore", "package.json"]);
-  runGit(["-C", targetDir, "commit", "-m", "initial package.json"]);
-  runGit(["-C", targetDir, "push", originDir, "HEAD:main"]);
+  addPackageJsonToCheckout(targetDir, originDir, { message: "initial package.json" });
 
   const io = trackingCheckoutIo([], npmInstallCalls, {
     onNpmInstall(dir) {
@@ -1240,21 +1162,13 @@ test("refreshGitCheckout reuses npm install when optionalDependencies are absent
   const { agentDir, originDir, targetDir } = createManagedGitCheckout(t);
   const npmInstallCalls = [];
 
-  runGit(["-C", targetDir, "config", "user.email", "tests@example.com"]);
-  runGit(["-C", targetDir, "config", "user.name", "TLH Tests"]);
-  writeFileSync(join(targetDir, ".gitignore"), "build/\nnode_modules/\n");
-  writeFileSync(
-    join(targetDir, "package.json"),
-    JSON.stringify({
-      name: "test-pkg",
-      version: "1.0.0",
+  addPackageJsonToCheckout(targetDir, originDir, {
+    fields: {
       dependencies: { "prod-dep": "^1.0.0" },
       optionalDependencies: { "opt-dep": "^2.0.0" },
-    }) + "\n",
-  );
-  runGit(["-C", targetDir, "add", ".gitignore", "package.json"]);
-  runGit(["-C", targetDir, "commit", "-m", "add package.json with optional dep"]);
-  runGit(["-C", targetDir, "push", originDir, "HEAD:main"]);
+    },
+    message: "add package.json with optional dep",
+  });
 
   const io = trackingCheckoutIo([], npmInstallCalls, {
     onNpmInstall(dir) {
