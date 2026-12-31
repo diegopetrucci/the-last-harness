@@ -19,11 +19,11 @@ function finiteNonNegative(value) {
 
 /**
  * @param {string | undefined} value
+ * @param {string | undefined} [root]
  * @returns {string}
  */
-function relativeFile(value) {
+export function relativeFile(value, root = process.env.TLH_CI_TIMINGS_REPO_ROOT) {
   if (typeof value !== "string" || value.length === 0) return "";
-  const root = process.env.TLH_CI_TIMINGS_REPO_ROOT;
   if (!root) return "";
   const normalizedRoot = root.replaceAll("\\", "/").replace(/\/+$/u, "");
   const normalizedFile = value.replaceAll("\\", "/");

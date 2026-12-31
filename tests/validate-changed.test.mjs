@@ -241,6 +241,8 @@ test("the entry point exits with the full plan's status", (t) => {
   for (const name of [
     "validate-changed.mjs",
     "run-test-tmpdir-guard.mjs",
+    "ci-timing-reporter.mjs",
+    "live-test-reporter.mjs",
     "test-concurrency.mjs",
     "validation-checks.mjs",
   ]) {

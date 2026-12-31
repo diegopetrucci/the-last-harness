@@ -59,6 +59,7 @@
     "typecheck:watch": "tsc --noEmit --watch --preserveWatchOutput",
     "typecheck:subagents-test": "tsc --noEmit --project tsconfig.subagents-test.json",
     "typecheck:runtime": "node scripts/runtime-typescript.mjs typecheck",
+    "validate:preflight": "node scripts/run-preflight.mjs",
     "validate": "node scripts/run-validation.mjs",
     "validate:changed": "node scripts/validate-changed.mjs"
   },

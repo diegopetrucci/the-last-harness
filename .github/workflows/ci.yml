@@ -123,6 +123,7 @@ jobs:
 
       - name: Run test shard
         env:
+          TLH_CI_TIMINGS_DIR: ${{ runner.temp }}/tlh-ci-timings
           HOME: ${{ runner.temp }}/tlh-home
           GITHUB_TOKEN: ${{ github.token }}
         run: |

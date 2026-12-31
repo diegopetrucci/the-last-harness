@@ -47,6 +47,10 @@ Release preparation and final-validation tickets use this full command.
 
 For diagnostics in [Linux cloud containers](#linux-cloud-containers), prefix the commands below with `scripts/cloud-run.sh`.
 
+### Check formatting and metadata early
+
+Run `npm run validate:preflight` for two concurrent groups of checks. The lint group runs lint, formatting and ShellCheck in order. The package group covers metadata, lazy imports, settings and documentation. A failure stops that group and the other finishes. This diagnostic omits compilation, installer smoke and tests. Finish with [final validation](#validating-changes).
+
 ### Choose tests from the diff
 
 ```sh
@@ -82,7 +86,11 @@ The leak guards (`npm test`, CI shard runner) set `TLH_TEMP_DIR_OWNER_LOG` so le
 
 `TLH_TEST_CONCURRENCY` (a positive integer) overrides test concurrency in the root guard, imported subagent runner, and CI shard entrypoint; defaults and invalid-value handling live in those scripts.
 
+The local dot, subagent and focused runners report failures to stderr as tests finish. Each message includes elapsed time since the Node test process started, the file, the case and a focused rerun command for standard test paths. The current suite continues. The original reporter, exit status, TAP checks and cleanup guards still determine the result.
+
 ## Opt-in CI shard timing reports
+
+Each test job in the CI workflow publishes its shard wall time and up to five slowest files in the GitHub Actions summary. File durations overlap when tests run concurrently.
 
 For a contributor-only timing report, set `TLH_CI_TIMINGS_DIR` to an absolute directory outside `HOME`, `TMPDIR`, `TMP`, and `TEMP`, then run the shard runner; unset, nothing is collected:
 

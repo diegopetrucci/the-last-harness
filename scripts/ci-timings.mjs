@@ -697,3 +697,24 @@ export function timingEnvironmentForCommand(config, command) {
 export function timingReporterPath(config) {
   return join(config.repoRoot, "scripts", "ci-timing-reporter.mjs");
 }
+
+// Only publish measured file durations. Files can overlap, so never sum them
+// to estimate wall time. Indent paths as code and keep each one on a single line.
+export function formatTimingSummary(report) {
+  const commands = report.lanes.flatMap((lane) => lane.commands);
+  const files = commands.flatMap((command) => command.files);
+  const partial = commands.some((command) => command.eventDataTruncated);
+  const lines = [
+    `### Test shard ${report.shard} · ${report.status} · ${(report.elapsedWallMs / 1000).toFixed(1)}s wall time`,
+    "",
+    `Slowest of ${files.length} recorded files${partial ? " (partial data)" : ""}`,
+    "",
+  ];
+  for (const { file, durationMs } of files
+    .sort((a, b) => b.durationMs - a.durationMs)
+    .slice(0, 5)) {
+    const path = JSON.stringify(file.slice(0, 240));
+    lines.push(`    ${(durationMs / 1000).toFixed(2)}s  ${path}`);
+  }
+  return lines.join("\n") + "\n";
+}

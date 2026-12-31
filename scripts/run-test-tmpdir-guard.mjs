@@ -21,6 +21,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { constants as osConstants, devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { liveReporterArgs } from "./live-test-reporter.mjs";
 import { testConcurrencyArgs } from "./test-concurrency.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
@@ -434,7 +435,7 @@ export async function runWithTmpdirGuard({
       process.execPath,
       ...decoyHomeArgs,
       "--test",
-      ...(dot ? ["--test-reporter=dot"] : []),
+      ...(dot ? ["--test-reporter=dot", ...liveReporterArgs()] : []),
       ...concurrencyArgs,
       ...(testFiles ?? [testGlob]),
     ]);

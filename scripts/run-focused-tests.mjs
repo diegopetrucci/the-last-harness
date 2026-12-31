@@ -27,6 +27,7 @@ import {
   runGuardedCommands,
   signalExitCode,
 } from "./run-test-tmpdir-guard.mjs";
+import { liveReporterArgs } from "./live-test-reporter.mjs";
 import { testConcurrencyArgs } from "./test-concurrency.mjs";
 
 function selectFiles(paths) {
@@ -92,10 +93,7 @@ async function runOnce(paths, pattern) {
     const options = (name) => {
       const report = join(dir, `${name}.tap`);
       reports.push(report);
-      return [
-        `--test-reporter-destination=${report}`,
-        ...(pattern ? [`--test-name-pattern=${pattern}`] : []),
-      ];
+      return [...liveReporterArgs(report), ...(pattern ? [`--test-name-pattern=${pattern}`] : [])];
     };
     const commands = [];
     if (root.length) {

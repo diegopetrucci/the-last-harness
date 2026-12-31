@@ -30,12 +30,14 @@ run-lane.mjs
 run-ci-test-shard.mjs
 ci-timings.mjs
 ci-timing-reporter.mjs
+live-test-reporter.mjs
 run-ci-validation.mjs
 run-test-tmpdir-guard.mjs
 run-focused-tests.mjs
 run-changed-tests.mjs
 test-concurrency.mjs
 run-validation.mjs
+run-preflight.mjs
 validate-changed.mjs
 runtime-typescript.mjs
 validation-checks.mjs

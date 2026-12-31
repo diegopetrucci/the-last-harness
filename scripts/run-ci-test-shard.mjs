@@ -17,7 +17,7 @@
  * All environment variables (CI, GITHUB_TOKEN, etc.) pass through unchanged.
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -27,6 +27,7 @@ import {
   ciTimingReporterArgs,
   createCiTimingCollector,
   createCiTimingConfig,
+  formatTimingSummary,
   timingEnvironmentForCommand,
   timingEventFile,
   timingReporterPath,
@@ -381,6 +382,14 @@ export async function main(argv = process.argv.slice(2)) {
     if (timing) {
       const result = timing.finalize(exitCode);
       if (!result.written && exitCode === 0) exitCode = 1;
+      if (result.written && process.env.GITHUB_STEP_SUMMARY) {
+        try {
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, formatTimingSummary(result.report));
+        } catch (error) {
+          // A presentation error must not replace the shard or leak guard status.
+          console.error("[tlh] Could not publish timing summary:", error.message);
+        }
+      }
     }
     return exitCode;
   } finally {
