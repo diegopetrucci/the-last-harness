@@ -727,20 +727,26 @@ for (const kind of [
   "existing FIFO",
   "FIFO swapped in at open",
   "regular file swapped in at open",
+  "same bytes with a different mode during restore verification",
+  "FIFO during restore verification",
 ]) {
   test(`managed checkout refuses an unsafe Git index, ${kind}`, (t) => {
     const { agentDir, originDir, targetDir } = createManagedGitCheckout(t);
-    // Match the path passed to open even under a symlinked TMPDIR. Keep the index entry itself unresolved.
+    // Match the index path even under a symlinked TMPDIR. Keep the index entry itself unresolved.
     const indexPath = checkoutIndexPath(targetDir);
     const index = join(realpathSync.native(dirname(indexPath)), basename(indexPath));
     const replacement = index + ".replacement";
     const fifo = kind.includes("FIFO");
+    const restore = kind.includes("restore verification");
+    const original = readFileSync(index);
+    if (restore) chmodSync(index, 0o600);
     if (fifo) {
       const made = spawnSync("mkfifo", [replacement]);
       if (made.error?.code === "ENOENT") return t.skip("mkfifo unavailable");
       assert.equal(made.status, 0, made.stderr?.toString());
     } else {
-      writeFileSync(replacement, readFileSync(index));
+      writeFileSync(replacement, original);
+      if (restore) chmodSync(replacement, 0o640);
     }
     const identity = lstatSync(replacement).ino;
     if (kind === "existing FIFO") fs.renameSync(replacement, index);
@@ -752,25 +758,54 @@ for (const kind of [
         "-e",
         `import fs from "node:fs";
          import { syncBuiltinESMExports } from "node:module";
-         import { prepareGitCheckout } from "./scripts/lib/tlh-install-git.mjs";
+         import { installManagedGitCheckout, prepareGitCheckout } from "./scripts/lib/tlh-install-git.mjs";
          import { gitCheckoutIo } from "./tests/install-git-test-helpers.mjs";
-         const [index, replacement, agentDir, options] = process.argv.slice(1);
-         const open = fs.openSync;
-         fs.openSync = (path, ...args) => {
-           if (path === index && fs.existsSync(replacement)) fs.renameSync(replacement, index);
-           return open(path, ...args);
-         };
-         syncBuiltinESMExports();
-         prepareGitCheckout({ agentDir }, JSON.parse(options), gitCheckoutIo([]));`,
+         const [index, replacement, agentDir, options, phase] = process.argv.slice(1);
+         if (phase === "restore") {
+           const { renameSync, lstatSync } = fs;
+           let restored = false;
+           fs.renameSync = (from, to) => {
+             renameSync(from, to);
+             if (to === index && from.includes(".tlh-restore-")) restored = true;
+           };
+           fs.lstatSync = (path, ...args) => {
+             const stats = lstatSync(path, ...args);
+             // Swap once between verification's metadata check and open. Let the retry succeed.
+             if (restored && path === index && fs.existsSync(replacement)) renameSync(replacement, index);
+             return stats;
+           };
+           syncBuiltinESMExports();
+           installManagedGitCheckout({ agentDir }, JSON.parse(options), () => {}, {
+             ...gitCheckoutIo([]), runInDir() {}
+           });
+         } else {
+           const open = fs.openSync;
+           fs.openSync = (path, ...args) => {
+             if (path === index && fs.existsSync(replacement)) fs.renameSync(replacement, index);
+             return open(path, ...args);
+           };
+           syncBuiltinESMExports();
+           prepareGitCheckout({ agentDir }, JSON.parse(options), gitCheckoutIo([]));
+         }`,
         index,
         replacement,
         agentDir,
         JSON.stringify(checkoutOptions(targetDir, originDir)),
+        restore ? "restore" : "prepare",
       ],
       { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" },
     );
     assert.ifError(result.error);
     assert.equal(result.status, 1, result.stderr);
+    if (restore) {
+      assert.match(result.stderr, /restored Git index did not match its pre-Pi state/);
+      assert.equal(existsSync(replacement), false);
+      const restored = lstatSync(index);
+      assert.ok(restored.isFile());
+      assert.equal(restored.mode & 0o777, 0o600);
+      assert.deepEqual(readFileSync(index), original);
+      return;
+    }
     assert.match(
       result.stderr,
       fifo ? /non-regular test checkout Git index/ : /changed test checkout Git index/,

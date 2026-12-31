@@ -36,6 +36,22 @@ test("reports a missing anchor in another file and in the same file", () => {
   assert.match(problems[1], /missing anchor "#gone"/);
 });
 
+test("inline HTML examples neither provide anchors nor reserve heading slugs", () => {
+  const problems = check({
+    "guide.md":
+      "[example](page.md#example) [duplicate](page.md#sample-1) [real](page.md#real) [heading](page.md#sample)",
+    "page.md": [
+      '`<a id="example">` <a name="real"></a>',
+      '``<a name="sample">``',
+      "## `Sample`",
+    ].join("\n"),
+  });
+  assert.deepEqual(problems, [
+    'guide.md:1: missing anchor "#example" in page.md',
+    'guide.md:1: missing anchor "#sample-1" in page.md',
+  ]);
+});
+
 test("accepts valid anchors including slug rules and duplicate suffixes", () => {
   const problems = check(
     {

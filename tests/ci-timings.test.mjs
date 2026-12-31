@@ -313,6 +313,25 @@ test("CI timing reporter reserves room for a truncation marker", async () => {
     assert.ok(Buffer.byteLength(text) <= 1024 * 1024);
     const records = text.trim().split("\n").map(JSON.parse);
     assert.equal(records.at(-1)?.type, "truncated");
+
+    let drained = false;
+    async function* mixedSizes() {
+      for (const name of ["first", "x".repeat(1024 * 1024), "short"]) {
+        yield {
+          type: "test:summary",
+          data: { file: join(repoRoot, name), duration_ms: 1, success: true },
+        };
+      }
+      drained = true;
+    }
+    const mixed = [];
+    for await (const line of timingReporter(mixedSizes())) mixed.push(JSON.parse(line));
+    assert.deepEqual(
+      mixed.map((record) => record.type),
+      ["file", "truncated"],
+    );
+    assert.equal(mixed[0].file, "first");
+    assert.equal(drained, true);
   } finally {
     if (previousSuite === undefined) delete process.env.TLH_CI_TIMINGS_SUITE;
     else process.env.TLH_CI_TIMINGS_SUITE = previousSuite;

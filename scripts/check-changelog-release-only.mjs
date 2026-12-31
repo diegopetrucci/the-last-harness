@@ -14,6 +14,8 @@ import { join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { compareVersionTriplets } from "./lib/tlh-install-utils.mjs";
+
 const BASE_REFS = ["origin/main", "main"];
 const BULLET_RE = /^\s*[-*] /;
 
@@ -86,10 +88,10 @@ export function checkChangelogReleaseOnly({ cwd = process.cwd(), env = process.e
       message: "Cannot read a valid version from the working tree package.json.",
     };
   }
-  if (workVersion !== baseVersion) {
+  if (compareVersionTriplets(workVersion, baseVersion) === 1) {
     return {
       status: "pass",
-      message: "package.json version changed; release commit.",
+      message: "package.json version increased; release commit.",
     };
   }
 
@@ -155,7 +157,7 @@ export function checkChangelogReleaseOnly({ cwd = process.cwd(), env = process.e
     return {
       status: "fail",
       message:
-        "CHANGELOG.md gains entries but package.json version is unchanged. " +
+        "CHANGELOG.md gains entries but package.json version did not increase. " +
         "CHANGELOG.md is written at release time, not in PRs: drop the entry " +
         "(see docs/releasing.md#changelog-entry-rules).",
     };

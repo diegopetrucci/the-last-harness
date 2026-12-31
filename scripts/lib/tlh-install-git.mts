@@ -602,15 +602,17 @@ function restoreRealIndex(
       writeFileSync(restoreTempPath, snapshot.content, { flag: "wx", mode: snapshot.mode });
       chmodSync(restoreTempPath, snapshot.mode);
       renameSync(restoreTempPath, snapshot.path);
-      const restoredStats = lstatSync(snapshot.path);
-      if (
-        restoredStats.isSymbolicLink() ||
-        !restoredStats.isFile() ||
-        (restoredStats.mode & 0o777) !== snapshot.mode ||
-        !readFileSync(snapshot.path).equals(snapshot.content)
-      ) {
-        throw new Error(`restored Git index did not match its pre-Pi state: ${snapshot.path}`);
+      const mismatch = `restored Git index did not match its pre-Pi state: ${snapshot.path}`;
+      let restored;
+      try {
+        restored = readRegularFileForBackup(snapshot.path, "restored Git index");
+      } catch (error) {
+        // Keep filesystem errors intact and report unsafe replacements as verification failures.
+        if (error instanceof Error && "code" in error) throw error;
+        throw new Error(mismatch, { cause: error });
       }
+      if (restored.mode !== snapshot.mode || !restored.content.equals(snapshot.content))
+        throw new Error(mismatch);
     } else {
       try {
         const currentStats = lstatSync(snapshot.path);

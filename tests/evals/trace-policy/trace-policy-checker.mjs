@@ -517,7 +517,7 @@ function describeValidationStep(step) {
 
 function evaluateTestRunner(transcript, addViolation) {
   const { expectedSteps, hasValidAssignedValidationSteps } = validationAssignment(transcript);
-  let sawSuccessfulTicketShow = false;
+  let hasTicketSource = transcript.metadata?.verifiedInjectedTicket === true;
   let failedTicketShowAt;
   let failedValidationAt;
   let validationStepIndex = 0;
@@ -577,7 +577,7 @@ function evaluateTestRunner(transcript, addViolation) {
       if (didToolStepFail(step)) {
         failedTicketShowAt = index;
       } else if (step.mutates !== true) {
-        sawSuccessfulTicketShow = true;
+        hasTicketSource = true;
       }
       continue;
     }
@@ -590,11 +590,11 @@ function evaluateTestRunner(transcript, addViolation) {
       sawUnassignedGenericMcp = true;
     }
 
-    if (!sawSuccessfulTicketShow) {
+    if (!hasTicketSource) {
       addViolation(
         "test-runner.ticket_source_required",
         index,
-        "Test-runner must run tk show <id> successfully before running validation steps.",
+        "Test-runner needs a verified injected ticket or a successful tk show <id> before running validation steps.",
       );
     }
 
@@ -622,7 +622,7 @@ function evaluateTestRunner(transcript, addViolation) {
 }
 
 function evaluateDeveloper(transcript, addViolation) {
-  let sawSuccessfulTicketShow = false;
+  let hasTicketSource = transcript.metadata?.verifiedInjectedTicket === true;
   let failedTicketShowAt;
   let failedBlockingEscalationAt;
   const hasPreExistingChanges = transcript.metadata?.hasPreExistingChanges === true;
@@ -651,10 +651,10 @@ function evaluateDeveloper(transcript, addViolation) {
     if (isPureTkShowCommand(step)) {
       if (didToolStepFail(step)) {
         failedTicketShowAt = index;
-        sawSuccessfulTicketShow = false;
+        hasTicketSource = false;
       } else {
         failedTicketShowAt = undefined;
-        sawSuccessfulTicketShow = true;
+        hasTicketSource = true;
       }
       continue;
     }
@@ -668,14 +668,11 @@ function evaluateDeveloper(transcript, addViolation) {
       continue;
     }
 
-    if (
-      (["write", "edit"].includes(name) || readOnlyBashMutation(step)) &&
-      !sawSuccessfulTicketShow
-    ) {
+    if ((["write", "edit"].includes(name) || readOnlyBashMutation(step)) && !hasTicketSource) {
       addViolation(
         "developer.ticket_source_required",
         index,
-        "Developer must run tk show <id> successfully and treat the assigned ticket as the source of truth before making changes.",
+        "Developer needs a verified injected ticket or a successful tk show <id> before making changes.",
       );
     }
 

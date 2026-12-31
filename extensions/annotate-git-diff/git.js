@@ -472,7 +472,16 @@ async function restoreIgnoredTrackedChanges(pi, repoRoot, snapshotChanges, track
     const missing = trackedChanges.filter(({ newPath }) => newPath != null && ignoredPaths.has(newPath) && !snapshotPaths.has(newPath));
     const renamedFrom = new Set(missing.filter((change) => change.status === "renamed").map((change) => change.oldPath));
     return [
-        ...snapshotChanges.filter((change) => change.status !== "deleted" || !renamedFrom.has(change.oldPath)),
+        ...snapshotChanges.flatMap((change) => {
+            if (!renamedFrom.has(change.oldPath))
+                return change;
+            if (change.status === "deleted")
+                return [];
+            if (change.status === "renamed") {
+                return { status: "added", oldPath: null, newPath: change.newPath };
+            }
+            return change;
+        }),
         ...missing,
     ];
 }

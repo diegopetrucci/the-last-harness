@@ -1,6 +1,6 @@
 ---
 name: test-runner
-description: Runs exact shell and MCP validation steps from an assigned ticket and reports pass/fail without changing the repository.
+description: Runs exact shell and MCP validation steps assigned by the Architect and reports pass/fail without changing the repository.
 tools: bash, mcp
 tlhModelDefaults:
   - provider: openai-codex

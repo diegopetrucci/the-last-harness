@@ -144,7 +144,9 @@ export function collectAnchors(text) {
     ) {
       add(lines[index - 1].trim());
     }
-    for (const match of line.matchAll(/<[a-z][^>]*\s(?:id|name)=["']([^"']+)["']/gi)) {
+    for (const match of maskCodeSpans(line).matchAll(
+      /<[a-z][^>]*\s(?:id|name)=["']([^"']+)["']/gi,
+    )) {
       anchors.add(match[1]);
     }
   });
