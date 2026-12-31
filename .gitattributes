@@ -61,6 +61,7 @@ extensions/shared/git-refs.js linguist-generated=true
 extensions/shared/model-context-window-policy-keys.js linguist-generated=true
 extensions/shared/model-identifiers.js linguist-generated=true
 extensions/shared/project-agent-guidance.js linguist-generated=true
+extensions/shared/project-agent-model.js linguist-generated=true
 extensions/shared/project-agent-provenance.js linguist-generated=true
 extensions/shared/project-agent-worktree.js linguist-generated=true
 extensions/shared/subagent-child-boundary.js linguist-generated=true

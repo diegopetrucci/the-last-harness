@@ -1,3 +1,4 @@
+import { projectAgentModelResolver } from "../../../shared/project-agent-model.ts";
 import { isBundledDeveloperName } from "../../../shared/project-agent-provenance.ts";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
@@ -147,31 +148,21 @@ function resolveRequestedCwd(runtimeCwd: string, requestedCwd: string | undefine
   return requestedCwd ? path.resolve(runtimeCwd, requestedCwd) : runtimeCwd;
 }
 
-function hasExplicitProjectModel(target: unknown): boolean {
-  if (!isRecordValue(target)) return false;
-  const model = target.model;
-  if (typeof model !== "string") return false;
-  const normalized = model.trim();
-  return normalized.length > 0 && normalized !== "inherit";
-}
-
 function applyProjectAgentOpenRouterModel(
   params: SubagentParamsLike,
   identities: readonly ProjectAgentIdentity[] | undefined,
   currentModel: ExtensionContext["model"],
 ): SubagentParamsLike {
-  if (!identities?.length || currentModel?.provider !== "openrouter") return params;
-  const projectTargets = new Set(identities.map((identity) => `embedded.${identity.slug}`));
+  if (!identities?.length) return params;
+  const resolveModel = projectAgentModelResolver(
+    identities.map((identity) => `embedded.${identity.slug}`),
+    currentModel,
+  );
+  if (!resolveModel) return params;
   const apply = (target: unknown): void => {
-    if (
-      !isRecordValue(target) ||
-      typeof target.agent !== "string" ||
-      !projectTargets.has(target.agent.trim()) ||
-      hasExplicitProjectModel(target)
-    ) {
-      return;
-    }
-    target.model = `${currentModel.provider}/${currentModel.id}`;
+    if (!isRecordValue(target)) return;
+    const model = resolveModel(target.agent, target.model);
+    if (model) target.model = model;
   };
   const next = { ...params };
   apply(next);

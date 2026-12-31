@@ -149,6 +149,21 @@ test("embedded subagents: architect injects the current OpenRouter session model
     assert.equal(await toolCall(inheritedEvent, ctx), undefined);
     assert.equal(inheritedEvent.input.model, "openrouter/openai/gpt-5.4");
 
+    const parallel = {
+      toolName: "subagent",
+      input: {
+        tasks: [
+          { agent: "embedded.my-tool", task: "inherit", model: " inherit " },
+          { agent: "embedded.my-tool", task: "explicit", model: "anthropic/claude-opus-5" },
+        ],
+      },
+    };
+    assert.equal(await toolCall(parallel, ctx), undefined);
+    assert.deepEqual(
+      parallel.input.tasks.map((task) => task.model),
+      ["openrouter/openai/gpt-5.4", "anthropic/claude-opus-5"],
+    );
+
     const explicitEvent = {
       toolName: "subagent",
       input: {

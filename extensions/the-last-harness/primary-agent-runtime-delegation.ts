@@ -1,5 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
+import { projectAgentModelResolver } from "../shared/project-agent-model.js";
 import { isRecord } from "./common.js";
 import { applyProviderAwareSubagentModels } from "./model-defaults.js";
 import {
@@ -48,14 +49,6 @@ function subagentCallTargetsMatching(
   predicate: (agent: string) => boolean,
 ): boolean {
   return collectSubagentCallTargetsMatching(input, predicate).length > 0;
-}
-
-function hasExplicitDispatchModel(target: unknown): boolean {
-  if (!isRecord(target)) return false;
-  const model = target.model;
-  if (typeof model !== "string") return false;
-  const normalized = model.trim();
-  return normalized.length > 0 && normalized !== "inherit";
 }
 
 /**
@@ -108,18 +101,13 @@ export function applyOpenRouterModelToProjectTargets(
   projectTargets: readonly string[],
   currentModel: ActiveModel | undefined,
 ): void {
-  if (!isRecord(input) || currentModel?.provider !== "openrouter") return;
-  const projectTargetSet = new Set(projectTargets);
+  if (!isRecord(input)) return;
+  const resolveModel = projectAgentModelResolver(projectTargets, currentModel);
+  if (!resolveModel) return;
   const apply = (target: unknown): void => {
-    if (
-      !isRecord(target) ||
-      typeof target.agent !== "string" ||
-      !projectTargetSet.has(target.agent.trim()) ||
-      hasExplicitDispatchModel(target)
-    ) {
-      return;
-    }
-    target.model = `${currentModel.provider}/${currentModel.id}`;
+    if (!isRecord(target)) return;
+    const model = resolveModel(target.agent, target.model);
+    if (model) target.model = model;
   };
   apply(input);
   if (Array.isArray(input.tasks)) {

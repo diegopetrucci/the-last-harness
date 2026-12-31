@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/extension/subagent-executor.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { projectAgentModelResolver } from "../../../shared/project-agent-model.js";
 import { isBundledDeveloperName } from "../../../shared/project-agent-provenance.js";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
@@ -43,27 +44,18 @@ function buildParallelModeError(message) {
 function resolveRequestedCwd(runtimeCwd, requestedCwd) {
     return requestedCwd ? path.resolve(runtimeCwd, requestedCwd) : runtimeCwd;
 }
-function hasExplicitProjectModel(target) {
-    if (!isRecordValue(target))
-        return false;
-    const model = target.model;
-    if (typeof model !== "string")
-        return false;
-    const normalized = model.trim();
-    return normalized.length > 0 && normalized !== "inherit";
-}
 function applyProjectAgentOpenRouterModel(params, identities, currentModel) {
-    if (!identities?.length || currentModel?.provider !== "openrouter")
+    if (!identities?.length)
         return params;
-    const projectTargets = new Set(identities.map((identity) => `embedded.${identity.slug}`));
+    const resolveModel = projectAgentModelResolver(identities.map((identity) => `embedded.${identity.slug}`), currentModel);
+    if (!resolveModel)
+        return params;
     const apply = (target) => {
-        if (!isRecordValue(target) ||
-            typeof target.agent !== "string" ||
-            !projectTargets.has(target.agent.trim()) ||
-            hasExplicitProjectModel(target)) {
+        if (!isRecordValue(target))
             return;
-        }
-        target.model = `${currentModel.provider}/${currentModel.id}`;
+        const model = resolveModel(target.agent, target.model);
+        if (model)
+            target.model = model;
     };
     const next = { ...params };
     apply(next);
