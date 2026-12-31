@@ -12,6 +12,7 @@ export { saturatingStepDeadlineAt };
 import { hash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { asyncEventsPath } from "../../../../shared/subagent-temp-root.ts";
 import { performance } from "node:perf_hooks";
 import {
   createChildTranscriptWriter,
@@ -458,7 +459,7 @@ function prepareSingleStepSetup(step: SubagentStep, ctx: SingleStepContext): Sin
   const modelAttempts: ModelAttempt[] = [];
   const attemptNotes: string[] = [...(step.attemptNotes ?? [])];
   let modelResolution = step.modelResolution;
-  const eventsPath = path.join(path.dirname(stepContext.outputFile), "events.jsonl");
+  const eventsPath = asyncEventsPath(path.dirname(stepContext.outputFile));
   // Async fresh runs commonly receive a preallocated session path. Snapshot
   // whether its artifact existed before the first child is spawned so fallback
   // attempts in this invocation cannot become restored attempts.

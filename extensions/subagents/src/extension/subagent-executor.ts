@@ -131,9 +131,7 @@ interface ExecutionContextData {
   runId: string;
   shareEnabled: boolean;
   sessionRoot: string;
-  sessionDirForIndex: (idx?: number) => string;
-  sessionFileForIndex: (idx?: number) => string | undefined;
-  sessionFileForTask: (agentName: string, idx?: number) => string | undefined;
+  sessionFileForIndex: (index: number) => string;
   artifactConfig: ResolvedArtifactConfig;
   artifactsDir: string;
   controlConfig: ResolvedControlConfig;
@@ -373,7 +371,7 @@ async function runAsyncPath(
     ctx,
     shareEnabled,
     sessionRoot,
-    sessionFileForTask,
+    sessionFileForIndex,
     artifactConfig,
     artifactsDir,
     awaited,
@@ -472,9 +470,7 @@ async function runAsyncPath(
         artifactConfig,
         shareEnabled,
         sessionRoot,
-        sessionFilesByFlatIndex: params.tasks.map((task, index) =>
-          sessionFileForTask(task.agent, index),
-        ),
+        sessionFilesByFlatIndex: params.tasks.map((_, index) => sessionFileForIndex(index)),
         controlConfig,
         projectAgentIdentities: data.projectAgentIdentities,
         ticketBodies,
@@ -533,7 +529,7 @@ async function runAsyncPath(
         artifactConfig,
         shareEnabled,
         sessionRoot,
-        sessionFile: sessionFileForTask(params.agent!, 0),
+        sessionFile: sessionFileForIndex(0),
         skills,
         output: effectiveOutput,
         outputMode: effectiveOutputMode,
@@ -1070,12 +1066,6 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
         new Error(`Failed to create session directory '${sessionRoot}': ${message}`),
       );
     }
-    const sessionDirForIndex = (idx?: number) => path.join(sessionRoot, `run-${idx ?? 0}`);
-    const childSessionFileForTask = (_agentName: string, idx?: number) =>
-      path.join(sessionDirForIndex(idx), "session.jsonl");
-    const childSessionFileForIndex = (idx?: number) =>
-      path.join(sessionDirForIndex(idx), "session.jsonl");
-
     const onUpdateWithContext = onUpdate;
 
     const execData: ExecutionContextData = {
@@ -1092,9 +1082,7 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
       runId,
       shareEnabled,
       sessionRoot,
-      sessionDirForIndex,
-      sessionFileForIndex: childSessionFileForIndex,
-      sessionFileForTask: childSessionFileForTask,
+      sessionFileForIndex: (index) => path.join(sessionRoot, `run-${index}`, "session.jsonl"),
       artifactConfig,
       artifactsDir,
       controlConfig,

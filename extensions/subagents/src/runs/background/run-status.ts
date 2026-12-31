@@ -5,6 +5,7 @@ import type { AsyncRunUnreadableStatusIssue } from "./async-status.ts";
 import type { AsyncRunSelector, AsyncStatusStep } from "../../shared/types.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { asyncEventsPath } from "../../../../shared/subagent-temp-root.ts";
 import {
   formatAsyncRunList,
   formatAsyncRunOutputPath,
@@ -605,7 +606,7 @@ export function inspectSubagentStatus(
     const status = reconciliation.status;
     const effectiveRunId = status?.runId ?? resolvedId ?? "unknown";
     const logPath = path.join(asyncDir, `subagent-log-${effectiveRunId}.md`);
-    const eventsPath = path.join(asyncDir, "events.jsonl");
+    const eventsPath = asyncEventsPath(asyncDir);
     if (status) {
       const outputPath = formatAsyncRunOutputPath({ asyncDir, outputFile: status.outputFile });
       const now = deps.now?.() ?? Date.now();

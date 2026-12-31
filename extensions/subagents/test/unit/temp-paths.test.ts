@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { asyncEventsPath, asyncRunsDir } from "../../../shared/subagent-temp-root.ts";
 import {
   ASYNC_DIR,
   RESULTS_DIR,
@@ -100,6 +101,14 @@ describe("shared temp paths", () => {
     assert.equal(path.basename(RESULTS_DIR), "async-subagent-results");
     assert.equal(path.basename(ASYNC_DIR), "async-subagent-runs");
     assert.equal(path.basename(TEMP_ARTIFACTS_DIR), "artifacts");
+  });
+
+  it("keeps the events file under the selected run directory", () => {
+    const run = path.join(asyncRunsDir("root"), "id");
+    assert.equal(
+      asyncEventsPath(run),
+      path.join("root", "async-subagent-runs", "id", "events.jsonl"),
+    );
   });
 
   it("writes async config files under the same scoped temp root", () => {

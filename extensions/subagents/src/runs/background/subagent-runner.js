@@ -3,6 +3,7 @@ import { formatDuration } from "../../shared/formatters.js";
 import { appendRecentStepOutput } from "../../shared/recent-progress.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { asyncEventsPath } from "../../../../shared/subagent-temp-root.js";
 import { writeAtomicJson } from "../../shared/atomic-json.js";
 import { stepSteerInboxDir } from "./control-channel.js";
 import { resolveArtifactConfig } from "../../shared/artifacts.js";
@@ -319,7 +320,7 @@ async function runSubagentWithInput(config, plan) {
     };
     process.on(ASYNC_INTERRUPT_SIGNAL, interruptSignalTrampoline);
     ensureKillCleanup();
-    const eventsPath = path.join(asyncDir, "events.jsonl");
+    const eventsPath = asyncEventsPath(asyncDir);
     const logPath = path.join(asyncDir, `subagent-log-${id}.md`);
     const controlConfig = config.controlConfig ?? DEFAULT_CONTROL_CONFIG;
     const timeoutMessage = config.deadlineAt !== undefined ? resolveRunnerTimeoutMessage(plan) : undefined;

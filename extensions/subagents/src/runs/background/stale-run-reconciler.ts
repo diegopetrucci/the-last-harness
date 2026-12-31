@@ -1,6 +1,7 @@
 import type { AsyncStatusStep, KillFn } from "../../shared/types.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { asyncEventsPath } from "../../../../shared/subagent-temp-root.ts";
 import { RESULTS_DIR, type AsyncResultArtifact, type AsyncStatus } from "../../shared/types.ts";
 import { readStatus, type AsyncStatusReadOptions } from "../../shared/utils.ts";
 import { writeAtomicJson } from "../../shared/atomic-json.ts";
@@ -258,7 +259,7 @@ function commitStaleFailure(
       /* Status remains authoritative if result storage is unavailable. */
     }
 
-  appendRepairEvent(path.join(asyncDir, "events.jsonl"), {
+  appendRepairEvent(asyncEventsPath(asyncDir), {
     type: "subagent.run.repaired_stale",
     ts: now,
     runId: committed.runId,
@@ -496,7 +497,7 @@ function repairStatusFromResult(
     return { status: latest ?? observed, repaired: false, resultPath };
   }
 
-  appendRepairEvent(path.join(asyncDir, "events.jsonl"), {
+  appendRepairEvent(asyncEventsPath(asyncDir), {
     type: "subagent.run.repaired_stale",
     ts: now,
     runId: committed.runId,

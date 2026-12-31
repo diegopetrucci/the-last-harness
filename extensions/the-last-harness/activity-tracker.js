@@ -2,7 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { SUBAGENT_CHILD_ENV } from "../shared/subagent-child-env.js";
-import { resolveTempRootDir } from "../shared/subagent-temp-root.js";
+import { asyncRunsDir } from "../shared/subagent-temp-root.js";
 import { TLH_EFFECTIVE_ACTIVITY_EVENT } from "../shared/tlh-effective-activity.js";
 import { isBundledSubagentRestoreProviderActive, resetBundledSubagentRestoreProvider, SUBAGENT_ASYNC_COMPLETE_EVENT, SUBAGENT_ASYNC_RESTORED_EVENT, SUBAGENT_ASYNC_STARTED_EVENT, SUBAGENT_CONTROL_EVENT, } from "../shared/subagent-restore-contract.js";
 const RETRY_GRACE_REASON = "primary:retry-grace";
@@ -32,9 +32,6 @@ function localCheckPidLiveness(pid) {
             return "unknown";
         return "unknown";
     }
-}
-function resolveDefaultAsyncDir() {
-    return path.join(resolveTempRootDir(), "async-subagent-runs");
 }
 function isRecord(value) {
     return typeof value === "object" && value !== null;
@@ -166,7 +163,7 @@ function readRestorableAsyncJob(asyncDir) {
     };
 }
 export function createTlhEffectiveActivityTracker(options = {}) {
-    const asyncDir = options.asyncDir ?? resolveDefaultAsyncDir();
+    const asyncDir = options.asyncDir ?? asyncRunsDir();
     const now = options.now ?? Date.now;
     const setTimeoutImpl = options.setTimeout ?? setTimeout;
     const clearTimeoutImpl = options.clearTimeout ?? clearTimeout;

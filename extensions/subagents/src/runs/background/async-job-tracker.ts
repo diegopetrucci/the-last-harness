@@ -2,6 +2,7 @@ import type { ReconciliationOptions } from "./stale-run-reconciler.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { asyncEventsPath } from "../../../../shared/subagent-temp-root.ts";
 import { renderWidget, widgetPhraseSlotKey, widgetRenderKey } from "../../tui/render.ts";
 import { formatControlNoticeMessage, parseControlEvent } from "../shared/subagent-control.ts";
 import {
@@ -66,7 +67,7 @@ export function createAsyncJobTracker(
   const restoredControlEventCursor = (
     asyncDir: string,
   ): { cursor?: number; identity?: string; skippingOversizedLine: boolean } => {
-    const eventsPath = path.join(asyncDir, "events.jsonl");
+    const eventsPath = asyncEventsPath(asyncDir);
     try {
       const stat = eventFs.statSync(eventsPath);
       let skippingOversizedLine = false;
@@ -172,7 +173,7 @@ export function createAsyncJobTracker(
     console.warn(message);
   };
   const emitNewControlEvents = (job: AsyncJobState) => {
-    const eventsPath = path.join(job.asyncDir, "events.jsonl");
+    const eventsPath = asyncEventsPath(job.asyncDir);
     let fd: number;
     try {
       fd = fs.openSync(eventsPath, "r");

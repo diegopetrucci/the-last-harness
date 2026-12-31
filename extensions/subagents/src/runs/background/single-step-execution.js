@@ -4,6 +4,7 @@ export { saturatingStepDeadlineAt };
 import { hash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { asyncEventsPath } from "../../../../shared/subagent-temp-root.js";
 import { performance } from "node:perf_hooks";
 import { createChildTranscriptWriter, } from "../../shared/child-transcript.js";
 import { contextWindowForModel, emptyUsage, killLiveChildGroups, terminateLiveChildGroups, runPiStreaming, } from "./pi-streaming.js";
@@ -201,7 +202,7 @@ function prepareSingleStepSetup(step, ctx) {
     const modelAttempts = [];
     const attemptNotes = [...(step.attemptNotes ?? [])];
     let modelResolution = step.modelResolution;
-    const eventsPath = path.join(path.dirname(stepContext.outputFile), "events.jsonl");
+    const eventsPath = asyncEventsPath(path.dirname(stepContext.outputFile));
     const restoredSession = hasUsableSessionArtifact(step.sessionFile);
     const persistedContextUsage = parseContextUsageDiagnostics(step.contextUsage);
     let aggregateContextUsage = persistedContextUsage

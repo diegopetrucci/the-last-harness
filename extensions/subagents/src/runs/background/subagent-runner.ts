@@ -4,6 +4,7 @@ import { formatDuration } from "../../shared/formatters.ts";
 import { appendRecentStepOutput } from "../../shared/recent-progress.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { asyncEventsPath } from "../../../../shared/subagent-temp-root.ts";
 import { writeAtomicJson } from "../../shared/atomic-json.ts";
 import { stepSteerInboxDir } from "./control-channel.ts";
 import { resolveArtifactConfig } from "../../shared/artifacts.ts";
@@ -457,7 +458,7 @@ async function runSubagentWithInput(
   // awaited-owner abort could never persist 'cancelled'. A listener defers the
   // signal to the event loop, between synchronous writes. Idempotent.
   ensureKillCleanup();
-  const eventsPath = path.join(asyncDir, "events.jsonl");
+  const eventsPath = asyncEventsPath(asyncDir);
   const logPath = path.join(asyncDir, `subagent-log-${id}.md`);
   const controlConfig = config.controlConfig ?? DEFAULT_CONTROL_CONFIG;
   const timeoutMessage =

@@ -1,6 +1,6 @@
 // Generated from extensions/subagents/src/shared/types.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import * as path from "node:path";
-import { resolveTempRootDir } from "../../../shared/subagent-temp-root.js";
+import { asyncRunsDir, resolveTempRootDir } from "../../../shared/subagent-temp-root.js";
 import { MAX_PARALLEL_CONCURRENCY, MAX_TOP_LEVEL_PARALLEL_TASKS } from "./parallel-limits.js";
 export const OUTPUT_MODES = ["inline", "file-only"];
 const PROMPT_VARIANTS = ["normal", "ticket-free"];
@@ -38,7 +38,7 @@ export { MAX_TOP_LEVEL_PARALLEL_TASKS };
 export { resolveTempRootDir };
 export const TEMP_ROOT_DIR = resolveTempRootDir();
 export const RESULTS_DIR = path.join(TEMP_ROOT_DIR, "async-subagent-results");
-export const ASYNC_DIR = path.join(TEMP_ROOT_DIR, "async-subagent-runs");
+export const ASYNC_DIR = asyncRunsDir(TEMP_ROOT_DIR);
 export const FINISHED_RUNS_PATH = path.join(TEMP_ROOT_DIR, "async-subagent-finished-runs.json");
 export const TEMP_ARTIFACTS_DIR = path.join(TEMP_ROOT_DIR, "artifacts");
 export const WIDGET_KEY = "subagent-async";
