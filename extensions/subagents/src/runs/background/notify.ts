@@ -47,6 +47,7 @@ import {
   type SubagentRunTelemetry,
 } from "../../shared/telemetry.ts";
 import { sliceSafe, truncateWithMarker } from "../../shared/string-utils.ts";
+import { formatTerminalFactsBody } from "../../shared/terminal-facts-formatting.ts";
 import { safeTerminalDocumentLeaf, safeTerminalText } from "../../shared/display-text.ts";
 import { dispatchAwaitedRunCompletion } from "./awaited-run-registry.ts";
 
@@ -268,26 +269,6 @@ function resolveCompletionStatus(
   return outer;
 }
 
-function formatTerminalFactsBody(result: SubagentTerminalResult | undefined): string | undefined {
-  const attempts = result?.facts.attempts;
-  if (!attempts?.length) return undefined;
-  return attempts
-    .slice(0, 64)
-    .map((attempt) => {
-      const exit = attempt.exit.signal
-        ? `signal=${boundedLabel(attempt.exit.signal)}`
-        : `exit=${attempt.exit.code === null ? "?" : attempt.exit.code}`;
-      const tokens =
-        attempt.providerTokens.status === "available"
-          ? `tokens=${attempt.providerTokens.usage.total}`
-          : "tokens=?";
-      const tools = `tools=${attempt.requestedToolCalls.edit}/${attempt.requestedToolCalls.write}/${attempt.requestedToolCalls.bash}`;
-      const workspace = `workspace=${safeTerminalText(attempt.workspace.attribution)}`;
-      return `#${attempt.attempt} ${exit}, duration=${Math.round(attempt.durationMs)}ms, ${tokens}, ${tools}, ${workspace}`;
-    })
-    .join("; ");
-}
-
 function childSummarySource(child: SubagentChildResult): string {
   const summary = child.summary ?? child.output ?? "";
   return typeof summary === "string" ? summary : "";
@@ -312,7 +293,7 @@ function buildSummary(result: SubagentResult, children: SubagentChildResult[]): 
 function buildFacts(children: SubagentChildResult[]): string | undefined {
   const facts = children
     .map((child) => {
-      const body = formatTerminalFactsBody(child.terminalResult);
+      const body = formatTerminalFactsBody(child.terminalResult, boundedLabel);
       if (!body) return undefined;
       return children.length === 1 ? body : `${boundedLabel(child.agent || "worker")}: ${body}`;
     })

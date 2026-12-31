@@ -1,6 +1,7 @@
 // Generated from extensions/subagents/src/shared/result-formatting.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { normalizeSubagentRunMode, } from "./types.js";
 import { truncateWithMarker } from "./string-utils.js";
+import { formatTerminalFactsBody } from "./terminal-facts-formatting.js";
 import { safeTerminalDocumentLeaf, safeTerminalText } from "./display-text.js";
 import { getSingleResultOutput } from "./utils.js";
 export function resolveSubagentResultStatus(input) {
@@ -74,23 +75,6 @@ function boundedNativeAwaitedReference(value) {
 function boundedNativeAwaitedError(value) {
     return truncateWithMarker(safeTerminalText(value), MAX_NATIVE_FOREGROUND_ERROR_CHARS, "… [error truncated; full text is unavailable]");
 }
-function compactTerminalFacts(result) {
-    const attempts = result?.facts.attempts;
-    if (!attempts?.length)
-        return undefined;
-    return `Facts: ${attempts
-        .slice(0, 64)
-        .map((attempt) => {
-        const exit = attempt.exit.signal
-            ? `signal=${safeTerminalText(attempt.exit.signal)}`
-            : `exit=${attempt.exit.code === null ? "?" : attempt.exit.code}`;
-        const tokens = attempt.providerTokens.status === "available"
-            ? `tokens=${attempt.providerTokens.usage.total}`
-            : "tokens=?";
-        return `#${attempt.attempt} ${exit}, duration=${Math.round(attempt.durationMs)}ms, ${tokens}, tools=${attempt.requestedToolCalls.edit}/${attempt.requestedToolCalls.write}/${attempt.requestedToolCalls.bash}, workspace=${attempt.workspace.attribution}`;
-    })
-        .join("; ")}`;
-}
 function boundedNativeAwaitedSummary(child, maxChars) {
     const raw = safeTerminalDocumentLeaf(child.summary).trim() || "(no output)";
     if (raw.length <= maxChars)
@@ -155,9 +139,9 @@ function formatForegroundNativeSubagentText(input) {
         const refLines = [];
         if (child.artifactPath)
             refLines.push(`Output artifact: ${boundedNativeAwaitedReference(child.artifactPath)}`);
-        const factsLine = compactTerminalFacts(child.terminalResult);
-        if (factsLine)
-            refLines.push(factsLine);
+        const facts = formatTerminalFactsBody(child.terminalResult);
+        if (facts)
+            refLines.push(`Facts: ${facts}`);
         if (child.sessionPath)
             refLines.push(`Session: ${boundedNativeAwaitedReference(child.sessionPath)}`);
         const fixedCost = joinedLineCost(["", labelLine, "Summary:", ...refLines]);

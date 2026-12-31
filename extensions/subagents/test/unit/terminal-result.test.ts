@@ -1,3 +1,4 @@
+import { formatTerminalFactsBody } from "../../src/shared/terminal-facts-formatting.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -57,6 +58,25 @@ function withAttempt(fields: Record<string, unknown>) {
 function assertInvalid(value: unknown): void {
   assert.equal(parseSubagentTerminalResult(value), undefined);
 }
+
+it("formats terminal attempts up to the shared limit with caller-specific signal labels", () => {
+  const result = parseSubagentTerminalResult(
+    withAttempt({ exit: { code: null, signal: "SIGTERM" } }),
+  );
+  assert.ok(result);
+  const attempt = result.facts.attempts[0]!;
+  const attempts = Array.from({ length: MAX_SUBAGENT_TERMINAL_ATTEMPTS + 1 }, (_, index) => ({
+    ...attempt,
+    attempt: index + 1,
+  }));
+  const body = formatTerminalFactsBody({ ...result, facts: { attempts } }, () => "bounded");
+  assert.equal(body?.split("; ").length, MAX_SUBAGENT_TERMINAL_ATTEMPTS);
+  assert.equal(
+    body?.split("; ")[0],
+    "#1 signal=bounded, duration=126ms, tokens=20, tools=1/2/3, workspace=exclusive",
+  );
+  assert.match(formatTerminalFactsBody(result)!, /signal=SIGTERM/);
+});
 
 describe("parseSubagentTerminalResult", () => {
   it("projects a canonical complete lifecycle step to terminal-result state", () => {

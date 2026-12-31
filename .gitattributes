@@ -254,6 +254,7 @@ extensions/subagents/src/shared/telemetry.js linguist-generated=true
 extensions/subagents/src/shared/telemetry-contract.js linguist-generated=true
 extensions/subagents/src/shared/termination-reasons.js linguist-generated=true
 extensions/subagents/src/shared/subagent-shortcuts.js linguist-generated=true
+extensions/subagents/src/shared/terminal-facts-formatting.js linguist-generated=true
 extensions/subagents/src/shared/terminal-result.js linguist-generated=true
 extensions/subagents/src/shared/types.js linguist-generated=true
 extensions/subagents/src/shared/utils.js linguist-generated=true

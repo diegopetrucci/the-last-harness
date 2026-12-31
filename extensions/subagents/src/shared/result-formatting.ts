@@ -4,10 +4,10 @@ import {
   type SubagentResultStatus,
   type SingleResult,
   type SubagentRunMode,
-  type SubagentTerminalResult,
   normalizeSubagentRunMode,
 } from "./types.ts";
 import { truncateWithMarker } from "./string-utils.ts";
+import { formatTerminalFactsBody } from "./terminal-facts-formatting.ts";
 import { safeTerminalDocumentLeaf, safeTerminalText } from "./display-text.ts";
 import { getSingleResultOutput } from "./utils.ts";
 
@@ -103,24 +103,6 @@ function boundedNativeAwaitedError(value: string): string {
     MAX_NATIVE_FOREGROUND_ERROR_CHARS,
     "… [error truncated; full text is unavailable]",
   );
-}
-
-function compactTerminalFacts(result: SubagentTerminalResult | undefined): string | undefined {
-  const attempts = result?.facts.attempts;
-  if (!attempts?.length) return undefined;
-  return `Facts: ${attempts
-    .slice(0, 64)
-    .map((attempt) => {
-      const exit = attempt.exit.signal
-        ? `signal=${safeTerminalText(attempt.exit.signal)}`
-        : `exit=${attempt.exit.code === null ? "?" : attempt.exit.code}`;
-      const tokens =
-        attempt.providerTokens.status === "available"
-          ? `tokens=${attempt.providerTokens.usage.total}`
-          : "tokens=?";
-      return `#${attempt.attempt} ${exit}, duration=${Math.round(attempt.durationMs)}ms, ${tokens}, tools=${attempt.requestedToolCalls.edit}/${attempt.requestedToolCalls.write}/${attempt.requestedToolCalls.bash}, workspace=${attempt.workspace.attribution}`;
-    })
-    .join("; ")}`;
 }
 
 /**
@@ -244,8 +226,8 @@ function formatForegroundNativeSubagentText(
     const refLines: string[] = [];
     if (child.artifactPath)
       refLines.push(`Output artifact: ${boundedNativeAwaitedReference(child.artifactPath)}`);
-    const factsLine = compactTerminalFacts(child.terminalResult);
-    if (factsLine) refLines.push(factsLine);
+    const facts = formatTerminalFactsBody(child.terminalResult);
+    if (facts) refLines.push(`Facts: ${facts}`);
     if (child.sessionPath)
       refLines.push(`Session: ${boundedNativeAwaitedReference(child.sessionPath)}`);
     // Fixed cost: blank separator + label + "Summary:" header + reference lines.
