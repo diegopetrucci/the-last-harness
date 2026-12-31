@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { preflightLanes } from "../scripts/run-preflight.mjs";
 import { LANES, selectLanes } from "../scripts/run-ci-validation.mjs";
 import {
   assertValidValidationChecks,
@@ -117,4 +118,16 @@ test("invalid or duplicate manifest entries are rejected", () => {
   const invalidArgv = VALIDATION_CHECKS.map((check) => ({ ...check, argv: [...check.argv] }));
   invalidArgv[0].argv = [];
   assert.throws(() => assertValidValidationChecks(invalidArgv), /non-empty argv/);
+});
+
+test("preflight runs exactly the lint and package lanes in manifest order", () => {
+  assert.deepEqual(preflightLanes.map(({ name }) => name).sort(), ["lint", "pkg"]);
+  for (const { name, commands } of preflightLanes) {
+    assert.deepEqual(
+      commands,
+      projectSequentialChecks()
+        .filter((check) => check.lane === name)
+        .map((check) => check.argv),
+    );
+  }
 });

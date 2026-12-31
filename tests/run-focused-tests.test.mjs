@@ -32,6 +32,8 @@ function fixture(t) {
   for (const file of [
     runner,
     "scripts/run-test-tmpdir-guard.mjs",
+    "scripts/ci-timing-reporter.mjs",
+    "scripts/live-test-reporter.mjs",
     "scripts/run-subagents-tests.mjs",
     "scripts/ci-timings.mjs",
     "scripts/test-concurrency.mjs",
@@ -232,3 +234,69 @@ test(
     assert.match(output, /1\/1 selected tests passed/);
   },
 );
+
+for (const mode of ["dot", "subagent", "focus"]) {
+  test(
+    `${mode} reports the failure before later work completes and preserves final diagnostics`,
+    { timeout: 30000 },
+    async (t) => {
+      const { cwd, write, options, sandbox } = fixture(t);
+      const subagent = mode === "subagent";
+      const file = subagent ? "extensions/subagents/test/e2e/first.test.ts" : rootFile;
+      const second = subagent
+        ? "extensions/subagents/test/e2e/second.test.ts"
+        : "tests/nested/second.test.mjs";
+      write(
+        file,
+        [
+          'import {describe, it} from "node:test";',
+          'describe("suite", () => it("early case", () => { throw Error("original diagnostic"); }));',
+        ].join("\n"),
+      );
+      // The second file can only finish successfully if we see the live diagnostic.
+      write(
+        second,
+        [
+          'import {existsSync, writeFileSync} from "node:fs";',
+          'import {setTimeout as sleep} from "node:timers/promises";',
+          'import test from "node:test";',
+          'test("later work", async () => {',
+          '  for (let i=0; i<500 && !existsSync("release"); i++) await sleep(20);',
+          '  if (existsSync("release")) writeFileSync("finished", "yes");',
+          "});",
+        ].join("\n"),
+      );
+      const args = {
+        dot: [
+          "--input-type=module",
+          "-e",
+          `
+        import {runWithTmpdirGuard} from "./scripts/run-test-tmpdir-guard.mjs";
+        process.exitCode = await runWithTmpdirGuard({dot:true, skipSubagentSuites:true});
+      `,
+        ],
+        subagent: ["scripts/run-subagents-tests.mjs", "e2e"],
+        focus: [runner, file, second],
+      };
+      options.env.TLH_TEST_CONCURRENCY = "1";
+      const child = sandbox.spawnGroup(process.execPath, args[mode], options);
+      const done = once(child, "close");
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk;
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk;
+        if (stderr.includes(`npm run test:focus -- ${file}`)) write("release", "");
+      });
+      const result = await done;
+      assert.deepEqual(result, [1, null], stdout + stderr);
+      assert.equal(existsSync(join(cwd, "finished")), true, stdout + stderr);
+      assert.match(stderr, /\[tlh\] FAIL \+\d+\.\d+s .*"early case"/);
+      assert.equal(stderr.match(/\[tlh\] FAIL/g)?.length, 1, stderr);
+      assert.match(stdout + stderr, /original diagnostic/);
+      if (mode !== "dot") assert.match(stdout, /# tests 2\b/);
+    },
+  );
+}

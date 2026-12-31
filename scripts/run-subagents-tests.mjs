@@ -9,6 +9,7 @@ import {
   CI_TIMINGS_EVENT_FILE_ENV,
   ciTimingReporterArgs,
 } from "./ci-timings.mjs";
+import { liveReporterArgs } from "./live-test-reporter.mjs";
 import { testConcurrencyArgs } from "./test-concurrency.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
@@ -297,6 +298,7 @@ function isSharded(options) {
  *
  * @param {{
  *   loader?: string;
+ *   live?: boolean;
  *   options?: string[];
  *   files: string[];
  *   env?: Record<string, string | undefined>;
@@ -305,6 +307,7 @@ function isSharded(options) {
  */
 export function buildTestCommandArgs({
   loader = suiteLoader,
+  live = false,
   options = [],
   files,
   env = process.env,
@@ -319,7 +322,7 @@ export function buildTestCommandArgs({
     loader,
     "--test",
     "--test-reporter=tap",
-    ...timingArgs,
+    ...(live && timingArgs.length === 0 ? liveReporterArgs() : timingArgs),
     ...testConcurrencyArgs({ env }),
     ...options,
     ...files,
@@ -398,7 +401,7 @@ export function runSuite(suite, options = [], { config = suiteConfigs[suite] } =
 
   let args;
   try {
-    args = buildTestCommandArgs({ options, files, env: process.env });
+    args = buildTestCommandArgs({ options, files, env: process.env, live: true });
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     return 2;
@@ -420,6 +423,8 @@ export function runSuite(suite, options = [], { config = suiteConfigs[suite] } =
       cwd: repoRoot,
       env,
       encoding: "utf8",
+      // Stream the secondary reporter while keeping the complete TAP for validation.
+      stdio: ["ignore", "pipe", "inherit"],
       maxBuffer: 64 * 1024 * 1024,
     });
   } finally {

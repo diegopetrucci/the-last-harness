@@ -11,6 +11,7 @@ import {
   CI_TIMINGS_EVENT_FILE_ENV,
   createCiTimingCollector,
   createCiTimingConfig,
+  formatTimingSummary,
   ciTimingReporterArgs,
   resolveCiTimingDirectory,
   timingEnvironmentForCommand,
@@ -415,4 +416,26 @@ test("timing reporter emits per-file records while TAP remains on stdout", () =>
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("the shard summary separates wall time from the slowest files and bounds output", () => {
+  const files = [1, 2, 3, 4, 5, 6].map((n) => ({
+    file: `tests/file-${n}.test.mjs`,
+    durationMs: n * 1000,
+  }));
+  files[5].file = "tests/slow\n### title.test.mjs";
+  const summary = formatTimingSummary({
+    shard: "2/2",
+    status: "failed",
+    elapsedWallMs: 7500,
+    lanes: [
+      { commands: [{ files: files.slice(0, 3) }] },
+      { commands: [{ files: files.slice(3), eventDataTruncated: true }] },
+    ],
+  });
+  assert.match(summary, /2\/2 · failed · 7\.5s wall time/);
+  assert.match(summary, /6 recorded files \(partial data\)/);
+  assert.match(summary, /6\.00s.*slow\\n### title.*\n.*5\.00s/);
+  assert.doesNotMatch(summary, /file-1/);
+  assert.equal(summary.split("\n").filter((line) => line.startsWith("    ")).length, 5);
 });
