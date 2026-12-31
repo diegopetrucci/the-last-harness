@@ -6,6 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { isDeepStrictEqual } from "node:util";
+import { sanitizedHelperPath } from "./lib/tlh-install-paths.mjs";
 import { downloadHelperAsset, sha256File, backupPathWithTimestamp, defaultTlhSettingsPath, expandHomePath, invalidJsonMessage, readOptionValue, resolveTlhAgentDir, } from "./lib/tlh-install-utils.mjs";
 import { commitSettings, MAX_CONFLICT_RETRIES, SettingsConflictError, settingsSnapshotText, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
 const VALIDATION_TIMEOUT_MS = 5000;
@@ -230,41 +231,11 @@ function candidateCommands(args, settings, agentDir) {
 function hasTkCommandName(candidate) {
     return candidate === "tk" || basename(candidate) === "tk";
 }
-function realpathIfPossible(path) {
-    try {
-        return realpathSync(path);
-    }
-    catch {
-        return undefined;
-    }
-}
-function sanitizedHelperPath(pathValue, agentDir) {
-    const cwd = resolve(process.cwd());
-    const cwdRealpath = realpathIfPossible(cwd);
-    const managedBin = resolve(agentDir, "bin");
-    const managedBinRealpath = realpathIfPossible(managedBin);
-    const sanitizedPath = (pathValue === undefined ? [] : String(pathValue).split(delimiter))
-        .filter((entry) => {
-        if (!entry)
-            return false;
-        const resolvedEntry = resolve(entry);
-        if (resolvedEntry === cwd || resolvedEntry === managedBin)
-            return false;
-        const entryRealpath = realpathIfPossible(resolvedEntry);
-        if (entryRealpath && cwdRealpath && entryRealpath === cwdRealpath)
-            return false;
-        if (entryRealpath && managedBinRealpath && entryRealpath === managedBinRealpath)
-            return false;
-        return true;
-    })
-        .join(delimiter);
-    return sanitizedPath || SAFE_HELPER_PATH;
-}
 function helperEnv(agentDir, extraEnv = {}) {
     const env = { ...process.env, ...extraEnv };
     return {
         ...env,
-        PATH: sanitizedHelperPath(env.PATH, agentDir),
+        PATH: sanitizedHelperPath(env.PATH, agentDir) || SAFE_HELPER_PATH,
     };
 }
 function commandHasPathSeparator(command) {

@@ -18,10 +18,11 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import test from "node:test";
 
 import { withEnv } from "./test-fixture-helpers.mjs";
@@ -416,6 +417,44 @@ test("dry-run custom file source preserves the raw package source in update plan
 // ---------------------------------------------------------------------------
 // 4. Plain update post-step
 // ---------------------------------------------------------------------------
+
+test("normal and standalone recovery updates exclude cwd, managed bin and their aliases from PATH", (t) => {
+  const { dir, agentDir } = createFixture(t);
+  const recovery = join(dir, "recovery.mjs");
+  copyFileSync(recoveryScript, recovery);
+  const bin = join(agentDir, "bin");
+  mkdirSync(bin);
+  const alias = join(dir, "bin-link");
+  const cwdAlias = join(dir, "cwd-link");
+  symlinkSync(bin, alias);
+  symlinkSync(dir, cwdAlias);
+  const unsafe = ["", ".", dir, cwdAlias, bin, alias];
+  const installer = writeDownloadedInstallerFixture(dir, 'printf "%s" "$PATH" > "$PATH_LOG"');
+  for (const script of [updateScript, recovery]) {
+    const log = join(dir, script === recovery ? "recovery-path" : "update-path");
+    const run = (entries) =>
+      spawnSync(
+        process.execPath,
+        ["--import", installer.fetchHookPath, script, "--track", "latest-release"],
+        {
+          cwd: dir,
+          env: buildChildEnv(agentDir, {
+            PATH: entries.join(delimiter),
+            PATH_LOG: log,
+            TLH_TEST_INSTALLER_PATH: installer.installerPath,
+          }),
+          encoding: "utf8",
+        },
+      );
+    const blocked = run(unsafe);
+    assert.notEqual(blocked.status, 0);
+    assert.match(blocked.stderr, /required command not found on sanitized PATH: bash/);
+    const safe = ["/usr/bin", "/bin"];
+    const result = run([...unsafe, ...safe]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(log, "utf8"), safe.join(delimiter));
+  }
+});
 
 test("plain update enforces the subagent attention config after a successful installer", (t) => {
   const { dir, agentDir } = createFixture(t);

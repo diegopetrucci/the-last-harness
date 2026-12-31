@@ -8,7 +8,6 @@ import {
   lstatSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -30,6 +29,7 @@ import {
   isValidUpdateTrack,
   type UpdateTrack as ValidTrack,
   pathIsProtectedPiConfig,
+  sanitizedHelperPath,
 } from "./lib/tlh-install-paths.mjs";
 import {
   formatSubagentExtensionConfigMigration,
@@ -273,38 +273,10 @@ function settingsPath(agentDir: string): string {
   return join(agentDir, "settings.json");
 }
 
-function realpathIfPossible(path: string): string | undefined {
-  try {
-    return realpathSync(path);
-  } catch {
-    return undefined;
-  }
-}
-
-function sanitizedPath(pathValue: string | undefined, agentDir: string): string {
-  if (pathValue === undefined) return "";
-  const cwd = resolve(process.cwd());
-  const cwdRealpath = realpathIfPossible(cwd);
-  const managedBin = resolve(agentDir, "bin");
-  const managedBinRealpath = realpathIfPossible(managedBin);
-  return String(pathValue)
-    .split(delimiter)
-    .filter((entry) => {
-      if (!entry) return false;
-      const resolvedEntry = resolve(entry);
-      if (resolvedEntry === cwd || resolvedEntry === managedBin) return false;
-      const entryRealpath = realpathIfPossible(resolvedEntry);
-      if (entryRealpath && cwdRealpath && entryRealpath === cwdRealpath) return false;
-      if (entryRealpath && managedBinRealpath && entryRealpath === managedBinRealpath) return false;
-      return true;
-    })
-    .join(delimiter);
-}
-
 function envWithSanitizedPath(baseEnv: EnvMap, agentDir: string): EnvMap {
   return {
     ...baseEnv,
-    PATH: sanitizedPath(baseEnv.PATH, agentDir),
+    PATH: sanitizedHelperPath(baseEnv.PATH, agentDir),
   };
 }
 
