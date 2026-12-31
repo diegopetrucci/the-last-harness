@@ -713,7 +713,7 @@ test("buildSessionLimitReportHtml does not present an expired snapshot as curren
     assert.doesNotMatch(html, />soon</);
     assert.match(html, /Session usage<\/[^>]+><[^>]+>—</);
     assert.match(html, /Resets in<\/[^>]+><[^>]+>—</);
-    assert.match(html, /no subscription usage snapshot with a future session reset time/);
+    assert.match(html, /no subscription usage snapshot covered the current time/);
   }
 });
 
