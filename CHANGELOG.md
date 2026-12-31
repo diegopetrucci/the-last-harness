@@ -4,6 +4,25 @@ All notable changes to The Last Harness will be documented in this file.
 
 ## Unreleased
 
+## [0.55.1] - 2026-12-30
+
+### Changed
+
+- An install or `tlh update` that leaves TLH unable to start because of its MCP adapter settings now ends with an error and a fix instead of saying TLH is ready; scripts that run it may now see a failure ([docs](docs/mcp.md), [#1156](https://github.com/diegopetrucci/the-last-harness/pull/1156)).
+
+### Fixed
+
+- A force-killed update no longer blocks later ones: `tlh update` removes leftover Git lock files, and stops without changing the checkout if it can see Git still working there ([docs](docs/troubleshooting.md), [#1152](https://github.com/diegopetrucci/the-last-harness/pull/1152)).
+- `tlh update` gets TLH starting again after an older `settings.json` is restored, or says what to change ([docs](docs/mcp.md), [#1156](https://github.com/diegopetrucci/the-last-harness/pull/1156)).
+- The session-limit report opens and counts earlier usage when the provider sends an invalid window length ([#1161](https://github.com/diegopetrucci/the-last-harness/pull/1161)).
+
+### Internal
+
+- Added a Tini-based runner for validation in Linux cloud containers, which first checks that Node reports test results ([#1151](https://github.com/diegopetrucci/the-last-harness/pull/1151)).
+- Added `npm run test:focus` and `npm run test:changed` to run chosen test files or the tests for the current diff ([#1158](https://github.com/diegopetrucci/the-last-harness/pull/1158), [#1159](https://github.com/diegopetrucci/the-last-harness/pull/1159)).
+- Added `npm run typecheck:watch` and `npm run build:changed`, which builds the affected runtime projects and skips byte-identical writes ([#1157](https://github.com/diegopetrucci/the-last-harness/pull/1157), [#1160](https://github.com/diegopetrucci/the-last-harness/pull/1160)).
+- Cut repeated CLI setup in the Herdr and MCP migration tests ([#1162](https://github.com/diegopetrucci/the-last-harness/pull/1162)).
+
 ## [0.55.0] - 2026-12-29
 
 ### Changed

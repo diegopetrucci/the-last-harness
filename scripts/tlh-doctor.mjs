@@ -11,7 +11,7 @@ import { disabledDefaultExtensionIds, MCPORTER_EXTENSION_ID, packageIdentity, re
 import { captureManagedRetiredSubagentPackages, captureRetiredSubagentNpmCommand, cleanupManagedRetiredSubagentPackages, copyTlhSubagentPrompts, migrateSubagentExtensionConfig, missingTlhSubagentPrompts, restoreNeededTlhSubagentPrompts, } from "./lib/tlh-install-subagents.mjs";
 import { PI_PACKAGE_NAME, RUNTIME_MARKER_FILENAME, installedRuntimeLockPath, runtimeLockMatches, runtimeDirForAgent, runtimePiPath, readRuntimeMarker, } from "./lib/tlh-install-runtime.mjs";
 import { pathWithinOrEqual, realpathForCompare } from "./lib/tlh-install-paths.mjs";
-import { effectiveStartupDecisions, evaluateMcpAdapterCutover, readStartupJson, } from "./lib/mcp-adapter-cutover.mjs";
+import { effectiveStartupDecisions, evaluateMcpAdapterCutover, mcpAdapterOlderPinRepairable, readStartupJson, } from "./lib/mcp-adapter-cutover.mjs";
 import { mcpAdapterOffline, mcpAdapterProjectLayerHeld, planMcpAdapterExactPinRepair, } from "./lib/mcp-adapter-repair.mjs";
 import { assignOptionValue, defaultTlhSettingsPath, expandHomePath, pathIsInNormalPiConfig, readJsonFile, resolveTlhAgentDir, } from "./lib/tlh-install-utils.mjs";
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -218,6 +218,7 @@ function addSettingsDriftCheck(results, packageRoot, settingsPath, env) {
         settingsPath,
         "--default-extensions",
         defaultExtensionsPath(packageRoot),
+        "--keep-mcp-adapter-hold",
         "--dry-run",
     ], { env });
     if (result.status !== 0) {
@@ -611,17 +612,21 @@ function summarizeMcpAdapterState(settings, extension, agentDir, enabled) {
             details.push(`target=${targetVersion}`);
         if (decision.action === "hold")
             details.push("held");
-        // Read-only: reuse the installer's eligibility planner; doctor never repairs.
-        if (extension &&
-            planMcpAdapterExactPinRepair({
+        // Read-only: reuse the installer's eligibility rules; doctor never repairs.
+        if (extension && !mcpAdapterOffline(process.env)) {
+            const projectLayerHeld = mcpAdapterProjectLayerHeld(agentDir, homeDir, extension);
+            const stale = planMcpAdapterExactPinRepair({
                 agentDir,
                 homeDir,
                 settings,
                 extension,
-                projectLayerHeld: mcpAdapterProjectLayerHeld(agentDir, homeDir, extension),
-            }).action === "repair") {
-            if (!mcpAdapterOffline(process.env)) {
+                projectLayerHeld,
+            }).action === "repair";
+            if (stale) {
                 details.push("stale managed install; run `tlh update` to repair");
+            }
+            else if (!projectLayerHeld && mcpAdapterOlderPinRepairable(extension, decision, settings)) {
+                details.push("older managed adapter; run `tlh update` to repair");
             }
         }
         return {
@@ -792,6 +797,8 @@ function repairSettings(packageRoot, agentDir, settingsPath, env) {
         settingsPath,
         "--default-extensions",
         defaultExtensionsPath(packageRoot),
+        // Doctor cannot reinstall the adapter; only `tlh update` repairs its pin.
+        "--keep-mcp-adapter-hold",
     ], { env });
     if (result.status !== 0) {
         return repairAction("FAIL", "settings drift", `could not repair packaged settings drift (${commandFailureDetail(result)})${physicalCleanupDetail}`);
