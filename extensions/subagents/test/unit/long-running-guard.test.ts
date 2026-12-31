@@ -27,6 +27,18 @@ describe("resolveCurrentPath", () => {
     assert.equal(resolveCurrentPath("bash", { command: "printf 'hi' | tee out" }), "out");
   });
 
+  it("keeps the destination before a trailing stderr merge, newline or quoted hash", () => {
+    for (const command of [
+      "npm test >out.log 2>&1",
+      "npm test > out.log 2>&1",
+      "printf hi >out.log\n",
+      "printf '# header' >out.log",
+      'printf "# header" >> out.log',
+    ]) {
+      assert.equal(resolveCurrentPath("bash", { command }), "out.log", command);
+    }
+  });
+
   it("declines ambiguous Bash destinations", () => {
     for (const command of [
       "echo 'a>b'",
@@ -38,6 +50,9 @@ describe("resolveCurrentPath", () => {
       "echo \\> out",
       "echo tee out",
       "echo a # > ignored",
+      "echo 'a' # > ignored",
+      "printf hi >out.log\nrm out.log",
+      "printf hi >out.log 2>&1 | cat",
       "tee -a",
     ]) {
       assert.equal(resolveCurrentPath("bash", { command }), undefined, command);

@@ -12,9 +12,11 @@ export function resolveCurrentPath(
     const command = typeof args.command === "string" ? args.command : undefined;
     if (!command) return undefined;
     // This is a progress label. Only infer a simple, final destination.
-    if (command.includes("#")) return undefined;
-    const redirect = command.match(
-      /(?:(?<![>\\])>>?[ \t]*|(?:^|\|)[ \t]*tee[ \t]+(?:-a[ \t]+)?(?!-))([\p{L}\p{N}._/@%+,-]+)[ \t]*$/u,
+    const trimmed = command.trimEnd();
+    const unquoted = trimmed.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''");
+    if (unquoted.includes("#")) return undefined;
+    const redirect = trimmed.match(
+      /(?:(?<![>\\])>>?[ \t]*|(?:^|\|)[ \t]*tee[ \t]+(?:-a[ \t]+)?(?!-))([\p{L}\p{N}._/@%+,-]+)(?:[ \t]+2>&1)?$/u,
     );
     return redirect?.[1];
   }
