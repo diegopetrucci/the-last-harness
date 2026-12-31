@@ -110,6 +110,8 @@ test("the packaged developer keeps the injected scope on ticket rereads", () => 
     /Run `tk show <id>` and treat that ticket as the source of truth/i,
   );
   assert.match(developer, /scope differs.*stop.*architect/i);
+  assert.match(developer, /reread never authorizes scope by itself/i);
+  assert.match(developer, /approved body is unavailable for comparison.*stop.*architect/i);
   assert.match(developer, /`tk show <id>` fails.*stop without editing/i);
 });
 

@@ -127,6 +127,32 @@ function makePromptEvent(customPrompt = "base prompt"): StructuredPromptEvent {
   };
 }
 
+const APPROVED_TICKET_BODY =
+  "# Approved scope\n\nOnly fix the parser.\n\n## Notes\nKeep the CLI unchanged.\n";
+// The task text mentions the heading too; the injected body is the last one.
+const APPROVED_TICKET_PROMPT = `Earlier mention:\n\n## Ticket tlhf-v4ul\nnot the body\n\n## Ticket tlhf-v4ul\n${APPROVED_TICKET_BODY}`;
+
+type UserMessageContent =
+  | string
+  | Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>;
+
+function appendUserMessage(sessionManager: SessionManager, content: UserMessageContent): string {
+  return sessionManager.appendMessage({ role: "user", content, timestamp: Date.now() });
+}
+
+// Builds a ctx whose persisted session history holds the given user messages,
+// followed by a compaction entry like the one Pi writes before session_compact.
+function makeCtxWithHistory(
+  cwd: string,
+  userMessages: UserMessageContent[],
+  sessionManager = SessionManager.inMemory(cwd),
+): ReturnType<typeof makeMinimalCtx> {
+  let lastId: string | null = null;
+  for (const content of userMessages) lastId = appendUserMessage(sessionManager, content);
+  sessionManager.appendCompaction("compacted summary", lastId, 1000);
+  return { ...makeMinimalCtx(cwd), sessionManager };
+}
+
 function renderPrompt(event: StructuredPromptEvent): string {
   return buildSystemPrompt(event.systemPromptOptions);
 }
@@ -1052,7 +1078,7 @@ describe("subagent prompt runtime", () => {
         fixture,
         "developer",
         async () => {
-          const ctx = makeMinimalCtx(fixture.cwd);
+          const ctx = makeCtxWithHistory(fixture.cwd, [APPROVED_TICKET_PROMPT]);
           await handlers.sessionStart(ctx);
           process.env[SUBAGENT_TK_TICKET_ID_ENV] = "tlhf-other";
 
@@ -1070,14 +1096,168 @@ describe("subagent prompt runtime", () => {
           assert.equal(reminder.message.display, true);
           assert.equal(typeof reminder.message.content, "string");
           if (typeof reminder.message.content !== "string") return;
-          assert.match(reminder.message.content, /Re-run `tk show tlhf-v4ul`/);
-          assert.match(reminder.message.content, /reread its acceptance criteria/);
-          assert.match(reminder.message.content, /remain within the ticket's scope/);
+          assert.match(
+            reminder.message.content,
+            /Re-run `tk show tlhf-v4ul` and compare it with the approved ticket body below/,
+          );
+          assert.match(reminder.message.content, /reread never authorizes scope by itself/);
+          assert.match(reminder.message.content, /scope differs, stop and ask the architect/);
+          assert.ok(
+            reminder.message.content.endsWith(
+              `\nApproved ticket body (exact snapshot from the initial task):\n${APPROVED_TICKET_BODY}`,
+            ),
+          );
           assert.equal(countOccurrences(reminder.message.content, "tlhf-v4ul"), 1);
           assert.doesNotMatch(reminder.message.content, /tlhf-other/);
         },
         { tkTicketId: "tlhf-v4ul" },
       );
+    }
+  });
+
+  it("restores the approved body from the first ticketed user message in session history", async (t) => {
+    const fixture = makeProjectGuidanceFixture();
+    t.after(() => fs.rmSync(fixture.root, { recursive: true, force: true }));
+    const laterTicketPrompt = "follow-up\n\n## Ticket tlhf-v4ul\nChanged scope: rewrite.";
+
+    for (const history of [
+      [APPROVED_TICKET_PROMPT],
+      ["untracked setup prompt", APPROVED_TICKET_PROMPT, laterTicketPrompt],
+      ["other ticket\n\n## Ticket tlhf-other\nWrong ticket.", APPROVED_TICKET_PROMPT],
+      [
+        [
+          { type: "image" as const, data: "aW1n", mimeType: "image/png" },
+          { type: "text" as const, text: APPROVED_TICKET_PROMPT.slice(0, 30) },
+          { type: "text" as const, text: APPROVED_TICKET_PROMPT.slice(30) },
+        ],
+        laterTicketPrompt,
+      ],
+    ] satisfies UserMessageContent[][]) {
+      const sent: Array<Parameters<ExtensionAPI["sendMessage"]>[0]> = [];
+      const handlers = registerPromptRuntimeHandlers((message) => {
+        sent.push(message);
+      });
+      await withChildGuidanceEnv(
+        fixture,
+        "developer",
+        async () => {
+          const ctx = makeCtxWithHistory(fixture.cwd, history);
+          await handlers.sessionStart(ctx);
+          handlers.sessionCompact(
+            { type: "session_compact", reason: "threshold", willRetry: false },
+            ctx,
+          );
+        },
+        { tkTicketId: "tlhf-v4ul" },
+      );
+
+      assert.equal(sent.length, 1);
+      const content = sent[0]?.content;
+      assert.equal(typeof content, "string");
+      if (typeof content !== "string") return;
+      assert.ok(
+        content.endsWith(
+          `\nApproved ticket body (exact snapshot from the initial task):\n${APPROVED_TICKET_BODY}`,
+        ),
+      );
+      assert.doesNotMatch(content, /Changed scope|Wrong ticket|not the body|Earlier mention/);
+    }
+  });
+
+  it("restores the approved body for a resumed child process from persisted history", async (t) => {
+    const fixture = makeProjectGuidanceFixture();
+    t.after(() => fs.rmSync(fixture.root, { recursive: true, force: true }));
+    const sent: Array<Parameters<ExtensionAPI["sendMessage"]>[0]> = [];
+    const persistedSession = SessionManager.inMemory(fixture.cwd);
+    // The first process received the ticketed prompt and persisted it.
+    appendUserMessage(persistedSession, APPROVED_TICKET_PROMPT);
+
+    // A resumed child is a new process: fresh extension state, same session.
+    const resumed = registerPromptRuntimeHandlers((message) => {
+      sent.push(message);
+    });
+    await withChildGuidanceEnv(
+      fixture,
+      "developer",
+      async () => {
+        const ctx = makeCtxWithHistory(
+          fixture.cwd,
+          ["resume: continue without a ticket body"],
+          persistedSession,
+        );
+        await resumed.sessionStart(ctx);
+        resumed.sessionCompact(
+          { type: "session_compact", reason: "overflow", willRetry: true },
+          ctx,
+        );
+      },
+      { tkTicketId: "tlhf-v4ul" },
+    );
+
+    assert.equal(sent.length, 1);
+    const content = sent[0]?.content;
+    assert.equal(typeof content, "string");
+    if (typeof content !== "string") return;
+    assert.ok(content.endsWith(`\n${APPROVED_TICKET_BODY}`));
+    assert.doesNotMatch(content, /unavailable for comparison/);
+  });
+
+  it("tells the developer to stop when the approved body is not in session history", async (t) => {
+    const fixture = makeProjectGuidanceFixture();
+    t.after(() => fs.rmSync(fixture.root, { recursive: true, force: true }));
+    // Simulates a host whose compaction context omits the session manager.
+    const withoutSessionManager = (cwd: string): ReturnType<typeof makeMinimalCtx> =>
+      Object.assign(makeMinimalCtx(cwd), { sessionManager: undefined });
+    const withThrowingSessionManager = (cwd: string): ReturnType<typeof makeMinimalCtx> => {
+      const ctx = makeMinimalCtx(cwd);
+      const sessionManager = SessionManager.inMemory(cwd);
+      sessionManager.getBranch = () => {
+        throw new Error("session unavailable");
+      };
+      return { ...ctx, sessionManager };
+    };
+
+    for (const makeCtx of [
+      (cwd: string) => makeCtxWithHistory(cwd, []),
+      (cwd: string) => makeCtxWithHistory(cwd, ["resumed follow-up without a ticket body"]),
+      // The first ticketed prompt is authoritative even if its body is blank.
+      (cwd: string) =>
+        makeCtxWithHistory(cwd, [
+          "blank body\n\n## Ticket tlhf-v4ul\n  \n",
+          APPROVED_TICKET_PROMPT,
+        ]),
+      withoutSessionManager,
+      withThrowingSessionManager,
+    ]) {
+      const sent: Array<Parameters<ExtensionAPI["sendMessage"]>[0]> = [];
+      const handlers = registerPromptRuntimeHandlers((message) => {
+        sent.push(message);
+      });
+      await withChildGuidanceEnv(
+        fixture,
+        "developer",
+        async () => {
+          const ctx = makeCtx(fixture.cwd);
+          await handlers.sessionStart(ctx);
+          handlers.sessionCompact(
+            { type: "session_compact", reason: "threshold", willRetry: false },
+            ctx,
+          );
+        },
+        { tkTicketId: "tlhf-v4ul" },
+      );
+
+      assert.equal(sent.length, 1);
+      const content = sent[0]?.content;
+      assert.equal(typeof content, "string");
+      if (typeof content !== "string") return;
+      assert.match(content, /approved ticket body is unavailable for comparison/);
+      assert.match(
+        content,
+        /`tk show tlhf-v4ul` reread never authorizes scope by itself; stop and ask the architect/,
+      );
+      assert.doesNotMatch(content, /Approved ticket body \(exact snapshot/);
+      assert.ok(!content.includes(APPROVED_TICKET_BODY));
     }
   });
 

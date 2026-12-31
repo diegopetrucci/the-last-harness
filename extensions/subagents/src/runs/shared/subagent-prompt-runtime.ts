@@ -2,7 +2,9 @@ import * as fs from "node:fs";
 import {
   getAgentDir,
   type ExtensionAPI,
+  type ExtensionContext,
   type NormalizedBuildSystemPromptOptions,
+  type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import { registerNativeSupervisorClient } from "../../supervisor/native-supervisor-channel.ts";
 import {
@@ -206,10 +208,69 @@ function formatChildTkTicketGuidance(ticketId: string): string {
   ].join("\n");
 }
 
-function formatDeveloperCompactionReminder(ticketId: string): string {
+/**
+ * Extract the exact approved ticket body that dispatch appended to the initial
+ * task via `injectTicketBody`. The last heading wins because the task text that
+ * precedes the injected body may itself mention the heading.
+ */
+function extractApprovedTicketBody(prompt: string, ticketId: string): string | undefined {
+  const marker = `\n\n## Ticket ${ticketId}\n`;
+  const index = prompt.lastIndexOf(marker);
+  if (index === -1) return undefined;
+  const body = prompt.slice(index + marker.length);
+  return body.trim() ? body : undefined;
+}
+
+function userMessageText(entry: SessionEntry): string | undefined {
+  if (entry.type !== "message" || entry.message.role !== "user") return undefined;
+  const { content } = entry.message;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return undefined;
+  return content
+    .map((part) => (part?.type === "text" && typeof part.text === "string" ? part.text : ""))
+    .join("");
+}
+
+/**
+ * Restore the approved ticket body from persisted session history. Pi keeps
+ * every entry across compaction and resumed children reuse their session, so
+ * the first ticketed user prompt on the active branch is the approved task.
+ */
+function resolveApprovedTicketBodyFromSession(
+  sessionManager: Pick<ExtensionContext["sessionManager"], "getBranch"> | undefined,
+  ticketId: string,
+): string | undefined {
+  let branch: SessionEntry[];
+  try {
+    branch = sessionManager?.getBranch() ?? [];
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(branch)) return undefined;
+  const marker = `\n\n## Ticket ${ticketId}\n`;
+  for (const entry of branch) {
+    const text = entry ? userMessageText(entry) : undefined;
+    if (text?.includes(marker)) return extractApprovedTicketBody(text, ticketId);
+  }
+  return undefined;
+}
+
+function formatDeveloperCompactionReminder(
+  ticketId: string,
+  approvedBody: string | undefined,
+): string {
+  if (approvedBody === undefined) {
+    return [
+      "Developer scope reminder after compaction:",
+      `The approved ticket body is unavailable for comparison. A \`tk show ${ticketId}\` reread never authorizes scope by itself; stop and ask the architect to confirm the approved scope before continuing.`,
+    ].join("\n");
+  }
   return [
     "Developer scope reminder after compaction:",
-    `Re-run \`tk show ${ticketId}\`, reread its acceptance criteria, and remain within the ticket's scope before continuing.`,
+    `Re-run \`tk show ${ticketId}\` and compare it with the approved ticket body below. A reread never authorizes scope by itself; if the scope differs, stop and ask the architect to resolve the conflict before continuing.`,
+    "",
+    "Approved ticket body (exact snapshot from the initial task):",
+    approvedBody,
   ].join("\n");
 }
 
@@ -312,12 +373,16 @@ export default function registerSubagentPromptRuntime(pi: ExtensionAPI): void {
       : "";
   };
   pi.on("session_start", handleSessionStart);
-  pi.on("session_compact", (event) => {
+  pi.on("session_compact", (event, ctx) => {
     if (!tkTicketIdSnapshot) return;
+    const approvedBody = resolveApprovedTicketBodyFromSession(
+      ctx?.sessionManager,
+      tkTicketIdSnapshot,
+    );
     pi.sendMessage(
       {
         customType: "tlh-developer-scope-reminder",
-        content: formatDeveloperCompactionReminder(tkTicketIdSnapshot),
+        content: formatDeveloperCompactionReminder(tkTicketIdSnapshot, approvedBody),
         display: true,
       },
       // Overflow compaction already has a guaranteed continuation, so steering

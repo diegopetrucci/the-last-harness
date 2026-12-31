@@ -133,10 +133,57 @@ function formatChildTkTicketGuidance(ticketId) {
         `Before making any changes, treat the injected \`## Ticket ${ticketId}\` body as the source of truth. You may run \`tk show ${ticketId}\` only to re-read it.`,
     ].join("\n");
 }
-function formatDeveloperCompactionReminder(ticketId) {
+function extractApprovedTicketBody(prompt, ticketId) {
+    const marker = `\n\n## Ticket ${ticketId}\n`;
+    const index = prompt.lastIndexOf(marker);
+    if (index === -1)
+        return undefined;
+    const body = prompt.slice(index + marker.length);
+    return body.trim() ? body : undefined;
+}
+function userMessageText(entry) {
+    if (entry.type !== "message" || entry.message.role !== "user")
+        return undefined;
+    const { content } = entry.message;
+    if (typeof content === "string")
+        return content;
+    if (!Array.isArray(content))
+        return undefined;
+    return content
+        .map((part) => (part?.type === "text" && typeof part.text === "string" ? part.text : ""))
+        .join("");
+}
+function resolveApprovedTicketBodyFromSession(sessionManager, ticketId) {
+    let branch;
+    try {
+        branch = sessionManager?.getBranch() ?? [];
+    }
+    catch {
+        return undefined;
+    }
+    if (!Array.isArray(branch))
+        return undefined;
+    const marker = `\n\n## Ticket ${ticketId}\n`;
+    for (const entry of branch) {
+        const text = entry ? userMessageText(entry) : undefined;
+        if (text?.includes(marker))
+            return extractApprovedTicketBody(text, ticketId);
+    }
+    return undefined;
+}
+function formatDeveloperCompactionReminder(ticketId, approvedBody) {
+    if (approvedBody === undefined) {
+        return [
+            "Developer scope reminder after compaction:",
+            `The approved ticket body is unavailable for comparison. A \`tk show ${ticketId}\` reread never authorizes scope by itself; stop and ask the architect to confirm the approved scope before continuing.`,
+        ].join("\n");
+    }
     return [
         "Developer scope reminder after compaction:",
-        `Re-run \`tk show ${ticketId}\`, reread its acceptance criteria, and remain within the ticket's scope before continuing.`,
+        `Re-run \`tk show ${ticketId}\` and compare it with the approved ticket body below. A reread never authorizes scope by itself; if the scope differs, stop and ask the architect to resolve the conflict before continuing.`,
+        "",
+        "Approved ticket body (exact snapshot from the initial task):",
+        approvedBody,
     ].join("\n");
 }
 function resolveChildSupervisorGuidance() {
@@ -241,12 +288,13 @@ export default function registerSubagentPromptRuntime(pi) {
             : "";
     };
     pi.on("session_start", handleSessionStart);
-    pi.on("session_compact", (event) => {
+    pi.on("session_compact", (event, ctx) => {
         if (!tkTicketIdSnapshot)
             return;
+        const approvedBody = resolveApprovedTicketBodyFromSession(ctx?.sessionManager, tkTicketIdSnapshot);
         pi.sendMessage({
             customType: "tlh-developer-scope-reminder",
-            content: formatDeveloperCompactionReminder(tkTicketIdSnapshot),
+            content: formatDeveloperCompactionReminder(tkTicketIdSnapshot, approvedBody),
             display: true,
         }, { deliverAs: event.willRetry ? "steer" : "nextTurn" });
     });
