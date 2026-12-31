@@ -17,6 +17,20 @@ const { collectStartupResourceSnapshot } = await jiti.import(
   "../extensions/the-last-harness/resources.ts",
 );
 
+test("display paths distinguish dot-prefixed descendants from siblings and fall back to USERPROFILE", async () => {
+  const { formatPathFromCwd, formatHomePath } = await jiti.import(
+    "../extensions/the-last-harness/common.ts",
+  );
+  const home = join(process.cwd(), "home");
+  const cwd = join(home, "repo");
+  await withEnv({ HOME: undefined, USERPROFILE: home }, () => {
+    assert.equal(formatPathFromCwd(cwd, join(cwd, "..design")), "..design");
+    assert.equal(formatPathFromCwd(cwd, join(home, "other")), join("~", "other"));
+    assert.equal(formatPathFromCwd(cwd, home), "~");
+    assert.equal(formatHomePath(home + "-other"), home + "-other");
+  });
+});
+
 function writeSkill(baseDir, name, skillRoot = ".pi/skills") {
   mkdirSync(join(baseDir, skillRoot, name), { recursive: true });
   writeFileSync(

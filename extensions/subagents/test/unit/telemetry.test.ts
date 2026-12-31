@@ -895,6 +895,7 @@ describe("subagent run telemetry", () => {
     // Keep exceptions exact rather than opening the whole sibling directory.
     const allowedGeneratedDependencies = new Set([
       path.resolve("extensions/shared/subagent-temp-root.js"),
+      path.resolve("extensions/shared/display-path.js"),
       path.resolve("extensions/shared/usage.js"),
       path.resolve("extensions/shared/model-context-window-policy-keys.js"),
       path.resolve("extensions/shared/model-identifiers.js"),

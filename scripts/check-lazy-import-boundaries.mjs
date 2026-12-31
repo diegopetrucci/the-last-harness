@@ -109,12 +109,17 @@ function parseArgs(argv) {
 //   the-last-harness/common.js
 //     Pure exported helpers (formatHomePath, isRecord, readText,
 //     createRetryableLazyImport, …). createRetryableLazyImport closes over
-//     per-call promise state only. Imports only node:fs and node:path.
+//     per-call promise state only. Uses node:fs and node:path and re-exports
+//     the stateless display helpers described below.
 //     No module-level mutable state.
 //     Verified 2026-08-15: shared between the eager graph of the-last-harness.js
 //     and the lazy static graphs of tokens.js and session-limit-report.js.
 //     Rechecked 2026-10-08 when the eager facades started importing
 //     createRetryableLazyImport from here.
+//
+//   shared/display-path.js
+//     Shared by common.js and subagent display code. Imports only node:path
+//     and reads home variables at call time. No cached paths or session state.
 //
 //   extensions/shared/project-agent-worktree.js
 //     Pure filesystem/path validation helpers with no peer imports or mutable
@@ -140,6 +145,7 @@ function parseArgs(argv) {
 const SHARED_MODULE_ALLOWLIST = new Set([
   "the-last-harness/common.js",
   "the-last-harness/mcp-tools.js",
+  "shared/display-path.js",
   "shared/project-agent-worktree.js",
   "shared/usage.js",
   "the-last-harness/tool-token-estimates.js",

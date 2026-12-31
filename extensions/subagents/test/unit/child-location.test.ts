@@ -181,6 +181,17 @@ describe("captureChildLocationSnapshot", () => {
     assert.equal(state.callCount, 0);
   });
 
+  it("displays a child named ..design relative to its parent", () => {
+    const child = path.join(PARENT_CWD, "..design");
+    const { runner } = makeGitRunner(
+      new Map([
+        [PARENT_CWD, parentRepoResponse()],
+        [child, parentRepoResponse()],
+      ]),
+    );
+    assert.equal(captureChildLocationSnapshot(PARENT_CWD, child, runner)?.displayPath, "..design");
+  });
+
   it("returns a snapshot with a relative displayPath when child is inside parent", () => {
     const responses = new Map([
       [PARENT_CWD, parentRepoResponse()],
