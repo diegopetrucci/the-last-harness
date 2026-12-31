@@ -135,8 +135,8 @@ function formatChildTkTicketGuidance(ticketId) {
 }
 function extractApprovedTicketBody(prompt, ticketId) {
     const marker = `\n\n## Ticket ${ticketId}\n`;
-    const index = prompt.lastIndexOf(marker);
-    if (index === -1)
+    const index = prompt.indexOf(marker);
+    if (index === -1 || index !== prompt.lastIndexOf(marker))
         return undefined;
     const body = prompt.slice(index + marker.length);
     return body.trim() ? body : undefined;

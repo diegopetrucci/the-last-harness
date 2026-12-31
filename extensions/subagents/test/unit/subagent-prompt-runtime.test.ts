@@ -129,8 +129,7 @@ function makePromptEvent(customPrompt = "base prompt"): StructuredPromptEvent {
 
 const APPROVED_TICKET_BODY =
   "# Approved scope\n\nOnly fix the parser.\n\n## Notes\nKeep the CLI unchanged.\n";
-// The task text mentions the heading too; the injected body is the last one.
-const APPROVED_TICKET_PROMPT = `Earlier mention:\n\n## Ticket tlhf-v4ul\nnot the body\n\n## Ticket tlhf-v4ul\n${APPROVED_TICKET_BODY}`;
+const APPROVED_TICKET_PROMPT = `Task: Fix the parser.\n\n## Ticket tlhf-v4ul\n${APPROVED_TICKET_BODY}`;
 
 type UserMessageContent =
   | string
@@ -1161,7 +1160,7 @@ describe("subagent prompt runtime", () => {
           `\nApproved ticket body (exact snapshot from the initial task):\n${APPROVED_TICKET_BODY}`,
         ),
       );
-      assert.doesNotMatch(content, /Changed scope|Wrong ticket|not the body|Earlier mention/);
+      assert.doesNotMatch(content, /Changed scope|Wrong ticket/);
     }
   });
 
@@ -1226,6 +1225,15 @@ describe("subagent prompt runtime", () => {
         makeCtxWithHistory(cwd, [
           "blank body\n\n## Ticket tlhf-v4ul\n  \n",
           APPROVED_TICKET_PROMPT,
+        ]),
+      // A repeated heading makes the body boundary ambiguous, in the task or the body.
+      (cwd: string) =>
+        makeCtxWithHistory(cwd, [
+          `Earlier mention:\n\n## Ticket tlhf-v4ul\nnot the body\n\n## Ticket tlhf-v4ul\n${APPROVED_TICKET_BODY}`,
+        ]),
+      (cwd: string) =>
+        makeCtxWithHistory(cwd, [
+          `${APPROVED_TICKET_PROMPT}\nQuoted note:\n\n## Ticket tlhf-v4ul\ntrailing note\n`,
         ]),
       withoutSessionManager,
       withThrowingSessionManager,

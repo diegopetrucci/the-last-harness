@@ -210,13 +210,14 @@ function formatChildTkTicketGuidance(ticketId: string): string {
 
 /**
  * Extract the exact approved ticket body that dispatch appended to the initial
- * task via `injectTicketBody`. The last heading wins because the task text that
- * precedes the injected body may itself mention the heading.
+ * task via `injectTicketBody`. A repeated heading, in the task or the body,
+ * makes the boundary ambiguous, so no snapshot is returned and the Developer
+ * stops instead of trusting a partial body.
  */
 function extractApprovedTicketBody(prompt: string, ticketId: string): string | undefined {
   const marker = `\n\n## Ticket ${ticketId}\n`;
-  const index = prompt.lastIndexOf(marker);
-  if (index === -1) return undefined;
+  const index = prompt.indexOf(marker);
+  if (index === -1 || index !== prompt.lastIndexOf(marker)) return undefined;
   const body = prompt.slice(index + marker.length);
   return body.trim() ? body : undefined;
 }
