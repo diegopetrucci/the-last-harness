@@ -3,7 +3,7 @@ import { MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME } from "./mcp-adapter-cutover.
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { defaultExtensionPackageFilterDisables, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, packageEntryDisablesExtensions, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, } from "./default-extensions.mjs";
-import { evaluateMcpAdapterCutover, mcpAdapterNativePinStaleness, mcpAdapterInstalledExactVersion, MCP_ADAPTER_CUTOVER_EXTENSION_ID, MCP_ADAPTER_NATIVE_MAJOR, mcpAdapterLegacyFloorSource, } from "./mcp-adapter-cutover.mjs";
+import { effectiveStartupDecisions, evaluateMcpAdapterCutover, mcpAdapterStartupGuardNotice, readStartupJson, mcpAdapterNativePinStaleness, mcpAdapterInstalledExactVersion, mcpAdapterInstalledPackageDir, MCP_ADAPTER_CUTOVER_EXTENSION_ID, MCP_ADAPTER_NATIVE_MAJOR, mcpAdapterLegacyFloorSource, } from "./mcp-adapter-cutover.mjs";
 import { pathIsProtectedPiConfig, pathWithinOrEqual } from "./tlh-install-paths.mjs";
 import { readSettingsLayerForInstall } from "./tlh-install-npm.mjs";
 import { backupPathWithTimestamp } from "./tlh-install-utils.mjs";
@@ -175,6 +175,85 @@ export function repairMcpAdapterExactPin(config, io) {
     catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         io.warn(`MCP adapter repair skipped: ${message}`);
+    }
+}
+/**
+ * Return why the finished install still cannot start under the wrapper's
+ * startup guard (profile settings only), with a fix, or undefined. Names only
+ * paths and versions; never other settings content.
+ */
+export function mcpAdapterStartupHoldMessage(config) {
+    const { agentDir, homeDir, settingsPath } = config;
+    const lead = "The install finished, but TLH won't start";
+    let settings;
+    try {
+        settings = readStartupJson(settingsPath, "profile settings");
+    }
+    catch (error) {
+        // The guard reads the same file and refuses for the same reason.
+        return `${lead}. ${error instanceof Error ? error.message : String(error)}`;
+    }
+    try {
+        const defaultsFile = config.supportFilePaths.DEFAULT_EXTENSIONS_FILE;
+        if (!defaultsFile)
+            return undefined;
+        const extension = readDefaultExtensions(defaultsFile).find((entry) => entry.id === MCP_ADAPTER_CUTOVER_EXTENSION_ID);
+        if (!extension)
+            return undefined;
+        // With no project settings there is exactly the profile decision.
+        const [decision] = effectiveStartupDecisions(settings, {}, extension, agentDir, agentDir, homeDir);
+        if (!decision)
+            return undefined;
+        const unsafe = decision.selected.filter((selection) => mcpAdapterStartupGuardNotice({ ...decision, selected: [selection] }) !== undefined);
+        const [selection] = unsafe;
+        if (!selection)
+            return undefined;
+        const declared = selection.versionSource === "declared" && selection.version
+            ? formatSemver(selection.version)
+            : undefined;
+        const installed = selection.metadata.kind === "found" && selection.metadata.version
+            ? formatSemver(selection.metadata.version)
+            : undefined;
+        const selects = `${settingsPath} selects ${declared ? `pi-mcp-adapter ${declared}` : "no exact release version of pi-mcp-adapter"}`;
+        // Nothing reinstalls an unreadable copy while its folder is there.
+        if (unsafe.length === 1 && selection.metadata.kind === "invalid") {
+            const folder = npmRootUnsafe(agentDir, homeDir)
+                ? undefined
+                : mcpAdapterInstalledPackageDir(selection.source, { agentDir, homeDir });
+            if (folder) {
+                const problem = `${lead}: ${selects}, and the installed copy in ${folder} can't be read.`;
+                // Only an exact release is accepted by the guard once the folder is gone.
+                return declared
+                    ? `${problem} Delete that folder, then run \`tlh update\`.`
+                    : `${problem} Set the pi-mcp-adapter entry to ${extension.source}, delete that folder, then run \`tlh update\`.`;
+            }
+        }
+        if (unsafe.length > 1 || !installed || !selection.identity.startsWith("npm:")) {
+            return `${lead}: the pi-mcp-adapter selected in ${settingsPath} could not be verified against the installed package. Keep one adapter entry with an exact version (this release uses ${extension.source}), then run \`tlh update\`.`;
+        }
+        const problem = `${lead}: ${selects}, but the installed version is ${installed}.`;
+        // A rerun only helps when it would reinstall this release's pin.
+        const rerunRepairs = planMcpAdapterExactPinRepair({
+            agentDir,
+            homeDir,
+            settings,
+            extension,
+            projectLayerHeld: false,
+        }).action === "repair";
+        if (!rerunRepairs) {
+            return `${problem} Set the pi-mcp-adapter version in ${settingsPath} to ${installed}.`;
+        }
+        if (mcpAdapterProjectLayerHeld(agentDir, homeDir, extension)) {
+            return `${problem} The adapter reinstall is skipped while ${join(agentDir, ".pi", "settings.json")} is unreadable or selects an older or unverified pi-mcp-adapter, so fix that file first, then run \`tlh update\`.`;
+        }
+        if (mcpAdapterOffline(config.env)) {
+            return `${problem} PI_OFFLINE is set, so the adapter was not reinstalled; run \`tlh update\` online, without PI_OFFLINE.`;
+        }
+        return `${problem} Resolve the adapter reinstall problem reported above, then run \`tlh update\` again.`;
+    }
+    catch {
+        // A failure of this check alone must not fail a completed install.
+        return undefined;
     }
 }
 const GLOBAL_MCP_CONFIG_FILES = [MCP_CONFIG_NAME, MCP_ADAPTER_CONFIG_NAME];

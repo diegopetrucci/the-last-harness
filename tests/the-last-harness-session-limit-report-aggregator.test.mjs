@@ -806,15 +806,15 @@ function withId(id, entry) {
   return { ...entry, id };
 }
 
-function sessionFileInput(filePath, headerTs, entries) {
+function sessionFileInput(filePath, headerTs, entries, parentSession) {
   return {
     filePath,
-    entries: [{ type: "session", id: filePath, timestamp: headerTs }, ...entries],
+    entries: [{ type: "session", id: filePath, timestamp: headerTs, parentSession }, ...entries],
     malformedLineCount: 0,
   };
 }
 
-test("aggregateSessionUsage: copied entries count once and belong to the original session", () => {
+function assertCopiedUsage(forkTimestamp, parentSession) {
   const spend = { input: 10, output: 0, costTotal: 1 };
   const usage = { input: 10, output: 0, cost: { total: 1 } };
   const shared = [
@@ -828,11 +828,13 @@ test("aggregateSessionUsage: copied entries count once and belong to the origina
     }),
     withId("u1", { type: "usage", timestamp: TS_INSIDE, usage }),
   ];
-  const original = sessionFileInput(PRIMARY_FILE, "2026-05-01T10:00:00.000Z", shared);
-  const fork = sessionFileInput(FORK_FILE, "2026-05-01T11:00:00.000Z", [
-    ...shared,
-    withId("a3", assistantMsg(TS_INSIDE, spend)),
-  ]);
+  const original = sessionFileInput(PRIMARY_FILE, TS_AT_START, shared);
+  const fork = sessionFileInput(
+    FORK_FILE,
+    forkTimestamp,
+    [...shared, withId("a3", assistantMsg(TS_INSIDE, spend))],
+    parentSession,
+  );
 
   for (const files of [
     [original, fork],
@@ -844,12 +846,15 @@ test("aggregateSessionUsage: copied entries count once and belong to the origina
     assert.equal(result.grandTotals.costUsd, 4);
     assert.equal(result.grandTotals.turns, 3);
     assert.equal(rowOf(original).windowTotals.totalTokens, 30);
+    assert.equal(rowOf(original).windowTotals.costUsd, 3);
+    assert.equal(rowOf(original).windowTotals.turns, 2);
     assert.deepEqual(rowOf(original).coverage, {
       assistantMessages: 2,
       withUsage: 1,
       withoutUsage: 1,
     });
     assert.equal(rowOf(fork).windowTotals.totalTokens, 10);
+    assert.equal(rowOf(fork).windowTotals.costUsd, 1);
     assert.equal(rowOf(fork).windowTotals.turns, 1);
     assert.deepEqual(rowOf(fork).coverage, {
       assistantMessages: 1,
@@ -863,6 +868,49 @@ test("aggregateSessionUsage: copied entries count once and belong to the origina
     );
     assert.equal(result.caveats.length, 1);
   }
+}
+
+test("aggregateSessionUsage: copied entries count once and belong to the original session", () => {
+  assertCopiedUsage("2026-05-01T11:00:00.000Z");
+});
+
+test("aggregateSessionUsage: equal header times credit copied entries to the parent", () => {
+  assertCopiedUsage(TS_AT_START, PRIMARY_FILE);
+});
+
+test("aggregateSessionUsage: equal header times respect fork chains and unrelated file order", () => {
+  const first = withId("a1", assistantMsg(TS_INSIDE));
+  const second = withId("a2", assistantMsg(TS_INSIDE));
+  const files = [
+    sessionFileInput("nested.jsonl", TS_AT_START, [first, second], FORK_FILE),
+    sessionFileInput("other.jsonl", TS_AT_START, [first], "missing.jsonl"),
+    sessionFileInput(FORK_FILE, TS_AT_START, [first, second], PRIMARY_FILE),
+    sessionFileInput(PRIMARY_FILE, TS_AT_START, [first]),
+  ];
+  const result = aggregateSessionUsage(WINDOW, SESSIONS_ROOT, files);
+  // The missing parent leaves other.jsonl first in line for the shared entry.
+  assert.deepEqual(
+    result.rows.map((row) => [row.filePath, row.windowTotals.totalTokens]),
+    [
+      ["other.jsonl", 150],
+      [FORK_FILE, 150],
+      ["nested.jsonl", 0],
+      [PRIMARY_FILE, 0],
+    ],
+  );
+});
+
+test("aggregateSessionUsage: cyclic parent paths still count each file once", () => {
+  const shared = withId("a1", assistantMsg(TS_INSIDE));
+  const result = aggregateSessionUsage(WINDOW, SESSIONS_ROOT, [
+    sessionFileInput(PRIMARY_FILE, TS_AT_START, [shared], FORK_FILE),
+    sessionFileInput(FORK_FILE, TS_AT_START, [shared], PRIMARY_FILE),
+  ]);
+  assert.equal(result.grandTotals.totalTokens, 150);
+  assert.deepEqual(
+    result.rows.map((row) => row.filePath),
+    [PRIMARY_FILE, FORK_FILE],
+  );
 });
 
 test("aggregateSessionUsage: files without a valid header timestamp are visited last", () => {
@@ -898,8 +946,10 @@ test("aggregateSessionUsage: a real createBranchedSession fork does not double s
   const sessionsRoot = join(root, "sessions");
   const projectDir = join(sessionsRoot, "project");
   mkdirSync(projectDir, { recursive: true });
-  const manager = SessionManager.create(root, projectDir);
   const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const manager = SessionManager.create(root, projectDir);
+  const original = manager.getSessionFile();
   const window = { startMs: now - 1000, endMs: now + 60_000 };
   const respond = () =>
     manager.appendMessage({
@@ -919,20 +969,36 @@ test("aggregateSessionUsage: a real createBranchedSession fork does not double s
       stopReason: "stop",
       timestamp: Date.now(),
     });
-  const totalTokens = async () => {
-    const { files } = discoverSessionFiles(sessionsRoot, window.startMs);
+  const aggregate = async (fork) => {
     const parsed = await Promise.all(
-      files.map(async (filePath) => ({ filePath, ...(await parseSessionJsonl(filePath)) })),
+      [fork, original].map(async (filePath) => ({
+        filePath,
+        ...(await parseSessionJsonl(filePath)),
+      })),
     );
-    return aggregateSessionUsage(window, sessionsRoot, parsed).grandTotals.totalTokens;
+    return aggregateSessionUsage(window, sessionsRoot, parsed);
   };
 
   manager.appendMessage({ role: "user", content: "prompt", timestamp: now });
   respond();
   manager.createBranchedSession(manager.getLeafId());
   assert.equal(discoverSessionFiles(sessionsRoot, window.startMs).files.length, 2);
-  assert.equal(await totalTokens(), 110);
+  const fork = manager.getSessionFile();
+  const before = await aggregate(fork);
+  assert.equal(before.grandTotals.totalTokens, 110);
+  assert.equal(before.rows[0].filePath, original);
+  assert.equal(before.rows[0].windowTotals.totalTokens, 110);
+  assert.equal(before.rows[1].windowTotals.totalTokens, 0);
 
   respond();
-  assert.equal(await totalTokens(), 220);
+  const after = await aggregate(fork);
+  assert.equal(after.grandTotals.totalTokens, 220);
+  // Equal totals retain caller order even though the original was visited first.
+  assert.deepEqual(
+    after.rows.map((row) => [row.filePath, row.windowTotals.totalTokens]),
+    [
+      [fork, 110],
+      [original, 110],
+    ],
+  );
 });

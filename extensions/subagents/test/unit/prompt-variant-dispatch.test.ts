@@ -7,12 +7,8 @@ import { createSubagentExecutor } from "../../src/extension/subagent-executor.ts
 import type { ProjectAgentAccess } from "../../src/runs/shared/executor-types.ts";
 import { ASYNC_DIR, RESULTS_DIR } from "../../src/shared/types.ts";
 import { writeAsyncArtifactJson as writeJson } from "../support/async-artifact-fixtures.ts";
-import {
-  makeAgent,
-  makeExtensionAPI,
-  makeMinimalCtx,
-  makeSubagentState,
-} from "../support/helpers.ts";
+import { makeAgent, makeSubagentState } from "../support/helpers.ts";
+import { makeExtensionAPI, makeMinimalCtx } from "../support/sdk-fixtures.ts";
 
 const PROMPT_SOURCE = [
   "Common test-runner guidance.",

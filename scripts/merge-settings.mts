@@ -37,6 +37,7 @@ import {
   mcpAdapterLegacyFloorSource,
   mcpAdapterManagedIdentityPreservation,
   mcpAdapterMigrationFrozen,
+  mcpAdapterOlderPinRepairable,
   mcpAdapterPackageIdentities,
   sameMcpAdapterEntries,
   type McpAdapterCutoverDecision,
@@ -76,6 +77,8 @@ interface CliArgs extends Record<string, unknown> {
   force: boolean;
   quiet: boolean;
   help: boolean;
+  // Internal: set by callers that cannot reinstall the adapter (tlh doctor).
+  keepMcpAdapterHold: boolean;
 }
 
 type JsonObject = Record<string, unknown>;
@@ -123,6 +126,7 @@ function parseArgs(argv: readonly string[]): CliArgs {
     force: false,
     quiet: false,
     help: false,
+    keepMcpAdapterHold: false,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -133,6 +137,10 @@ function parseArgs(argv: readonly string[]): CliArgs {
     }
     if (arg === "--force") {
       args.force = true;
+      continue;
+    }
+    if (arg === "--keep-mcp-adapter-hold") {
+      args.keepMcpAdapterHold = true;
       continue;
     }
     if (arg === "--quiet") {
@@ -1267,12 +1275,18 @@ function planMerge(
   const mcpExplicitlyDisabled = disabledIds.has(MCPORTER_EXTENSION_ID);
   const mcpPackageFilterDisabled =
     mcporterEntry !== undefined && defaultExtensionPackageFilterDisables(existing, mcporterEntry);
-  const mcpCutover = evaluateMcpAdapterCutover(existing, mcporterEntry, {
+  const evaluatedCutover = evaluateMcpAdapterCutover(existing, mcporterEntry, {
     agentDir: dirname(settingsPath),
     homeDir: process.env.HOME || homedir(),
     optedOut: mcpExplicitlyDisabled || mcpPackageFilterDisabled,
     preserveOptOut: mcpPackageFilterDisabled,
   });
+  // A repairable older pin is treated as native so the source update moves it.
+  const mcpCutover: McpAdapterCutoverDecision =
+    !args.keepMcpAdapterHold &&
+    mcpAdapterOlderPinRepairable(mcporterEntry, evaluatedCutover, existing)
+      ? { ...evaluatedCutover, action: "native", freeze: false, reason: undefined }
+      : evaluatedCutover;
   const notice = mcpAdapterCutoverNotice(mcpCutover);
   const floorOptions = {
     force: args.force,

@@ -26,12 +26,8 @@ import {
   type SubagentTerminalResult,
 } from "../../src/shared/types.ts";
 import { writeAsyncArtifactJson as writeJson } from "../support/async-artifact-fixtures.ts";
-import {
-  makeAsyncCtx,
-  makeExtensionAPI,
-  makeMinimalCtx,
-  makeSubagentState,
-} from "../support/helpers.ts";
+import { makeSubagentState } from "../support/helpers.ts";
+import { makeAsyncCtx, makeExtensionAPI, makeMinimalCtx } from "../support/sdk-fixtures.ts";
 
 const agent = (name: string, maxExecutionTimeMs?: number): AgentConfig => ({
   name,

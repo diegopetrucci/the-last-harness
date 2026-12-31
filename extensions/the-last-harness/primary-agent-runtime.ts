@@ -94,6 +94,7 @@ import {
 } from "./model-defaults.js";
 import type { ProviderAuthHealthStore } from "./provider-auth-health.js";
 import { getUnfilteredAvailableModels } from "./model-visibility.js";
+import { isUsingSubscriptionLogin } from "./subscription-auth.js";
 import {
   beginTlhModelSelectionPersistenceSession,
   claimTlhModelSelectionDefaults,
@@ -934,6 +935,7 @@ function createTlhPrimaryAgentRuntime(
       availableModels,
       ctx.model?.provider,
       ctx.model,
+      isUsingSubscriptionLogin(ctx.modelRegistry, "openai"),
     );
 
     // Layer 1: detect whether a session-only model is active (explicit in-session user action).
@@ -1024,6 +1026,7 @@ function createTlhPrimaryAgentRuntime(
       getUnfilteredAvailableModels(ctx.modelRegistry),
       model.provider,
       model,
+      isUsingSubscriptionLogin(ctx.modelRegistry, "openai"),
     );
     const bundledKey =
       !followsOpenrouterSession(primary, model.provider) && primaryDefaults.model
@@ -1496,6 +1499,7 @@ function createTlhPrimaryAgentRuntime(
         ctx.model,
         {
           agentOverrides: subagentOverrides,
+          openaiSubscription: isUsingSubscriptionLogin(ctx.modelRegistry, "openai"),
           onWarning: ({ agent, message }) => {
             warnOnce(ctx, `subagent-override-warning-${agent}-${message}`, message);
           },
