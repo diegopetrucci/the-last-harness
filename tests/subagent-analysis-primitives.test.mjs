@@ -41,3 +41,17 @@ test("safeStepIndex returns only non-negative safe integers", () => {
     assert.equal(validation.safeStepIndex(value), undefined, String(value));
   }
 });
+
+test("async evidence accepts defined IDs and directories but requires a literal true reference", () => {
+  for (const details of [{ asyncId: "id" }, { asyncDir: "dir" }, { asyncReference: true }]) {
+    assert.equal(parser.detailsIndicateAsync(details), true);
+  }
+  for (const details of [
+    {},
+    { asyncId: undefined },
+    { asyncReference: "true" },
+    { asyncReference: false },
+  ]) {
+    assert.equal(parser.detailsIndicateAsync(details), false);
+  }
+});

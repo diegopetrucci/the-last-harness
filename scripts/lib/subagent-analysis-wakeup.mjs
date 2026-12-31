@@ -1,7 +1,6 @@
 // Generated from scripts/lib/subagent-analysis-wakeup.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
-import { analysisToolName } from "./subagent-analysis-parser.mjs";
 import { createHash } from "node:crypto";
-import { BACKGROUND_COMPLETION_NUDGE, CONTROL_NOTICE_NUDGE, SUBAGENT_ACTIONS, SUBAGENT_CONTROL_TYPE, SUBAGENT_NOTIFY_TYPE, TARGETING_ACTIONS, controlSourceKey, hasOwn, isCompletionBatchCandidate, isLegacyCompletionText, isLegacyControlText, isObject, MAX_COMPLETION_BATCH_STATES, parseCompletionBatchDetails, parseDirectSubagentControlEvent, parseLegacyUsage, parseNormalizedTelemetry, parseSubagentControlEvent, parsedCallOperation, safeMetadataString, safeOpaqueRunId, safeRunId, syntheticNudgeKind, } from "./subagent-analysis-parser.mjs";
+import { BACKGROUND_COMPLETION_NUDGE, CONTROL_NOTICE_NUDGE, SUBAGENT_ACTIONS, SUBAGENT_CONTROL_TYPE, SUBAGENT_NOTIFY_TYPE, TARGETING_ACTIONS, analysisToolName, detailsIndicateAsync, controlSourceKey, hasOwn, isCompletionBatchCandidate, isLegacyCompletionText, isLegacyControlText, isObject, MAX_COMPLETION_BATCH_STATES, messageText, parseCompletionBatchDetails, parseDirectSubagentControlEvent, parseLegacyUsage, parseNormalizedTelemetry, parseSubagentControlEvent, parsedCallOperation, safeMetadataString, safeOpaqueRunId, safeRunId, syntheticNudgeKind, } from "./subagent-analysis-parser.mjs";
 import { tupleKey } from "./subagent-analysis-keys.mjs";
 import { cloneSubagentUsage, } from "./subagent-analysis-aggregation.mjs";
 function emptyManagementCalls() {
@@ -85,11 +84,6 @@ function registerSource(context, state, source) {
             context.counters.wakeupsMissingNudge++;
     }
     state.pendingSource = source;
-}
-function detailsIndicateAsync(details) {
-    return (details.asyncId !== undefined ||
-        details.asyncDir !== undefined ||
-        details.asyncReference === true);
 }
 function extractRunIdFromDetails(details, opaque = false) {
     if (!details)
@@ -780,19 +774,6 @@ function processWakeupEntry(context, state, scanResult, entryIndex, pairedSubage
         processOrdinaryUserMessage(context, state);
     else if (message.role === "assistant")
         processAssistantMessage(context, state, message);
-}
-function messageText(value) {
-    if (typeof value === "string")
-        return value;
-    if (!Array.isArray(value))
-        return undefined;
-    const parts = [];
-    for (const item of value) {
-        if (!isObject(item) || item.type !== "text" || typeof item.text !== "string")
-            return undefined;
-        parts.push(item.text);
-    }
-    return parts.join("");
 }
 export function analyzeWakeupsForScan(scanResult, context) {
     const state = {

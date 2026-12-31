@@ -5,9 +5,8 @@
  * This module consumes entries retained by the streaming session scanner. It
  * never opens session files, async artifacts, or run-history.jsonl itself.
  */
-import { analysisToolName } from "./subagent-analysis-parser.mjs";
 import { aggregateCoverage } from "./session-analysis-coverage.mjs";
-import { SUBAGENT_ACTIONS, TARGETING_ACTIONS, finiteNonNegativeNumber, hasOwn, isObject, mergeTelemetrySnapshots, parseLegacyModel, parseLegacyOutcome, parseLegacyStepTiming, parseLegacyUsage, parseNormalizedTelemetry, parsedCallOperation, safeMetadataString, safeRunId, safeStepIndex, telemetryExecutionFromRaw, } from "./subagent-analysis-parser.mjs";
+import { SUBAGENT_ACTIONS, TARGETING_ACTIONS, analysisToolName, detailsIndicateAsync, finiteNonNegativeNumber, hasOwn, isObject, mergeTelemetrySnapshots, parseLegacyModel, parseLegacyOutcome, parseLegacyStepTiming, parseLegacyUsage, parseNormalizedTelemetry, parsedCallOperation, safeMetadataString, safeRunId, safeStepIndex, telemetryExecutionFromRaw, } from "./subagent-analysis-parser.mjs";
 import { addStepMetrics, addSubagentUsage, collectRunLineage, createAggregate, createRunCoverageBucket, createTelemetryCoverageBucket, effectiveRunSteps, emptySubagentUsage, groupMapToObject, incrementAggregateMap, modelKey, outcomeForRun, runContinuation, runRuntime, runUsage, } from "./subagent-analysis-aggregation.mjs";
 import { analyzeWakeupsForScan } from "./subagent-analysis-wakeup.mjs";
 import { tupleKey } from "./subagent-analysis-keys.mjs";
@@ -86,11 +85,6 @@ function extractRunIdFromDetails(details) {
     if (!details)
         return undefined;
     return safeRunId(details.runId) ?? safeRunId(details.asyncId);
-}
-function detailsIndicateAsync(details) {
-    return (details.asyncId !== undefined ||
-        details.asyncDir !== undefined ||
-        details.asyncReference === true);
 }
 function addLaunchRoleHints(run, operation) {
     for (const role of operation.roles)
