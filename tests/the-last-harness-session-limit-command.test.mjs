@@ -282,29 +282,49 @@ test(`/${SESSION_LIMIT_REPORT_COMMAND_NAME} happy path: report generated with wi
   }
 });
 
+async function reportForWindow(t, durationMs, resetsAt) {
+  const sessionDir = makeTempDir("tlh-slr-duration-", t);
+  const { sessionsRoot, WIN_START, WIN_END } = createSessionsFixture(sessionDir);
+  const { ctx, notifications } = createCommandContext({ sessionDir, sessionsRoot });
+  const snapshot = makeSnapshot();
+  snapshot.windows.session.resetsAt = resetsAt ?? WIN_END;
+  snapshot.windows.session.durationMs = durationMs;
+  let html;
+  const handler = createSessionLimitReportCommandHandler(createPiHarness(), {
+    now: () => new Date("2026-05-01T13:00:00Z"),
+    getSnapshot: () => snapshot,
+    openReport: async (path) => {
+      html = readFileSync(path, "utf8");
+    },
+  });
+
+  await handler("", ctx);
+
+  assert.ok(html, notifications[0]?.message);
+  return { html, WIN_START, WIN_END };
+}
+
 for (const durationMs of [0, Number.MAX_SAFE_INTEGER]) {
   test(`session-limit report uses five hours before reset for invalid duration ${durationMs}`, async (t) => {
-    const sessionDir = makeTempDir("tlh-slr-duration-", t);
-    const { sessionsRoot, WIN_START, WIN_END } = createSessionsFixture(sessionDir);
-    const { ctx, notifications } = createCommandContext({ sessionDir, sessionsRoot });
-    const snapshot = makeSnapshot();
-    snapshot.windows.session.resetsAt = WIN_END;
-    snapshot.windows.session.durationMs = durationMs;
-    let html;
-    const handler = createSessionLimitReportCommandHandler(createPiHarness(), {
-      now: () => new Date("2026-05-01T13:00:00Z"),
-      getSnapshot: () => snapshot,
-      openReport: async (path) => {
-        html = readFileSync(path, "utf8");
-      },
-    });
-
-    await handler("", ctx);
-
-    assert.ok(html, notifications[0]?.message);
+    const { html, WIN_START, WIN_END } = await reportForWindow(t, durationMs);
     assert.ok(html.includes(WIN_START));
     assert.ok(html.includes(WIN_END));
     assert.match(html, /8,934/);
+  });
+}
+
+for (const [resetsAt, durationMs] of [
+  ["2026-05-01T15:00:00Z", 60 * 60 * 1000],
+  ["2026-05-01T20:00:00Z", undefined],
+]) {
+  test(`session-limit report falls back when the window ending at ${resetsAt} has not started`, async (t) => {
+    const { html } = await reportForWindow(t, durationMs, resetsAt);
+    assert.match(html, /Window start<\/dt><dd>2026-05-01T08:00:00\.000Z/);
+    assert.match(html, /Window end<\/dt><dd>2026-05-01T13:00:00\.000Z/);
+    assert.match(html, /fallback \(5h trailing\)/);
+    assert.match(html, /8,934/);
+    assert.doesNotMatch(html, /80%/);
+    assert.match(html, /Resets in<\/[^>]+><[^>]+>—</);
   });
 }
 
