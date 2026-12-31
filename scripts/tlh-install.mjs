@@ -15,7 +15,7 @@ import { LEGACY_MANAGED_PROFILE_ARTIFACTS, cleanupLegacyManagedProfileArtifacts 
 import { configuredPackageSource, extensionRefreshHasNoWork, followedRelease, mcpAdapterCutoverHeldForInstall, pinnedNpmInstallPresent, preInstallNpmDefaultExtensions as preInstallNpmDefaultExtensionsImpl, saveConfiguredPackageSource, } from "./lib/tlh-install-npm.mjs";
 import { DEFAULT_GNOSIS_REPO, DEFAULT_GNOSIS_VERSION, DEFAULT_REPO, MIN_NODE_VERSIONS, NODE_REQUIREMENT_TEXT, assertSupportedNodeRuntime, assignRequiredEqualsValue, gnosisDefaults, nodeVersionMeetsMinimum, isPinnedTagRef, validateUpdateTarget, verifyPinnedInstaller, outputLines, readConfiguredNpmCommand, readOptionValue, renderShellWords, requiredValue, shellWord, } from "./lib/tlh-install-utils.mjs";
 import { TLH_SUBAGENT_PROMPTS, captureManagedRetiredSubagentPackages, captureRetiredSubagentNpmCommand, cleanupManagedRetiredSubagentPackages, copyTlhSubagentPrompts, defaultExtensionsRequireCriticalInstall as defaultExtensionsFileRequiresCriticalInstall, findTlhSubagentsDir as findTlhSubagentsDirFromSources, formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, missingTlhSubagentPrompts, } from "./lib/tlh-install-subagents.mjs";
-import { applyMcpAdapterAutoCutover, captureMcpAdapterAutoCutover, repairMcpAdapterExactPin, } from "./lib/mcp-adapter-repair.mjs";
+import { applyMcpAdapterAutoCutover, captureMcpAdapterAutoCutover, mcpAdapterStartupHoldMessage, repairMcpAdapterExactPin, } from "./lib/mcp-adapter-repair.mjs";
 import { configureHerdrPrograms } from "./lib/tlh-install-herdr-app.mjs";
 import { writeSafeProfileFile } from "./lib/tlh-safe-profile-write.mjs";
 import * as gitInstall from "./lib/tlh-install-git.mjs";
@@ -1408,6 +1408,12 @@ async function applyInstall(config, operation) {
     });
     pruneRuntimeCache(config, profileCleanupIo(config, config), runtimePrefix);
     markReady?.();
+    // Only the wrapper runs the startup guard. The install itself is complete.
+    if (!config.dryRun && !config.noSettings && !config.noWrapper) {
+        const held = mcpAdapterStartupHoldMessage(config);
+        if (held)
+            throw new Error(held);
+    }
     printSummary(config);
 }
 function printSupportManifest(config) {

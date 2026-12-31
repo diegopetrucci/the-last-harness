@@ -25,7 +25,7 @@ export const REDUCED_SKIPPED_CHECK_IDS = Object.freeze([
 ]);
 
 // agents/, prompts/ and skills/ Markdown is product code, so it is not listed here.
-function isDocsPath(path) {
+export function isDocsPath(path) {
   return /^(?:docs|release-notes|\.gnosis)\//.test(path) || /^[^/]+\.md$/.test(path);
 }
 

@@ -43,13 +43,13 @@ Run the aggregate validation script. What it covers, the Oxlint configuration, t
 npm run validate
 ```
 
-For runtime TypeScript changes, the focused commands and generated-mirror rules are in [VALIDATING.md](../VALIDATING.md#typescript-scope).
+See [TypeScript checks](../VALIDATING.md#typescript-scope) for watch mode, focused runtime checks and generated-mirror rules.
 
 ## Develop the first-party subagent runtime
 
 The runtime entrypoint is declared directly in the root package's `pi.extensions`. It is not a standalone package and must not be released, published, pinned, or upstream-synced separately from TLH.
 
-Use the narrow imported suites while iterating, then the full repository validation before handoff:
+Follow the [runtime build instructions](../VALIDATING.md#runtime-builds) before testing. Use the narrow imported suites while iterating, then the full repository validation before handoff:
 
 ```sh
 npm run typecheck:runtime
@@ -59,8 +59,6 @@ npm run test:subagents:e2e
 npm run check:runtime
 npm run validate
 ```
-
-If TypeScript changes affect generated output, run `npm run build`, inspect both diffs, and rerun `npm run check:runtime`.
 
 ## Test the extension directly
 

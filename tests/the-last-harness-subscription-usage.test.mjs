@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { createJiti } from "jiti";
+
 import { createDeferred } from "./test-fixture-helpers.mjs";
 import {
   TLH_SUBSCRIPTION_USAGE_ANTHROPIC_BETA,
@@ -12,6 +14,10 @@ import {
   normalizeAnthropicUsage,
   normalizeOpenAICodexUsage,
 } from "../extensions/the-last-harness/subscription-usage.ts";
+
+const { getTlhSubscriptionUsageFooterState } = await createJiti(import.meta.url).import(
+  "../extensions/the-last-harness/footer-subscription-usage.ts",
+);
 
 const NOW_MS = Date.parse("2026-05-19T19:00:00Z");
 const RESET_AT = "2026-05-19T20:00:00.000Z";
@@ -1748,4 +1754,75 @@ test("an invalidated fetch cannot replace a newer snapshot for the same credenti
   gate.resolve(usageResponse(10));
   await old;
   assert.equal(service.getSnapshotForContext(ctx), current);
+});
+
+test("ChatGPT OAuth on openai never looks up usage or borrows the Codex snapshot", async () => {
+  const requests = [];
+  const credentialReads = [];
+  const model = { provider: "openai-codex" };
+  let usingOAuth = true;
+  const ctx = {
+    model,
+    modelRegistry: {
+      isUsingOAuth: () => usingOAuth,
+      getApiKeyForProvider: async (provider) => {
+        credentialReads.push(provider);
+        return `synthetic-${provider}-token`;
+      },
+      authStorage: {
+        get: (provider) => {
+          credentialReads.push(provider);
+          return { type: "oauth", access: `synthetic-${provider}-token` };
+        },
+      },
+    },
+  };
+  const service = createTlhSubscriptionUsageService({
+    fetch: async (url, init) => {
+      requests.push({ url, authorization: init.headers.Authorization });
+      return { ok: true, json: async () => openAiUsage(25) };
+    },
+  });
+
+  // Shared by the TUI footer and the RPC `tlh-usage` status.
+  const footerState = () =>
+    getTlhSubscriptionUsageFooterState(ctx, ctx.model, { subscriptionUsage: service });
+  const codexSnapshot = await service.refresh(ctx);
+  assert.ok(codexSnapshot);
+  assert.equal(requests.length, 1);
+  assert.match(footerState().segments.join(), /25% used/);
+  credentialReads.length = 0;
+
+  ctx.model = { provider: "openai" };
+  assert.equal(await service.refresh(ctx, { force: true }), undefined);
+  assert.equal(service.getSnapshotForContext(ctx), undefined);
+  assert.equal(service.getSnapshot("openai"), undefined);
+  assert.equal(service.isEligible(ctx), false);
+  assert.equal(service.isEligible("openai"), false);
+  // No quota segment and no dollar amount for the ChatGPT subscription.
+  assert.deepEqual(footerState(), { suppressCost: true });
+  assert.equal(
+    await fetchTlhSubscriptionUsage(
+      { provider: "openai", accessToken: "synthetic-openai-token" },
+      { fetch: async () => assert.fail("openai must not be fetched") },
+    ),
+    undefined,
+  );
+  assert.deepEqual(credentialReads, []);
+  assert.deepEqual(requests, [
+    {
+      url: TLH_SUBSCRIPTION_USAGE_OPENAI_CODEX_URL,
+      authorization: "Bearer synthetic-openai-codex-token",
+    },
+  ]);
+
+  // API key on the same provider keeps the normal cost display.
+  usingOAuth = false;
+  assert.equal(await service.refresh(ctx, { force: true }), undefined);
+  assert.deepEqual(footerState(), { suppressCost: false });
+  assert.equal(requests.length, 1);
+
+  usingOAuth = true;
+  ctx.model = model;
+  assert.equal(service.getSnapshotForContext(ctx), codexSnapshot);
 });

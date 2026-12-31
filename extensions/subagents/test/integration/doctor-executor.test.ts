@@ -5,11 +5,11 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import {
   createEventBus,
   createTempDir,
-  makeMinimalCtx,
   makeSubagentState,
   removeTempDir,
   tryImport,
 } from "../support/helpers.ts";
+import { makeMinimalCtx } from "../support/sdk-fixtures.ts";
 
 const originalHome = process.env.HOME;
 const originalUserProfile = process.env.USERPROFILE;

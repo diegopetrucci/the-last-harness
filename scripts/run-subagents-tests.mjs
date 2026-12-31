@@ -13,6 +13,9 @@ import { testConcurrencyArgs } from "./test-concurrency.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 export const repoRoot = resolve(dirname(scriptPath), "..");
+const suiteLoader = pathToFileURL(
+  join(repoRoot, "extensions/subagents/test/support/register-loader.mjs"),
+).href;
 
 export const suiteConfigs = {
   unit: {
@@ -269,13 +272,17 @@ function tokenizeNodeOptions(value) {
  * original value or introducing a general CLI parser.
  *
  * @param {string | undefined} nodeOptions
+ * @param {string[]} [filters]
  * @returns {string | undefined}
  */
-export function findInheritedSelectionFilter(nodeOptions = "") {
+export function findInheritedSelectionFilter(
+  nodeOptions = "",
+  filters = inheritedSelectionFilterOptions,
+) {
   if (!nodeOptions) return undefined;
   for (const option of tokenizeNodeOptions(nodeOptions)) {
     const optionName = normalizeOptionName(option);
-    const filter = inheritedSelectionFilterOptions.find((flag) => optionName === flag);
+    const filter = filters.find((flag) => optionName === flag);
     if (filter) return filter;
   }
   return undefined;
@@ -289,14 +296,19 @@ function isSharded(options) {
  * Build the Node test-runner command arguments for an imported subagent suite.
  *
  * @param {{
- *   loader: string;
+ *   loader?: string;
  *   options?: string[];
  *   files: string[];
  *   env?: Record<string, string | undefined>;
  * }} input
  * @returns {string[]}
  */
-export function buildTestCommandArgs({ loader, options = [], files, env = process.env }) {
+export function buildTestCommandArgs({
+  loader = suiteLoader,
+  options = [],
+  files,
+  env = process.env,
+}) {
   const timingArgs = ciTimingReporterArgs({
     env,
     reporterPath: pathToFileURL(join(repoRoot, "scripts/ci-timing-reporter.mjs")).href,
@@ -384,12 +396,9 @@ export function runSuite(suite, options = [], { config = suiteConfigs[suite] } =
     return 2;
   }
 
-  const loader = pathToFileURL(
-    join(repoRoot, "extensions/subagents/test/support/register-loader.mjs"),
-  ).href;
   let args;
   try {
-    args = buildTestCommandArgs({ loader, options, files, env: process.env });
+    args = buildTestCommandArgs({ options, files, env: process.env });
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     return 2;

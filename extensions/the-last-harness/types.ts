@@ -241,6 +241,8 @@ export type TlhTelemetrySnapshot = {
    * When absent or empty the subagent model fields are resolved as-is (bare model names only).
    */
   availableModels?: readonly ProviderModelReference[];
+  /** Whether `openai` used a ChatGPT subscription login at schedule time. */
+  openaiSubscription?: boolean;
   /**
    * Working directory captured from ctx.cwd at schedule time (an in-memory read, no I/O).
    * Used inside the deferred send to locate the nearest project settings.json so reported

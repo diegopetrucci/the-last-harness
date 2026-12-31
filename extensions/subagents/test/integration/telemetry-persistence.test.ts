@@ -11,12 +11,11 @@ import {
   createMockPi,
   createTempDir,
   makeAgent,
-  makeExtensionAPI,
   removeTempDir,
   type MockPi,
-  makeMinimalCtx,
   makeSubagentState,
 } from "../support/helpers.ts";
+import { makeExtensionAPI, makeMinimalCtx } from "../support/sdk-fixtures.ts";
 import { DEFAULT_ARTIFACT_CONFIG, type ResolvedControlConfig } from "../../src/shared/types.ts";
 import type {
   SubagentRunTelemetry,

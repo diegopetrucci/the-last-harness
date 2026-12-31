@@ -5,6 +5,7 @@ import { InteractiveMode, ModelRegistry, ModelRuntime } from "@earendil-works/pi
 
 import { isRecord, readText, uniqueSorted } from "./common.js";
 import { safeTlhProfileFilePath } from "./profile-state.js";
+import { isUsingSubscriptionLogin } from "./subscription-auth.js";
 import type { TlhSettings } from "./types.js";
 
 import type { ProviderModelReference, TlhModelVisibilityConfig } from "./types.js";
@@ -88,6 +89,8 @@ const TLH_HIDDEN_MODEL_DEFAULTS = Object.freeze([
   "anthropic/claude-3-haiku-20240307",
   "anthropic/claude-3-opus-20240229",
   "anthropic/claude-3-sonnet-20240229",
+  "anthropic/claude-fable-5",
+  "anthropic/claude-fable-5-1",
   "anthropic/claude-haiku-4-5",
   "anthropic/claude-haiku-4-5-20251001",
   "anthropic/claude-haiku-5-5",
@@ -100,6 +103,7 @@ const TLH_HIDDEN_MODEL_DEFAULTS = Object.freeze([
   "anthropic/claude-opus-4-6",
   "anthropic/claude-opus-4-7",
   "anthropic/claude-opus-4-8",
+  // Opus 5.5 is deliberately left visible alongside 5.6 as a user preference.
   "anthropic/claude-opus-5",
   "anthropic/claude-sonnet-4-0",
   "anthropic/claude-sonnet-4-20250514",
@@ -116,10 +120,57 @@ const TLH_HIDDEN_MODEL_DEFAULTS = Object.freeze([
   "openai-codex/gpt-5.6-luna",
   "openai-codex/gpt-5.6-sol",
   "openai-codex/gpt-5.6-terra",
+  "openai-codex/gpt-6-astra",
   "openai-codex/gpt-6-luna",
   "openai-codex/gpt-6-sol",
+  "openai-codex/gpt-6.1-sol",
   "openai-codex/gpt-6.1-terra",
+  "openai-codex/gpt-6.2-astra",
 ]);
+
+// Applied only while `openai` uses a ChatGPT subscription login; API-key users
+// browse the full catalog. Exact hides keep future and custom models visible.
+const TLH_HIDDEN_OPENAI_SUBSCRIPTION_MODEL_DEFAULTS = Object.freeze(
+  [
+    "chat-latest",
+    "gpt-4.1",
+    "gpt-4.1-mini",
+    "gpt-4o",
+    "gpt-4o-2024-08-06",
+    "gpt-4o-2024-11-20",
+    "gpt-4o-mini",
+    "gpt-5.1",
+    "gpt-5.2",
+    "gpt-5.2-pro",
+    "gpt-5.3-codex",
+    "gpt-5.4",
+    "gpt-5.4-mini",
+    "gpt-5.4-nano",
+    "gpt-5.4-pro",
+    "gpt-5.5",
+    "gpt-5.5-pro",
+    "gpt-5.6-cyber",
+    "gpt-5.6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-6-astra",
+    "gpt-6-astra-healthcare",
+    "gpt-6-cyber",
+    "gpt-6-luna",
+    "gpt-6-luna-healthcare",
+    "gpt-6-sol",
+    "gpt-6.1-sol",
+    "gpt-6.1-sol-healthcare",
+    "gpt-6.1-terra",
+    "gpt-6.1-terra-healthcare",
+    "gpt-6.2-astra",
+    "gpt-6.2-astra-healthcare",
+    "gpt-6.2-sol-healthcare",
+    "gpt-6.3-astra-healthcare",
+    "gpt-daybreak-blue-latest",
+    "gpt-daybreak-red-latest",
+  ].map((id) => `openai/${id}`),
+);
 
 function normalizePatternList(value: unknown): string[] {
   if (!Array.isArray(value)) {
@@ -213,9 +264,15 @@ export function matchesTlhModelVisibilityPattern(
   return compileModelPatterns([pattern])(modelCandidates(model));
 }
 
-function createHiddenModelMatcher(config: ResolvedTlhModelVisibilityConfig) {
+function createHiddenModelMatcher(config: ResolvedTlhModelVisibilityConfig, authSource: unknown) {
   const visible = compileModelPatterns(config.visible);
-  const hidden = compileModelPatterns([...TLH_HIDDEN_MODEL_DEFAULTS, ...config.hidden]);
+  const hidden = compileModelPatterns([
+    ...TLH_HIDDEN_MODEL_DEFAULTS,
+    ...(isUsingSubscriptionLogin(authSource, "openai")
+      ? TLH_HIDDEN_OPENAI_SUBSCRIPTION_MODEL_DEFAULTS
+      : []),
+    ...config.hidden,
+  ]);
   return (model: ProviderModelReference) => {
     const candidates = modelCandidates(model);
     return !visible(candidates) && hidden(candidates);
@@ -273,18 +330,20 @@ function isCanonicalModelReference(modelReference: string): boolean {
 export function isTlhModelHidden(
   model: ProviderModelReference,
   config: ResolvedTlhModelVisibilityConfig = getTlhModelVisibilityConfig(),
+  authSource?: unknown,
 ): boolean {
-  return !config.disabled && createHiddenModelMatcher(config)(model);
+  return !config.disabled && createHiddenModelMatcher(config, authSource)(model);
 }
 
 function filterTlhVisibleModels<T extends ProviderModelReference>(
   models: readonly T[],
-  config: ResolvedTlhModelVisibilityConfig = getTlhModelVisibilityConfig(),
+  authSource: unknown,
 ): T[] {
+  const config = getTlhModelVisibilityConfig();
   if (config.disabled) {
     return [...models];
   }
-  const isHidden = createHiddenModelMatcher(config);
+  const isHidden = createHiddenModelMatcher(config, authSource);
   return models.filter((model) => !isHidden(model));
 }
 
@@ -302,13 +361,14 @@ export function installTlhModelVisibilityFilter(): void {
       providerId?: string,
       options?: Parameters<ModelRuntime["getAvailable"]>[1],
     ): ReturnType<typeof originalGetAvailable> {
-      return filterTlhVisibleModels(await originalGetAvailable.call(this, providerId, options));
+      const models = await originalGetAvailable.call(this, providerId, options);
+      return filterTlhVisibleModels(models, this);
     };
     modelRuntimePrototype.getAvailableSnapshot =
       function tlhModelVisibilityRuntimeGetAvailableSnapshot(
         this: ModelRuntime,
       ): ReturnType<typeof originalGetAvailableSnapshot> {
-        return filterTlhVisibleModels(originalGetAvailableSnapshot.call(this));
+        return filterTlhVisibleModels(originalGetAvailableSnapshot.call(this), this);
       };
     modelRuntimePrototype[TLH_MODEL_VISIBILITY_RUNTIME_PATCHED] = true;
   }
@@ -320,7 +380,7 @@ export function installTlhModelVisibilityFilter(): void {
     modelRegistryPrototype.getAvailable = function tlhModelVisibilityGetAvailable(
       this: ModelRegistry,
     ): ReturnType<typeof originalGetAvailable> {
-      return filterTlhVisibleModels(originalGetAvailable.call(this));
+      return filterTlhVisibleModels(originalGetAvailable.call(this), this);
     };
     modelRegistryPrototype[TLH_MODEL_VISIBILITY_PATCHED] = true;
   }
@@ -366,7 +426,7 @@ export function installTlhModelVisibilityFilter(): void {
           searchTerm,
           getUnfilteredAvailableModels(this.session),
         );
-        if (unfilteredCachedMatch && isTlhModelHidden(unfilteredCachedMatch)) {
+        if (unfilteredCachedMatch && isHiddenInSession(this.session, unfilteredCachedMatch)) {
           return unfilteredCachedMatch;
         }
       } catch {
@@ -388,12 +448,25 @@ export function installTlhModelVisibilityFilter(): void {
         searchTerm,
         getUnfilteredAvailableModels(this.session),
       );
-      return refreshedMatch && isTlhModelHidden(refreshedMatch) ? refreshedMatch : exactMatch;
+      return refreshedMatch && isHiddenInSession(this.session, refreshedMatch)
+        ? refreshedMatch
+        : exactMatch;
     } catch {
       return exactMatch;
     }
   };
   interactiveModePrototype[TLH_MODEL_VISIBILITY_EXACT_LOOKUP_PATCHED] = true;
+}
+
+function isHiddenInSession(
+  session: InteractiveModeLike["session"],
+  model: ProviderModelReference,
+): boolean {
+  return isTlhModelHidden(
+    model,
+    getTlhModelVisibilityConfig(),
+    session?.modelRuntime ?? session?.modelRegistry,
+  );
 }
 
 function getUnfilteredRuntimeAvailableSnapshot(

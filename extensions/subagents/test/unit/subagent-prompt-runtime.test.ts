@@ -46,7 +46,7 @@ import {
   type TestEventName,
   type TestEventRegistration,
   type TestEventResult,
-} from "../support/helpers.ts";
+} from "../support/sdk-fixtures.ts";
 
 type PiSystemPromptModule = {
   buildSystemPrompt(input: BuildSystemPromptOptions): string;

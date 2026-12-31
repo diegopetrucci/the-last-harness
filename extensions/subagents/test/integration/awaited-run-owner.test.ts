@@ -11,11 +11,11 @@ import {
   createTempDir,
   events as mockEvents,
   makeAgent,
-  makeExtensionAPI,
   makeRunnerStep,
   makeSubagentState,
   removeTempDir,
 } from "../support/helpers.ts";
+import { makeExtensionAPI } from "../support/sdk-fixtures.ts";
 import type { MockPi } from "../support/helpers.ts";
 import {
   ASYNC_DIR,
