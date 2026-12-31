@@ -141,6 +141,13 @@ function extractApprovedTicketBody(prompt, ticketId) {
     const body = prompt.slice(index + marker.length);
     return body.trim() ? body : undefined;
 }
+const PI_FILE_ARGUMENT_PREFIX = '<file name="';
+const PI_FILE_ARGUMENT_SUFFIX = "\n</file>\n";
+function unwrapPiFileArgument(text) {
+    return text.startsWith(PI_FILE_ARGUMENT_PREFIX) && text.endsWith(PI_FILE_ARGUMENT_SUFFIX)
+        ? text.slice(0, -PI_FILE_ARGUMENT_SUFFIX.length)
+        : text;
+}
 function userMessageText(entry) {
     if (entry.type !== "message" || entry.message.role !== "user")
         return undefined;
@@ -167,7 +174,7 @@ function resolveApprovedTicketBodyFromSession(sessionManager, ticketId) {
     for (const entry of branch) {
         const text = entry ? userMessageText(entry) : undefined;
         if (text?.includes(marker))
-            return extractApprovedTicketBody(text, ticketId);
+            return extractApprovedTicketBody(unwrapPiFileArgument(text), ticketId);
     }
     return undefined;
 }
@@ -180,7 +187,7 @@ function formatDeveloperCompactionReminder(ticketId, approvedBody) {
     }
     return [
         "Developer scope reminder after compaction:",
-        `Re-run \`tk show ${ticketId}\` and compare it with the approved ticket body below. A reread never authorizes scope by itself; if the scope differs, stop and ask the architect to resolve the conflict before continuing.`,
+        `Re-run \`tk show ${ticketId}\` and compare it with the approved ticket body below. A reread never authorizes scope by itself; if the scope differs, stop and ask the architect to resolve the conflict before continuing. An explicit later architect decision in this session takes precedence over this snapshot.`,
         "",
         "Approved ticket body (exact snapshot from the initial task):",
         approvedBody,

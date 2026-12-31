@@ -1122,6 +1122,7 @@ describe("subagent prompt runtime", () => {
 
     for (const history of [
       [APPROVED_TICKET_PROMPT],
+      [`<file name="/tmp/pi-subagent-x/task.md">\n${APPROVED_TICKET_PROMPT}\n</file>\n`],
       ["untracked setup prompt", APPROVED_TICKET_PROMPT, laterTicketPrompt],
       ["other ticket\n\n## Ticket tlhf-other\nWrong ticket.", APPROVED_TICKET_PROMPT],
       [

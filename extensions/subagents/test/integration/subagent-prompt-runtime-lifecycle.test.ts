@@ -33,7 +33,7 @@ const REMINDER_HEADER = "Developer scope reminder after compaction:";
 const APPROVED_TICKET_BODY = "Approved scope: only fix the parser.";
 const EXPECTED_REMINDER = [
   REMINDER_HEADER,
-  "Re-run `tk show tlhf-v4ul` and compare it with the approved ticket body below. A reread never authorizes scope by itself; if the scope differs, stop and ask the architect to resolve the conflict before continuing.",
+  "Re-run `tk show tlhf-v4ul` and compare it with the approved ticket body below. A reread never authorizes scope by itself; if the scope differs, stop and ask the architect to resolve the conflict before continuing. An explicit later architect decision in this session takes precedence over this snapshot.",
   "",
   "Approved ticket body (exact snapshot from the initial task):",
   APPROVED_TICKET_BODY,
