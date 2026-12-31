@@ -100,6 +100,21 @@ function guidancePrimaryAgents() {
   );
 }
 
+test("the packaged developer keeps the injected scope on ticket rereads", () => {
+  const developer = parseFrontmatter(
+    readFileSync(new URL("../agents/subagents/developer.md", import.meta.url), "utf8"),
+  ).body;
+  assert.match(developer, /injected `## Ticket <id>` body as the source of truth/);
+  assert.doesNotMatch(
+    developer,
+    /Run `tk show <id>` and treat that ticket as the source of truth/i,
+  );
+  assert.match(developer, /scope differs.*stop.*architect/i);
+  assert.match(developer, /reread never authorizes scope by itself/i);
+  assert.match(developer, /approved body is unavailable for comparison.*stop.*architect/i);
+  assert.match(developer, /`tk show <id>` fails.*stop without editing/i);
+});
+
 test("prompt variants preserve normal parity and isolate ticket-free protocols", () => {
   const primary = loadPrimaryAgents().get("architect");
   assert.ok(primary, "packaged architect prompt must load");
@@ -121,6 +136,12 @@ test("prompt variants preserve normal parity and isolate ticket-free protocols",
     ticketFree,
     /Do not directly edit source files\. Implementation belongs to `developer`\./,
   );
+  for (const prompt of [normal, ticketFree]) {
+    const entry = prompt.split("\n").find((line) => line.startsWith("- test-runner:"));
+    assert.ok(entry);
+    assert.match(entry, /shell and MCP validation/);
+    assert.doesNotMatch(entry, /ticket/i);
+  }
   assert.doesNotMatch(ticketFree, /tk show/);
   assert.doesNotMatch(ticketFree, /tlh:prompt-variant/);
   assert.match(

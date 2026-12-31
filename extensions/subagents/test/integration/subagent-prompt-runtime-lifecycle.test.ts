@@ -30,8 +30,18 @@ const PROMPT_RUNTIME_PATH = fileURLToPath(
 );
 const REMINDER_CUSTOM_TYPE = "tlh-developer-scope-reminder";
 const REMINDER_HEADER = "Developer scope reminder after compaction:";
-const EXPECTED_REMINDER =
-  "Developer scope reminder after compaction:\nRe-run `tk show tlhf-v4ul`, reread its acceptance criteria, and remain within the ticket's scope before continuing.";
+const APPROVED_TICKET_BODY = "Approved scope: only fix the parser.";
+const EXPECTED_REMINDER = [
+  REMINDER_HEADER,
+  "Re-run `tk show tlhf-v4ul` and compare it with the approved ticket body below. A reread never authorizes scope by itself; if the scope differs, stop and ask the architect to resolve the conflict before continuing. An explicit later architect decision in this session takes precedence over this snapshot.",
+  "",
+  "Approved ticket body (exact snapshot from the initial task):",
+  APPROVED_TICKET_BODY,
+].join("\n");
+const EXPECTED_UNAVAILABLE_REMINDER = [
+  REMINDER_HEADER,
+  "The approved ticket body is unavailable for comparison. A `tk show tlhf-v4ul` reread never authorizes scope by itself; stop and ask the architect to confirm the approved scope before continuing.",
+].join("\n");
 
 interface LifecycleHarness {
   session: AgentSession;
@@ -62,6 +72,7 @@ async function createLifecycleHarness(options: {
   reserveTokens: number;
   responses: FauxResponseFactory[];
   requestMessages: Array<Context["messages"]>;
+  seedSession?: (sessionManager: SessionManager) => void;
 }): Promise<LifecycleHarness> {
   const root = mkdtempSync(path.join(os.tmpdir(), "tlh-subagent-compaction-lifecycle-"));
   const cwd = path.join(root, "cwd");
@@ -106,6 +117,8 @@ async function createLifecycleHarness(options: {
 
   let session: AgentSession | undefined;
   try {
+    const sessionManager = SessionManager.inMemory(cwd);
+    options.seedSession?.(sessionManager);
     session = (
       await createAgentSession({
         cwd,
@@ -113,7 +126,7 @@ async function createLifecycleHarness(options: {
         model: faux.getModel(),
         modelRuntime,
         resourceLoader: loader,
-        sessionManager: SessionManager.inMemory(cwd),
+        sessionManager,
         settingsManager,
         noTools: "all",
       })
@@ -228,7 +241,9 @@ it("follows the pinned Pi compaction lifecycle for threshold and overflow remind
     });
     harnesses.push(threshold);
 
-    await threshold.session.prompt("first prompt", { expandPromptTemplates: false });
+    await threshold.session.prompt(`first prompt\n\n## Ticket tlhf-v4ul\n${APPROVED_TICKET_BODY}`, {
+      expandPromptTemplates: false,
+    });
     assert.equal(threshold.faux.state.callCount, 2);
     assert.deepEqual(threshold.compactionEnds, [
       { reason: "threshold", willRetry: false, aborted: false },
@@ -242,7 +257,11 @@ it("follows the pinned Pi compaction lifecycle for threshold and overflow remind
     assert.match(String((summary as { summary?: unknown }).summary), /default summary/);
 
     threshold.settingsManager.setCompactionEnabled(false);
-    await threshold.session.prompt("next real prompt", { expandPromptTemplates: false });
+    // The reminder restores the body from the first ticketed prompt in the
+    // session history, not from this later prompt's different body.
+    await threshold.session.prompt("next real prompt\n\n## Ticket tlhf-v4ul\nChanged scope.", {
+      expandPromptTemplates: false,
+    });
     assert.equal(threshold.faux.state.callCount, 3);
     assert.equal(assistantCount(threshold.session), 2);
     assert.equal(persistedReminderTexts(threshold.session).length, 1);
@@ -270,7 +289,48 @@ it("follows the pinned Pi compaction lifecycle for threshold and overflow remind
       { reason: "overflow", willRetry: true, aborted: false },
     ]);
     assert.equal(persistedReminderTexts(overflow.session).length, 1);
-    assert.equal(reminderTexts(overflow.requestMessages[2] ?? []).length, 1);
+    // The overflow prompt carried no injected ticket body, so the reminder
+    // must stop the developer instead of treating a reread as authorization.
+    assert.deepEqual(reminderTexts(overflow.requestMessages[2] ?? []), [
+      EXPECTED_UNAVAILABLE_REMINDER,
+    ]);
+
+    // A resumed child is a new process reusing its persisted session: the
+    // ticketed prompt was never seen by this process, but history still has it.
+    const resumedRequests: Array<Context["messages"]> = [];
+    const resumed = await createLifecycleHarness({
+      contextWindow: 500,
+      reserveTokens: 0,
+      responses: [
+        recordResponse(resumedRequests, "resumed overflow response", {
+          stopReason: "error",
+          errorMessage: "The request exceeds the context window",
+        }),
+        // The persisted history and the split resume turn are summarized separately.
+        recordResponse(resumedRequests, "default resumed summary"),
+        recordResponse(resumedRequests, "default resumed turn prefix summary"),
+        recordResponse(resumedRequests, "resumed retried response"),
+      ],
+      requestMessages: resumedRequests,
+      seedSession: (sessionManager) => {
+        sessionManager.appendMessage({
+          role: "user",
+          content: [
+            { type: "text", text: `first prompt\n\n## Ticket tlhf-v4ul\n${APPROVED_TICKET_BODY}` },
+          ],
+          timestamp: Date.now(),
+        });
+      },
+    });
+    harnesses.push(resumed);
+
+    await resumed.session.prompt("resume prompt", { expandPromptTemplates: false });
+    assert.equal(resumed.faux.state.callCount, 4);
+    assert.deepEqual(resumed.compactionEnds, [
+      { reason: "overflow", willRetry: true, aborted: false },
+    ]);
+    assert.equal(persistedReminderTexts(resumed.session).length, 1);
+    assert.deepEqual(reminderTexts(resumed.requestMessages[3] ?? []), [EXPECTED_REMINDER]);
   } finally {
     for (const harness of harnesses.reverse()) await harness.dispose();
     for (const [key, value] of environment) {
