@@ -28,14 +28,15 @@ describe("resolveCurrentPath", () => {
   });
 
   it("keeps the destination before a trailing stderr merge, newline or quoted hash", () => {
-    for (const command of [
-      "npm test >out.log 2>&1",
-      "npm test > out.log 2>&1",
-      "printf hi >out.log\n",
-      "printf '# header' >out.log",
-      'printf "# header" >> out.log',
-    ]) {
-      assert.equal(resolveCurrentPath("bash", { command }), "out.log", command);
+    for (const operator of [">", ">>", "> ", ">> "]) {
+      for (const command of [
+        "npm test " + operator + "out.log 2>&1",
+        "printf hi " + operator + "out.log\n",
+        "printf '# header' " + operator + "out.log",
+        'printf "# header" ' + operator + "out.log",
+      ]) {
+        assert.equal(resolveCurrentPath("bash", { command }), "out.log", command);
+      }
     }
   });
 
