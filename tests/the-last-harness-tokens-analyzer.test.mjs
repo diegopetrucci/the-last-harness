@@ -25,6 +25,31 @@ test("only the footer estimate includes tool-result images", async () => {
   assert.equal(estimateToolResultTokens(content, "exclude"), 0);
 });
 
+test("every token alias counts as usage even at zero", () => {
+  for (const [field, keys] of Object.entries({
+    inputTokens: ["input", "inputTokens"],
+    outputTokens: ["output", "outputTokens"],
+    cacheReadTokens: [
+      "cacheRead",
+      "cacheReadTokens",
+      "cache_read_input_tokens",
+      "cacheReadInputTokens",
+    ],
+    cacheWriteTokens: [
+      "cacheWrite",
+      "cacheWriteTokens",
+      "cache_creation_input_tokens",
+      "cacheWriteInputTokens",
+    ],
+  })) {
+    for (const key of keys) {
+      assert.equal(normalizeUsage({ [key]: 0 })?.[field], 0, key);
+      assert.equal(normalizeUsage({ [key]: 7 })?.[field], 7, key);
+    }
+  }
+  assert.equal(normalizeUsage({ turns: 1 }), undefined);
+});
+
 test("usage reports prefer valid Pi counters and include cache tokens in inferred totals", () => {
   const totals = normalizeUsage({
     input: 2,

@@ -130,7 +130,7 @@ function parseArgs(argv) {
 //   shared/usage.js and the-last-harness/tool-token-estimates.js
 //     Stateless counter, cost and payload helpers shared by the eager footer
 //     and lazy token and session-limit reports. Neither imports other modules
-//     or retains session data. Only numeric constants live at module scope.
+//     or retains session data. Token alias tables are private constants.
 //
 //   the-last-harness/mcp-tools.js
 //     2 pure exported functions (getMcpToolKind,

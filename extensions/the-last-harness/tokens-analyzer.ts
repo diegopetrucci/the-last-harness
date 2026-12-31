@@ -4,7 +4,7 @@ import {
   estimateToolResultTokens,
   estimateTokensFromChars,
 } from "./tool-token-estimates.js";
-import { usageCostUsd, usageTokens } from "../shared/usage.js";
+import { hasUsageFields, usageCostUsd, usageTokens } from "../shared/usage.js";
 import { computeMedian, pairToolCalls } from "./tool-pairing.js";
 import { getMcpToolKind } from "./mcp-tools.js";
 
@@ -975,30 +975,24 @@ function createCacheMissAnalyzer(priceSource?: ModelPriceSource): CacheMissAnaly
     totalMissedCost: 0,
   };
 
-  const updatePreviousFromUsage = (
-    message: CacheMissMessage,
-    timestamp: string,
-    reportedCache: boolean,
-  ): void => {
-    const rawMsgUsage = isRecord(message.usage) ? message.usage : undefined;
-    const {
-      input: cmInput,
-      cacheRead: cmCacheRead,
-      cacheWrite: cmCacheWrite,
-    } = usageTokens(rawMsgUsage ?? {});
-    const cmPromptTokens = cmInput + cmCacheRead + cmCacheWrite;
-    if (cmPromptTokens <= 0) return;
-
-    const cmProvider = typeof message.provider === "string" ? message.provider : "";
-    const cmModel = typeof message.model === "string" ? message.model : "";
-    const cmTimestampMs = Date.parse(timestamp);
-    state.previous = {
-      promptTokens: cmPromptTokens,
-      timestamp: Number.isFinite(cmTimestampMs) ? cmTimestampMs : 0,
-      modelKey: `${cmProvider}/${cmModel}`,
-      reportedCache: reportedCache || cmCacheRead + cmCacheWrite > 0,
+  function readRequest(message: CacheMissMessage, timestamp: string, reportedCache: boolean) {
+    const usage = isRecord(message.usage) ? message.usage : undefined;
+    const { input, cacheRead, cacheWrite } = usageTokens(usage ?? {});
+    const provider = typeof message.provider === "string" ? message.provider : "";
+    const model = typeof message.model === "string" ? message.model : "";
+    const timestampMs = Date.parse(timestamp);
+    const baseline: CacheMissPrev = {
+      promptTokens: input + cacheRead + cacheWrite,
+      timestamp: Number.isFinite(timestampMs) ? timestampMs : 0,
+      modelKey: `${provider}/${model}`,
+      reportedCache: reportedCache || cacheRead + cacheWrite > 0,
     };
-  };
+    return { usage, input, cacheRead, cacheWrite, provider, model, baseline };
+  }
+
+  function updatePrevious(baseline: CacheMissPrev) {
+    if (baseline.promptTokens > 0) state.previous = baseline;
+  }
 
   return {
     reset() {
@@ -1009,33 +1003,25 @@ function createCacheMissAnalyzer(priceSource?: ModelPriceSource): CacheMissAnaly
       // Cache-miss detection is ported from pi-coding-agent@0.80.6 core/cache-stats.
       // Raw per-message cost breakdown is read directly here; normalizeUsage collapses
       // cost to a single total and is NOT sufficient for the per-component rate math.
-      const rawMsgUsage = isRecord(message.usage) ? message.usage : undefined;
+      const previous = state.previous;
       const {
+        usage: rawMsgUsage,
         input: cmInput,
         cacheRead: cmCacheRead,
         cacheWrite: cmCacheWrite,
-      } = usageTokens(rawMsgUsage ?? {});
-      const cmPromptTokens = cmInput + cmCacheRead + cmCacheWrite;
+        provider: cmProvider,
+        model: cmModel,
+        baseline,
+      } = readRequest(message, timestamp, previous?.reportedCache ?? false);
 
       const rawCost = isRecord(rawMsgUsage?.cost) ? rawMsgUsage.cost : undefined;
       const cmCostInput = numberFromUnknown(rawCost?.input) ?? 0;
       const cmCostCacheWrite = numberFromUnknown(rawCost?.cacheWrite) ?? 0;
       const cmCostCacheRead = numberFromUnknown(rawCost?.cacheRead) ?? 0;
 
-      const cmProvider = typeof message.provider === "string" ? message.provider : "";
-      const cmModel = typeof message.model === "string" ? message.model : "";
-      const cmModelKey = `${cmProvider}/${cmModel}`;
-      const cmTimestampMs = Date.parse(timestamp);
-      const cmTimestamp = Number.isFinite(cmTimestampMs) ? cmTimestampMs : 0;
-      const previous = state.previous;
-
       // Evaluate miss: skip when no prev, zero promptTokens, or no cache activity ever seen.
-      if (
-        previous !== undefined &&
-        cmPromptTokens > 0 &&
-        !(cmCacheRead + cmCacheWrite === 0 && !previous.reportedCache)
-      ) {
-        const missedTokens = Math.min(previous.promptTokens, cmPromptTokens) - cmCacheRead;
+      if (previous !== undefined && baseline.promptTokens > 0 && baseline.reportedCache) {
+        const missedTokens = Math.min(previous.promptTokens, baseline.promptTokens) - cmCacheRead;
         if (missedTokens > NOISE_FLOOR_TOKENS) {
           const paidTokens = cmInput + cmCacheWrite;
           const paidPerToken = paidTokens > 0 ? (cmCostInput + cmCostCacheWrite) / paidTokens : 0;
@@ -1044,8 +1030,8 @@ function createCacheMissAnalyzer(priceSource?: ModelPriceSource): CacheMissAnaly
               ? cmCostCacheRead / cmCacheRead
               : (priceSource?.find(cmProvider, cmModel)?.cost.cacheRead ?? 0) / 1_000_000;
           const missedCost = missedTokens * Math.max(0, paidPerToken - readPerToken);
-          const idleMs = Math.max(0, cmTimestamp - previous.timestamp);
-          const modelChanged = cmModelKey !== previous.modelKey;
+          const idleMs = Math.max(0, baseline.timestamp - previous.timestamp);
+          const modelChanged = baseline.modelKey !== previous.modelKey;
           state.events.push({
             turnIndex: state.assistantTurnIndex,
             idleMs,
@@ -1059,14 +1045,14 @@ function createCacheMissAnalyzer(priceSource?: ModelPriceSource): CacheMissAnaly
       }
 
       // Update prev for next iteration (only when promptTokens > 0).
-      updatePreviousFromUsage(message, timestamp, previous?.reportedCache ?? false);
+      updatePrevious(baseline);
       state.assistantTurnIndex += 1;
     },
     recordCacheWarm(message, timestamp) {
       // Pi's cache warmer appends a usage entry for a provider request that is
       // newer than the last assistant message. It is a new cache baseline, not
       // an assistant turn and therefore does not advance assistantTurnIndex.
-      updatePreviousFromUsage(message, timestamp, true);
+      updatePrevious(readRequest(message, timestamp, true).baseline);
     },
     summarize() {
       const worstMisses = [...state.events]
@@ -1115,7 +1101,7 @@ function addUsage(
 }
 
 function normalizeUsage(value: unknown): TlhUsageTotals | undefined {
-  if (!isRecord(value)) {
+  if (!isRecord(value) || !hasUsageFields(value)) {
     return undefined;
   }
 
@@ -1130,27 +1116,6 @@ function normalizeUsage(value: unknown): TlhUsageTotals | undefined {
   const costUsd = usageCostUsd(value);
   const turns = numberFromUnknown(value.turns) ?? 0;
   const assistantMessages = numberFromUnknown(value.assistantMessages) ?? turns;
-  const hasAnyUsageField =
-    "input" in value ||
-    "inputTokens" in value ||
-    "output" in value ||
-    "outputTokens" in value ||
-    "cacheRead" in value ||
-    "cacheReadTokens" in value ||
-    "cacheWrite" in value ||
-    "cacheWriteTokens" in value ||
-    "cache_read_input_tokens" in value ||
-    "cache_creation_input_tokens" in value ||
-    "cacheReadInputTokens" in value ||
-    "cacheWriteInputTokens" in value ||
-    "total" in value ||
-    "totalTokens" in value ||
-    "cost" in value ||
-    "costUsd" in value;
-  if (!hasAnyUsageField) {
-    return undefined;
-  }
-
   return {
     inputTokens,
     outputTokens,
