@@ -13,13 +13,8 @@ import {
 import { getArtifactsDir } from "../../src/shared/artifacts.ts";
 import { scaleTestTimeout } from "../support/scale-timeout.ts";
 import type { MockPi } from "../support/helpers.ts";
-import {
-  createMockPi,
-  createTempDir,
-  makeAgent,
-  makeMinimalCtx,
-  removeTempDir,
-} from "../support/helpers.ts";
+import { createMockPi, createTempDir, makeAgent, removeTempDir } from "../support/helpers.ts";
+import { makeMinimalCtx } from "../support/sdk-fixtures.ts";
 import {
   makeNativeResultLifecycleExecutor,
   readAsyncStatusJson,

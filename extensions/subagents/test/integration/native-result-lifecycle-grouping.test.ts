@@ -5,13 +5,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import type { MockPi } from "../support/helpers.ts";
-import {
-  createMockPi,
-  createTempDir,
-  makeAgent,
-  makeMinimalCtx,
-  removeTempDir,
-} from "../support/helpers.ts";
+import { createMockPi, createTempDir, makeAgent, removeTempDir } from "../support/helpers.ts";
+import { makeMinimalCtx } from "../support/sdk-fixtures.ts";
 import {
   makeNativeResultLifecycleExecutor,
   type NativeExecutorOptions,

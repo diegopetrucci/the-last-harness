@@ -14,11 +14,8 @@ import {
   TEMP_ARTIFACTS_DIR,
   TEMP_ROOT_DIR,
 } from "../extensions/subagents/src/shared/types.ts";
-import {
-  makeAgent,
-  makeMinimalCtx,
-  makeSubagentState,
-} from "../extensions/subagents/test/support/helpers.ts";
+import { makeAgent, makeSubagentState } from "../extensions/subagents/test/support/helpers.ts";
+import { makeMinimalCtx } from "../extensions/subagents/test/support/sdk-fixtures.ts";
 import {
   getTlhProjectAgentAccess,
   setTlhProjectAgentAccessProvider,

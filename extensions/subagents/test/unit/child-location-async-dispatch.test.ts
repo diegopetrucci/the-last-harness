@@ -14,7 +14,7 @@ import type { RunnerSubagentStep } from "../../src/runs/shared/parallel-utils.ts
 import type { AsyncJobStep } from "../../src/shared/types.ts";
 import type { ChildLocationSnapshot } from "../../src/shared/child-location.ts";
 import { DEFAULT_ARTIFACT_CONFIG } from "../../src/shared/types.ts";
-import { makeAsyncCtx } from "../support/helpers.ts";
+import { makeAsyncCtx } from "../support/sdk-fixtures.ts";
 
 const parentCwd = os.tmpdir();
 const childCwd = path.join(os.tmpdir(), "tlh-unit-test-child-loc-dispatch");

@@ -15,7 +15,7 @@ import {
 import { DEFAULT_CUSTOM_AGENT_MAX_EXECUTION_TIME_MS } from "../../src/agents/execution-ceiling.ts";
 import { buildAsyncRunnerPlan } from "../../src/runs/background/async-execution.ts";
 import { DEFAULT_ARTIFACT_CONFIG } from "../../src/shared/types.ts";
-import { makeAsyncCtx } from "../support/helpers.ts";
+import { makeAsyncCtx } from "../support/sdk-fixtures.ts";
 import { scaleTestTimeout } from "../support/scale-timeout.ts";
 import {
   authorizePersistedProjectAgentRun,
