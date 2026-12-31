@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createJiti } from "jiti";
+import { packagedProviderDefault } from "./support/bundled-agent-defaults.mjs";
 import { normalizeAgentModelFixture } from "./the-last-harness-agent-model-test-helpers.mjs";
 
 const jiti = createJiti(import.meta.url);
+const codexDeveloperModelId = packagedProviderDefault("developer", "openai-codex").id;
 const piSystemPrompt = await import(
   new URL("./core/system-prompt.js", import.meta.resolve("@earendil-works/pi-coding-agent")).href
 );
@@ -133,7 +135,7 @@ export function createToolCallContext(branchEntries = [], notifications, overrid
       getAvailable: () => [
         {
           provider: "openai-codex",
-          id: "gpt-5.6-luna",
+          id: codexDeveloperModelId,
           reasoning: true,
           thinkingLevelMap: { max: "max" },
         },
@@ -141,7 +143,7 @@ export function createToolCallContext(branchEntries = [], notifications, overrid
     },
     model: {
       provider: "openai-codex",
-      id: "gpt-5.6-luna",
+      id: codexDeveloperModelId,
       reasoning: true,
       thinkingLevelMap: { max: "max" },
     },
@@ -281,7 +283,7 @@ export function rushLikePrimary(name = "architect") {
       },
       {
         provider: "openai-codex",
-        models: [{ provider: "openai-codex", id: "gpt-5.6-luna" }],
+        models: [{ provider: "openai-codex", id: codexDeveloperModelId }],
         effort: "medium",
       },
       { provider: "openrouter", effort: "low" },

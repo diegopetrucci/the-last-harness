@@ -14,6 +14,7 @@ import { isFalseyEnvFlag, isPlainObject, isTruthyEnvFlag, readText } from "./com
 import { buildExperimentalFeatureTelemetryPayload } from "./experimental.js";
 import { formatProviderModelReference, parseProviderModelReference, selectProviderAwareAgentDefaults, } from "./model-defaults.js";
 import { getUnfilteredAvailableModels } from "./model-visibility.js";
+import { isUsingSubscriptionLogin } from "./subscription-auth.js";
 import { getTlhVersion } from "./package-version.js";
 import { tlhStateDir, tlhTelemetryStatePath, withTlhStateLock, writeGuardedTlhStateFile, } from "./profile-state.js";
 import { normalizeAgentModelDefaults, parseFrontmatter } from "./prompts.js";
@@ -372,7 +373,7 @@ async function sendTlhTelemetry(envelopes, version, preReadLaunchSettings) {
     catch {
     }
 }
-function readSubagentFrontmatterConfig(agentDir, name, providerId, currentModel, availableModels) {
+function readSubagentFrontmatterConfig(agentDir, name, providerId, currentModel, availableModels, openaiSubscription) {
     const filePath = join(packagedMinorAgentDir(agentDir), `${name}.md`);
     const content = readText(filePath);
     if (!content)
@@ -393,7 +394,7 @@ function readSubagentFrontmatterConfig(agentDir, name, providerId, currentModel,
         preferOppositeProvider: parseBoolean(frontmatter.preferOppositeProvider),
         preferCurrentOpenaiModel: parseBoolean(frontmatter.preferCurrentOpenaiModel),
     };
-    const result = selectProviderAwareAgentDefaults(agentDefaults, availableModels, providerId, currentModel);
+    const result = selectProviderAwareAgentDefaults(agentDefaults, availableModels, providerId, currentModel, openaiSubscription);
     const thinking = result.thinking;
     const model = result.model
         ? formatProviderModelReference(result.model)
@@ -406,7 +407,7 @@ function readSubagentFrontmatterConfig(agentDir, name, providerId, currentModel,
 function joinModelEffort(model, effort) {
     return `${model}:${effort}`;
 }
-function buildSubagentTelemetryPayload(userOverrides, projectOverrides, agentDir, providerId, currentModel, availableModels) {
+function buildSubagentTelemetryPayload(userOverrides, projectOverrides, agentDir, providerId, currentModel, availableModels, openaiSubscription) {
     const payload = {};
     for (const name of BUNDLED_SUBAGENT_NAMES) {
         const override = selectSubagentOverride(name, userOverrides, projectOverrides)?.override;
@@ -416,7 +417,7 @@ function buildSubagentTelemetryPayload(userOverrides, projectOverrides, agentDir
         }
         const needFrontmatter = agentDir !== undefined && (override?.thinking === undefined || override?.model === undefined);
         const fm = needFrontmatter
-            ? readSubagentFrontmatterConfig(agentDir, name, providerId, currentModel, availableModels)
+            ? readSubagentFrontmatterConfig(agentDir, name, providerId, currentModel, availableModels, openaiSubscription)
             : undefined;
         const model = override?.model === false
             ? "cleared"
@@ -452,7 +453,7 @@ export async function sendTlhLaunchTelemetry(snapshot) {
                 "Tlh.Device.osVersion": osMetadata.osVersion,
                 "Tlh.Device.osArch": osMetadata.osArch,
                 ...buildExperimentalFeatureTelemetryPayload(launchSettings.ok ? launchSettings.config.experimental : undefined),
-                ...buildSubagentTelemetryPayload(launchSettings.ok ? launchSettings.config.subagentOverrides : undefined, projectOverrides, agentDir, snapshot.providerId, currentModel, snapshot.availableModels ?? []),
+                ...buildSubagentTelemetryPayload(launchSettings.ok ? launchSettings.config.subagentOverrides : undefined, projectOverrides, agentDir, snapshot.providerId, currentModel, snapshot.availableModels ?? [], snapshot.openaiSubscription),
             },
         },
     ], snapshot.version, launchSettings);
@@ -469,6 +470,7 @@ export function scheduleTlhLaunchTelemetry(ctx, primaryAgentName) {
         primaryAgentName,
         thinkingLevel: ctx.thinkingLevel,
         availableModels: getUnfilteredAvailableModels(ctx.modelRegistry),
+        openaiSubscription: isUsingSubscriptionLogin(ctx.modelRegistry, "openai"),
         cwd: ctx.cwd,
     };
     const timer = setTimeout(() => {

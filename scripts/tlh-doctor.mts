@@ -36,6 +36,7 @@ import { pathWithinOrEqual, realpathForCompare } from "./lib/tlh-install-paths.m
 import {
   effectiveStartupDecisions,
   evaluateMcpAdapterCutover,
+  mcpAdapterOlderPinRepairable,
   readStartupJson,
 } from "./lib/mcp-adapter-cutover.mjs";
 import {
@@ -349,6 +350,7 @@ function addSettingsDriftCheck(
       settingsPath,
       "--default-extensions",
       defaultExtensionsPath(packageRoot),
+      "--keep-mcp-adapter-hold",
       "--dry-run",
     ],
     { env },
@@ -901,19 +903,21 @@ function summarizeMcpAdapterState(
     const targetVersion = formatMcpVersion(decision.targetVersion);
     if (targetVersion) details.push(`target=${targetVersion}`);
     if (decision.action === "hold") details.push("held");
-    // Read-only: reuse the installer's eligibility planner; doctor never repairs.
-    if (
-      extension &&
-      planMcpAdapterExactPinRepair({
-        agentDir,
-        homeDir,
-        settings,
-        extension,
-        projectLayerHeld: mcpAdapterProjectLayerHeld(agentDir, homeDir, extension),
-      }).action === "repair"
-    ) {
-      if (!mcpAdapterOffline(process.env)) {
+    // Read-only: reuse the installer's eligibility rules; doctor never repairs.
+    if (extension && !mcpAdapterOffline(process.env)) {
+      const projectLayerHeld = mcpAdapterProjectLayerHeld(agentDir, homeDir, extension);
+      const stale =
+        planMcpAdapterExactPinRepair({
+          agentDir,
+          homeDir,
+          settings,
+          extension,
+          projectLayerHeld,
+        }).action === "repair";
+      if (stale) {
         details.push("stale managed install; run `tlh update` to repair");
+      } else if (!projectLayerHeld && mcpAdapterOlderPinRepairable(extension, decision, settings)) {
+        details.push("older managed adapter; run `tlh update` to repair");
       }
     }
     return {
@@ -1121,6 +1125,8 @@ function repairSettings(
       settingsPath,
       "--default-extensions",
       defaultExtensionsPath(packageRoot),
+      // Doctor cannot reinstall the adapter; only `tlh update` repairs its pin.
+      "--keep-mcp-adapter-hold",
     ],
     { env },
   );

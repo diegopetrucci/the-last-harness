@@ -77,7 +77,7 @@ The full roster of bundled primaries and minors is in [docs/subagents.md](docs/s
 
 ### Direct model providers
 
-TLH treats Anthropic, OpenAI Codex, and xAI as first-class direct providers. Bundled per-role model defaults are listed in [docs/models.md](docs/models.md). For xAI subscription access, use `/login xai` when available; OpenAI defaults intentionally use `openai-codex` for the Codex subscription provider. If you've got both a `/login` credential and an env key for Anthropic or xAI, the credential wins; the details are in [docs/models.md](docs/models.md#direct-provider-sessions-and-authentication).
+TLH treats Anthropic, OpenAI Codex, and xAI as first-class direct providers. Bundled per-role model defaults are listed in [docs/models.md](docs/models.md). For xAI subscription access, use `/login xai` when available; OpenAI defaults use the `openai-codex` subscription provider, or `openai` with a [ChatGPT subscription login](docs/models.md#chatgpt-subscription-defaults). If you've got both a `/login` credential and an env key for Anthropic or xAI, the credential wins; the details are in [docs/models.md](docs/models.md#direct-provider-sessions-and-authentication).
 
 ### Footer status
 

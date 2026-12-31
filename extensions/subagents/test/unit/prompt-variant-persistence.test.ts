@@ -12,7 +12,7 @@ import {
 import { reconcileAsyncRun } from "../../src/runs/background/stale-run-reconciler.ts";
 import { createBackgroundRunStatusOwner } from "../../src/runs/background/run-status-owner.ts";
 import { DEFAULT_ARTIFACT_CONFIG, type AsyncStatus } from "../../src/shared/types.ts";
-import { makeAsyncCtx } from "../support/helpers.ts";
+import { makeAsyncCtx } from "../support/sdk-fixtures.ts";
 
 const agent = {
   name: "worker",

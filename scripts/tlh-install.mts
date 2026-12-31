@@ -101,6 +101,7 @@ import {
 import {
   applyMcpAdapterAutoCutover,
   captureMcpAdapterAutoCutover,
+  mcpAdapterStartupHoldMessage,
   repairMcpAdapterExactPin,
 } from "./lib/mcp-adapter-repair.mjs";
 import { configureHerdrPrograms } from "./lib/tlh-install-herdr-app.mjs";
@@ -1888,6 +1889,11 @@ async function applyInstall(
   );
   pruneRuntimeCache(config, profileCleanupIo(config, config), runtimePrefix);
   markReady?.();
+  // Only the wrapper runs the startup guard. The install itself is complete.
+  if (!config.dryRun && !config.noSettings && !config.noWrapper) {
+    const held = mcpAdapterStartupHoldMessage(config);
+    if (held) throw new Error(held);
+  }
   printSummary(config);
 }
 
