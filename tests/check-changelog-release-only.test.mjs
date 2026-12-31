@@ -19,14 +19,14 @@ function git(cwd, ...args) {
   execFileSync("git", args, { cwd, stdio: "ignore" });
 }
 
-function repo({ commit = true, changelog = CHANGELOG } = {}) {
+function repo({ commit = true, changelog = CHANGELOG, version = "1.0.0" } = {}) {
   const root = mkdtempSync(join(tmpdir(), "tlh-changelog-check-"));
   roots.push(root);
   git(root, "init", "-q", "-b", "main");
   git(root, "config", "user.email", "t@example.com");
   git(root, "config", "user.name", "t");
   git(root, "config", "commit.gpgsign", "false");
-  writeFileSync(join(root, "package.json"), JSON.stringify({ version: "1.0.0" }));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ version }));
   writeFileSync(join(root, "CHANGELOG.md"), changelog);
   if (commit) {
     git(root, "add", ".");
@@ -144,6 +144,26 @@ test("passes entries added together with a version bump", () => {
   edit(root, (s) => `${s}- New entry.\n`);
   bump(root);
   assert.equal(checkChangelogReleaseOnly({ cwd: root, env: {} }).status, "pass");
+});
+
+test("only a numeric version increase exempts new entries from review", () => {
+  const root = repo({ version: "1.9.4" });
+  const check = () => checkChangelogReleaseOnly({ cwd: root, env: {} }).status;
+  const setVersion = (version) =>
+    writeFileSync(join(root, "package.json"), JSON.stringify({ version }));
+
+  setVersion("0.99.99");
+  edit(root, (s) => s.replace("Old fix.", "Corrected fix."));
+  assert.equal(check(), "pass");
+  edit(root, (s) => s + "- New entry.\n");
+  for (const version of ["0.99.99", "1.8.99", "1.9.3", "01.09.04"]) {
+    setVersion(version);
+    assert.equal(check(), "fail", version);
+  }
+  for (const version of ["1.9.5", "1.10.0", "2.0.0"]) {
+    setVersion(version);
+    assert.equal(check(), "pass", version);
+  }
 });
 
 test("skips when no base ref exists", () => {
