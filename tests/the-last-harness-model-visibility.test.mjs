@@ -6,6 +6,7 @@ import test from "node:test";
 import { InteractiveMode, ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { createJiti } from "jiti";
 
+import { createInMemoryCredentialStore } from "./support/in-memory-credential-store.mjs";
 import { createIsolatedProfileFixture, withEnv } from "./test-fixture-helpers.mjs";
 
 const jiti = createJiti(import.meta.url);
@@ -262,7 +263,7 @@ test("installed model visibility filter is idempotent, hides defaults, and prese
     { provider: "anthropic", id: "claude-opus-4-6" },
     { provider: "anthropic", id: "claude-sonnet-4-6" },
     { provider: "openai-codex", id: "gpt-5.4" },
-    { provider: "openai-codex", id: "gpt-6-astra" },
+    { provider: "openai-codex", id: "gpt-6.3-astra" },
   ]);
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
@@ -275,13 +276,13 @@ test("installed model visibility filter is idempotent, hides defaults, and prese
     assert.equal(ModelRegistry.prototype.getAvailable, patchedGetAvailable);
     assert.equal(InteractiveMode.prototype.findExactModelMatch, patchedFindExactModelMatch);
 
-    assert.deepEqual(modelKeys(registry.getAvailable()), ["openai-codex/gpt-6-astra"]);
+    assert.deepEqual(modelKeys(registry.getAvailable()), ["openai-codex/gpt-6.3-astra"]);
     assert.deepEqual(modelKeys(getUnfilteredAvailableModels(registry)), [
       "anthropic/claude-haiku-4-5",
       "anthropic/claude-opus-4-6",
       "anthropic/claude-sonnet-4-6",
       "openai-codex/gpt-5.4",
-      "openai-codex/gpt-6-astra",
+      "openai-codex/gpt-6.3-astra",
     ]);
 
     writeFileSync(
@@ -303,7 +304,7 @@ test("installed model visibility filter is idempotent, hides defaults, and prese
       "anthropic/claude-haiku-4-5",
       "anthropic/claude-sonnet-4-6",
       "openai-codex/gpt-5.4",
-      "openai-codex/gpt-6-astra",
+      "openai-codex/gpt-6.3-astra",
     ]);
 
     writeFileSync(
@@ -315,7 +316,7 @@ test("installed model visibility filter is idempotent, hides defaults, and prese
       "anthropic/claude-opus-4-6",
       "anthropic/claude-sonnet-4-6",
       "openai-codex/gpt-5.4",
-      "openai-codex/gpt-6-astra",
+      "openai-codex/gpt-6.3-astra",
     ]);
   });
 });
@@ -410,18 +411,18 @@ test("installed model visibility filter keeps getAll direct lookup unfiltered wh
   const registry = createFakeModelRegistry([
     { provider: "anthropic", id: "claude-opus-4-6" },
     { provider: "anthropic", id: "claude-sonnet-4-6" },
-    { provider: "openai-codex", id: "gpt-6-astra" },
+    { provider: "openai-codex", id: "gpt-6.3-astra" },
   ]);
 
   await withEnv({ HOME: fixture.home, PI_CODING_AGENT_DIR: fixture.agent }, async () => {
     writeFileSync(settingsPath, `${JSON.stringify({}, null, 2)}\n`);
     installTlhModelVisibilityFilter();
 
-    assert.deepEqual(modelKeys(registry.getAvailable()), ["openai-codex/gpt-6-astra"]);
+    assert.deepEqual(modelKeys(registry.getAvailable()), ["openai-codex/gpt-6.3-astra"]);
     assert.deepEqual(modelKeys(registry.getAll()), [
       "anthropic/claude-opus-4-6",
       "anthropic/claude-sonnet-4-6",
-      "openai-codex/gpt-6-astra",
+      "openai-codex/gpt-6.3-astra",
     ]);
     assert.deepEqual(
       registry
@@ -599,5 +600,196 @@ test("post-refresh hidden fallback respects a model scope activated while Pi ref
     ]);
     assert.equal(harness.refreshCalls, 1);
     assert.deepEqual(harness.statusMessages, ["Refreshing model catalogs…"]);
+  });
+});
+
+const PICKER_CHOICES = {
+  anthropic: ["claude-fable-5-2", "claude-opus-5-5", "claude-opus-5-6"],
+  openai: ["gpt-6.2-sol", "gpt-6.3-astra"],
+  "openai-codex": ["gpt-6.2-sol", "gpt-6.3-astra"],
+};
+
+async function withStockRuntime(t, settings, run) {
+  const fixture = createIsolatedProfileFixture("tlh-model-visibility-test-", { test: t });
+  writeFileSync(join(fixture.agent, "settings.json"), JSON.stringify(settings));
+  const env = {
+    HOME: fixture.home,
+    PI_CODING_AGENT_DIR: fixture.agent,
+    ANTHROPIC_API_KEY: undefined,
+    ANTHROPIC_OAUTH_TOKEN: undefined,
+    OPENAI_API_KEY: undefined,
+  };
+  await withEnv(env, async () => {
+    installTlhModelVisibilityFilter();
+    const credentials = createInMemoryCredentialStore();
+    await credentials.modify("anthropic", async () => ({ type: "api_key", key: "test-only" }));
+    const runtime = await ModelRuntime.create({
+      credentials,
+      allowModelNetwork: false,
+      modelsPath: null,
+      refreshOnCreate: false,
+    });
+    await run(runtime, credentials);
+  });
+}
+
+// Store synthetic credentials directly: a real login or token refresh needs the network.
+async function storeCredential(runtime, credentials, providerId, type) {
+  const credential =
+    type === "oauth"
+      ? {
+          type,
+          access: "test-only",
+          refresh: "test-only",
+          expires: Date.now() + 3_600_000,
+          accountId: "test-only",
+          clientId: "test-only",
+        }
+      : { type, key: "test-only" };
+  await credentials.modify(providerId, async () => credential);
+  await runtime.refresh({ allowNetwork: false });
+}
+
+function ids(models, provider) {
+  return models
+    .filter((model) => model.provider === provider)
+    .map((model) => model.id)
+    .sort();
+}
+
+/** Assert every browsing surface: runtime (native picker, --list-models) and registry. */
+async function assertBrowsable(runtime, provider, expected) {
+  const registry = new ModelRegistry(runtime);
+  assert.deepEqual(ids(runtime.getAvailableSnapshot(), provider), expected);
+  assert.deepEqual(ids(await runtime.getAvailable(), provider), expected);
+  assert.deepEqual(ids(await runtime.getAvailable(provider), provider), expected);
+  assert.deepEqual(ids(registry.getAvailable(), provider), expected);
+}
+
+for (const subscription of ["openai", "openai-codex"]) {
+  test(`curated picker with Anthropic and a ${subscription} subscription`, async (t) => {
+    await withStockRuntime(t, {}, async (runtime, credentials) => {
+      await storeCredential(runtime, credentials, subscription, "oauth");
+      await assertBrowsable(runtime, "anthropic", PICKER_CHOICES.anthropic);
+      await assertBrowsable(runtime, subscription, PICKER_CHOICES[subscription]);
+      // Dispatch is not narrowed by browsing: Sonnet and Luna stay available to subagents.
+      const dispatchable = getUnfilteredAvailableModels(runtime);
+      assert.ok(ids(dispatchable, "anthropic").includes("claude-sonnet-5-6"));
+      assert.ok(ids(dispatchable, subscription).includes("gpt-6-luna"));
+    });
+  });
+}
+
+test("openai filtering follows the effective login across key switches and refresh", async (t) => {
+  await withStockRuntime(t, {}, async (runtime, credentials) => {
+    const allOpenAi = runtime
+      .getModels("openai")
+      .map((model) => model.id)
+      .sort();
+    assert.equal(allOpenAi.length, 39);
+
+    await storeCredential(runtime, credentials, "openai", "oauth");
+    await assertBrowsable(runtime, "openai", PICKER_CHOICES.openai);
+    await runtime.refresh({ allowNetwork: false, force: true });
+    await assertBrowsable(runtime, "openai", PICKER_CHOICES.openai);
+
+    await runtime.setRuntimeApiKey("openai", "test-only");
+    await assertBrowsable(runtime, "openai", allOpenAi);
+    await runtime.removeRuntimeApiKey("openai");
+    await assertBrowsable(runtime, "openai", PICKER_CHOICES.openai);
+
+    await storeCredential(runtime, credentials, "openai", "api_key");
+    await assertBrowsable(runtime, "openai", allOpenAi);
+    await storeCredential(runtime, credentials, "openai", "oauth");
+    await assertBrowsable(runtime, "openai", PICKER_CHOICES.openai);
+  });
+});
+
+test("unknown auth does not apply the openai subscription filter", () => {
+  const model = { provider: "openai", id: "gpt-4o" };
+  const config = normalizeTlhModelVisibilityConfig({});
+  const oauthRuntime = {
+    getAvailableSnapshot: () => [],
+    getProvider: () => ({ auth: { oauth: { isSubscription: true } } }),
+    getProviderAuthStatus: () => ({ configured: true, source: "stored" }),
+    isUsingOAuth: (providerId) => providerId === "openai",
+  };
+  const oauthRegistry = {
+    ...oauthRuntime,
+    getAvailableSnapshot: undefined,
+    isUsingOAuth: (candidate) => candidate.provider === "openai",
+  };
+  assert.equal(isTlhModelHidden(model, config, oauthRuntime), true);
+  assert.equal(isTlhModelHidden(model, config, oauthRegistry), true);
+  assert.equal(
+    isTlhModelHidden({ provider: "openai", id: "gpt-7-future" }, config, oauthRuntime),
+    false,
+  );
+  for (const source of [
+    undefined,
+    {},
+    { ...oauthRuntime, getProviderAuthStatus: () => undefined },
+    { ...oauthRuntime, getProviderAuthStatus: () => ({ source: "runtime" }) },
+    // Stale OAuth metadata never outranks the current public auth status.
+    { ...oauthRuntime, getProviderAuthStatus: () => ({ configured: false }) },
+    { ...oauthRuntime, getProviderAuthStatus: () => ({ configured: false, source: "stored" }) },
+    { ...oauthRuntime, getProviderAuthStatus: () => ({ configured: true, source: "environment" }) },
+    { ...oauthRuntime, getProviderAuthStatus: () => ({ configured: true }) },
+    { ...oauthRuntime, getProviderAuthStatus: () => ({ source: "stored" }) },
+    {
+      ...oauthRuntime,
+      isUsingOAuth: () => {
+        throw new Error("unavailable");
+      },
+    },
+  ]) {
+    assert.equal(isTlhModelHidden(model, config, source), false);
+  }
+});
+
+test("openai subscription hides respect user visibility and exact canonical selection", async (t) => {
+  const modelVisibility = {
+    visible: ["openai/gpt-4o"],
+    hidden: ["openai/gpt-6.3-astra"],
+  };
+  await withStockRuntime(t, { tlh: { modelVisibility } }, async (runtime, credentials) => {
+    await storeCredential(runtime, credentials, "openai", "oauth");
+    await assertBrowsable(runtime, "openai", ["gpt-4o", "gpt-6.2-sol"]);
+
+    const interactiveMode = Object.create(InteractiveMode.prototype);
+    interactiveMode.runtimeHost = { session: { scopedModels: [], modelRuntime: runtime } };
+    interactiveMode.showStatus = () => {
+      throw new Error("unexpected catalog refresh status");
+    };
+    const match = await interactiveMode.findExactModelMatch("openai/gpt-5.5");
+    assert.equal(`${match?.provider}/${match?.id}`, "openai/gpt-5.5");
+
+    // Refresh-only discovery: the first cached read is empty.
+    const prototype = Object.getPrototypeOf(runtime);
+    const key = Symbol.for("tlh.modelVisibilityRuntimeGetAvailableSnapshotOriginal");
+    const original = prototype[key];
+    let refreshed = false;
+    runtime.getAvailableSnapshot = () => [];
+    prototype[key] = function () {
+      return refreshed ? original.call(this) : [];
+    };
+    runtime.refresh = async () => {
+      refreshed = true;
+      return { aborted: false, errors: new Map() };
+    };
+    interactiveMode.showStatus = () => {};
+    try {
+      const refreshedMatch = await interactiveMode.findExactModelMatch("openai/gpt-5.5");
+      assert.equal(`${refreshedMatch?.provider}/${refreshedMatch?.id}`, "openai/gpt-5.5");
+    } finally {
+      prototype[key] = original;
+    }
+  });
+});
+
+test("an API key leaves all 39 stock openai chat models browsable", async (t) => {
+  await withStockRuntime(t, {}, async (runtime, credentials) => {
+    await storeCredential(runtime, credentials, "openai", "api_key");
+    assert.equal(ids(await runtime.getAvailable(), "openai").length, 39);
   });
 });

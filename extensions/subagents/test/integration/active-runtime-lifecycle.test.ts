@@ -18,9 +18,9 @@ import {
   createTempDir,
   events,
   makeAgent,
-  makeMinimalCtx,
   removeTempDir,
 } from "../support/helpers.ts";
+import { makeMinimalCtx } from "../support/sdk-fixtures.ts";
 import { scaleTestTimeout } from "../support/scale-timeout.ts";
 import {
   makeNativeResultLifecycleExecutor,

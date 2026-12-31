@@ -11,11 +11,10 @@ import {
   createTempDir,
   events,
   makeAgent,
-  makeMinimalCtx,
   makeModel,
-  makeModelRegistryContext,
   removeTempDir,
 } from "../support/helpers.ts";
+import { makeMinimalCtx, makeModelRegistryContext } from "../support/sdk-fixtures.ts";
 import {
   isPidAlive,
   makeNativeResultLifecycleExecutor,

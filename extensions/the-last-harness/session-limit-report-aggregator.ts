@@ -52,7 +52,7 @@ export type SessionAggregateResult = {
  * Usage is counted only from entries in the provided files. Discovered-subagent
  * totals embedded in tokens-analyzer output are not included, which prevents
  * double-counting of child session usage. Entries copied into forked sessions
- * (same id and timestamp) count once, for the session with the earliest header.
+ * (same id and timestamp) count once, with ancestry breaking header time ties.
  */
 export function aggregateSessionUsage(
   window: AggregationWindow,
@@ -65,10 +65,8 @@ export function aggregateSessionUsage(
   const grandTotals = createUsageTotals();
   const seenEntries = new Set<string>();
 
-  // Visit originals before their forks, but report in the caller's file order.
-  const visited = parsedFiles
-    .map((file, index) => ({ file, index, startedMs: headerStartMs(file) }))
-    .sort((a, b) => (a.startedMs === b.startedMs ? 0 : a.startedMs < b.startedMs ? -1 : 1))
+  // Restore caller order for caveats and rows with equal token totals.
+  const visited = sessionVisitOrder(parsedFiles)
     .map(({ file, index }) => {
       const fileCaveats: string[] = [];
       const row = aggregateFile(window, sessionsRoot, file, fileCaveats, seenEntries);
@@ -104,11 +102,40 @@ export function aggregateSessionUsage(
   return { rows, perProviderTotals, grandTotals, caveats };
 }
 
-/** Session header time; missing or invalid sorts last. */
-function headerStartMs(file: ParsedSessionFileInput): number {
-  const timestamp = file.entries.find((entry) => entry.type === "session")?.timestamp;
-  const ms = typeof timestamp === "string" ? Date.parse(timestamp) : NaN;
-  return Number.isFinite(ms) ? ms : Infinity;
+type SessionVisit = { file: ParsedSessionFileInput; index: number; parentSession?: string };
+
+function sessionVisitOrder(files: ParsedSessionFileInput[]): SessionVisit[] {
+  const byStart = new Map<number, SessionVisit[]>();
+  for (const [index, file] of files.entries()) {
+    const header = file.entries.find((entry) => entry.type === "session");
+    const ms = typeof header?.timestamp === "string" ? Date.parse(header.timestamp) : NaN;
+    const start = Number.isFinite(ms) ? ms : Infinity;
+    const parentSession =
+      typeof header?.parentSession === "string" ? header.parentSession : undefined;
+    const group = byStart.get(start) ?? [];
+    group.push({ file, index, parentSession });
+    byStart.set(start, group);
+  }
+
+  return [...byStart].sort(([a], [b]) => a - b).flatMap(([, group]) => ancestorsFirst(group));
+}
+
+function ancestorsFirst(group: SessionVisit[]): SessionVisit[] {
+  if (group.length < 2 || !group.some((visit) => visit.parentSession)) return group;
+
+  // Pick the first file in caller order whose parent isn't waiting in this group.
+  const pending = new Set(group.map(({ file }) => file.filePath));
+  const ordered: SessionVisit[] = [];
+  while (group.length > 0) {
+    const next = group.findIndex(
+      ({ parentSession }) => !parentSession || !pending.has(parentSession),
+    );
+    if (next === -1) return ordered.concat(group); // Cyclic ancestry: keep the remaining order.
+    const [visit] = group.splice(next, 1);
+    pending.delete(visit.file.filePath);
+    ordered.push(visit);
+  }
+  return ordered;
 }
 
 /** Records a spend-bearing entry; true when an earlier file or line already had it. */

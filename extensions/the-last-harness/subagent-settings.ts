@@ -14,6 +14,7 @@ import {
 } from "./model-defaults.js";
 import { getUnfilteredAvailableModels } from "./model-visibility.js";
 import { loadSubagentMetadata } from "./prompts.js";
+import { isUsingSubscriptionLogin } from "./subscription-auth.js";
 import { hasMeaningfulSubagentOverride, recordOverrideBaseline } from "./model-effort-reconcile.js";
 import {
   getTlhSubagentOverrides,
@@ -66,6 +67,23 @@ function availableModels(ctx: Pick<ExtensionCommandContext, "modelRegistry">): A
   } catch {
     return [];
   }
+}
+
+/** Preview the same resolution that dispatch applies. */
+function resolveForContext(
+  agent: SubagentMetadata,
+  models: readonly AvailableModel[],
+  ctx: StatusContext,
+  override?: TlhSubagentOverride,
+) {
+  return resolveProviderAwareSubagentResolution(
+    agent,
+    models,
+    ctx.model?.provider,
+    currentModelReference(ctx),
+    override,
+    isUsingSubscriptionLogin(ctx.modelRegistry, "openai"),
+  );
 }
 
 function fixedModelWarning(
@@ -312,19 +330,8 @@ function formatStatusForAgent(
   ctx: StatusContext,
 ): string {
   const models = availableModels(ctx);
-  const baseResolution = resolveProviderAwareSubagentResolution(
-    agent,
-    models,
-    ctx.model?.provider,
-    currentModelReference(ctx),
-  );
-  const overrideResolution = resolveProviderAwareSubagentResolution(
-    agent,
-    models,
-    ctx.model?.provider,
-    currentModelReference(ctx),
-    override,
-  );
+  const baseResolution = resolveForContext(agent, models, ctx);
+  const overrideResolution = resolveForContext(agent, models, ctx, override);
   const overrideModel = formatStoredOverrideValue(override, "model");
   const overrideThinking = formatStoredOverrideValue(override, "thinking");
   const warnings = [
@@ -448,13 +455,7 @@ function subagentPickerOption(
   ctx: StatusContext,
 ): string {
   const models = availableModels(ctx);
-  const effective = resolveProviderAwareSubagentResolution(
-    agent,
-    models,
-    ctx.model?.provider,
-    currentModelReference(ctx),
-    override,
-  );
+  const effective = resolveForContext(agent, models, ctx, override);
   const effectiveLabel = formatEffectiveModelAndThinking(
     effective.unavailableModel ?? effective.model,
     effective.thinking,
@@ -555,12 +556,7 @@ async function runInteractivePicker(
 
     const models = availableModels(ctx);
     if (action === "set model") {
-      const bundledDefault = resolveProviderAwareSubagentResolution(
-        agent,
-        models,
-        ctx.model?.provider,
-        currentModelReference(ctx),
-      ).model;
+      const bundledDefault = resolveForContext(agent, models, ctx).model;
       const optionToModel = new Map(
         models.map(
           (model) =>

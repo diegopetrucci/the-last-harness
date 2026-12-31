@@ -37,6 +37,26 @@ export function listAgentModelDefaultReferences(agent) {
     }
     return references;
 }
+function withOpenaiSubscriptionDefaults(agent, currentProvider, openaiSubscription) {
+    if (!openaiSubscription ||
+        agent?.tlhModelDefaultsSource !== "frontmatter" ||
+        agent.tlhModelDefaults.some((entry) => entry.provider === "openai")) {
+        return agent;
+    }
+    const tlhModelDefaults = agent.tlhModelDefaults.flatMap((entry) => {
+        if (entry.provider !== "openai-codex") {
+            return [entry];
+        }
+        const models = entry.models?.map(({ id }) => ({
+            provider: "openai",
+            id,
+            subscriptionAlias: true,
+        }));
+        const alias = { ...entry, provider: "openai", models };
+        return currentProvider === "openai" ? [alias, entry] : [entry, alias];
+    });
+    return { ...agent, tlhModelDefaults };
+}
 function agentModelsForProvider(agent, provider) {
     if (!provider) {
         return [];
@@ -130,12 +150,11 @@ function availableOpenaiCandidate(availableModels, candidate) {
     }
     return findAvailableProviderModel(availableModels, candidate);
 }
-function availableCodexCandidate(availableModels, candidate) {
-    const parsed = parseProviderModelReference(candidate);
-    if (!parsed || parsed.provider !== "openai-codex") {
+function availableOpenaiSubscriptionCandidate(availableModels, candidate) {
+    if (candidate.provider !== "openai-codex" && !candidate.subscriptionAlias) {
         return undefined;
     }
-    return findAvailableProviderModel(availableModels, candidate);
+    return findAvailableProviderModel(availableModels, formatProviderModelReference(candidate));
 }
 function availableAnthropicCandidate(availableModels, candidate) {
     const parsed = parseProviderModelReference(candidate);
@@ -227,7 +246,7 @@ function selectOppositeProviderPreferredAgentModel(agent, availableModels, curre
         for (const family of ["openai", "xai"]) {
             for (const candidate of agentModelsForFamily(agent, family)) {
                 const model = family === "openai"
-                    ? availableCodexCandidate(availableModels, formatProviderModelReference(candidate))
+                    ? availableOpenaiSubscriptionCandidate(availableModels, candidate)
                     : availableXaiCandidate(availableModels, formatProviderModelReference(candidate));
                 if (model) {
                     return model;
@@ -254,7 +273,7 @@ function selectOppositeProviderPreferredAgentModel(agent, availableModels, curre
             for (const candidate of agentModelsForFamily(agent, family)) {
                 const model = family === "anthropic"
                     ? availableAnthropicCandidate(availableModels, formatProviderModelReference(candidate))
-                    : availableCodexCandidate(availableModels, formatProviderModelReference(candidate));
+                    : availableOpenaiSubscriptionCandidate(availableModels, candidate);
                 if (model) {
                     return model;
                 }
@@ -350,7 +369,8 @@ export function resolveProviderThinking(agent, provider) {
 function resolveThinkingForProvider(agent, provider) {
     return resolveProviderThinking(agent, provider);
 }
-export function selectProviderAwareAgentDefaults(agent, availableModels, currentProvider, currentModel) {
+export function selectProviderAwareAgentDefaults(bundledAgent, availableModels, currentProvider, currentModel, openaiSubscription) {
+    const agent = withOpenaiSubscriptionDefaults(bundledAgent, currentProvider, openaiSubscription);
     const openrouterFollow = resolveOpenrouterFollowDefaults(agent, availableModels, currentProvider, currentModel);
     if (openrouterFollow) {
         return openrouterFollow;
@@ -430,7 +450,8 @@ export function formatUnavailableStoredModelWarning(agentName, model) {
     const action = ` Update it with /subagent-settings set ${roleLabel} model <provider/id> or clear it with /subagent-settings reset ${roleLabel} model.`;
     return `TLH saved minor-agent model override "${model}" is not in the available registry for ${roleLabel}; forwarding the model argument to Pi for validation instead of swapping in bundled defaults.${action}`;
 }
-export function resolveProviderAwareSubagentResolution(agent, availableModels, currentProvider, currentModel, override) {
+export function resolveProviderAwareSubagentResolution(bundledAgent, availableModels, currentProvider, currentModel, override, openaiSubscription) {
+    const agent = withOpenaiSubscriptionDefaults(bundledAgent, currentProvider, openaiSubscription);
     const overrideModel = findAvailableProviderModel(availableModels, override?.model);
     if (overrideModel) {
         const thinkingResolution = resolveStoredSubagentThinking(agent, overrideModel, override, false);
@@ -612,7 +633,7 @@ function applyModelToRunnableTarget(target, agents, availableModels, currentProv
     if (isEmbeddedSubagentTarget(agentName)) {
         return 0;
     }
-    const agent = agentName ? agents.get(agentName) : undefined;
+    const agent = withOpenaiSubscriptionDefaults(agentName ? agents.get(agentName) : undefined, currentProvider, options.openaiSubscription);
     const explicitModel = hasExplicitModel(target);
     const persistedOverride = agentName ? options.agentOverrides?.get(agentName) : undefined;
     const override = persistedOverride;

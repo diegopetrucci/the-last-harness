@@ -7,9 +7,7 @@ export function aggregateSessionUsage(window, sessionsRoot, parsedFiles, scanCav
     const providerTotalsMap = new Map();
     const grandTotals = createUsageTotals();
     const seenEntries = new Set();
-    const visited = parsedFiles
-        .map((file, index) => ({ file, index, startedMs: headerStartMs(file) }))
-        .sort((a, b) => (a.startedMs === b.startedMs ? 0 : a.startedMs < b.startedMs ? -1 : 1))
+    const visited = sessionVisitOrder(parsedFiles)
         .map(({ file, index }) => {
         const fileCaveats = [];
         const row = aggregateFile(window, sessionsRoot, file, fileCaveats, seenEntries);
@@ -38,10 +36,33 @@ export function aggregateSessionUsage(window, sessionsRoot, parsedFiles, scanCav
     const perProviderTotals = [...providerTotalsMap.values()].sort((a, b) => b.usage.totalTokens - a.usage.totalTokens);
     return { rows, perProviderTotals, grandTotals, caveats };
 }
-function headerStartMs(file) {
-    const timestamp = file.entries.find((entry) => entry.type === "session")?.timestamp;
-    const ms = typeof timestamp === "string" ? Date.parse(timestamp) : NaN;
-    return Number.isFinite(ms) ? ms : Infinity;
+function sessionVisitOrder(files) {
+    const byStart = new Map();
+    for (const [index, file] of files.entries()) {
+        const header = file.entries.find((entry) => entry.type === "session");
+        const ms = typeof header?.timestamp === "string" ? Date.parse(header.timestamp) : NaN;
+        const start = Number.isFinite(ms) ? ms : Infinity;
+        const parentSession = typeof header?.parentSession === "string" ? header.parentSession : undefined;
+        const group = byStart.get(start) ?? [];
+        group.push({ file, index, parentSession });
+        byStart.set(start, group);
+    }
+    return [...byStart].sort(([a], [b]) => a - b).flatMap(([, group]) => ancestorsFirst(group));
+}
+function ancestorsFirst(group) {
+    if (group.length < 2 || !group.some((visit) => visit.parentSession))
+        return group;
+    const pending = new Set(group.map(({ file }) => file.filePath));
+    const ordered = [];
+    while (group.length > 0) {
+        const next = group.findIndex(({ parentSession }) => !parentSession || !pending.has(parentSession));
+        if (next === -1)
+            return ordered.concat(group);
+        const [visit] = group.splice(next, 1);
+        pending.delete(visit.file.filePath);
+        ordered.push(visit);
+    }
+    return ordered;
 }
 function isCopiedEntry(entry, seenEntries) {
     if (typeof entry.id !== "string")
