@@ -18,7 +18,11 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
 
-import { DEFAULT_GNOSIS_REPO, DEFAULT_GNOSIS_VERSION } from "../scripts/lib/tlh-install-utils.mjs";
+import {
+  DEFAULT_GNOSIS_REPO,
+  DEFAULT_GNOSIS_VERSION,
+  gnosisInstallSkippedByEnv,
+} from "../scripts/lib/tlh-install-utils.mjs";
 import { makeInjectedScripts } from "./support/settings-cas-inject.mjs";
 
 const _tmpDirs = [];
@@ -491,6 +495,15 @@ test("configure-install rejects a managed target spelled through a symlinked age
   assert.equal(existsSync(gnSentinel), false);
   assert.equal(existsSync(fetchSentinel), false);
   assert.deepEqual(readdirSync(fixture.external), ["gn"]);
+});
+
+test("the Gnosis skip flag accepts only 1, true and yes, ignoring case", () => {
+  for (const value of ["1", "TrUe", "YES"]) {
+    assert.equal(gnosisInstallSkippedByEnv({ TLH_SKIP_GNOSIS_INSTALL: value }), true);
+  }
+  for (const value of [undefined, "", "0", "false", "on", " yes "]) {
+    assert.equal(gnosisInstallSkippedByEnv({ TLH_SKIP_GNOSIS_INSTALL: value }), false);
+  }
 });
 
 test("configure-install honors TLH_SKIP_GNOSIS_INSTALL", () => {

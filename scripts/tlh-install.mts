@@ -75,6 +75,7 @@ import {
   assertSupportedNodeRuntime,
   assignRequiredEqualsValue,
   gnosisDefaults,
+  gnosisInstallSkippedByEnv,
   nodeVersionMeetsMinimum,
   isPinnedTagRef,
   validateUpdateTarget,
@@ -1623,12 +1624,9 @@ function npmPreinstallIo(config: InstallConfig): NpmPreinstallIo {
 }
 const preInstallNpmDefaultExtensions = (config: InstallConfig): boolean =>
   preInstallNpmDefaultExtensionsImpl(config as NpmPreinstallConfig, npmPreinstallIo(config));
-function gnosisInstallSkippedByEnv(config: InstallConfig): boolean {
-  return ["1", "true", "yes"].includes(config.env?.TLH_SKIP_GNOSIS_INSTALL?.toLowerCase() ?? "");
-}
 
 function configureGnosis(config: InstallConfig): void {
-  if (gnosisInstallSkippedByEnv(config)) {
+  if (gnosisInstallSkippedByEnv(config.env)) {
     log(config, "Skipping Gnosis integration (TLH_SKIP_GNOSIS_INSTALL is set).");
     return;
   }

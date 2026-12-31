@@ -28,6 +28,7 @@ import {
   assignOptionValue,
   downloadHelperAsset,
   gnosisDefaults,
+  gnosisInstallSkippedByEnv,
   sha256File,
   backupPathWithTimestamp,
   fetchHelperAsset,
@@ -618,11 +619,6 @@ function detailLog(args: CliArgs, message: string): void {
   if (!args.quiet && args.detail) console.error(message);
 }
 
-function gnosisInstallSkippedByEnv(): boolean {
-  const value = process.env.TLH_SKIP_GNOSIS_INSTALL;
-  return value === "1" || value?.toLowerCase() === "true" || value?.toLowerCase() === "yes";
-}
-
 type JsonObject = Record<string, unknown>;
 
 function isJsonObject(value: unknown): value is JsonObject {
@@ -735,7 +731,7 @@ function recordGnosisVersion(settingsPath: string, version: string, sha256: stri
 }
 
 async function commandConfigureInstall(args: CliArgs, agentDir: string): Promise<void> {
-  if (gnosisInstallSkippedByEnv()) {
+  if (gnosisInstallSkippedByEnv(process.env)) {
     console.log("Gnosis integration: skipped (TLH_SKIP_GNOSIS_INSTALL is set)");
     return;
   }
