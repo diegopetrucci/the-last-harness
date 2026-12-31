@@ -120,14 +120,10 @@ function slimEntry(entry) {
 export function buildSessionLimitReportHtml(window, result, snapshot, nowMs, options = {}) {
     const generatedAt = options.generatedAt ?? new Date().toISOString();
     const title = "TLH session-limit report";
-    const sessionWindow = snapshot?.windows?.session;
     const provider = snapshot?.provider ?? "—";
-    const percentUsed = sessionWindow?.percent;
-    const resetsAtRaw = sessionWindow?.resetsAt;
-    const resetsAtMs = resetsAtRaw ? Date.parse(resetsAtRaw) : NaN;
-    const expired = resetsAtMs <= nowMs;
-    const resetsInDisplay = Number.isFinite(resetsAtMs) && !expired ? formatResetsIn(resetsAtMs - nowMs) : "—";
-    const percentDisplay = percentUsed != null && !expired ? PERCENT_FORMATTER.format(percentUsed / 100) : "—";
+    const percentUsed = window.source === "snapshot" ? snapshot?.windows?.session?.percent : undefined;
+    const resetsInDisplay = window.source === "snapshot" ? formatResetsIn(window.endMs - nowMs) : "—";
+    const percentDisplay = percentUsed != null ? PERCENT_FORMATTER.format(percentUsed / 100) : "—";
     const windowStartDisplay = new Date(window.startMs).toISOString();
     const windowEndDisplay = new Date(window.endMs).toISOString();
     const resolutionSourceDisplay = window.source === "snapshot" ? "provider snapshot" : "fallback (5h trailing)";
@@ -137,7 +133,7 @@ export function buildSessionLimitReportHtml(window, result, snapshot, nowMs, opt
         "This report contains no raw transcript text or tool payloads.",
     ];
     if (window.source === "fallback") {
-        requiredCaveats.push("Fallback window: no subscription usage snapshot with a future session reset time was available; showing a trailing 5-hour window ending now. Results may not align with your actual provider quota window.");
+        requiredCaveats.push("Fallback window: no subscription usage snapshot covered the current time. Showing the trailing 5 hours. Results may not align with your actual provider quota window.");
     }
     const allCaveats = [...requiredCaveats, ...result.caveats];
     return [

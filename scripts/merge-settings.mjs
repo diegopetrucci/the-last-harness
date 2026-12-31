@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { ANTHROPIC_AUTH_EXTENSION_ID, criticalDefaultExtensionOptOutIds, defaultExtensionPackageFilterDisables, removeAnthropicWarning, BUILTIN_MCP_EXCLUSION, isBuiltinMcpExclusionManaged, markBuiltinMcpExclusionManaged, clearBuiltinMcpExclusionManaged, defaultExtensionDisabled, replacementPackageIdentities, defaultExtensionPackageIdentities, disabledDefaultExtensionIds, FORCE_REMOVED_RETIRED_DEFAULT_EXTENSION_SOURCES, managedDefaultExtensionPackageIdentities, MCPORTER_EXTENSION_ID, packageIdentity, packageSourceOf, readDefaultExtensionProvenance, readDefaultExtensions, RETIRED_TLH_DEFAULT_PACKAGE_SOURCES, setDefaultExtensionProvenance, withLegacyRetiredDefaultPackageIdentities, } from "./lib/default-extensions.mjs";
-import { cloneMcpAdapterEntries, evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterLegacyFloorSource, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterPackageIdentities, sameMcpAdapterEntries, } from "./lib/mcp-adapter-cutover.mjs";
+import { cloneMcpAdapterEntries, evaluateMcpAdapterCutover, mcpAdapterCutoverNotice, mcpAdapterLegacyFloorSource, mcpAdapterManagedIdentityPreservation, mcpAdapterMigrationFrozen, mcpAdapterOlderPinRepairable, mcpAdapterPackageIdentities, sameMcpAdapterEntries, } from "./lib/mcp-adapter-cutover.mjs";
 import { isLocalPackageSource, packageSourceInstallDir, packageSourcePiSource, } from "./lib/tlh-install-package-source.mjs";
 import { assertNotInNormalPiConfig, assignOptionValue, backupPathWithTimestamp, DEFAULT_REPO, invalidJsonMessage, defaultTlhSettingsPath, expandHomePath, readJsonFile, } from "./lib/tlh-install-utils.mjs";
 import { commitSettings, MAX_CONFLICT_RETRIES, SettingsConflictError, settingsSnapshotText, SettingsWriteError, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
@@ -40,6 +40,7 @@ function parseArgs(argv) {
         force: false,
         quiet: false,
         help: false,
+        keepMcpAdapterHold: false,
     };
     for (let index = 0; index < argv.length; index += 1) {
         const arg = argv[index];
@@ -49,6 +50,10 @@ function parseArgs(argv) {
         }
         if (arg === "--force") {
             args.force = true;
+            continue;
+        }
+        if (arg === "--keep-mcp-adapter-hold") {
+            args.keepMcpAdapterHold = true;
             continue;
         }
         if (arg === "--quiet") {
@@ -899,12 +904,17 @@ function planMerge(args, settingsPath, defaultsPath, defaultExtensionsPath, exis
     const mcporterEntry = defaultExtensions.find((entry) => entry.id === MCPORTER_EXTENSION_ID);
     const mcpExplicitlyDisabled = disabledIds.has(MCPORTER_EXTENSION_ID);
     const mcpPackageFilterDisabled = mcporterEntry !== undefined && defaultExtensionPackageFilterDisables(existing, mcporterEntry);
-    const mcpCutover = evaluateMcpAdapterCutover(existing, mcporterEntry, {
+    const evaluatedCutover = evaluateMcpAdapterCutover(existing, mcporterEntry, {
         agentDir: dirname(settingsPath),
         homeDir: process.env.HOME || homedir(),
         optedOut: mcpExplicitlyDisabled || mcpPackageFilterDisabled,
         preserveOptOut: mcpPackageFilterDisabled,
     });
+    // A repairable older pin is treated as native so the source update moves it.
+    const mcpCutover = !args.keepMcpAdapterHold &&
+        mcpAdapterOlderPinRepairable(mcporterEntry, evaluatedCutover, existing)
+        ? { ...evaluatedCutover, action: "native", freeze: false, reason: undefined }
+        : evaluatedCutover;
     const notice = mcpAdapterCutoverNotice(mcpCutover);
     const floorOptions = {
         force: args.force,

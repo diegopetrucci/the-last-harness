@@ -680,6 +680,51 @@ function doctorLine(fixture, extraEnv = {}) {
   return output.match(/MCP adapter cutover:.*$/m)?.[0] ?? "";
 }
 
+function setAdapterPin(fixture, version, { managed = true } = {}) {
+  const settingsPath = join(fixture.agentDir, "settings.json");
+  const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+  const index = settings.packages.findIndex((entry) =>
+    String(typeof entry === "string" ? entry : entry.source).includes("pi-mcp-adapter"),
+  );
+  settings.packages[index] = `${bundledMcporterIdentity}@${version}`;
+  if (!managed) settings.tlh.defaultExtensionProvenance.managedPackageIdentities = [];
+  writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+  return { settingsPath, index };
+}
+
+for (const [name, pinned, managed, hint] of [
+  ["an older managed pin", "5.5.0", true, true],
+  ["an older unmanaged pin", "5.5.0", false, false],
+  ["a pin newer than the manifest", bundledMcporterNewerVersion, true, false],
+]) {
+  test(`tlh doctor repair hint for ${name} (gh-1106)`, (t) => {
+    const fixture = configureHealthyFixture(t);
+    writeInstalledAdapter(fixture, bundledMcporterVersion);
+    setAdapterPin(fixture, pinned, { managed });
+    const line = doctorLine(fixture);
+    assert.ok(line.includes("reason=installed-metadata-conflict"), line);
+    assert.equal(line.includes("run `tlh update` to repair"), hint, line);
+  });
+}
+
+test("tlh doctor neither reports as drift nor repairs an older managed pin (gh-1106)", (t) => {
+  const fixture = configureHealthyFixture(t);
+  writeInstalledAdapter(fixture, "5.0.0");
+  const packageRoot = createFakeDoctorPackageRoot(fixture.root);
+  const { settingsPath, index } = setAdapterPin(fixture, "5.5.0");
+  const pinned = `${bundledMcporterIdentity}@5.5.0`;
+
+  const before = runFixtureDoctor(fixture, { packageRoot });
+  assert.match(before.output, /OK\s+settings drift:/);
+  assert.match(before.output, /run `tlh update` to repair/);
+
+  const repaired = runFixtureDoctor(fixture, { packageRoot, repair: true });
+  assert.equal(JSON.parse(readFileSync(settingsPath, "utf8")).packages[index], pinned);
+  const after = runFixtureDoctor(fixture, { packageRoot });
+  assert.match(after.output, /OK\s+settings drift:/, repaired.output);
+  assert.match(after.output, /run `tlh update` to repair/);
+});
+
 test("tlh doctor suppresses the repair hint when PI_OFFLINE is set", (t) => {
   const fixture = configureHealthyFixture(t);
   writeInstalledAdapter(fixture, "5.1.0");

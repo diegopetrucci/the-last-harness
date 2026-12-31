@@ -44,6 +44,7 @@ import {
   selectProviderAwareAgentDefaults,
 } from "./model-defaults.js";
 import { getUnfilteredAvailableModels } from "./model-visibility.js";
+import { isUsingSubscriptionLogin } from "./subscription-auth.js";
 import { getTlhVersion } from "./package-version.js";
 import {
   tlhStateDir,
@@ -514,6 +515,7 @@ function readSubagentFrontmatterConfig(
   providerId: string | undefined,
   currentModel: ProviderModelReference | undefined,
   availableModels: readonly ProviderModelReference[],
+  openaiSubscription: boolean | undefined,
 ): { thinking?: string; model?: string } {
   const filePath = join(packagedMinorAgentDir(agentDir), `${name}.md`);
   const content = readText(filePath);
@@ -542,6 +544,7 @@ function readSubagentFrontmatterConfig(
     availableModels,
     providerId,
     currentModel,
+    openaiSubscription,
   );
   const thinking = result.thinking;
 
@@ -602,6 +605,7 @@ function buildSubagentTelemetryPayload(
   providerId: string | undefined,
   currentModel: ProviderModelReference | undefined,
   availableModels: readonly ProviderModelReference[],
+  openaiSubscription: boolean | undefined,
 ): Record<string, string> {
   const payload: Record<string, string> = {};
   for (const name of BUNDLED_SUBAGENT_NAMES) {
@@ -619,7 +623,14 @@ function buildSubagentTelemetryPayload(
     const needFrontmatter =
       agentDir !== undefined && (override?.thinking === undefined || override?.model === undefined);
     const fm = needFrontmatter
-      ? readSubagentFrontmatterConfig(agentDir, name, providerId, currentModel, availableModels)
+      ? readSubagentFrontmatterConfig(
+          agentDir,
+          name,
+          providerId,
+          currentModel,
+          availableModels,
+          openaiSubscription,
+        )
       : undefined;
 
     // "cleared" is the telemetry sentinel for an explicit false override.
@@ -683,6 +694,7 @@ export async function sendTlhLaunchTelemetry(snapshot: TlhTelemetrySnapshot): Pr
             snapshot.providerId,
             currentModel,
             snapshot.availableModels ?? [],
+            snapshot.openaiSubscription,
           ),
         },
       },
@@ -712,6 +724,7 @@ export function scheduleTlhLaunchTelemetry(ctx: ExtensionContext, primaryAgentNa
     primaryAgentName,
     thinkingLevel: ctx.thinkingLevel,
     availableModels: getUnfilteredAvailableModels(ctx.modelRegistry),
+    openaiSubscription: isUsingSubscriptionLogin(ctx.modelRegistry, "openai"),
     // In-memory property read (no I/O). The project settings.json lookup it enables happens
     // later, inside the deferred send.
     cwd: ctx.cwd,
