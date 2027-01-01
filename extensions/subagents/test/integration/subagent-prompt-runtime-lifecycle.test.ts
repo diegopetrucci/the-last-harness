@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import * as os from "node:os";
 import * as path from "node:path";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { it } from "node:test";
 import {
   fauxAssistantMessage,
   fauxProvider,
+  fauxToolCall,
   type Context,
   type FauxResponseFactory,
 } from "@earendil-works/pi-ai";
@@ -45,6 +46,7 @@ const EXPECTED_UNAVAILABLE_REMINDER = [
 
 interface LifecycleHarness {
   session: AgentSession;
+  cwd: string;
   faux: ReturnType<typeof fauxProvider>;
   requestMessages: Array<Context["messages"]>;
   compactionEnds: Array<{
@@ -73,12 +75,16 @@ async function createLifecycleHarness(options: {
   responses: FauxResponseFactory[];
   requestMessages: Array<Context["messages"]>;
   seedSession?: (sessionManager: SessionManager) => void;
+  seedFiles?: Record<string, string>;
 }): Promise<LifecycleHarness> {
   const root = mkdtempSync(path.join(os.tmpdir(), "tlh-subagent-compaction-lifecycle-"));
   const cwd = path.join(root, "cwd");
   const agentDir = path.join(root, "agent");
   mkdirSync(cwd, { recursive: true });
   mkdirSync(agentDir, { recursive: true });
+  for (const [name, content] of Object.entries(options.seedFiles ?? {})) {
+    writeFileSync(path.join(cwd, name), content);
+  }
   process.env.HOME = agentDir;
   process.env.USERPROFILE = agentDir;
   process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -128,7 +134,7 @@ async function createLifecycleHarness(options: {
         resourceLoader: loader,
         sessionManager,
         settingsManager,
-        noTools: "all",
+        ...(options.seedFiles ? { tools: ["read"] } : { noTools: "all" as const }),
       })
     ).session;
     const compactionEnds: LifecycleHarness["compactionEnds"] = [];
@@ -145,6 +151,7 @@ async function createLifecycleHarness(options: {
     let disposed = false;
     return {
       session,
+      cwd,
       faux,
       requestMessages: options.requestMessages,
       compactionEnds,
@@ -333,6 +340,62 @@ it("follows the pinned Pi compaction lifecycle for threshold and overflow remind
     assert.deepEqual(reminderTexts(resumed.requestMessages[3] ?? []), [EXPECTED_REMINDER]);
   } finally {
     for (const harness of harnesses.reverse()) await harness.dispose();
+    for (const [key, value] of environment) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+it("delivers the reminder to the next response after compaction between tool turns", async () => {
+  const environment = new Map(ENVIRONMENT_KEYS.map((key) => [key, process.env[key]]));
+  process.env[SUBAGENT_CHILD_AGENT_ENV] = "developer";
+  process.env[SUBAGENT_PROJECT_AGENT_GUIDANCE_ENV] = "1";
+  process.env[SUBAGENT_SUPERVISOR_BRIDGE_ENV] = "0";
+  process.env[SUBAGENT_TK_TICKET_ID_ENV] = "tlhf-v4ul";
+
+  const requests: Array<Context["messages"]> = [];
+  const midRun = await createLifecycleHarness({
+    contextWindow: 2000,
+    reserveTokens: 1400,
+    seedFiles: { "large.txt": "lorem ipsum dolor sit amet ".repeat(150) },
+    responses: [
+      (context) => {
+        requests.push(structuredClone(context.messages));
+        return fauxAssistantMessage(fauxToolCall("read", { path: "large.txt" }), {
+          stopReason: "toolUse",
+        });
+      },
+      recordResponse(requests, "default mid-run summary"),
+      recordResponse(requests, "final answer"),
+    ],
+    requestMessages: requests,
+  });
+
+  // Whether Pi compacts again after the final response depends on millisecond
+  // timestamps, so keep this run to the one compaction between tool turns.
+  midRun.session.subscribe((event) => {
+    if (event.type === "compaction_end") midRun.settingsManager.setCompactionEnabled(false);
+  });
+
+  try {
+    // A `-p` child gets this one prompt. Pi compacts after the large tool
+    // result and before the next response, inside the same run.
+    await midRun.session.prompt(`first prompt\n\n## Ticket tlhf-v4ul\n${APPROVED_TICKET_BODY}`, {
+      expandPromptTemplates: false,
+    });
+    assert.deepEqual(midRun.compactionEnds, [
+      { reason: "threshold", willRetry: false, aborted: false },
+    ]);
+    assert.equal(midRun.faux.state.callCount, 3);
+    assert.deepEqual(reminderTexts(requests[0] ?? []), []);
+    assert.deepEqual(reminderTexts(requests[2] ?? []), [EXPECTED_REMINDER]);
+    assert.equal(persistedReminderTexts(midRun.session).length, 1);
+    const last = midRun.session.messages.at(-1);
+    assert.equal(last?.role, "assistant");
+    assert.equal(contentText(last?.content), "final answer");
+  } finally {
+    await midRun.dispose();
     for (const [key, value] of environment) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;

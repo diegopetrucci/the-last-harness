@@ -385,6 +385,15 @@ export default function registerSubagentPromptRuntime(pi: ExtensionAPI): void {
       : "";
   };
   pi.on("session_start", handleSessionStart);
+  // Pi emits agent_end to extensions before it checks for threshold compaction
+  // after the final response, so this is true only for compaction between turns.
+  let agentRunActive = false;
+  pi.on("agent_start", () => {
+    agentRunActive = true;
+  });
+  pi.on("agent_end", () => {
+    agentRunActive = false;
+  });
   pi.on("session_compact", (event, ctx) => {
     if (!tkTicketIdSnapshot) return;
     const approvedBody = resolveApprovedTicketBodyFromSession(
@@ -397,11 +406,12 @@ export default function registerSubagentPromptRuntime(pi: ExtensionAPI): void {
         content: formatDeveloperCompactionReminder(tkTicketIdSnapshot, approvedBody),
         display: true,
       },
-      // Overflow compaction already has a guaranteed continuation, so steering
-      // places the reminder before its retry. Non-retry compaction must defer
-      // the reminder to the next real prompt; steering would make Pi's
+      // Steering reaches the model before its next response: the overflow retry
+      // or the next turn of a run compacting between tool turns. A `-p` child
+      // never drains nextTurn mid-run. Compaction outside a run must use
+      // nextTurn: it joins the next real prompt, while steering would make Pi's
       // post-compaction queue look nonempty and start an extra assistant turn.
-      { deliverAs: event.willRetry ? "steer" : "nextTurn" },
+      { deliverAs: event.willRetry || agentRunActive ? "steer" : "nextTurn" },
     );
   });
   pi.on("before_agent_start", (event) => {
