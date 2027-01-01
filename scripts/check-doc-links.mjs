@@ -17,11 +17,16 @@ const EXCLUDED_PREFIXES = ["skills/", "node_modules/", ".tickets/"];
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
-/** Replace code spans (matching backtick run length) with spaces. */
-function maskCodeSpans(line) {
+function replaceCodeSpans(line, replace) {
   let out = "";
   let i = 0;
   while (i < line.length) {
+    // Escapes apply before a code span opens. Inside it, backslashes are literal.
+    if (line[i] === "\\" && i + 1 < line.length) {
+      out += line.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
     if (line[i] !== "`") {
       out += line[i];
       i += 1;
@@ -48,11 +53,15 @@ function maskCodeSpans(line) {
       out += line.slice(i, end);
       i = end;
     } else {
-      out += " ".repeat(close - i);
+      out += replace(line.slice(i, close));
       i = close;
     }
   }
   return out;
+}
+
+function maskCodeSpans(line) {
+  return replaceCodeSpans(line, (span) => " ".repeat(span.length));
 }
 
 /** Remove fenced code blocks and inline code spans, keeping line numbers. */
@@ -98,18 +107,25 @@ function stripEmphasis(text) {
 }
 
 function slugify(heading) {
-  let plain = heading;
+  // Markdown replaces NUL with U+FFFD, so NUL-delimited indexes cannot collide with text.
+  const literals = [];
+  function protect(text) {
+    literals.push(text);
+    return `\0${literals.length - 1}\0`;
+  }
+  let plain = replaceCodeSpans(heading.replaceAll("\0", "\uFFFD"), (span) =>
+    protect(span.replaceAll("`", "")),
+  );
+  // Consume paired backslashes so only an unpaired backslash escapes an underscore.
+  plain = plain.replace(/\\([\\_])/g, (_, literal) => protect(literal));
   let previous;
   do {
     previous = plain;
     plain = plain.replace(/<[^>]*>/g, "");
   } while (plain !== previous);
   plain = plain.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
-  // Emphasis applies outside code spans only; code content is literal.
-  const parts = plain.split(/(`+[^`]*`+)/);
-  plain = parts
-    .map((part, index) => (index % 2 === 1 ? part.replace(/`/g, "") : stripEmphasis(part)))
-    .join("")
+  plain = stripEmphasis(plain)
+    .replace(/\0(\d+)\0/g, (_, index) => literals[index])
     .trim()
     .toLowerCase();
   return plain.replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, "").replace(/ /g, "-");

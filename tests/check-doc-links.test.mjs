@@ -52,6 +52,60 @@ test("inline HTML examples neither provide anchors nor reserve heading slugs", (
   ]);
 });
 
+test("heading anchors keep literal arguments and link examples inside code spans", () => {
+  const problems = check({
+    "guide.md": [
+      "[command](#run-tlh-path)",
+      "[example](#example-labeltarget)",
+      "[markup](#run-tlh)",
+      "[duplicate](#run-tlh-1)",
+      "# Run `tlh <path>`",
+      "# Example ``[label](target)``",
+      "# Run <b>tlh</b>",
+    ].join("\n"),
+  });
+  assert.deepEqual(problems, ['guide.md:4: missing anchor "#run-tlh-1" in guide.md']);
+});
+
+test("punctuation-only code spans leave surrounding emphasis outside code", () => {
+  const problems = check({
+    "guide.md": [
+      "[valid](#word) [invalid](#_word_)",
+      "# `[]`_word_`[]`",
+      "[mixed](#use-_name_-now)",
+      "# _Use [`_name_`](guide.md) now_",
+      "[padded](#arg)",
+      "# `` `arg` ``",
+    ].join("\n"),
+  });
+  assert.deepEqual(problems, ['guide.md:1: missing anchor "#_word_" in guide.md']);
+});
+
+test("escaped underscores cannot open or close emphasis around inline code", () => {
+  const problems = check({
+    "guide.md": [
+      "[left](#_alpha_) [right](#_beta_) [plain](#gamma) [paired](#delta)",
+      "# \\_`alpha`_",
+      "# _`beta`\\_",
+      "# _`gamma`_",
+      "# \\\\_`delta`_",
+    ].join("\n"),
+  });
+  assert.deepEqual(problems, []);
+});
+
+test("escaped backticks leave HTML active while paired backslashes allow code", () => {
+  const problems = check({
+    "guide.md": [
+      "[escaped](#text) [literal](#btextb) [paired](#iwordi)",
+      "# \\`<b>text</b>\\`",
+      "# `<b>text</b>`",
+      "# \\\\`<i>word</i>`",
+    ].join("\n"),
+  });
+  assert.deepEqual(problems, []);
+});
+
 test("accepts valid anchors including slug rules and duplicate suffixes", () => {
   const problems = check(
     {
