@@ -52,6 +52,21 @@ test("inline HTML examples neither provide anchors nor reserve heading slugs", (
   ]);
 });
 
+test("heading anchors keep literal arguments and link examples inside code spans", () => {
+  const problems = check({
+    "guide.md": [
+      "[command](#run-tlh-path)",
+      "[example](#example-labeltarget)",
+      "[markup](#run-tlh)",
+      "[duplicate](#run-tlh-1)",
+      "# Run `tlh <path>`",
+      "# Example ``[label](target)``",
+      "# Run <b>tlh</b>",
+    ].join("\n"),
+  });
+  assert.deepEqual(problems, ['guide.md:4: missing anchor "#run-tlh-1" in guide.md']);
+});
+
 test("accepts valid anchors including slug rules and duplicate suffixes", () => {
   const problems = check(
     {
