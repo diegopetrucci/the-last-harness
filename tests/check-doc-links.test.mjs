@@ -81,6 +81,19 @@ test("punctuation-only code spans leave surrounding emphasis outside code", () =
   assert.deepEqual(problems, ['guide.md:1: missing anchor "#_word_" in guide.md']);
 });
 
+test("escaped underscores cannot open or close emphasis around inline code", () => {
+  const problems = check({
+    "guide.md": [
+      "[left](#_alpha_) [right](#_beta_) [plain](#gamma) [paired](#delta)",
+      "# \\_`alpha`_",
+      "# _`beta`\\_",
+      "# _`gamma`_",
+      "# \\\\_`delta`_",
+    ].join("\n"),
+  });
+  assert.deepEqual(problems, []);
+});
+
 test("escaped backticks leave HTML active while paired backslashes allow code", () => {
   const problems = check({
     "guide.md": [

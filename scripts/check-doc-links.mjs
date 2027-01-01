@@ -108,11 +108,16 @@ function stripEmphasis(text) {
 
 function slugify(heading) {
   // Markdown replaces NUL with U+FFFD, so NUL-delimited indexes cannot collide with text.
-  const spans = [];
-  let plain = replaceCodeSpans(heading.replaceAll("\0", "\uFFFD"), (span) => {
-    spans.push(span.replaceAll("`", ""));
-    return `\0${spans.length - 1}\0`;
-  });
+  const literals = [];
+  function protect(text) {
+    literals.push(text);
+    return `\0${literals.length - 1}\0`;
+  }
+  let plain = replaceCodeSpans(heading.replaceAll("\0", "\uFFFD"), (span) =>
+    protect(span.replaceAll("`", "")),
+  );
+  // Consume paired backslashes so only an unpaired backslash escapes an underscore.
+  plain = plain.replace(/\\([\\_])/g, (_, literal) => protect(literal));
   let previous;
   do {
     previous = plain;
@@ -120,7 +125,7 @@ function slugify(heading) {
   } while (plain !== previous);
   plain = plain.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
   plain = stripEmphasis(plain)
-    .replace(/\0(\d+)\0/g, (_, index) => spans[index])
+    .replace(/\0(\d+)\0/g, (_, index) => literals[index])
     .trim()
     .toLowerCase();
   return plain.replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, "").replace(/ /g, "-");
