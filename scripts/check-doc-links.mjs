@@ -21,6 +21,12 @@ function replaceCodeSpans(line, replace) {
   let out = "";
   let i = 0;
   while (i < line.length) {
+    // Escapes apply before a code span opens. Inside it, backslashes are literal.
+    if (line[i] === "\\" && i + 1 < line.length) {
+      out += line.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
     if (line[i] !== "`") {
       out += line[i];
       i += 1;
@@ -101,19 +107,20 @@ function stripEmphasis(text) {
 }
 
 function slugify(heading) {
-  // Drop punctuation inside code before it can be parsed as a tag or link.
-  let plain = replaceCodeSpans(heading, (span) => span.replace(/[<>[\]()]/g, ""));
+  // Markdown replaces NUL with U+FFFD, so NUL-delimited indexes cannot collide with text.
+  const spans = [];
+  let plain = replaceCodeSpans(heading.replaceAll("\0", "\uFFFD"), (span) => {
+    spans.push(span.replaceAll("`", ""));
+    return `\0${spans.length - 1}\0`;
+  });
   let previous;
   do {
     previous = plain;
     plain = plain.replace(/<[^>]*>/g, "");
   } while (plain !== previous);
   plain = plain.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
-  // Emphasis applies outside code spans only; code content is literal.
-  const parts = plain.split(/(`+[^`]*`+)/);
-  plain = parts
-    .map((part, index) => (index % 2 === 1 ? part.replace(/`/g, "") : stripEmphasis(part)))
-    .join("")
+  plain = stripEmphasis(plain)
+    .replace(/\0(\d+)\0/g, (_, index) => spans[index])
     .trim()
     .toLowerCase();
   return plain.replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, "").replace(/ /g, "-");
