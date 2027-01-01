@@ -17,8 +17,7 @@ const EXCLUDED_PREFIXES = ["skills/", "node_modules/", ".tickets/"];
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
-/** Replace code spans (matching backtick run length) with spaces. */
-function maskCodeSpans(line) {
+function replaceCodeSpans(line, replace) {
   let out = "";
   let i = 0;
   while (i < line.length) {
@@ -48,11 +47,15 @@ function maskCodeSpans(line) {
       out += line.slice(i, end);
       i = end;
     } else {
-      out += " ".repeat(close - i);
+      out += replace(line.slice(i, close));
       i = close;
     }
   }
   return out;
+}
+
+function maskCodeSpans(line) {
+  return replaceCodeSpans(line, (span) => " ".repeat(span.length));
 }
 
 /** Remove fenced code blocks and inline code spans, keeping line numbers. */
@@ -98,7 +101,8 @@ function stripEmphasis(text) {
 }
 
 function slugify(heading) {
-  let plain = heading;
+  // Drop punctuation inside code before it can be parsed as a tag or link.
+  let plain = replaceCodeSpans(heading, (span) => span.replace(/[<>[\]()]/g, ""));
   let previous;
   do {
     previous = plain;
