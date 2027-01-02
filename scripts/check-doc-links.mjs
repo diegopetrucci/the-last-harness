@@ -53,7 +53,7 @@ function replaceCodeSpans(line, replace) {
       out += line.slice(i, end);
       i = end;
     } else {
-      out += replace(line.slice(i, close));
+      out += replace(line.slice(i, close), run);
       i = close;
     }
   }
@@ -113,9 +113,11 @@ function slugify(heading) {
     literals.push(text);
     return `\0${literals.length - 1}\0`;
   }
-  let plain = replaceCodeSpans(heading.replaceAll("\0", "\uFFFD"), (span) =>
-    protect(span.replaceAll("`", "")),
-  );
+  let plain = replaceCodeSpans(heading.replaceAll("\0", "\uFFFD"), (span, run) => {
+    const code = span.slice(run, -run);
+    const padded = code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code);
+    return protect(padded ? code.slice(1, -1) : code);
+  });
   // Consume paired backslashes so only an unpaired backslash escapes an underscore.
   plain = plain.replace(/\\([\\_])/g, (_, literal) => protect(literal));
   let previous;
