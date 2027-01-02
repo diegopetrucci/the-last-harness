@@ -81,6 +81,22 @@ test("punctuation-only code spans leave surrounding emphasis outside code", () =
   assert.deepEqual(problems, ['guide.md:1: missing anchor "#_word_" in guide.md']);
 });
 
+test("heading anchors strip one pair of padding spaces from nonblank code spans", () => {
+  const problems = check({
+    "guide.md": [
+      "[padded](#run-tlh-now) [duplicate](#run-tlh-now-1)",
+      "[invalid](#run--tlh--now)",
+      "[extra](#use--x--here) [one side](#use--y-here) [blank](#a---b)",
+      "# Run `` `tlh` `` now",
+      "# Run tlh now",
+      "# Use `  x  ` here",
+      "# Use ` y` here",
+      "# A`   `B",
+    ].join("\n"),
+  });
+  assert.deepEqual(problems, ['guide.md:2: missing anchor "#run--tlh--now" in guide.md']);
+});
+
 test("escaped underscores cannot open or close emphasis around inline code", () => {
   const problems = check({
     "guide.md": [
