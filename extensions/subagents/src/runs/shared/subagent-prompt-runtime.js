@@ -295,6 +295,13 @@ export default function registerSubagentPromptRuntime(pi) {
             : "";
     };
     pi.on("session_start", handleSessionStart);
+    let agentRunActive = false;
+    pi.on("agent_start", () => {
+        agentRunActive = true;
+    });
+    pi.on("agent_end", () => {
+        agentRunActive = false;
+    });
     pi.on("session_compact", (event, ctx) => {
         if (!tkTicketIdSnapshot)
             return;
@@ -303,7 +310,7 @@ export default function registerSubagentPromptRuntime(pi) {
             customType: "tlh-developer-scope-reminder",
             content: formatDeveloperCompactionReminder(tkTicketIdSnapshot, approvedBody),
             display: true,
-        }, { deliverAs: event.willRetry ? "steer" : "nextTurn" });
+        }, { deliverAs: event.willRetry || agentRunActive ? "steer" : "nextTurn" });
     });
     pi.on("before_agent_start", (event) => {
         const projectInheritance = readBooleanEnv(SUBAGENT_INHERIT_PROJECT_CONTEXT_ENV) ?? true;

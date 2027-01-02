@@ -367,13 +367,20 @@ type PromptRuntimeHandler = (
   event: unknown,
   ctx: ReturnType<typeof makeMinimalCtx>,
 ) => TestEventResult;
-type PromptRuntimeEventName = TestEventName | "session_compact" | "session_compact_failed";
+type PromptRuntimeEventName =
+  | TestEventName
+  | "agent_start"
+  | "agent_end"
+  | "session_compact"
+  | "session_compact_failed";
 
 type PromptRuntimeHandlers = {
   beforeAgentStart: PromptRuntimeHandler;
   sessionStart: (ctx: ReturnType<typeof makeMinimalCtx>) => TestEventResult;
   sessionCompact: PromptRuntimeHandler;
   sessionCompactFailed?: PromptRuntimeHandler;
+  agentStart: () => TestEventResult;
+  agentEnd: () => TestEventResult;
 };
 
 function isPromptRuntimeHandler(value: unknown): value is PromptRuntimeHandler {
@@ -388,6 +395,8 @@ function registerPromptRuntimeHandlers(
   extensionApi.on = ((event: string, handler: unknown) => {
     if (
       (event as PromptRuntimeEventName) !== "before_agent_start" &&
+      (event as PromptRuntimeEventName) !== "agent_start" &&
+      (event as PromptRuntimeEventName) !== "agent_end" &&
       (event as PromptRuntimeEventName) !== "session_start" &&
       (event as PromptRuntimeEventName) !== "session_compact" &&
       (event as PromptRuntimeEventName) !== "session_compact_failed"
@@ -405,6 +414,10 @@ function registerPromptRuntimeHandlers(
   const beforeAgentStart = handlers.get("before_agent_start");
   const sessionStart = handlers.get("session_start");
   const sessionCompact = handlers.get("session_compact");
+  const agentStart = handlers.get("agent_start");
+  const agentEnd = handlers.get("agent_end");
+  assert.ok(agentStart, "agent_start handler should be registered");
+  assert.ok(agentEnd, "agent_end handler should be registered");
   assert.ok(beforeAgentStart, "before_agent_start handler should be registered");
   assert.ok(sessionStart, "session_start handler should be registered");
   assert.ok(sessionCompact, "session_compact handler should be registered");
@@ -413,6 +426,8 @@ function registerPromptRuntimeHandlers(
     sessionStart: (ctx) => sessionStart({}, ctx),
     sessionCompact,
     sessionCompactFailed: handlers.get("session_compact_failed"),
+    agentStart: () => agentStart({ type: "agent_start" }, makeMinimalCtx(process.cwd())),
+    agentEnd: () => agentEnd({ type: "agent_end", messages: [] }, makeMinimalCtx(process.cwd())),
   };
 }
 
@@ -1062,9 +1077,14 @@ describe("subagent prompt runtime", () => {
     t.after(() => fs.rmSync(fixture.root, { recursive: true, force: true }));
 
     for (const testCase of [
-      { reason: "threshold" as const, willRetry: false, deliverAs: "nextTurn" as const },
-      { reason: "overflow" as const, willRetry: true, deliverAs: "steer" as const },
-    ]) {
+      // Outside a run: before a prompt, or after the final response.
+      { reason: "threshold", willRetry: false, run: "idle", deliverAs: "nextTurn" },
+      { reason: "threshold", willRetry: false, run: "ended", deliverAs: "nextTurn" },
+      // Between tool turns of an active run, which no later prompt would drain.
+      { reason: "threshold", willRetry: false, run: "active", deliverAs: "steer" },
+      { reason: "overflow", willRetry: true, run: "idle", deliverAs: "steer" },
+      { reason: "overflow", willRetry: true, run: "active", deliverAs: "steer" },
+    ] as const) {
       const sent: Array<{
         message: Parameters<ExtensionAPI["sendMessage"]>[0];
         options: Parameters<ExtensionAPI["sendMessage"]>[1];
@@ -1080,11 +1100,12 @@ describe("subagent prompt runtime", () => {
           const ctx = makeCtxWithHistory(fixture.cwd, [APPROVED_TICKET_PROMPT]);
           await handlers.sessionStart(ctx);
           process.env[SUBAGENT_TK_TICKET_ID_ENV] = "tlhf-other";
+          if (testCase.run !== "idle") await handlers.agentStart();
+          if (testCase.run === "ended") await handlers.agentEnd();
 
-          // Pi emits session_compact only after a successful compaction. A
-          // non-retry compaction defers delivery to the next real prompt;
-          // overflow retry already has a guaranteed continuation.
-          handlers.sessionCompact({ type: "session_compact", ...testCase }, ctx);
+          // Pi emits session_compact only after a successful compaction.
+          const { reason, willRetry } = testCase;
+          handlers.sessionCompact({ type: "session_compact", reason, willRetry }, ctx);
 
           assert.equal(sent.length, 1);
           const reminder = sent[0];
