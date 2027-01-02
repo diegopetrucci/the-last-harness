@@ -20,7 +20,7 @@
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { normalizeComparableCwd } from "./utils.ts";
-import { shortenPath } from "./formatters.ts";
+import { formatPathFromCwd } from "../../../shared/display-path.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -246,29 +246,6 @@ function runGitForCwd(
 }
 
 // ---------------------------------------------------------------------------
-// Display path helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Build a display path for the child cwd relative to the parent cwd.
- * Both arguments must be normalized (resolved, no trailing slashes or `..`
- * segments) so that `path.relative` cannot produce an odd result from raw
- * caller input.
- */
-function buildDisplayPath(normalizedChild: string, normalizedParent: string): string {
-  // Use relative path when the child cwd is underneath the parent.
-  const rel = path.relative(normalizedParent, normalizedChild);
-  // path.relative returns a string starting with ".." when the target is not
-  // a descendant. A relative path with no leading ".." is always a descendant.
-  if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
-    return rel;
-  }
-  // Home-shorten the absolute path using the shared formatter so display is
-  // consistent with every other TUI line.
-  return shortenPath(normalizedChild);
-}
-
-// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
@@ -320,7 +297,7 @@ export function captureChildLocationSnapshot(
 
   // Compute display path from normalized paths so trailing slashes or ".."
   // segments in the raw caller arguments cannot produce an odd relative path.
-  const displayPath = buildDisplayPath(normalizedChild, normalizedParent);
+  const displayPath = formatPathFromCwd(normalizedParent, normalizedChild);
   const snapshot: ChildLocationSnapshot = { childCwd, displayPath };
 
   // If either cwd contains CR or LF, git's line-oriented output would be

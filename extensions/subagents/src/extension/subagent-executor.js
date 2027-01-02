@@ -1,4 +1,5 @@
 // Generated from extensions/subagents/src/extension/subagent-executor.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { projectAgentModelResolver } from "../../../shared/project-agent-model.js";
 import { isBundledDeveloperName } from "../../../shared/project-agent-provenance.js";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
@@ -43,27 +44,18 @@ function buildParallelModeError(message) {
 function resolveRequestedCwd(runtimeCwd, requestedCwd) {
     return requestedCwd ? path.resolve(runtimeCwd, requestedCwd) : runtimeCwd;
 }
-function hasExplicitProjectModel(target) {
-    if (!isRecordValue(target))
-        return false;
-    const model = target.model;
-    if (typeof model !== "string")
-        return false;
-    const normalized = model.trim();
-    return normalized.length > 0 && normalized !== "inherit";
-}
 function applyProjectAgentOpenRouterModel(params, identities, currentModel) {
-    if (!identities?.length || currentModel?.provider !== "openrouter")
+    if (!identities?.length)
         return params;
-    const projectTargets = new Set(identities.map((identity) => `embedded.${identity.slug}`));
+    const resolveModel = projectAgentModelResolver(identities.map((identity) => `embedded.${identity.slug}`), currentModel);
+    if (!resolveModel)
+        return params;
     const apply = (target) => {
-        if (!isRecordValue(target) ||
-            typeof target.agent !== "string" ||
-            !projectTargets.has(target.agent.trim()) ||
-            hasExplicitProjectModel(target)) {
+        if (!isRecordValue(target))
             return;
-        }
-        target.model = `${currentModel.provider}/${currentModel.id}`;
+        const model = resolveModel(target.agent, target.model);
+        if (model)
+            target.model = model;
     };
     const next = { ...params };
     apply(next);
@@ -239,7 +231,7 @@ function prepareTicketBodies(params, effectiveCwd) {
     return ticketBodies.size > 0 ? { ticketBodies } : {};
 }
 async function runAsyncPath(data, deps) {
-    const { params, effectiveCwd, agents, ctx, shareEnabled, sessionRoot, sessionFileForTask, artifactConfig, artifactsDir, awaited, controlConfig, ticketBodies, ticketFreePromptVariantEnabled, } = data;
+    const { params, effectiveCwd, agents, ctx, shareEnabled, sessionRoot, sessionFileForIndex, artifactConfig, artifactsDir, awaited, controlConfig, ticketBodies, ticketFreePromptVariantEnabled, } = data;
     const hasTasks = (params.tasks?.length ?? 0) > 0;
     const hasSingle = !hasTasks && Boolean(params.agent);
     if (hasTasks && params.tasks) {
@@ -321,7 +313,7 @@ async function runAsyncPath(data, deps) {
                 artifactConfig,
                 shareEnabled,
                 sessionRoot,
-                sessionFilesByFlatIndex: params.tasks.map((task, index) => sessionFileForTask(task.agent, index)),
+                sessionFilesByFlatIndex: params.tasks.map((_, index) => sessionFileForIndex(index)),
                 controlConfig,
                 projectAgentIdentities: data.projectAgentIdentities,
                 ticketBodies,
@@ -376,7 +368,7 @@ async function runAsyncPath(data, deps) {
                 artifactConfig,
                 shareEnabled,
                 sessionRoot,
-                sessionFile: sessionFileForTask(params.agent, 0),
+                sessionFile: sessionFileForIndex(0),
                 skills,
                 output: effectiveOutput,
                 outputMode: effectiveOutputMode,
@@ -793,9 +785,6 @@ export function createSubagentExecutor(deps) {
             const message = error instanceof Error ? error.message : String(error);
             return toExecutionErrorResult(effectiveParams, new Error(`Failed to create session directory '${sessionRoot}': ${message}`));
         }
-        const sessionDirForIndex = (idx) => path.join(sessionRoot, `run-${idx ?? 0}`);
-        const childSessionFileForTask = (_agentName, idx) => path.join(sessionDirForIndex(idx), "session.jsonl");
-        const childSessionFileForIndex = (idx) => path.join(sessionDirForIndex(idx), "session.jsonl");
         const onUpdateWithContext = onUpdate;
         const execData = {
             params: effectiveParams,
@@ -811,9 +800,7 @@ export function createSubagentExecutor(deps) {
             runId,
             shareEnabled,
             sessionRoot,
-            sessionDirForIndex,
-            sessionFileForIndex: childSessionFileForIndex,
-            sessionFileForTask: childSessionFileForTask,
+            sessionFileForIndex: (index) => path.join(sessionRoot, `run-${index}`, "session.jsonl"),
             artifactConfig,
             artifactsDir,
             controlConfig,

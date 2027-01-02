@@ -5,7 +5,7 @@ import { closeSync, constants, existsSync, fchmodSync, lstatSync, mkdirSync, mkd
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
-import { DEFAULT_GNOSIS_REPO, DEFAULT_GNOSIS_VERSION, assignOptionValue, downloadHelperAsset, gnosisDefaults, sha256File, backupPathWithTimestamp, fetchHelperAsset, expandHomePath, readJsonFile, resolveTlhAgentDir, } from "./lib/tlh-install-utils.mjs";
+import { DEFAULT_GNOSIS_REPO, DEFAULT_GNOSIS_VERSION, assignOptionValue, downloadHelperAsset, gnosisDefaults, gnosisInstallSkippedByEnv, sha256File, backupPathWithTimestamp, fetchHelperAsset, expandHomePath, readJsonFile, resolveTlhAgentDir, } from "./lib/tlh-install-utils.mjs";
 import { commitSettings, SettingsConflictError, settingsSnapshotText, snapshotSettings, } from "./lib/tlh-settings-cas.mjs";
 const VALIDATION_TIMEOUT_MS = 5_000;
 function usage() {
@@ -489,10 +489,6 @@ function detailLog(args, message) {
     if (!args.quiet && args.detail)
         console.error(message);
 }
-function gnosisInstallSkippedByEnv() {
-    const value = process.env.TLH_SKIP_GNOSIS_INSTALL;
-    return value === "1" || value?.toLowerCase() === "true" || value?.toLowerCase() === "yes";
-}
 function isJsonObject(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -579,7 +575,7 @@ function recordGnosisVersion(settingsPath, version, sha256) {
     }
 }
 async function commandConfigureInstall(args, agentDir) {
-    if (gnosisInstallSkippedByEnv()) {
+    if (gnosisInstallSkippedByEnv(process.env)) {
         console.log("Gnosis integration: skipped (TLH_SKIP_GNOSIS_INSTALL is set)");
         return;
     }

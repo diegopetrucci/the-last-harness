@@ -5,12 +5,13 @@
  * never opens session files, async artifacts, or run-history.jsonl itself.
  */
 
-import { analysisToolName } from "./subagent-analysis-parser.mjs";
 import { aggregateCoverage, type ScanCoverage } from "./session-analysis-coverage.mjs";
 import type { SessionScanResult } from "./session-analysis.mjs";
 import {
   SUBAGENT_ACTIONS,
   TARGETING_ACTIONS,
+  analysisToolName,
+  detailsIndicateAsync,
   finiteNonNegativeNumber,
   hasOwn,
   isObject,
@@ -146,14 +147,6 @@ function extractRunIdFromDetails(details: Record<string, unknown> | undefined): 
   if (!details) return undefined;
   return safeRunId(details.runId) ?? safeRunId(details.asyncId);
 }
-function detailsIndicateAsync(details: Record<string, unknown>): boolean {
-  return (
-    details.asyncId !== undefined ||
-    details.asyncDir !== undefined ||
-    details.asyncReference === true
-  );
-}
-
 function addLaunchRoleHints(run: MutableRun, operation: ParsedCallOperation): void {
   for (const role of operation.roles) run.roles.add(role);
 }

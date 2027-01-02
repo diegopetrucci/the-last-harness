@@ -785,6 +785,14 @@ export function parsedCallOperation(item: Record<string, unknown>): ParsedCallOp
   };
 }
 
+export function detailsIndicateAsync(details: Record<string, unknown>): boolean {
+  return (
+    details.asyncId !== undefined ||
+    details.asyncDir !== undefined ||
+    details.asyncReference === true
+  );
+}
+
 export function messageText(value: unknown): string | undefined {
   if (typeof value === "string") return value;
   if (!Array.isArray(value)) return undefined;
@@ -850,9 +858,7 @@ export function parseSubagentControlEvent(
   const source =
     details.source === "foreground" || details.source === "async"
       ? details.source
-      : details.asyncId !== undefined ||
-          details.asyncDir !== undefined ||
-          details.asyncReference === true
+      : detailsIndicateAsync(details)
         ? "async"
         : "unknown";
   return parseDirectSubagentControlEvent(details.event, source);

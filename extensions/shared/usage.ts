@@ -9,40 +9,47 @@ function counter(value: unknown): number | undefined {
   return number !== undefined && number >= 0 ? number : undefined;
 }
 
-type UsageFields = {
-  input?: unknown;
-  inputTokens?: unknown;
-  output?: unknown;
-  outputTokens?: unknown;
-  cacheRead?: unknown;
-  cacheReadTokens?: unknown;
-  cache_read_input_tokens?: unknown;
-  cacheReadInputTokens?: unknown;
-  cacheWrite?: unknown;
-  cacheWriteTokens?: unknown;
-  cache_creation_input_tokens?: unknown;
-  cacheWriteInputTokens?: unknown;
-  cost?: unknown;
-  costUsd?: unknown;
-};
+const tokenAliases = {
+  input: ["input", "inputTokens"],
+  output: ["output", "outputTokens"],
+  cacheRead: ["cacheRead", "cacheReadTokens", "cache_read_input_tokens", "cacheReadInputTokens"],
+  cacheWrite: [
+    "cacheWrite",
+    "cacheWriteTokens",
+    "cache_creation_input_tokens",
+    "cacheWriteInputTokens",
+  ],
+} as const;
+
+const tokenFields = Object.values(tokenAliases).flat();
+type TokenField = (typeof tokenFields)[number];
+type UsageFields = Partial<Record<TokenField | "cost" | "costUsd", unknown>>;
+
+export function hasUsageFields(value: Record<string, unknown>): boolean {
+  return (
+    tokenFields.some((key) => key in value) ||
+    "total" in value ||
+    "totalTokens" in value ||
+    "cost" in value ||
+    "costUsd" in value
+  );
+}
 
 /** Prefer current Pi counters, including zero, before trying persisted aliases. */
+function readCounter(value: UsageFields, aliases: readonly TokenField[]): number {
+  for (const key of aliases) {
+    const count = counter(value[key]);
+    if (count !== undefined) return count;
+  }
+  return 0;
+}
+
 export function usageTokens(value: UsageFields) {
   return {
-    input: counter(value.input) ?? counter(value.inputTokens) ?? 0,
-    output: counter(value.output) ?? counter(value.outputTokens) ?? 0,
-    cacheRead:
-      counter(value.cacheRead) ??
-      counter(value.cacheReadTokens) ??
-      counter(value.cache_read_input_tokens) ??
-      counter(value.cacheReadInputTokens) ??
-      0,
-    cacheWrite:
-      counter(value.cacheWrite) ??
-      counter(value.cacheWriteTokens) ??
-      counter(value.cache_creation_input_tokens) ??
-      counter(value.cacheWriteInputTokens) ??
-      0,
+    input: readCounter(value, tokenAliases.input),
+    output: readCounter(value, tokenAliases.output),
+    cacheRead: readCounter(value, tokenAliases.cacheRead),
+    cacheWrite: readCounter(value, tokenAliases.cacheWrite),
   };
 }
 

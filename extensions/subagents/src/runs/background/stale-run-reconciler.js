@@ -1,6 +1,7 @@
 // Generated from extensions/subagents/src/runs/background/stale-run-reconciler.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { asyncEventsPath } from "../../../../shared/subagent-temp-root.js";
 import { RESULTS_DIR } from "../../shared/types.js";
 import { readStatus } from "../../shared/utils.js";
 import { writeAtomicJson } from "../../shared/atomic-json.js";
@@ -159,7 +160,7 @@ function commitStaleFailure(asyncDir, observed, resultPath, now, message, guard)
         }
         catch {
         }
-    appendRepairEvent(path.join(asyncDir, "events.jsonl"), {
+    appendRepairEvent(asyncEventsPath(asyncDir), {
         type: "subagent.run.repaired_stale",
         ts: now,
         runId: committed.runId,
@@ -341,7 +342,7 @@ function repairStatusFromResult(asyncDir, observed, resultPath, now) {
         const latest = safeStatus(asyncDir);
         return { status: latest ?? observed, repaired: false, resultPath };
     }
-    appendRepairEvent(path.join(asyncDir, "events.jsonl"), {
+    appendRepairEvent(asyncEventsPath(asyncDir), {
         type: "subagent.run.repaired_stale",
         ts: now,
         runId: committed.runId,

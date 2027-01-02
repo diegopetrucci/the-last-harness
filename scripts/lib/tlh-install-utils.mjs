@@ -8,6 +8,9 @@ import { isValidUpdateTrack, pathIsProtectedPiConfig as pathIsInNormalPiConfig, 
 export const DEFAULT_REPO = "diegopetrucci/the-last-harness";
 export const DEFAULT_GNOSIS_REPO = "skorokithakis/gnosis";
 export const DEFAULT_GNOSIS_VERSION = "0.5.5";
+export function gnosisInstallSkippedByEnv(env) {
+    return ["1", "true", "yes"].includes(env?.TLH_SKIP_GNOSIS_INSTALL?.toLowerCase() ?? "");
+}
 export function gnosisDefaults(env = process.env) {
     return {
         gnosisRepo: env.TLH_GNOSIS_REPO || DEFAULT_GNOSIS_REPO,

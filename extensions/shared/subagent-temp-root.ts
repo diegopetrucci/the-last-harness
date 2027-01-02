@@ -71,3 +71,11 @@ export function resolveTempRootDir(options?: TempRootResolverOptions): string {
   }
   return path.join(os.tmpdir(), `pi-subagents-${resolveTempScopeId(options)}`);
 }
+
+export function asyncRunsDir(tempRoot = resolveTempRootDir()): string {
+  return path.join(tempRoot, "async-subagent-runs");
+}
+
+export function asyncEventsPath(asyncDir: string): string {
+  return path.join(asyncDir, "events.jsonl");
+}

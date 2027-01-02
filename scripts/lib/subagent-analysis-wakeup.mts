@@ -1,4 +1,3 @@
-import { analysisToolName } from "./subagent-analysis-parser.mjs";
 import { createHash } from "node:crypto";
 import type { SessionScanResult } from "./session-analysis.mjs";
 import {
@@ -8,6 +7,8 @@ import {
   SUBAGENT_CONTROL_TYPE,
   SUBAGENT_NOTIFY_TYPE,
   TARGETING_ACTIONS,
+  analysisToolName,
+  detailsIndicateAsync,
   controlSourceKey,
   hasOwn,
   isCompletionBatchCandidate,
@@ -15,6 +16,7 @@ import {
   isLegacyControlText,
   isObject,
   MAX_COMPLETION_BATCH_STATES,
+  messageText,
   parseCompletionBatchDetails,
   parseDirectSubagentControlEvent,
   parseLegacyUsage,
@@ -249,14 +251,6 @@ function registerSource(
     else context.counters.wakeupsMissingNudge++;
   }
   state.pendingSource = source;
-}
-
-function detailsIndicateAsync(details: Record<string, unknown>): boolean {
-  return (
-    details.asyncId !== undefined ||
-    details.asyncDir !== undefined ||
-    details.asyncReference === true
-  );
 }
 
 function extractRunIdFromDetails(
@@ -1032,17 +1026,6 @@ function processWakeupEntry(
   }
   if (message.role === "user") processOrdinaryUserMessage(context, state);
   else if (message.role === "assistant") processAssistantMessage(context, state, message);
-}
-
-function messageText(value: unknown): string | undefined {
-  if (typeof value === "string") return value;
-  if (!Array.isArray(value)) return undefined;
-  const parts: string[] = [];
-  for (const item of value) {
-    if (!isObject(item) || item.type !== "text" || typeof item.text !== "string") return undefined;
-    parts.push(item.text);
-  }
-  return parts.join("");
 }
 
 export function analyzeWakeupsForScan(

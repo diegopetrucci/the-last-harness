@@ -16,7 +16,13 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
-import { gitCheckoutIo, listBackupRefs, runCommand } from "./install-git-test-helpers.mjs";
+import {
+  addPackageJsonToCheckout,
+  createManagedGitCheckout,
+  gitCheckoutIo,
+  listBackupRefs,
+  runGit,
+} from "./install-git-test-helpers.mjs";
 
 import {
   captureCommand,
@@ -74,35 +80,6 @@ test("captured failures prefer child output and preserve each caller's display f
     { message: "out\nerr" },
   );
 });
-
-function runGit(args, options = {}) {
-  return runCommand("git", args, options);
-}
-
-function createManagedGitCheckout(t) {
-  const root = tempFixture(t);
-  const agentDir = join(root, "agent");
-  const seedDir = join(root, "seed");
-  const originDir = join(root, "origin.git");
-  const targetDir = join(agentDir, "git", "github.com", "owner", "repo");
-
-  mkdirSync(seedDir, { recursive: true });
-  runGit(["init", seedDir]);
-  runGit(["-C", seedDir, "checkout", "-b", "main"]);
-  runGit(["-C", seedDir, "config", "user.email", "tests@example.com"]);
-  runGit(["-C", seedDir, "config", "user.name", "TLH Tests"]);
-  writeFileSync(join(seedDir, ".gitignore"), "build/\n");
-  writeFileSync(join(seedDir, "tracked.txt"), "tracked v1\n");
-  runGit(["-C", seedDir, "add", "."]);
-  runGit(["-C", seedDir, "commit", "-m", "initial"]);
-  runGit(["clone", "--bare", seedDir, originDir]);
-  mkdirSync(join(agentDir, "git", "github.com", "owner"), { recursive: true });
-  runGit(["clone", originDir, targetDir]);
-  runGit(["-C", targetDir, "config", "user.email", "tests@example.com"]);
-  runGit(["-C", targetDir, "config", "user.name", "TLH Tests"]);
-
-  return { root, agentDir, originDir, targetDir };
-}
 
 function checkoutOptions(targetDir, originDir, extra = {}) {
   return {
@@ -180,16 +157,11 @@ function observeRestoreTempPaths(run) {
 }
 
 function addDependencyPackage(targetDir, originDir, dependencies = { "some-dep": "^1.0.0" }) {
-  runGit(["-C", targetDir, "config", "user.email", "tests@example.com"]);
-  runGit(["-C", targetDir, "config", "user.name", "TLH Tests"]);
-  writeFileSync(join(targetDir, ".gitignore"), "node_modules/\n");
-  writeFileSync(
-    join(targetDir, "package.json"),
-    `${JSON.stringify({ name: "test-pkg", version: "1.0.0", dependencies })}\n`,
-  );
-  runGit(["-C", targetDir, "add", ".gitignore", "package.json"]);
-  runGit(["-C", targetDir, "commit", "-m", "add package manifest"]);
-  runGit(["-C", targetDir, "push", originDir, "HEAD:main"]);
+  addPackageJsonToCheckout(targetDir, originDir, {
+    fields: { dependencies },
+    gitignore: "node_modules/\n",
+    message: "add package manifest",
+  });
 }
 
 function checkoutIndexPath(targetDir) {
@@ -434,11 +406,13 @@ test("finalization trusts Pi-selected HEAD instead of stale tags or FETCH_HEAD",
 });
 
 test("alternate and separate Git directories keep the real index untouched", (t) => {
-  const { root, agentDir, originDir, targetDir } = createManagedGitCheckout(t);
-  rmSync(targetDir, { recursive: true, force: true });
-  const separateGitDir = join(agentDir, "git-metadata", "repo.git");
-  mkdirSync(dirname(separateGitDir), { recursive: true });
-  runGit(["clone", "--separate-git-dir", separateGitDir, originDir, targetDir]);
+  const {
+    root,
+    agentDir,
+    originDir,
+    targetDir,
+    gitDir: separateGitDir,
+  } = createManagedGitCheckout(t, { separateGitDir: true });
   assert.equal(lstatSync(join(targetDir, ".git")).isFile(), true);
 
   const indexPath = realGitPath(
@@ -899,11 +873,12 @@ test("managed checkout preserves a pre-Pi missing real index", (t) => {
 });
 
 test("managed checkout restores an index in a separate Git directory", (t) => {
-  const { agentDir, originDir, targetDir } = createManagedGitCheckout(t);
-  rmSync(targetDir, { recursive: true, force: true });
-  const separateGitDir = join(agentDir, "git-metadata", "repo.git");
-  mkdirSync(dirname(separateGitDir), { recursive: true });
-  runGit(["clone", "--separate-git-dir", separateGitDir, originDir, targetDir]);
+  const {
+    agentDir,
+    originDir,
+    targetDir,
+    gitDir: separateGitDir,
+  } = createManagedGitCheckout(t, { separateGitDir: true });
   addDependencyPackage(targetDir, originDir);
   const indexPath = checkoutIndexPath(targetDir);
   chmodSync(indexPath, 0o600);

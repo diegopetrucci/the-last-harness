@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { homedir, hostname } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 export const DEFAULT_VALID_UPDATE_TRACKS = Object.freeze([
     "latest-release",
@@ -41,6 +41,39 @@ export function stripTrailingSlashes(path) {
         result = result.slice(0, -1);
     }
     return result;
+}
+function realpathIfPossible(path) {
+    try {
+        return realpathSync(path);
+    }
+    catch {
+        return undefined;
+    }
+}
+/** The standalone recovery launcher mirrors this filter. See the parity test in tlh-update.test.mjs. */
+export function sanitizedHelperPath(pathValue, agentDir) {
+    if (pathValue === undefined)
+        return "";
+    const cwd = resolve(process.cwd());
+    const cwdRealpath = realpathIfPossible(cwd);
+    const managedBin = resolve(agentDir, "bin");
+    const managedBinRealpath = realpathIfPossible(managedBin);
+    return String(pathValue)
+        .split(delimiter)
+        .filter((entry) => {
+        if (!entry)
+            return false;
+        const resolvedEntry = resolve(entry);
+        if (resolvedEntry === cwd || resolvedEntry === managedBin)
+            return false;
+        const entryRealpath = realpathIfPossible(resolvedEntry);
+        if (entryRealpath && cwdRealpath && entryRealpath === cwdRealpath)
+            return false;
+        if (entryRealpath && managedBinRealpath && entryRealpath === managedBinRealpath)
+            return false;
+        return true;
+    })
+        .join(delimiter);
 }
 export function realpathForCompare(path) {
     const resolved = resolve(path);

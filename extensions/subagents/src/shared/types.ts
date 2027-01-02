@@ -4,7 +4,7 @@
 
 import type { AcceptanceLedgerStatus } from "./telemetry-contract.ts";
 import * as path from "node:path";
-import { resolveTempRootDir } from "../../../shared/subagent-temp-root.ts";
+import { asyncRunsDir, resolveTempRootDir } from "../../../shared/subagent-temp-root.ts";
 import type { Message } from "@earendil-works/pi-ai";
 import type { FSWatcher } from "node:fs";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -955,7 +955,7 @@ export { resolveTempRootDir };
 
 export const TEMP_ROOT_DIR = resolveTempRootDir();
 export const RESULTS_DIR = path.join(TEMP_ROOT_DIR, "async-subagent-results");
-export const ASYNC_DIR = path.join(TEMP_ROOT_DIR, "async-subagent-runs");
+export const ASYNC_DIR = asyncRunsDir(TEMP_ROOT_DIR);
 export const FINISHED_RUNS_PATH = path.join(TEMP_ROOT_DIR, "async-subagent-finished-runs.json");
 export const TEMP_ARTIFACTS_DIR = path.join(TEMP_ROOT_DIR, "artifacts");
 export const WIDGET_KEY = "subagent-async";

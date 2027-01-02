@@ -1,3 +1,4 @@
+import { projectAgentModelResolver } from "../../../shared/project-agent-model.ts";
 import { isBundledDeveloperName } from "../../../shared/project-agent-provenance.ts";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
@@ -130,9 +131,7 @@ interface ExecutionContextData {
   runId: string;
   shareEnabled: boolean;
   sessionRoot: string;
-  sessionDirForIndex: (idx?: number) => string;
-  sessionFileForIndex: (idx?: number) => string | undefined;
-  sessionFileForTask: (agentName: string, idx?: number) => string | undefined;
+  sessionFileForIndex: (index: number) => string;
   artifactConfig: ResolvedArtifactConfig;
   artifactsDir: string;
   controlConfig: ResolvedControlConfig;
@@ -147,31 +146,21 @@ function resolveRequestedCwd(runtimeCwd: string, requestedCwd: string | undefine
   return requestedCwd ? path.resolve(runtimeCwd, requestedCwd) : runtimeCwd;
 }
 
-function hasExplicitProjectModel(target: unknown): boolean {
-  if (!isRecordValue(target)) return false;
-  const model = target.model;
-  if (typeof model !== "string") return false;
-  const normalized = model.trim();
-  return normalized.length > 0 && normalized !== "inherit";
-}
-
 function applyProjectAgentOpenRouterModel(
   params: SubagentParamsLike,
   identities: readonly ProjectAgentIdentity[] | undefined,
   currentModel: ExtensionContext["model"],
 ): SubagentParamsLike {
-  if (!identities?.length || currentModel?.provider !== "openrouter") return params;
-  const projectTargets = new Set(identities.map((identity) => `embedded.${identity.slug}`));
+  if (!identities?.length) return params;
+  const resolveModel = projectAgentModelResolver(
+    identities.map((identity) => `embedded.${identity.slug}`),
+    currentModel,
+  );
+  if (!resolveModel) return params;
   const apply = (target: unknown): void => {
-    if (
-      !isRecordValue(target) ||
-      typeof target.agent !== "string" ||
-      !projectTargets.has(target.agent.trim()) ||
-      hasExplicitProjectModel(target)
-    ) {
-      return;
-    }
-    target.model = `${currentModel.provider}/${currentModel.id}`;
+    if (!isRecordValue(target)) return;
+    const model = resolveModel(target.agent, target.model);
+    if (model) target.model = model;
   };
   const next = { ...params };
   apply(next);
@@ -382,7 +371,7 @@ async function runAsyncPath(
     ctx,
     shareEnabled,
     sessionRoot,
-    sessionFileForTask,
+    sessionFileForIndex,
     artifactConfig,
     artifactsDir,
     awaited,
@@ -481,9 +470,7 @@ async function runAsyncPath(
         artifactConfig,
         shareEnabled,
         sessionRoot,
-        sessionFilesByFlatIndex: params.tasks.map((task, index) =>
-          sessionFileForTask(task.agent, index),
-        ),
+        sessionFilesByFlatIndex: params.tasks.map((_, index) => sessionFileForIndex(index)),
         controlConfig,
         projectAgentIdentities: data.projectAgentIdentities,
         ticketBodies,
@@ -542,7 +529,7 @@ async function runAsyncPath(
         artifactConfig,
         shareEnabled,
         sessionRoot,
-        sessionFile: sessionFileForTask(params.agent!, 0),
+        sessionFile: sessionFileForIndex(0),
         skills,
         output: effectiveOutput,
         outputMode: effectiveOutputMode,
@@ -1079,12 +1066,6 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
         new Error(`Failed to create session directory '${sessionRoot}': ${message}`),
       );
     }
-    const sessionDirForIndex = (idx?: number) => path.join(sessionRoot, `run-${idx ?? 0}`);
-    const childSessionFileForTask = (_agentName: string, idx?: number) =>
-      path.join(sessionDirForIndex(idx), "session.jsonl");
-    const childSessionFileForIndex = (idx?: number) =>
-      path.join(sessionDirForIndex(idx), "session.jsonl");
-
     const onUpdateWithContext = onUpdate;
 
     const execData: ExecutionContextData = {
@@ -1101,9 +1082,7 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
       runId,
       shareEnabled,
       sessionRoot,
-      sessionDirForIndex,
-      sessionFileForIndex: childSessionFileForIndex,
-      sessionFileForTask: childSessionFileForTask,
+      sessionFileForIndex: (index) => path.join(sessionRoot, `run-${index}`, "session.jsonl"),
       artifactConfig,
       artifactsDir,
       controlConfig,

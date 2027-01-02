@@ -1,4 +1,5 @@
 // Generated from extensions/the-last-harness/primary-agent-runtime-delegation.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
+import { projectAgentModelResolver } from "../shared/project-agent-model.js";
 import { isRecord } from "./common.js";
 import { applyProviderAwareSubagentModels } from "./model-defaults.js";
 import { collectSubagentTargets, isEmbeddedSubagentTarget, } from "../the-last-harness-subagent-safety.mjs";
@@ -28,15 +29,6 @@ export function collectSubagentCallTargetsMatching(input, predicate) {
 function subagentCallTargetsMatching(input, predicate) {
     return collectSubagentCallTargetsMatching(input, predicate).length > 0;
 }
-function hasExplicitDispatchModel(target) {
-    if (!isRecord(target))
-        return false;
-    const model = target.model;
-    if (typeof model !== "string")
-        return false;
-    const normalized = model.trim();
-    return normalized.length > 0 && normalized !== "inherit";
-}
 export function applyProviderAwareModelsToNonProjectTargets(input, agents, availableModels, currentProvider, currentModel, options) {
     if (!isRecord(input))
         return;
@@ -54,17 +46,17 @@ export function applyProviderAwareModelsToNonProjectTargets(input, agents, avail
     }
 }
 export function applyOpenRouterModelToProjectTargets(input, projectTargets, currentModel) {
-    if (!isRecord(input) || currentModel?.provider !== "openrouter")
+    if (!isRecord(input))
         return;
-    const projectTargetSet = new Set(projectTargets);
+    const resolveModel = projectAgentModelResolver(projectTargets, currentModel);
+    if (!resolveModel)
+        return;
     const apply = (target) => {
-        if (!isRecord(target) ||
-            typeof target.agent !== "string" ||
-            !projectTargetSet.has(target.agent.trim()) ||
-            hasExplicitDispatchModel(target)) {
+        if (!isRecord(target))
             return;
-        }
-        target.model = `${currentModel.provider}/${currentModel.id}`;
+        const model = resolveModel(target.agent, target.model);
+        if (model)
+            target.model = model;
     };
     apply(input);
     if (Array.isArray(input.tasks)) {

@@ -2,7 +2,7 @@
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { normalizeComparableCwd } from "./utils.js";
-import { shortenPath } from "./formatters.js";
+import { formatPathFromCwd } from "../../../shared/display-path.js";
 export function parsePersistedChildLocationSnapshot(value) {
     if (value === undefined || value === null)
         return undefined;
@@ -88,13 +88,6 @@ function runGitForCwd(normalizedCwd, runner) {
     const { stdout, processError, exitStatus, stderr } = runner(normalizedCwd);
     return { ...parseGitRevParseOutput(stdout), processError, exitStatus, stderr };
 }
-function buildDisplayPath(normalizedChild, normalizedParent) {
-    const rel = path.relative(normalizedParent, normalizedChild);
-    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
-        return rel;
-    }
-    return shortenPath(normalizedChild);
-}
 function captureParentGitFacts(parentCwd, gitRunner = productionGitRunner) {
     const normalizedParent = normalizeComparableCwd(parentCwd);
     return { _rawInfo: runGitForCwd(normalizedParent, gitRunner) };
@@ -113,7 +106,7 @@ export function captureChildLocationSnapshot(parentCwd, childCwd, gitRunner = pr
     const normalizedChild = normalizeComparableCwd(childCwd);
     if (normalizedParent === normalizedChild)
         return undefined;
-    const displayPath = buildDisplayPath(normalizedChild, normalizedParent);
+    const displayPath = formatPathFromCwd(normalizedParent, normalizedChild);
     const snapshot = { childCwd, displayPath };
     if (/[\r\n]/.test(normalizedChild) || /[\r\n]/.test(normalizedParent)) {
         return snapshot;

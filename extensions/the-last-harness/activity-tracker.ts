@@ -7,7 +7,7 @@ import type {
   UIPromptKind,
 } from "@earendil-works/pi-coding-agent";
 import { SUBAGENT_CHILD_ENV } from "../shared/subagent-child-env.js";
-import { resolveTempRootDir } from "../shared/subagent-temp-root.js";
+import { asyncRunsDir } from "../shared/subagent-temp-root.js";
 import { TLH_EFFECTIVE_ACTIVITY_EVENT } from "../shared/tlh-effective-activity.js";
 import type { TlhEffectiveActivityPayload } from "../shared/tlh-effective-activity.js";
 import {
@@ -195,10 +195,6 @@ type RestoredJob = AsyncJobRecord &
   };
 type SessionJob = RestoredJob & SubagentAsyncRestoredJob;
 
-function resolveDefaultAsyncDir(): string {
-  return path.join(resolveTempRootDir(), "async-subagent-runs");
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -363,7 +359,7 @@ function readRestorableAsyncJob(
 export function createTlhEffectiveActivityTracker(
   options: TlhEffectiveActivityTrackerOptions = {},
 ): TlhEffectiveActivityTracker {
-  const asyncDir = options.asyncDir ?? resolveDefaultAsyncDir();
+  const asyncDir = options.asyncDir ?? asyncRunsDir();
   const now = options.now ?? Date.now;
   const setTimeoutImpl = options.setTimeout ?? setTimeout;
   const clearTimeoutImpl = options.clearTimeout ?? clearTimeout;

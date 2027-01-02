@@ -1,6 +1,7 @@
 // Generated from extensions/subagents/src/runs/background/async-job-tracker.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { asyncEventsPath } from "../../../../shared/subagent-temp-root.js";
 import { renderWidget, widgetPhraseSlotKey, widgetRenderKey } from "../../tui/render.js";
 import { formatControlNoticeMessage, parseControlEvent } from "../shared/subagent-control.js";
 import { normalizeSubagentRunMode, POLL_INTERVAL_MS, RESULTS_DIR, SUBAGENT_CONTROL_EVENT, SUBAGENT_ASYNC_RESTORED_EVENT, } from "../../shared/types.js";
@@ -31,7 +32,7 @@ export function createAsyncJobTracker(pi, state, asyncDirRoot, options = {}) {
         renderWidget(ctx, jobs, state.liveDetailController);
     };
     const restoredControlEventCursor = (asyncDir) => {
-        const eventsPath = path.join(asyncDir, "events.jsonl");
+        const eventsPath = asyncEventsPath(asyncDir);
         try {
             const stat = eventFs.statSync(eventsPath);
             let skippingOversizedLine = false;
@@ -137,7 +138,7 @@ export function createAsyncJobTracker(pi, state, asyncDirRoot, options = {}) {
         console.warn(message);
     };
     const emitNewControlEvents = (job) => {
-        const eventsPath = path.join(job.asyncDir, "events.jsonl");
+        const eventsPath = asyncEventsPath(job.asyncDir);
         let fd;
         try {
             fd = fs.openSync(eventsPath, "r");

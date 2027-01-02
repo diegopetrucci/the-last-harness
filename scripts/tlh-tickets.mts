@@ -26,6 +26,7 @@ import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { isDeepStrictEqual } from "node:util";
+import { sanitizedHelperPath } from "./lib/tlh-install-paths.mjs";
 
 import {
   downloadHelperAsset,
@@ -389,38 +390,11 @@ function hasTkCommandName(candidate: string): boolean {
   return candidate === "tk" || basename(candidate) === "tk";
 }
 
-function realpathIfPossible(path: string): string | undefined {
-  try {
-    return realpathSync(path);
-  } catch {
-    return undefined;
-  }
-}
-
-function sanitizedHelperPath(pathValue: string | undefined, agentDir: string): string {
-  const cwd = resolve(process.cwd());
-  const cwdRealpath = realpathIfPossible(cwd);
-  const managedBin = resolve(agentDir, "bin");
-  const managedBinRealpath = realpathIfPossible(managedBin);
-  const sanitizedPath = (pathValue === undefined ? [] : String(pathValue).split(delimiter))
-    .filter((entry) => {
-      if (!entry) return false;
-      const resolvedEntry = resolve(entry);
-      if (resolvedEntry === cwd || resolvedEntry === managedBin) return false;
-      const entryRealpath = realpathIfPossible(resolvedEntry);
-      if (entryRealpath && cwdRealpath && entryRealpath === cwdRealpath) return false;
-      if (entryRealpath && managedBinRealpath && entryRealpath === managedBinRealpath) return false;
-      return true;
-    })
-    .join(delimiter);
-  return sanitizedPath || SAFE_HELPER_PATH;
-}
-
 function helperEnv(agentDir: string, extraEnv: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const env = { ...process.env, ...extraEnv };
   return {
     ...env,
-    PATH: sanitizedHelperPath(env.PATH, agentDir),
+    PATH: sanitizedHelperPath(env.PATH, agentDir) || SAFE_HELPER_PATH,
   };
 }
 

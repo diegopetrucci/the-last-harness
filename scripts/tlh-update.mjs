@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Generated from scripts/tlh-update.mts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { DEFAULT_REPO } from "./lib/tlh-install-utils.mjs";
-import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -9,7 +9,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseGitSource } from "./lib/tlh-install-package-source.mjs";
 import { runtimePiPathForAgent } from "./lib/tlh-install-runtime.mjs";
-import { acquireProfileOperation, DEFAULT_VALID_UPDATE_TRACKS, isValidUpdateTrack, pathIsProtectedPiConfig, } from "./lib/tlh-install-paths.mjs";
+import { acquireProfileOperation, DEFAULT_VALID_UPDATE_TRACKS, isValidUpdateTrack, pathIsProtectedPiConfig, sanitizedHelperPath, } from "./lib/tlh-install-paths.mjs";
 import { formatSubagentExtensionConfigMigration, migrateSubagentExtensionConfig, } from "./lib/tlh-install-subagents.mjs";
 import { assignOptionValue, defaultTlhAgentDir, defaultTlhBinDir, expandHomePath, isPinnedTagRef, pinnedInstallerUrl, validateUpdateTarget, } from "./lib/tlh-install-utils.mjs";
 import { packageSourceOf, readDefaultExtensions } from "./lib/default-extensions.mjs";
@@ -169,42 +169,10 @@ function installStatePath(agentDir) {
 function settingsPath(agentDir) {
     return join(agentDir, "settings.json");
 }
-function realpathIfPossible(path) {
-    try {
-        return realpathSync(path);
-    }
-    catch {
-        return undefined;
-    }
-}
-function sanitizedPath(pathValue, agentDir) {
-    if (pathValue === undefined)
-        return "";
-    const cwd = resolve(process.cwd());
-    const cwdRealpath = realpathIfPossible(cwd);
-    const managedBin = resolve(agentDir, "bin");
-    const managedBinRealpath = realpathIfPossible(managedBin);
-    return String(pathValue)
-        .split(delimiter)
-        .filter((entry) => {
-        if (!entry)
-            return false;
-        const resolvedEntry = resolve(entry);
-        if (resolvedEntry === cwd || resolvedEntry === managedBin)
-            return false;
-        const entryRealpath = realpathIfPossible(resolvedEntry);
-        if (entryRealpath && cwdRealpath && entryRealpath === cwdRealpath)
-            return false;
-        if (entryRealpath && managedBinRealpath && entryRealpath === managedBinRealpath)
-            return false;
-        return true;
-    })
-        .join(delimiter);
-}
 function envWithSanitizedPath(baseEnv, agentDir) {
     return {
         ...baseEnv,
-        PATH: sanitizedPath(baseEnv.PATH, agentDir),
+        PATH: sanitizedHelperPath(baseEnv.PATH, agentDir),
     };
 }
 function isExecutable(path) {

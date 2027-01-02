@@ -638,6 +638,11 @@ export function parsedCallOperation(item) {
         tasksTruncated,
     };
 }
+export function detailsIndicateAsync(details) {
+    return (details.asyncId !== undefined ||
+        details.asyncDir !== undefined ||
+        details.asyncReference === true);
+}
 export function messageText(value) {
     if (typeof value === "string")
         return value;
@@ -691,9 +696,7 @@ export function parseDirectSubagentControlEvent(value, source) {
 export function parseSubagentControlEvent(details) {
     const source = details.source === "foreground" || details.source === "async"
         ? details.source
-        : details.asyncId !== undefined ||
-            details.asyncDir !== undefined ||
-            details.asyncReference === true
+        : detailsIndicateAsync(details)
             ? "async"
             : "unknown";
     return parseDirectSubagentControlEvent(details.event, source);

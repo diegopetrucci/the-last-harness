@@ -1,5 +1,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, type Dirent } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
+
+export { formatHomePath, formatPathFromCwd } from "../shared/display-path.js";
 
 export function readText(path: string): string | undefined {
   try {
@@ -109,27 +111,6 @@ export function sanitizeStatusText(text: string): string {
     .replace(/[\r\n\t]/g, " ")
     .replace(/ +/g, " ")
     .trim();
-}
-
-export function formatHomePath(path: string): string {
-  const home = process.env.HOME || process.env.USERPROFILE;
-  if (home && (path === home || path.startsWith(`${home}/`))) {
-    return `~${path.slice(home.length)}`;
-  }
-  return path;
-}
-
-export function formatPathFromCwd(cwd: string, filePath: string): string {
-  const absolutePath = resolve(filePath);
-  const rel = relative(cwd, absolutePath);
-  if (rel && !rel.startsWith("..") && !rel.startsWith("/")) {
-    return rel;
-  }
-  const home = process.env.HOME;
-  if (home && (absolutePath === home || absolutePath.startsWith(`${home}/`))) {
-    return `~${absolutePath.slice(home.length)}`;
-  }
-  return absolutePath;
 }
 
 export function formatCompactTokenCount(count: number): string {

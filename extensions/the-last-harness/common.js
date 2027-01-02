@@ -1,6 +1,7 @@
 // Generated from extensions/the-last-harness/common.ts by scripts/runtime-typescript.mjs; edit the source, not this file.
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
+export { formatHomePath, formatPathFromCwd } from "../shared/display-path.js";
 export function readText(path) {
     try {
         return readFileSync(path, "utf8");
@@ -96,25 +97,6 @@ export function sanitizeStatusText(text) {
         .replace(/[\r\n\t]/g, " ")
         .replace(/ +/g, " ")
         .trim();
-}
-export function formatHomePath(path) {
-    const home = process.env.HOME || process.env.USERPROFILE;
-    if (home && (path === home || path.startsWith(`${home}/`))) {
-        return `~${path.slice(home.length)}`;
-    }
-    return path;
-}
-export function formatPathFromCwd(cwd, filePath) {
-    const absolutePath = resolve(filePath);
-    const rel = relative(cwd, absolutePath);
-    if (rel && !rel.startsWith("..") && !rel.startsWith("/")) {
-        return rel;
-    }
-    const home = process.env.HOME;
-    if (home && (absolutePath === home || absolutePath.startsWith(`${home}/`))) {
-        return `~${absolutePath.slice(home.length)}`;
-    }
-    return absolutePath;
 }
 export function formatCompactTokenCount(count) {
     if (count < 1000) {
